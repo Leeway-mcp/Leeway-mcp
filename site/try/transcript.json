@@ -1219,7 +1219,7 @@
         "privacy": "contains counterparties and amounts: share it like a bank statement",
         "json": {
          "header": {
-          "format": "leeway-ledger-export/v2",
+          "format": "leeway-ledger-export/v3",
           "generated_at": "2026-12-17T16:03:31.148Z",
           "ledger": {
            "verified": true,
@@ -1257,7 +1257,9 @@
           "decision",
           "approval_method",
           "screening",
-          "chain_status"
+          "chain_status",
+          "http_method",
+          "body_sha256"
          ],
          "rows": [
           {
@@ -1278,7 +1280,9 @@
            "decision": "allowed",
            "approval_method": "policy",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:30.965Z",
@@ -1298,7 +1302,9 @@
            "decision": "allowed",
            "approval_method": "policy",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:30.975Z",
@@ -1318,7 +1324,9 @@
            "decision": "allowed",
            "approval_method": "policy",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:30.988Z",
@@ -1338,7 +1346,9 @@
            "decision": "needs approval",
            "approval_method": "",
            "screening": "",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:30.994Z",
@@ -1358,7 +1368,9 @@
            "decision": "approved",
            "approval_method": "owner-cli (no proof recorded)",
            "screening": "",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.002Z",
@@ -1378,7 +1390,9 @@
            "decision": "",
            "approval_method": "",
            "screening": "",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.007Z",
@@ -1398,7 +1412,9 @@
            "decision": "allowed",
            "approval_method": "owner-cli (no proof recorded)",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.012Z",
@@ -1418,7 +1434,9 @@
            "decision": "denied",
            "approval_method": "",
            "screening": "",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.032Z",
@@ -1438,7 +1456,9 @@
            "decision": "needs approval",
            "approval_method": "",
            "screening": "",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.035Z",
@@ -1458,7 +1478,9 @@
            "decision": "",
            "approval_method": "",
            "screening": "",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.046Z",
@@ -1478,7 +1500,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.056Z",
@@ -1498,7 +1522,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.066Z",
@@ -1518,7 +1544,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.076Z",
@@ -1538,7 +1566,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.085Z",
@@ -1558,7 +1588,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.093Z",
@@ -1578,7 +1610,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.103Z",
@@ -1598,7 +1632,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.111Z",
@@ -1618,7 +1654,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.122Z",
@@ -1638,7 +1676,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.131Z",
@@ -1658,7 +1698,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:31.140Z",
@@ -1678,7 +1720,9 @@
            "decision": "needs approval",
            "approval_method": "",
            "screening": "",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           }
          ],
          "totals": {
@@ -1795,7 +1839,9 @@
       "decision": "allowed",
       "approval_method": "policy",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:30.965Z",
@@ -1815,7 +1861,9 @@
       "decision": "allowed",
       "approval_method": "policy",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:30.975Z",
@@ -1835,7 +1883,9 @@
       "decision": "allowed",
       "approval_method": "policy",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:30.988Z",
@@ -1855,7 +1905,9 @@
       "decision": "needs approval",
       "approval_method": "",
       "screening": "",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:30.994Z",
@@ -1875,7 +1927,9 @@
       "decision": "approved",
       "approval_method": "owner-cli (no proof recorded)",
       "screening": "",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.002Z",
@@ -1895,7 +1949,9 @@
       "decision": "",
       "approval_method": "",
       "screening": "",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.007Z",
@@ -1915,7 +1971,9 @@
       "decision": "allowed",
       "approval_method": "owner-cli (no proof recorded)",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.012Z",
@@ -1935,7 +1993,9 @@
       "decision": "denied",
       "approval_method": "",
       "screening": "",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.032Z",
@@ -1955,7 +2015,9 @@
       "decision": "needs approval",
       "approval_method": "",
       "screening": "",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.035Z",
@@ -1975,7 +2037,9 @@
       "decision": "",
       "approval_method": "",
       "screening": "",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.046Z",
@@ -1995,7 +2059,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.056Z",
@@ -2015,7 +2081,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.066Z",
@@ -2035,7 +2103,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.076Z",
@@ -2055,7 +2125,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.085Z",
@@ -2075,7 +2147,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.093Z",
@@ -2095,7 +2169,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.103Z",
@@ -2115,7 +2191,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.111Z",
@@ -2135,7 +2213,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.122Z",
@@ -2155,7 +2235,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.131Z",
@@ -2175,7 +2257,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:31.140Z",
@@ -2195,7 +2279,9 @@
       "decision": "needs approval",
       "approval_method": "",
       "screening": "",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      }
     ]
    },
@@ -3405,7 +3491,7 @@
         "privacy": "contains counterparties and amounts: share it like a bank statement",
         "json": {
          "header": {
-          "format": "leeway-ledger-export/v2",
+          "format": "leeway-ledger-export/v3",
           "generated_at": "2026-12-17T16:03:33.076Z",
           "ledger": {
            "verified": true,
@@ -3443,7 +3529,9 @@
           "decision",
           "approval_method",
           "screening",
-          "chain_status"
+          "chain_status",
+          "http_method",
+          "body_sha256"
          ],
          "rows": [
           {
@@ -3464,7 +3552,9 @@
            "decision": "allowed",
            "approval_method": "policy",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:32.911Z",
@@ -3484,7 +3574,9 @@
            "decision": "allowed",
            "approval_method": "policy",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:32.920Z",
@@ -3504,7 +3596,9 @@
            "decision": "allowed",
            "approval_method": "policy",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:32.930Z",
@@ -3524,7 +3618,9 @@
            "decision": "needs approval",
            "approval_method": "",
            "screening": "",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:32.937Z",
@@ -3544,7 +3640,9 @@
            "decision": "denied",
            "approval_method": "owner-cli",
            "screening": "",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:32.946Z",
@@ -3564,7 +3662,9 @@
            "decision": "denied",
            "approval_method": "",
            "screening": "",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:32.965Z",
@@ -3584,7 +3684,9 @@
            "decision": "needs approval",
            "approval_method": "",
            "screening": "",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:32.968Z",
@@ -3604,7 +3706,9 @@
            "decision": "",
            "approval_method": "",
            "screening": "",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:32.979Z",
@@ -3624,7 +3728,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:32.988Z",
@@ -3644,7 +3750,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:32.997Z",
@@ -3664,7 +3772,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:33.005Z",
@@ -3684,7 +3794,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:33.014Z",
@@ -3704,7 +3816,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:33.022Z",
@@ -3724,7 +3838,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:33.031Z",
@@ -3744,7 +3860,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:33.038Z",
@@ -3764,7 +3882,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:33.047Z",
@@ -3784,7 +3904,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:33.059Z",
@@ -3804,7 +3926,9 @@
            "decision": "allowed",
            "approval_method": "session",
            "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           },
           {
            "time_utc": "2026-12-17T16:03:33.067Z",
@@ -3824,7 +3948,9 @@
            "decision": "needs approval",
            "approval_method": "",
            "screening": "",
-           "chain_status": "verified"
+           "chain_status": "verified",
+           "http_method": "GET",
+           "body_sha256": ""
           }
          ],
          "totals": {
@@ -3933,7 +4059,9 @@
       "decision": "allowed",
       "approval_method": "policy",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:32.911Z",
@@ -3953,7 +4081,9 @@
       "decision": "allowed",
       "approval_method": "policy",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:32.920Z",
@@ -3973,7 +4103,9 @@
       "decision": "allowed",
       "approval_method": "policy",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:32.930Z",
@@ -3993,7 +4125,9 @@
       "decision": "needs approval",
       "approval_method": "",
       "screening": "",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:32.937Z",
@@ -4013,7 +4147,9 @@
       "decision": "denied",
       "approval_method": "owner-cli",
       "screening": "",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:32.946Z",
@@ -4033,7 +4169,9 @@
       "decision": "denied",
       "approval_method": "",
       "screening": "",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:32.965Z",
@@ -4053,7 +4191,9 @@
       "decision": "needs approval",
       "approval_method": "",
       "screening": "",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:32.968Z",
@@ -4073,7 +4213,9 @@
       "decision": "",
       "approval_method": "",
       "screening": "",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:32.979Z",
@@ -4093,7 +4235,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:32.988Z",
@@ -4113,7 +4257,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:32.997Z",
@@ -4133,7 +4279,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:33.005Z",
@@ -4153,7 +4301,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:33.014Z",
@@ -4173,7 +4323,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:33.022Z",
@@ -4193,7 +4345,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:33.031Z",
@@ -4213,7 +4367,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:33.038Z",
@@ -4233,7 +4389,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:33.047Z",
@@ -4253,7 +4411,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:33.059Z",
@@ -4273,7 +4433,9 @@
       "decision": "allowed",
       "approval_method": "session",
       "screening": "OFAC SDN 2026-12-10 + Leeway malicious-address list 2026-12-16",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      },
      {
       "time_utc": "2026-12-17T16:03:33.067Z",
@@ -4293,7 +4455,9 @@
       "decision": "needs approval",
       "approval_method": "",
       "screening": "",
-      "chain_status": "verified"
+      "chain_status": "verified",
+      "http_method": "GET",
+      "body_sha256": ""
      }
     ]
    },
