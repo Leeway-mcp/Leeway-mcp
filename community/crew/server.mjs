@@ -55,6 +55,14 @@ import { createMiniAppApi, isMiniAppPath } from './lib/miniapp/index.mjs';
 import { createCheckModule } from './lib/miniapp/check.mjs';
 import { makeNotifier } from './lib/watch/notifier.mjs';
 import { tr } from '../probot/i18n.mjs';
+import { RELAY_PREFIX as CONSOLE_PREFIX, createConsoleRelay } from './lib/miniapp/console-relay.mjs';
+
+/**
+ * Owner Console relay first (lib/miniapp/console-relay.mjs), then `next`. The relay is not a lib/miniapp module: its
+ * machine routes have no Mini App session and a state runs to 256 KiB (modules: session required, 8 KiB bodies); it has
+ * its own auth, CORS and limits. relay null = everything goes to `next` (where /app-api/console/* is a 404).
+ */
+export const withConsoleRelay = (relay, next) => (req, res) => { if (relay && String(req.url).startsWith(CONSOLE_PREFIX)) relay.handle(req, res); else next(req, res); };
 
 export const VERSION = '1.2.0';
 export const MAX_CONNECTIONS = 256;
@@ -411,7 +419,19 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const miniapp = createMiniAppApi({ store, cfg, linker, botToken: env.botToken, sessionSecret: process.env.CREW_MINIAPP_SESSION_SECRET || '', launched, ownerId: env.ownerId, watch, alertsOn: !!alerts, publicUrl: env.publicUrl, log: (m) => log(`app-api: ${m}`), allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies,
     modules: { check: createCheckModule({ walletsFor, log: (m) => log(`check: ${m}`) }) } });
   if (!miniapp.auth.enabled) log('Mini App API off: needs CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET (32+ characters)');
-  const server = http.createServer((req, res) => { if (isMiniAppPath(req.url)) miniapp.handle(req, res); else api.handle(req, res); });
+  // Owner Console relay: CREW_CONSOLE_RELAY=1. Devices sign in with the Mini App session (the same auth as /app-api/*:
+  // CREW_BOT_TOKEN + CREW_MINIAPP_SESSION_SECRET); without it the relay stays off (fail closed, 404).
+  let consoleRelay = null;
+  if (process.env.CREW_CONSOLE_RELAY === '1') {
+    try {
+      if (!miniapp.auth.enabled) throw new Error('Mini App sign-in is off (CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET are needed)');
+      const originOk = (x) => (allowedOrigins || ['https://leeway.icu']).includes(String(x).replace(/\/+$/, '')) || (allowLocalhost && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/.test(x));
+      const ip = makeClientIp({ trustProxy, proxySecret, trustedProxies });
+      consoleRelay = createConsoleRelay({ authUser: (req) => ({ userId: miniapp.requireSession(req).sub }), file: path.join(env.dataDir, 'console-relay.json'), userKey: process.env.CREW_CONSOLE_KEY || null, allowedOrigin: originOk, networkKey: (req) => rateKey(ip.clientIp(req)) ?? 'unknown', log: (m) => log(`console: ${m}`) });
+      log('Owner Console relay on: /app-api/console/*');
+    } catch (e) { console.warn(`[crew] Owner Console relay off: ${String(e.message).slice(0, 160)}`); }
+  }
+  const server = http.createServer(withConsoleRelay(consoleRelay, (req, res) => { if (isMiniAppPath(req.url)) miniapp.handle(req, res); else api.handle(req, res); }));
   server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000;
   server.maxConnections = MAX_CONNECTIONS; // slow or idle clients cannot pile up (the edge Caddy also caps bodies and times)
   server.listen(env.port, env.host, () => log(`Leeway Crew ${VERSION} on http://${env.host}:${env.port} · ${isOpen(cfg) ? `threshold ${cfg.thresholdTokens} $LEEWAY, window ${cfg.windowHours} h, grace ${cfg.graceHours} h` : 'not open yet (thresholdTokens is null)'}`));
@@ -472,6 +492,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     watch.start();
     log(`Wallet Watch started: ${Object.values(watch.chains).map((c) => { const v = watch.coverage(c.key); return `${c.key} (${v.scope} scope${v.customRpc ? ', custom RPC' : ''})`; }).join(', ')}`);
   }
-  const stop = () => { ac.abort(); watch?.stop(); clearTimeout(recheckTimer); server.close(() => { api.close(); miniapp.close(); store.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
+  const stop = () => { ac.abort(); watch?.stop(); clearTimeout(recheckTimer); server.close(() => { api.close(); miniapp.close(); consoleRelay?.close(); store.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }
