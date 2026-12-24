@@ -140,14 +140,19 @@ async function page() {
   const ev = async (expr) => { const r = await s('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
   const until = async (expr, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await ev(expr)) return true; } catch { /* navigating */ } await sleep(60); } return false; };
   /** open the app: tg = null (a plain browser) or a startapp value ('' = launched from the menu) */
-  const open = async ({ tg = null, hash = '' } = {}) => {
+  const open = async ({ tg = null, hash = '' } = {}, retry = true) => {
     requests.length = 0; exceptions.length = 0; stubFor = tg;
     const tgHash = tg === null ? '' : `tgWebAppData=x&tgWebAppVersion=8.0&tgWebAppPlatform=ios`;
     await s('Page.navigate', { url: 'about:blank' });
     await s('Page.navigate', { url: `${APP}${hash || tgHash ? `#${[hash, tgHash].filter(Boolean).join('&')}` : ''}` });
     await until('document.readyState === "complete"');
     await until('!!document.querySelector(".screen:not([hidden])")');
-    if (tg !== null && !(await until('document.documentElement.classList.contains("in-telegram")', 3000))) console.log(`  (note: ${await ev('JSON.stringify({ h: location.href, tg: !!window.Telegram, init: (window.Telegram?.WebApp?.initData || "").length })')})`);
+    if (tg !== null && !(await until('document.documentElement.classList.contains("in-telegram")', 6000))) {
+      // the shell gives telegram.org's script 4 s (core/tg.js); on a loaded machine the stub can answer later and the
+      // app boots as a plain browser, which is the shell's designed fallback, not a Home bug. Open once more.
+      console.log(`  (note: booted outside Telegram${retry ? ', opening again' : ''}: ${await ev('JSON.stringify({ h: location.href, tg: !!window.Telegram, init: (window.Telegram?.WebApp?.initData || "").length })')})`);
+      if (retry) return open({ tg, hash }, false);
+    }
   };
   const shot = async (name, full = false) => {
     if (!shots) return;

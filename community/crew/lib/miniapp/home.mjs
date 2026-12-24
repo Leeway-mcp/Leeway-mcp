@@ -63,7 +63,7 @@ export function createHomeModule(o = {}) {
       safe('alerts', () => call(mods.crew, 'alerts', session)),
     ]);
     const crew = me.state ? me : {
-      state: 'ok', pass: me.pass.state, preview: me.preview, open: me.open, launched: me.launched, granted: !!me.pass.granted,
+      state: 'ok', pass: me.pass.state, preview: me.preview, open: me.open, launched: me.launched, granted: !!me.pass.granted, grantedUntil: me.pass.granted?.until ?? null,
       countdownMs: me.pass.countdownMs, activeAt: me.pass.activeAt, graceEnds: me.pass.graceEnds, backAt: me.pass.backAt,
       progress: me.pass.progress, wallets: me.wallets.length, watches: me.counts.watches, watchesActive: me.counts.watchesActive,
       agentAlerts: me.agentAlerts,
@@ -90,12 +90,13 @@ export function createHomeModule(o = {}) {
     if (!mods.daily) return { state: 'off' };
     return safe('daily', async () => {
       const t = await call(mods.daily, 'today', session);
-      let you = null;
+      let you = null; let players = null;
       try {
         const b = await call(mods.daily, 'board', session, new URLSearchParams({ day: t.day }));
+        if (Number.isFinite(b.players)) players = b.players;
         if (b.you) you = { rank: b.you.rank, players: b.players, points: b.you.points };
       } catch (e) { log(`home: daily board failed (${String(e?.message).slice(0, 80)})`); }
-      return { state: 'ok', day: t.day, number: t.number, scenario: t.scenario, endsAt: t.endsAt, you };
+      return { state: 'ok', day: t.day, number: t.number, scenario: t.scenario, endsAt: t.endsAt, players, you };
     });
   }
 

@@ -200,7 +200,7 @@ function fakeDaily({ off = false, you = null } = {}) {
   const b = r.body;
   check('GET /app-api/home: 200 { ok, v: 1, now, crew, alerts, console, daily }', r.status === 200 && b.ok && b.v === 1 && typeof b.now === 'number' && ['crew', 'alerts', 'console', 'daily'].every((k) => b[k] && typeof b[k].state === 'string'), r.text);
   const me = await call('/app-api/crew/me', { token: T });
-  check('crew section = the crew API\'s own values (pass state, countdown, progress, wallets, watches)', b.crew.state === 'ok' && b.crew.pass === me.body.pass.state && b.crew.countdownMs === me.body.pass.countdownMs && JSON.stringify(b.crew.progress) === JSON.stringify(me.body.pass.progress)
+  check('crew section = the crew API\'s own values (pass state, countdown, progress, wallets, watches)', b.crew.state === 'ok' && b.crew.pass === me.body.pass.state && b.crew.countdownMs === me.body.pass.countdownMs && b.crew.grantedUntil === (me.body.pass.granted?.until ?? null) && JSON.stringify(b.crew.progress) === JSON.stringify(me.body.pass.progress)
     && b.crew.wallets === me.body.wallets.length && b.crew.watches === me.body.counts.watches && b.crew.watchesActive === me.body.counts.watchesActive && b.crew.preview === me.body.preview, r.text);
   const al = await call('/app-api/crew/alerts', { token: T });
   check('alerts section = the crew alerts route (count, newest first, masked wallet, summary, explorer link)', b.alerts.state === 'ok' && b.alerts.count === al.body.items.length && b.alerts.keepDays === 7
@@ -208,7 +208,7 @@ function fakeDaily({ off = false, you = null } = {}) {
   check('alerts section: the ref of the newest alert is the ref in the bot\'s button', b.alerts.latest[0].ref === lit.ref && REF_RE.test(lit.ref));
   check('alerts section: no internal ids (alert id, watch id) in the feed', !('id' in b.alerts.latest[0]) && !('watchId' in b.alerts.latest[0]));
   check('console section: the relay\'s metadata for this account (summaryFor gets the session\'s Telegram id)', b.console.state === 'ok' && b.console.paired === 1 && b.console.online === true && b.console.lastStateAt === 111 && b.console.stopQueued === false && consoleCalls.at(-1) === '81001');
-  check('daily section: the daily module\'s today + your board place for that day', b.daily.state === 'ok' && b.daily.number === 18 && b.daily.scenario.title === 'The $25 day' && b.daily.you.rank === 2 && b.daily.you.players === 7 && b.daily.you.points === 40 && daily.calls.some((c) => c.path === 'board' && c.day === '2027-01-10'));
+  check('daily section: the daily module\'s today + your board place for that day', b.daily.state === 'ok' && b.daily.number === 18 && b.daily.scenario.title === 'The $25 day' && b.daily.players === 7 && b.daily.you.rank === 2 && b.daily.you.players === 7 && b.daily.you.points === 40 && daily.calls.some((c) => c.path === 'board' && c.day === '2027-01-10'));
   check('no Telegram id, username or the member\'s full watched address in the feed (the summary names the spender, as the crew API does)', !r.text.includes('81001') && !r.text.includes('ada81001') && !r.text.toLowerCase().includes('0x' + '1a'.repeat(20)), r.text);
   const one = await call(`/app-api/home/alert/${lit.ref}`, { token: T });
   check('GET /app-api/home/alert/<ref>: that alert (same fields as the feed, plus its watch id)', one.status === 200 && one.body.alert.ref === lit.ref && one.body.alert.summary === b.alerts.latest[0].summary && Number.isInteger(one.body.alert.watchId), one.text);
