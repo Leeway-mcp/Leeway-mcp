@@ -38,6 +38,10 @@ const str = P.pairingString(parsedM);
 check('pairing string: lc1_ and 222 characters', str.startsWith('lc1_') && str.length === 222, String(str.length));
 const parsed = await P.parsePairing(`Open https://t.me/LeewayProBot/app?startapp=${str} on your phone`);
 check('parsePairing finds the string inside a pasted t.me link', parsed && parsed.pair === pair && parsed.machine.id === machine.id && P.b64u(parsed.P) === P.b64u(Pk));
+// a scanned QR code (the scanner's callback): the same rule as a pasted code, synchronous, the string alone
+check('pairingInText: a QR holding the bare string or the t.me link gives the string alone', P.pairingInText(str) === str && P.pairingInText(`https://t.me/LeewayProBot/app?startapp=${str}`) === str && P.pairingInText(`${str.slice(0, 100)}\n${str.slice(100)}`) === str);
+check('pairingInText: other QR codes (a URL, a wallet address, a short lc1_) keep the scanner open', P.pairingInText('https://leeway.icu/') === '' && P.pairingInText('0x' + 'ab'.repeat(20)) === '' && P.pairingInText(str.slice(0, 200)) === '' && P.pairingInText(null) === '');
+check('a scanned string parses like a pasted one', (await P.parsePairing(P.pairingInText(`scan: ${str}`)))?.machine.id === machine.id);
 const broken = str.slice(0, 40) + (str[40] === 'A' ? 'B' : 'A') + str.slice(41);
 check('parsePairing refuses junk and a wrong version byte', (await P.parsePairing('hello')) === null && (await P.parsePairing('lc1_' + P.b64u(new Uint8Array(163)))) === null);
 const brokenParsed = await P.parsePairing(broken);

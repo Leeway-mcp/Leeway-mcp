@@ -124,12 +124,18 @@ export async function openFromMachine(pairing, env, { lastStateSeq = 0, now = Da
 /* ---------------- pairing (2.2) ---------------- */
 export const PAIR_PREFIX = 'lc1_';
 /** The pairing string -> {pair, P (bytes), machine: {id, signPub, boxPub}} or null. */
-export async function parsePairing(text) {
+/** The lc1_ pairing string inside a pasted or scanned text (the bare string, a t.me link with ?startapp=lc1_…, or a
+ * wrapped line), or ''. Exactly 218 characters after lc1_ (163 bytes): words after it stay out. Synchronous, so the QR
+ * scanner's callback can decide at once whether to keep scanning; parsePairing() then checks the bytes. */
+export function pairingInText(text) {
   const s = String(text ?? '').trim().replace(/\s+/g, '');
-  // exactly 218 characters after lc1_ (163 bytes): words pasted after it (spaces are dropped for wrapped lines) stay out
-  const m = /lc1_[A-Za-z0-9_-]{218}/.exec(s); // the bare string, or a pasted t.me link with ?startapp=lc1_...
-  if (!m) return null;
-  let raw; try { raw = unb64u(m[0].slice(4)); } catch { return null; }
+  const m = /lc1_[A-Za-z0-9_-]{218}/.exec(s);
+  return m ? m[0] : '';
+}
+export async function parsePairing(text) {
+  const p = pairingInText(text);
+  if (!p) return null;
+  let raw; try { raw = unb64u(p.slice(4)); } catch { return null; }
   if (raw.length !== 163 || raw[0] !== 1) return null;
   const signPub = b64u(raw.slice(33, 98)), boxPub = b64u(raw.slice(98, 163));
   if (raw[33] !== 4 || raw[98] !== 4) return null;

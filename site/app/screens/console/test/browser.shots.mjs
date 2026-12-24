@@ -185,6 +185,26 @@ try {
   const rc = async (method, p, body) => { const r = await fetch(`${origin}/app-api/console/v1${p}`, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${tok}` }, ...(body && { body: JSON.stringify(body) }) }); return r.json(); };
   await rc('POST', '/pair/open', { pair, mbox, tokenHash, exp: Date.now() + 9 * 60_000 });
   const str = P.pairingString({ pair, P: secret, machine });
+  // ---- pairing by QR inside Telegram (no startapp link): the scanner is offered first, other codes keep it open ----
+  {
+    const FAKE_TG = `window.Telegram = { WebApp: { initData: 'query_id=x&hash=y', platform: 'ios', version: '8.0', isVersionAtLeast: (v) => Number(v) <= 8,
+      showScanQrPopup: (p, cb) => { window.__scan = { text: p.text, cb }; }, closeScanQrPopup: () => { window.__scanClosed = true; },
+      HapticFeedback: { impactOccurred() {}, notificationOccurred() {}, selectionChanged() {} } } };`;
+    const tgp = await openPage({ extra: FAKE_TG });
+    await tgp.go(`${DEV}?api=1&user=1002`);
+    await tgp.clickText('Pair with my Leeway');
+    check('pair in Telegram: "Scan QR code" is offered first', await tgp.until('document.querySelector(".cn-cta .cn-btn")?.dataset.scan === ""'));
+    await tgp.ev('document.querySelector("[data-scan]").click()');
+    check('pair in Telegram: the button opens Telegram\'s scanner', await tgp.until('!!window.__scan'));
+    check('pair in Telegram: a QR without a pairing string keeps the scanner open', (await tgp.ev('window.__scan.cb("https://leeway.icu/")')) === false && (await tgp.ev('window.__scan.cb("lc1_short")')) === false);
+    check('pair in Telegram: a scanned lc1_ string closes the scanner and is checked like a pasted one (PIN step)', (await tgp.ev(`window.__scan.cb(${JSON.stringify(`https://t.me/LeewayProBot/app?startapp=${str}`)})`)) === true && await tgp.until('!!document.querySelector(".cn-pin") && document.querySelector(".cn-pairm code")'));
+    await tgp.close();
+    const brw = await openPage();
+    await brw.go(`${DEV}?api=1&user=1003`);
+    await brw.clickText('Pair with my Leeway');
+    check('pair in a browser: no scanner, paste only', await brw.until('!!document.querySelector("textarea.cn-input")') && !(await brw.ev('!!document.querySelector("[data-scan]")')));
+    await brw.close();
+  }
   const live = await openPage();
   await live.go(`${DEV}?api=1&user=1001`);
   await live.clickText('Pair with my Leeway');

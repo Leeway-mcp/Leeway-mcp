@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { CONSOLE_LIMITS, createConsoleRelay, sha256hex } from '../lib/miniapp/console-relay.mjs';
+import { CONSOLE_LIMITS, RELAY_SERVICE, createConsoleRelay, sha256hex } from '../lib/miniapp/console-relay.mjs';
 
 let failed = 0, passed = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? '✓' : '✕'} ${name}${!ok && extra ? `  · ${extra}` : ''}`); if (ok) passed++; else failed++; };
@@ -58,6 +58,10 @@ async function openPair({ net } = {}) {
 {
   const r = await call('GET', `${D}/health`);
   check('health answers without auth', r.status === 200 && r.json.ok === true && r.json.v === 1);
+  const mh = await call('GET', `${M}/health`);
+  check('machine health (v1/health) answers without auth, naming the Leeway relay', mh.status === 200 && mh.json.ok === true && mh.json.service === RELAY_SERVICE && RELAY_SERVICE === 'leeway-console-relay' && mh.json.v === 1, JSON.stringify(mh.json));
+  check('machine health carries no CORS header and refuses a browser Origin', !mh.headers.get('access-control-allow-origin') && (await call('GET', `${M}/health`, { origin: ORIGIN })).status === 403);
+  check('machine health: POST is 405, a sub-path is not health', (await call('POST', `${M}/health`, { body: {} })).status === 405 && (await call('GET', `${M}/health/x`)).status === 404);
   check('relay JSON is no-store, nosniff', r.headers.get('cache-control') === 'no-store' && r.headers.get('x-content-type-options') === 'nosniff');
   check('unknown device route 404', (await call('GET', `${D}/nope`, { user: '7' })).status === 404);
   check('device route without a session: 401', (await call('GET', `${D}/pairings`)).status === 401);

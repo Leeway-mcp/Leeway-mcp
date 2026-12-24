@@ -3,7 +3,7 @@
 // spend against the limits, sessions, ledger status, history and this phone's pairings.
 // Protocol: owner-console/PROTOCOL.md v1 (protocol.js). Relay: /app-api/console/* (link.js). Demo: demo.js.
 // Leeway decides: this screen shows a decision as done only after Leeway's signed `ok` result (PROTOCOL 4.4).
-import { support, parsePairing, newKeys, makeHello, makeDecision, makeStop, makePing, STALE_MS, CMD_TTL_MS, PIN_MIN, PIN_MAX, validPin, cleanLabel } from './protocol.js';
+import { support, parsePairing, pairingInText, newKeys, makeHello, makeDecision, makeStop, makePing, STALE_MS, CMD_TTL_MS, PIN_MIN, PIN_MAX, validPin, cleanLabel } from './protocol.js';
 import { openKeystore, memoryKeystore, nextSeq } from './keystore.js';
 import { createRelayLink } from './link.js';
 import { createDemo, DEMO_PIN } from './demo.js';
@@ -218,11 +218,25 @@ export function mount(root, ctx) {
     render({ top: true });
   }
   const defaultLabel = () => { const p = String(tg.platform || ''); return p === 'ios' ? 'iPhone' : p === 'android' || p === 'android_x' ? 'Android phone' : p ? 'Telegram' : 'This phone'; };
+  /** Telegram's QR scanner (6.4+), only inside Telegram; a browser pastes instead. */
+  function canScanQr() {
+    const W = globalThis.Telegram?.WebApp;
+    const inTg = tg.inTelegram ?? Boolean(W?.initData);
+    try { return Boolean(inTg && typeof W?.showScanQrPopup === 'function' && W.isVersionAtLeast?.('6.4')); } catch { return false; }
+  }
+  /** Scans until a code holds an lc1_ pairing string (pairingInText, the same rule as a pasted one), then closes and
+   * hands over the string alone; parsePairing() then checks it like a pasted code. Other codes keep the scanner open. */
   function scanQr(onText) {
     const W = globalThis.Telegram?.WebApp;
-    if (!W?.showScanQrPopup || !(W.isVersionAtLeast?.('6.4'))) return false;
+    if (!canScanQr()) return false;
     try {
-      W.showScanQrPopup({ text: 'Scan the QR code that `leeway-mcp console pair` shows' }, (t) => { if (/lc1_/.test(String(t))) { onText(String(t)); return true; } return false; });
+      W.showScanQrPopup({ text: 'Scan the QR code that leeway-mcp console pair shows' }, (t) => {
+        const found = pairingInText(t);
+        if (!found) { haptic('warning'); return false; }
+        try { W.closeScanQrPopup?.(); } catch { /* closed by the return value */ }
+        onText(found); return true;
+      });
+      haptic('light');
       return true;
     } catch { return false; }
   }
@@ -548,7 +562,7 @@ export function mount(root, ctx) {
     if (p.step === 'code' || p.step === 'error') {
       const ta = h('textarea.cn-input', { rows: '4', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', placeholder: 'lc1_…', 'aria-label': 'Pairing string' });
       const goOn = async () => { const parsed = await parsePairing(ta.value); if (!parsed) { p.err = 'That is not a Leeway pairing string. Copy the whole line that starts with lc1_.'; p.step = 'error'; haptic('error'); render(); return; } p.parsed = parsed; p.err = ''; p.step = 'pin'; haptic('success'); render({ top: true }); };
-      const canScan = Boolean(globalThis.Telegram?.WebApp?.showScanQrPopup);
+      const canScan = canScanQr(); // no startapp link here: inside Telegram offer the scanner first, in a browser paste
       return [head,
         h('h2.cn-h2', null, 'Bring the code ', h('span.serif.gold', { text: 'from your terminal' })),
         h('ol.cn-howto', null,
@@ -557,8 +571,8 @@ export function mount(root, ctx) {
         p.err ? h('div.cn-banner.cn-banner--no', null, icon('x'), h('div', null, h('b', { text: 'Pairing did not work' }), h('p', { text: p.err }))) : null,
         ta,
         h('div.cn-cta', null,
-          h('button.cn-btn.cn-btn--gold', { type: 'button', on: { click: goOn } }, h('span', { text: 'Continue' })),
-          canScan ? h('button.cn-btn', { type: 'button', on: { click: () => scanQr((t) => { ta.value = t; goOn(); }) } }, icon('scan'), h('span', { text: 'Scan QR' })) : null),
+          canScan ? h('button.cn-btn.cn-btn--gold', { type: 'button', dataset: { scan: '' }, on: { click: () => scanQr((t) => { ta.value = t; goOn(); }) } }, icon('scan'), h('span', { text: 'Scan QR code' })) : null,
+          h(`button.cn-btn${canScan ? '' : '.cn-btn--gold'}`, { type: 'button', on: { click: goOn } }, h('span', { text: canScan ? 'Continue with the pasted code' : 'Continue' }))),
         h('p.cn-foot', { text: 'The string carries your Leeway\'s public keys. At the end you type a code from this screen into the terminal, so a relay in the middle cannot pair itself.' })];
     }
     if (p.step === 'pin' || p.step === 'pin2') {

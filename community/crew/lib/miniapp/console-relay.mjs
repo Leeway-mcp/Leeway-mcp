@@ -9,6 +9,8 @@
 // It never logs an envelope, a token, a pairing id, a mailbox id or a Telegram id.
 //
 // Machine side (Leeway), base LEEWAY_CONSOLE_RELAY = https://<host>/app-api/console/v1 (no Origin; never CORS):
+//   GET    v1/health                                             -> {ok, service, v}   no auth: `leeway-mcp doctor` tells this relay
+//                                                                    apart from any web server answering 200
 //   POST   v1/pair/open            {pair, mbox, tokenHash, exp}  -> {ok}       no auth, rate-limited per network
 //   GET    v1/m/{mbox}/inbox?after=&wait=                         -> {items:[{cursor, env}], cursor}   Bearer tok
 //   PUT    v1/m/{mbox}/state        {env}                         -> {ok}       latest only            Bearer tok
@@ -38,6 +40,8 @@ import path from 'node:path';
 export const RELAY_VERSION = 1;
 export const RELAY_PREFIX = '/app-api/console/';
 export const MACHINE_PREFIX = '/app-api/console/v1/';
+/** What v1/health names itself, so a client can tell the Leeway relay from any server that answers 200. */
+export const RELAY_SERVICE = 'leeway-console-relay';
 export const CONSOLE_LIMITS = Object.freeze({
   maxBody: 72 * 1024, maxStateBody: 264 * 1024, // one request: an envelope is at most 64 KiB, a state 256 KiB (PROTOCOL 1.1)
   maxEnv: 64 * 1024, maxStateEnv: 256 * 1024,
@@ -239,6 +243,7 @@ export function createConsoleRelay(o) {
 
   // ---- machine routes ----------------------------------------------------------------------------------------------
   async function machineRoute(rest, req, url) {
+    if (rest === 'health') { if (req.method !== 'GET') throw new RelayError(405, 'method', 'Method not allowed.'); return [200, { ok: true, service: RELAY_SERVICE, v: RELAY_VERSION }]; }
     if (rest === 'pair/open' && req.method === 'POST') {
       const key = networkKey(req);
       if (lim.open.hit(key)) throw new RelayError(429, 'rate_limited', 'Too many pairings from your network. Wait a minute.', lim.open.retryMs(key));
