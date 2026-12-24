@@ -26,6 +26,8 @@
 //   - a line scan of the ledger (ledgerscan.js forEachLedgerLine: the owner-state scans, the Telegram acknowledgement
 //     check) that a rotation interrupts still sees every line: the rotation seals the active file it is reading, never
 //     a file it has not listed.
+//   - a line nested deeper than the stack allows (under the line cap; no entry Leeway writes) is a broken line at its own
+//     entry: verify_ledger names it, and decisions deny for that reason (the hash and canonical checks never throw).
 // Offline; every scenario runs in its own process with its own HOME, APPDATA, LOCALAPPDATA and TEMP under a temp folder.
 // (LEEWAY_UNKEYED_OWNER, the opt-out npm test sets, survives this suite's LEEWAY_* scrubbing, as in incremental-ledger.js.)
 import { spawn, spawnSync } from 'node:child_process';
@@ -112,7 +114,7 @@ async function main() {
   check('hash: on a value that is not an entry it throws (or not) exactly as the original, with the same hash', differ.length === 0, JSON.stringify(differ));
 
   const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-ledger-scale-'));
-  const names = ['rotate', 'cli', 'continue', 'concurrent', 'tamper-segment-edit', 'tamper-segment-delete', 'tamper-segment-size', 'tamper-segment-rechained', 'tamper-checkpoint', 'rewind', 'crash', 'older', 'parallel', 'stop-rotated', 'tamper-stop', 'probation-rotated', 'fresh-folder-rotated', 'scan-race'];
+  const names = ['rotate', 'cli', 'continue', 'concurrent', 'tamper-segment-edit', 'tamper-segment-delete', 'tamper-segment-size', 'tamper-segment-rechained', 'tamper-checkpoint', 'rewind', 'crash', 'older', 'parallel', 'stop-rotated', 'tamper-stop', 'probation-rotated', 'fresh-folder-rotated', 'scan-race', 'deep-line'];
   const only = process.env.LEDGER_SCALE_ONLY ? new Set(process.env.LEDGER_SCALE_ONLY.split(',')) : null;
   const run = (name) => new Promise((res) => {
     const home = path.join(ROOT, name);
@@ -689,6 +691,25 @@ async function scenario(name) {
       } finally { fs.openSync = realOpen; }
       const v = view();
       check('afterwards the ledger verifies and the scan sees every line', v.ok && (() => { let n = 0; forEachLedgerLine(LOG, '"valueUsd"', () => { n++; }); return n; })() === linesOf(logicalBytes()).filter((l) => l.includes('"valueUsd"')).length, S(v.ok, v.error));
+      break;
+    }
+    case 'deep-line': {
+      // a well-formed JSON line nested about 150,000 deep (under 1 MiB, so under MAX_LINE): JSON.parse takes it, but the
+      // entry hash and the canonical check recurse and run out of stack. It must read as a broken line at its own entry,
+      // like any line whose hash does not match: verify_ledger names it (no RangeError), and a decision denies for it
+      fs.mkdirSync(D, { recursive: true });
+      const at = new Date().toISOString();
+      const ok3 = chain([0, 1, 2].map((i) => ({ at, day: at.slice(0, 10), kind: 'policy_denied', action: 'x402', counterparty: 'a.example', reasons: [`deep-line ${i}`] })));
+      const last = JSON.parse(ok3.at(-1));
+      const depth = 150_000;
+      const deep = `{"seq":4,"at":"${at}","kind":"policy_denied","x":${'{"a":'.repeat(depth)}1${'}'.repeat(depth)},"prev":"${last.hash}","hash":"${GENESIS}"}`;
+      fs.writeFileSync(LOG, [...ok3, deep].join('\n') + '\n');
+      fs.writeFileSync(HEAD, JSON.stringify({ seq: 3, hash: last.hash, at }));
+      const r = fresh("let v, d, f; try { v = P.verifyLedger(); } catch (e) { v = { threw: `${e.name}: ${e.message}`.slice(0, 120) }; } try { f = P.verifyLedgerFull(); } catch (e) { f = { threw: `${e.name}: ${e.message}`.slice(0, 120) }; } try { d = P.evaluate({ valueUsd: 0.5, merchant: 'm1.example' }); } catch (e) { d = { threw: `${e.name}: ${e.message}`.slice(0, 120) }; } return { v: { ok: v.ok, firstBadSeq: v.firstBadSeq, error: v.error, threw: v.threw }, f: { ok: f.ok, firstBadSeq: f.firstBadSeq, threw: f.threw }, d: { decision: d.decision, reasons: (d.reasons ?? []).join('; ').slice(0, 200), threw: d.threw } };");
+      check('control: the deep line is under the line cap', Buffer.byteLength(deep) < (1 << 20), String(Buffer.byteLength(deep)));
+      check('verifyLedger() on a line nested beyond the stack: no exception, it fails at that entry (4) as a hash mismatch', r.v && !r.v.threw && r.v.ok === false && r.v.firstBadSeq === 4 && /hash does not match/.test(String(r.v.error)), S(r.v ?? r));
+      check('verify_ledger (verifyLedgerFull) names the same entry', r.f && !r.f.threw && r.f.ok === false && r.f.firstBadSeq === 4, S(r.f ?? r));
+      check('a decision denies, for that entry (the cache is not left half-updated: "expected seq 5, found 1")', r.d && !r.d.threw && r.d.decision === 'deny' && /entry 4\b/.test(r.d.reasons) && !/found 1\b/.test(r.d.reasons), S(r.d ?? r));
       break;
     }
     default: throw new Error(`unknown scenario ${name}`);
