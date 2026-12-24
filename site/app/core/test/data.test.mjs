@@ -74,6 +74,7 @@ check('miniapp-claims fails on a claim about who burns (buy-and-burn, team buys,
   const neutral = files.files.map((x) => ({ ...x, body: x.body.replace(/so far all from the team wallet/g, 'whoever sent it') }));
   check('without "team wallet" copy a burn from any sender is fine', !team(checkMiniApp({ ...files, files: neutral, burnsDoc: stranger })) && checkMiniApp({ ...files, files: neutral, burnsDoc: stranger }).every(([, ok]) => ok));
 }
+check('miniapp-claims fails on .at() in a shipped script (iOS 15.0-15.3)', checkMiniApp({ ...files, files: [...files.files, { rel: 'site/app/ui/q.js', body: 'const x = list.at(-1);' }] }).some(([n, ok]) => !ok && /iOS 15/.test(n)));
 check('miniapp-claims allows safe-area CSS and Telegram API names', checkMiniApp({ ...files, files: [...files.files, { rel: 'site/app/x.css', body: 'padding: env(safe-area-inset-top)' }, { rel: 'site/app/y.js', body: "on('contentSafeAreaChanged'); const t = 'safe-area';" }] }).every(([, ok]) => ok));
 check('miniapp-claims ignores JS keywords (return is not "returns")', checkMiniApp({ ...files, files: [...files.files, { rel: 'site/app/z.js', body: 'function f() { return 1; }' }] }).every(([, ok]) => ok));
 {

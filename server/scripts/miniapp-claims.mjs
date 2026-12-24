@@ -165,6 +165,13 @@ export function checkMiniApp({ files, burnsDoc, supplyDoc = null, homeHtml, site
       !teamWallet ? `no DEPLOYER address in ${TEAM_WALLET_FILE}` : !others.length ? '' : `${others.length} burn(s) from another sender, e.g. #${others[0].n} from ${others[0].from}: change the copy (e.g. "whoever sent it")`);
   }
 
+  // Telegram's iOS web view follows the phone's iOS: 15.0-15.3 lack Array/String .at(), Object.hasOwn, findLast, structuredClone
+  const modern = [];
+  for (const f of shipped.filter((x) => /\.m?js$/.test(x.rel))) {
+    for (const m of f.body.matchAll(/\.at\(|\bObject\.hasOwn\(|\.findLast(?:Index)?\(|\bstructuredClone\(/g)) modern.push(`${f.rel}: ${m[0]}`);
+  }
+  add('mini app: no API newer than iOS 15.0 web views (.at(), Object.hasOwn, findLast, structuredClone)', modern.length === 0, [...new Set(modern)].slice(0, 6).join('; '));
+
   // the modelled version: one constant (core/game.js VERSION), never ahead of the release the homepage names
   if (gameJs !== null) {
     const modelled = grab(/export const VERSION = '(\d+\.\d+\.\d+)';/, gameJs), shown = homepageVersion(homeHtml);

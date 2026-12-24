@@ -52,7 +52,7 @@ export function parseBurns(d) {
   });
   if (sum !== BigInt(d.burned)) throw new Error('burns: rows do not add up to the total');
   const pct = pctString(d.burned, d.totalSupply);
-  const lastRow = rows.at(-1) ?? null;
+  const lastRow = rows.length ? rows[rows.length - 1] : null; // not Array.prototype.at: iOS 15.0-15.3 web views lack it
   return {
     count: d.count,
     totalTokens: toTokens(d.burned),
