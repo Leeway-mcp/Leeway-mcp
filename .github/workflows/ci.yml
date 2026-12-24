@@ -128,6 +128,13 @@ jobs:
           node site/app/screens/daily/test/model.test.mjs
           node site/app/screens/daily/test/view.test.mjs
           node site/app/screens/daily/test/solvable.test.mjs
+      - name: "Mini App Policy Builder (offline: its exports start server/src with the simulator's answers, presets match the templates, the settings are server/src's)"
+        run: |
+          node site/app/screens/policy/test/model.test.mjs
+          node site/app/screens/policy/test/qr.test.mjs
+          node site/app/screens/policy/test/presets.test.mjs
+          node site/app/screens/policy/test/fields.test.mjs
+          node site/app/screens/policy/test/roundtrip.test.mjs
       - name: Extension package validates
         run: node extension/scripts/pack.mjs
   policy-check-pinned-engine:
