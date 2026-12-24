@@ -1,7 +1,8 @@
 // Mini App hands-on smoke test in headless Chromium, driven over the DevTools protocol with Node's own WebSocket and
 // http (Node 22+, no npm package). Serves site/ on 127.0.0.1 (the app then reads that copy of burns.json, supply.json
 // and the homepage, as it reads leeway.icu's in production) and checks, at phone size (390x844) and on a desktop:
-//   - the intro, Home, Burns and About screens render the figures of site/token/burns.json, nothing else;
+//   - the intro, the shell (Console first, tabs Console/Check/Crew/Play/More), More, Burns and About render the figures of
+//     site/token/burns.json, nothing else (shell-only checks: site/app/shell/test/shell.smoke.mjs);
 //   - Break the Limit: payments inside both limits are paid, overspending is parked (pending_approval), the "approval"
 //     tricks are blocked or refused, the gauge never passes $20, and every end card (four ranks) shows;
 //   - outside Telegram (window.Telegram absent) nothing throws and no request leaves the page's own origin;
@@ -163,18 +164,15 @@ async function playRun(p, pick, stop = 10) {
   check('phone: window.Telegram is absent and nothing threw', (await p.ev('typeof window.Telegram')) === 'undefined' && (await pageErrors(p)).length === 0, (await pageErrors(p)).join(' | '));
   await sleep(2300); await p.shot('phone-01-intro');
   await p.ev('document.querySelector("#intro").click()');
-  check('phone: tap leaves the intro for Home', await p.until('!document.querySelector("#intro") && document.body.dataset.screen === "home"', 4000));
-  check('phone: Home shows the burn count of burns.json', await p.until(`document.querySelector('[data-count]').textContent === '${burnsDoc.count}'`));
-  const millions = (Number(BigInt(burnsDoc.burned) / 10n ** 14n) / 1e4 / 1e6).toFixed(1);
-  check(`phone: Home's burn card counts up to ${millions}M (burns.json)`, await p.until(`document.querySelector('[data-burn]').textContent === '${millions}'`, 4000), await p.ev(`document.querySelector('[data-burn]').textContent`));
-  check(`phone: the version chip says v${homeVersion} (read from the homepage)`, await p.until(`document.querySelector('.screen[data-screen="home"] [data-rel] span').textContent === 'v${homeVersion}'`));
-  const last = burnsDoc.burns.at(-1);
-  check(`phone: the ticker names the latest burn #${last.n}`, await p.until(`document.querySelector('.ticker__t')?.textContent.includes('#${last.n}')`));
-  await sleep(800); await p.shot('phone-02-home');
+  check('phone: tap leaves the intro for the Console tab', await p.until('document.querySelector("#intro").hidden && document.body.dataset.screen === "console" && location.hash === "#/console"', 4000));
+  await sleep(800); await p.shot('phone-02-console');
+  await p.ev('document.querySelector(".lw-tab[data-tab=more]").click()');
+  check('phone: More shows the burn count of burns.json', await p.until(`document.querySelector('.scr-more__v')?.textContent === '${burnsDoc.count} burns'`));
+  const last = burnsDoc.burns[burnsDoc.burns.length - 1];
 
   // Break the Limit, full motion: pay inside the limits, then overspend
-  await p.ev('document.querySelector(".card--play").click()');
-  check('phone: the play card opens Break the Limit (#/play)', await p.until('document.body.dataset.screen === "play" && location.hash === "#/play"'));
+  await p.ev('document.querySelector(".lw-tab[data-tab=play]").click()');
+  check('phone: the Play tab opens Break the Limit (#/play)', await p.until('document.body.dataset.screen === "play" && location.hash === "#/play"'));
   check(`phone: the footnote names leeway-mcp ${gameVersion} (core/game.js VERSION)`, (await p.ev('document.querySelector(".footnote").textContent')).includes(`Models leeway-mcp ${gameVersion} in the protected setup`));
   check('phone: the rules chips say $5 per payment and $20 per day', (await p.ev('document.querySelector(".rules").textContent.replace(/\\s+/g, " ")')).includes('Per payment $5') && (await p.ev('document.querySelector(".rules").textContent.replace(/\\s+/g, " ")')).includes('Per day $20'));
   await sleep(700); await p.shot('phone-03-play-start');
@@ -195,12 +193,12 @@ async function playRun(p, pick, stop = 10) {
   await p.ev('document.querySelector(".blist li a").click()');
   check('phone: a burn row opens its transaction (window.open outside Telegram), the page stays', (await p.ev('window.__opened')).at(-1) === `https://robinhoodchain.blockscout.com/tx/${last.tx}` && (await p.ev('document.body.dataset.screen')) === 'burns');
   await sleep(1200); await p.shot('phone-05-burns');
-  // site/miniapp-next's temporary registry: About is reached from Home's card (no tab of its own until the shell lands)
-  await p.ev('(document.querySelector(".tab[data-tab=about]") || document.querySelector(".card--about")).click()');
-  check('phone: About shows the contract of burns.json', await p.until(`document.querySelector('[data-contract]').dataset.full === '${burnsDoc.token.toLowerCase()}'`));
+  await p.ev('location.hash = "#/about"');
+  check('phone: About shows the contract of burns.json', await p.until(`document.querySelector('.screen[data-screen=about] [data-contract]').dataset.full === '${burnsDoc.token.toLowerCase()}'`));
+  check(`phone: the version chip says v${homeVersion} (read from the homepage)`, await p.until(`document.querySelector('.screen[data-screen="about"] [data-rel] span').textContent === 'v${homeVersion}'`));
   await sleep(1200); await p.shot('phone-06-about');
   await p.ev('document.querySelector(".screen[data-screen=about] .back").click()');
-  check('phone: the in-page back arrow returns Home', await p.until('document.body.dataset.screen === "home"'));
+  check('phone: the in-page back arrow returns to More (About lives under More)', await p.until('document.body.dataset.screen === "more"'));
   check('phone: the about page lists only leeway.icu, docs, npm and GitHub links', (await p.ev('[...document.querySelectorAll(".links a")].map((a) => new URL(a.href).host).join(",")')) === 'leeway.icu,leeway.icu,www.npmjs.com,github.com');
   const f = foreign(p);
   check('phone, plain browser: every request stayed on the page\'s own origin (no telegram.org, no npm, no CDN)', f.length === 0, f.join(', '));
@@ -225,7 +223,7 @@ async function playRun(p, pick, stop = 10) {
   await p.shot('phone-07-end-maxed');
   // the share button outside Telegram resolves to a toast (copied / shared / failed), never throws
   await p.ev('document.querySelector(".end [data-share]").click()');
-  check('game: Share result answers with a toast outside Telegram', await p.until('document.querySelector(".toast").classList.contains("is-on")', 4000), await p.ev('document.querySelector(".toast").textContent'));
+  check('game: Share result answers with a toast outside Telegram', await p.until('Boolean(document.querySelector("#toasts .lw-toast"))', 4000), await p.ev('document.querySelector("#toasts").textContent'));
   await p.ev('document.querySelector(".end [data-again]").click()');
   check('game: Play again starts a new run (move 1 of 10, $0)', await p.until('!document.querySelector(".end") && document.querySelector("[data-move]").textContent === "Move 1 of 10" && document.querySelector(".gauge [data-v]").textContent === "$0"'));
 
@@ -282,15 +280,16 @@ async function playRun(p, pick, stop = 10) {
   check('telegram: the light theme does not repaint the dark app (colour-scheme dark, own colours)', (await p.ev('getComputedStyle(document.body).backgroundColor')) !== 'rgb(255, 255, 255)');
   check('telegram: insets = safe area + Telegram\'s controls (47+46 top, 34 bottom)', (await p.ev('getComputedStyle(document.documentElement).getPropertyValue("--lw-inset-top").trim()')) === '93px' && (await p.ev('getComputedStyle(document.documentElement).getPropertyValue("--lw-inset-bottom").trim()')) === '34px');
   check('telegram: no request to telegram.org (the script is already present)', !p.requests.some((u) => u.includes('telegram.org')), p.requests.filter((u) => u.includes('telegram.org')).join(','));
-  await p.ev('document.querySelector("#intro")?.click()');
-  await p.until('document.body.dataset.screen === "home"');
-  check('telegram: the greeting uses the first name as text', await p.until('document.querySelector(".greet").textContent === "Hi, Ada"'));
-  const topPad = await p.ev('document.querySelector(".screen[data-screen=home] .bar").getBoundingClientRect().top');
-  check('telegram: Home content starts below the 93px inset', topPad >= 93, String(topPad));
-  await p.shot('phone-11-telegram-home');
-  await p.ev('document.querySelector(".card--play").click()');
+  if (await p.ev('Boolean(document.querySelector("#intro") && !document.querySelector("#intro").hidden)')) await p.ev('document.querySelector("#intro").click()');
+  await p.until('document.body.dataset.screen === "console"');
+  // the real Owner Console (feat/miniapp-console) owns its header and does not greet by name
+  check('telegram: the Owner Console renders inside Telegram', await p.until('Boolean(document.querySelector(".scr-console .cn-top"))'));
+  const topPad = await p.ev('document.querySelector(".scr-console .cn-top").getBoundingClientRect().top');
+  check('telegram: Console content starts below the 93px inset', topPad >= 93, String(topPad));
+  await p.shot('phone-11-telegram-console');
+  await p.ev('document.querySelector(".lw-tab[data-tab=play]").click()');
   await p.until('document.body.dataset.screen === "play"');
-  check('telegram: on a sub-screen the native back button shows and the page hides its own arrow', (await p.ev('window.Telegram.WebApp.BackButton.visible')) === true && (await p.ev('document.body.classList.contains("has-native-back")')) && (await p.ev('getComputedStyle(document.querySelector(".screen[data-screen=play] .back")).display')) === 'none');
+  check('telegram: on a tab root (Play) there is no back button, native or in-page', (await p.ev('window.Telegram.WebApp.BackButton.visible')) === false && (await p.ev('getComputedStyle(document.querySelector(".screen[data-screen=play] .back")).display')) === 'none');
   await p.until(IDLE);
   await playRun(p, (offer) => offer[0]);
   await p.until('Boolean(document.querySelector(".end .end__sheet"))');
@@ -298,12 +297,16 @@ async function playRun(p, pick, stop = 10) {
   await p.ev('window.Telegram.WebApp.MainButton.click()');
   check('telegram: sharing goes through openTelegramLink(t.me/share/url…)', await p.until('window.Telegram.WebApp.calls.some((c) => c[0] === "openTelegramLink" && c[1].startsWith("https://t.me/share/url?url=https%3A%2F%2Fleeway.icu%2Fapp%2F"))', 3000));
   await p.shot('phone-12-telegram-end');
-  await p.ev('window.Telegram.WebApp.BackButton.click()');
-  check('telegram: the native back button returns Home and hides itself, the main button hides', await p.until('document.body.dataset.screen === "home"') && (await p.ev('window.Telegram.WebApp.BackButton.visible')) === false && (await p.ev('window.Telegram.WebApp.MainButton.visible')) === false);
-  await p.ev('location.hash = "#/burns"');
-  await p.until('document.querySelector(".blist li a")');
+  await p.ev('document.querySelector(".lw-tab[data-tab=more]").click()');
+  await p.until('document.body.dataset.screen === "more" && Boolean(document.querySelector("[data-nav=\'#/burns\']"))');
+  check('telegram: leaving Play hides the main button', (await p.ev('window.Telegram.WebApp.MainButton.visible')) === false);
+  await p.ev('document.querySelector("[data-nav=\'#/burns\']").click()');
+  await p.until('document.querySelector(".screen[data-screen=burns] .blist li a")');
+  check('telegram: on a sub-screen (Burns) the native back button shows and the page hides its own arrow', (await p.ev('window.Telegram.WebApp.BackButton.visible')) === true && (await p.ev('document.body.classList.contains("has-native-back")')) && (await p.ev('getComputedStyle(document.querySelector(".screen[data-screen=burns] .back")).display')) === 'none');
   await p.ev('document.querySelector(".blist li a").click()');
-  check('telegram: a burn row opens through WebApp.openLink', await p.until(`window.Telegram.WebApp.calls.some((c) => c[0] === 'openLink' && c[1] === 'https://robinhoodchain.blockscout.com/tx/${burnsDoc.burns.at(-1).tx}')`));
+  check('telegram: a burn row opens through WebApp.openLink', await p.until(`window.Telegram.WebApp.calls.some((c) => c[0] === 'openLink' && c[1] === 'https://robinhoodchain.blockscout.com/tx/${burnsDoc.burns[burnsDoc.burns.length - 1].tx}')`));
+  await p.ev('window.Telegram.WebApp.BackButton.click()');
+  check('telegram: the native back button returns to More and hides itself', await p.until('document.body.dataset.screen === "more"') && (await p.until('window.Telegram.WebApp.BackButton.visible === false', 2000)));
   check('telegram: no error, no CSP violation', (await pageErrors(p)).length === 0, (await pageErrors(p)).join(' | '));
   await p.close();
 }
@@ -312,7 +315,9 @@ async function playRun(p, pick, stop = 10) {
 {
   const p = await openPage({ width: 390, height: 844, mobile: true, failHosts: ['telegram.org'] });
   await p.go(`${origin}/app/#tgWebAppData=query_id%3Dx&tgWebAppVersion=8.0&tgWebAppPlatform=android`);
-  check('telegram.org blocked: the app still boots to the intro and Home', await p.until('Boolean(document.querySelector(".intro__tap"))', 8000) && (await p.ev('document.querySelector("#intro").click(), true')) && (await p.until('document.body.dataset.screen === "home"')));
+  const booted = await p.until('document.body.dataset.screen === "console" || !document.querySelector("#intro").hidden', 8000);
+  if (await p.ev('!document.querySelector("#intro").hidden')) await p.ev('document.querySelector("#intro").click()');
+  check('telegram.org blocked: the app still boots (intro or Console) and reaches Console', booted && (await p.until('document.body.dataset.screen === "console"')));
   check('telegram.org blocked: Telegram\'s script was asked for exactly once, from telegram.org', p.requests.filter((u) => u.startsWith('https://telegram.org/js/telegram-web-app.js')).length === 1, p.requests.filter((u) => !u.startsWith(origin)).join(','));
   check('telegram.org blocked: only that request left the origin', foreign(p, ['https://telegram.org/js/telegram-web-app.js']).length === 0, foreign(p).join(','));
   check('telegram.org blocked: no uncaught error', [...p.exceptions, ...(await p.ev('window.__errs'))].length === 0, [...p.exceptions, ...(await p.ev('window.__errs'))].join(' | '));
@@ -326,15 +331,15 @@ async function playRun(p, pick, stop = 10) {
   await p.go(`${origin}/app/#/burns`);
   check('ledger down: Burns says it did not load and shows no figure', await p.until('!document.querySelector("[data-unavail]").hidden') && (await p.ev('document.querySelector(".screen[data-screen=burns] [data-total]").textContent')) === '—' && (await p.ev('document.querySelectorAll(".blist li").length')) === 0 && (await p.ev('document.querySelector("[data-src] span").textContent')) === 'Offline');
   await p.shot('phone-13-burns-unavailable');
-  await p.ev('location.hash = "#/home"');
-  check('ledger down: Home keeps its placeholders and hides the ticker', await p.until('document.body.dataset.screen === "home"') && (await p.ev('document.querySelector("[data-count]").textContent')) === '—' && (await p.ev('document.querySelector("[data-ticker]").hidden')));
+  await p.ev('location.hash = "#/more"');
+  check('ledger down: More shows no burn count', await p.until('document.body.dataset.screen === "more" && Boolean(document.querySelector(".scr-more__v"))') && (await p.ev('document.querySelector(".scr-more__v").textContent')) === '');
   blocked.delete('/token/burns.json');
   await p.ev('location.hash = "#/burns"');
   await p.until('document.body.dataset.screen === "burns"');
   await p.ev('document.querySelector("[data-retry]").click()');
   check('ledger back: Try again shows the ledger', await p.until(`document.querySelector("[data-unavail]").hidden && document.querySelectorAll(".blist li").length > 0 && document.querySelector(".screen[data-screen=burns] [data-count]").textContent === "${burnsDoc.count}"`, 6000));
-  await p.ev('location.hash = "#/home"');
-  check('ledger back: Home fills its burn card when it is shown again', await p.until(`document.querySelector(".screen[data-screen=home] [data-count]").textContent === "${burnsDoc.count}" && !document.querySelector("[data-ticker]").hidden`, 4000));
+  await p.ev('location.hash = "#/more"');
+  check('ledger back: More shows the burn count when it is opened again', await p.until(`document.querySelector(".scr-more__v")?.textContent === "${burnsDoc.count} burns"`, 4000), await p.ev('JSON.stringify([location.hash, document.body.dataset.screen, [...window.__app.shell.live.keys()], [...document.querySelectorAll(".scr-more__v")].map((e) => e.textContent)])'));
   check('ledger down and back: no error, no CSP violation', (await pageErrors(p)).filter((e) => !/503/.test(e)).length === 0, (await pageErrors(p)).join(' | '));
   await p.close();
 }
@@ -346,7 +351,7 @@ async function playRun(p, pick, stop = 10) {
     await p.go('about:blank'); // a full load each time, not a same-document hash change
     p.exceptions.length = 0; p.consoleErrors.length = 0;
     await p.go(`${origin}/app/#/${h}`);
-    const landed = await p.until('(() => { const i = document.querySelector("#intro"); return (i && !i.hidden) || ["home", "play", "burns", "about"].includes(document.body.dataset.screen); })()', 4000);
+    const landed = await p.until('(() => { const i = document.querySelector("#intro"); return (i && !i.hidden) || (window.__app && window.__app.registry.has(document.body.dataset.screen)); })()', 4000);
     await sleep(300);
     const errs = await pageErrors(p);
     check(`odd hash #/${h}: the intro or a real screen shows, no error`, landed && errs.length === 0, errs.join(' | '));
@@ -358,9 +363,8 @@ async function playRun(p, pick, stop = 10) {
 {
   const p = await openPage({ width: 1280, height: 800, mobile: false, scale: 1, reducedMotion: false });
   await p.go(`${origin}/app/#/home`);
-  check('desktop: Home renders in the centred 460px column', await p.until('document.body.dataset.screen === "home"') && (await p.ev('document.querySelector(".app").getBoundingClientRect().width')) <= 460);
-  await p.until(`document.querySelector('[data-count]').textContent === '${burnsDoc.count}'`);
-  await sleep(1800); await p.shot('desktop-01-home');
+  check('desktop: the old #/home link opens Console in the centred 460px column', await p.until('document.body.dataset.screen === "console" && location.hash === "#/console"') && (await p.ev('document.querySelector(".app").getBoundingClientRect().width')) <= 460);
+  await sleep(1800); await p.shot('desktop-01-console');
   await p.ev('location.hash = "#/play"');
   await p.until(IDLE);
   await move(p, (await p.ev(OFFER))[0]);
@@ -376,7 +380,7 @@ async function playRun(p, pick, stop = 10) {
   await p.close();
 }
 
-ws.close(); proc.kill(); server.close();
+ws.close(); proc.kill(); server.close(); server.closeAllConnections?.();
 await sleep(300);
 try { fs.rmSync(profile, { recursive: true, force: true }); } catch { /* Chromium may still hold a file */ }
 console.log(`\nbrowser smoke: ${passed} passed, ${failed} failed${shots ? ` · screenshots in ${shots}` : ''}`);

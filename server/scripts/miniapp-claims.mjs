@@ -99,15 +99,23 @@ export const TEAM_CLAIM = /\bteam(?:'s)? wallet\b/i;
 /** Server code bundled for the browser by site/app/engine/build.mjs, and the script itself (owner-approved 2026-12-24). */
 export const ENGINE_GENERATED = Object.freeze(['site/app/engine/leeway-engine.js', 'site/app/engine/build.mjs']);
 
+/**
+ * Not shipped copy, so not checked for wording or hosts: the tests of the core and the shell (site/app/core/test/,
+ * site/app/shell/test/), and a screen's tests, dev page and fixtures (site/app/screens/<id>/test/, dev/, fixture(s)/,
+ * dev.html, *.fixture.*). The shared living style page site/app/dev/ stays checked.
+ */
+export const isTestFile = (rel) => /^site\/app\/(?:core|shell|engine)\/test\//.test(rel)
+  || /^site\/app\/screens\/[^/]+\/(?:(?:[^/]+\/)*(?:test|tests|dev|fixtures?)\/|dev\.html$|(?:[^/]+\/)*[^/]+\.fixtures?\.[a-z]+$)/.test(rel);
+
 /** Rows [name, ok, extra]. */
 export function checkMiniApp({ files, burnsDoc, supplyDoc = null, homeHtml, siteBurnsJs, dataJs, gameJs = null, teamWallet = null }) {
   const rows = [];
   const add = (name, ok, extra = '') => rows.push([name, Boolean(ok), ok ? '' : extra]);
   if (!files.length) { add('mini app: site/app/ not present (nothing to check)', true); return rows; }
-  // tests (core/test/, screens/<name>/test/) are not app text: they name fake hosts and test-only words. The generated
-  // engine bundle (server/src verbatim) and its Node build script are not app text either: `build.mjs --check` and the
-  // parity test guard them instead (ENGINE_GENERATED)
-  const shipped = files.filter((f) => !/^site\/app\/(?:[^/]+\/)*test\//.test(f.rel) && !ENGINE_GENERATED.includes(f.rel));
+  // tests, dev pages and fixtures (isTestFile) quote hosts and banned words to test them. The generated engine bundle
+  // (server/src verbatim) and its Node build script are not app text either: `build.mjs --check` and the parity test
+  // guard them instead (ENGINE_GENERATED)
+  const shipped = files.filter((f) => !isTestFile(f.rel) && !ENGINE_GENERATED.includes(f.rel));
 
   // the ledger is read, never copied
   const reads = /site\('token\/burns\.json'\)/.test(dataJs ?? '');

@@ -1,0 +1,56 @@
+/* Leeway design tokens (D:/leeway-review/miniapp-next/DESIGN-SYSTEM.md). Dark ink, gold for Leeway, ember for burns,
+   smoked glass for surfaces. Every component and screen reads these; nothing hardcodes a colour it could take from here. */
+@font-face { font-family: "Instrument Sans"; font-style: normal; font-weight: 400 700; font-display: swap; src: url("../../assets/fonts/instrument-sans-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "Instrument Serif"; font-style: italic; font-weight: 400; font-display: swap; src: url("../../assets/fonts/instrument-serif-latin-italic.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap; src: url("../../assets/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); }
+
+:root {
+  /* ink: the base and three raised levels */
+  --lw-ink: #07070b; --lw-ink-2: #0c0c13; --lw-ink-3: #13131c; --lw-ink-4: #1b1b26;
+  /* text */
+  --lw-fg: #f4f3f7; --lw-fg-2: #cbcad4; --lw-mute: #9b9aa8; --lw-mute-2: #74737f;
+  /* lines */
+  --lw-line: rgba(255, 255, 255, .07); --lw-line-2: rgba(255, 255, 255, .12); --lw-line-gold: rgba(231, 185, 79, .32);
+  /* gold: Leeway itself, primary actions, the lit tab */
+  --lw-gold-hi: #fff2c4; --lw-gold: #e7b94f; --lw-gold-lo: #8a5a17;
+  --lw-gold-grad: linear-gradient(135deg, #fff2c4 0%, #e7b94f 45%, #8a5a17 100%);
+  --lw-gold-ink: #1a1204; /* text on gold */
+  /* ember: burns only */
+  --lw-ember: #ffb14f; --lw-ember-2: #e8742a;
+  --lw-fire-grad: linear-gradient(180deg, #ffe7b8 0%, #ffb14f 38%, #e8742a 72%, #b0400f 100%);
+  /* verdicts: Paid / Held / Refused (and Blocked) */
+  --lw-ok: #4fe0a0; --lw-hold: #f2c14e; --lw-no: #ff6b4a;
+  /* smoked glass */
+  --lw-glass: linear-gradient(180deg, rgba(255, 255, 255, .055), rgba(255, 255, 255, .018));
+  --lw-glass-solid: rgba(19, 19, 28, .82);
+  --lw-glass-blur: blur(18px) saturate(1.3);
+  --lw-glass-edge: inset 0 1px 0 rgba(255, 255, 255, .06);
+  --lw-shadow-1: 0 18px 40px -18px rgba(0, 0, 0, .85);
+  --lw-shadow-2: 0 30px 70px -24px rgba(0, 0, 0, .95);
+  --lw-glow-gold: 0 10px 34px -10px rgba(231, 185, 79, .55);
+  /* type */
+  --lw-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --lw-serif: "Instrument Serif", ui-serif, Georgia, serif;
+  --lw-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --lw-fs-display: clamp(30px, 9vw, 40px); --lw-fs-title: 30px; --lw-fs-h2: 24px; --lw-fs-body: 15px; --lw-fs-small: 13px; --lw-fs-label: 11px;
+  /* space (4px grid) and shape */
+  --lw-s1: 4px; --lw-s2: 8px; --lw-s3: 12px; --lw-s4: 16px; --lw-s5: 20px; --lw-s6: 24px; --lw-s8: 32px;
+  --lw-r-s: 10px; --lw-r-m: 16px; --lw-r-l: 22px; --lw-r-xl: 28px; --lw-r-pill: 999px;
+  --lw-pad: 20px;
+  --lw-tap: 44px; /* smallest tap target */
+  /* motion */
+  --lw-ease-out: cubic-bezier(.22, 1, .36, 1);
+  --lw-ease-in: cubic-bezier(.55, 0, 1, .45);
+  --lw-ease-in-out: cubic-bezier(.65, 0, .35, 1);
+  --lw-ease-spring: cubic-bezier(.34, 1.5, .64, 1);
+  --lw-ease-sheet: cubic-bezier(.2, 1, .3, 1);
+  --lw-t-fast: 160ms; --lw-t-base: 280ms; --lw-t-slow: 460ms;
+  /* chrome */
+  --lw-tabs-h: 64px;
+  /* insets: core/tg.js keeps --lw-inset-* equal to Telegram's device + content insets (env() outside Telegram) */
+  --lw-sat: var(--lw-inset-top, env(safe-area-inset-top, 0px));
+  --lw-sab: var(--lw-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --lw-sal: var(--lw-inset-left, 0px);
+  --lw-sar: var(--lw-inset-right, 0px);
+  color-scheme: dark;
+}

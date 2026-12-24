@@ -25,7 +25,20 @@ site/app/core/
   data.js      getBurns / getRelease / getFacts: fetch from leeway.icu, timeout, memory + sessionStorage cache
   game.js      Break the Limit engine: pure, seeded, no DOM, no clock, no network
   test/        node tests (no dependencies): game, data, tg
+site/app/shell/                (UI) the app shell: screen registry, hash router, ctx (api + session, tg, nav, store, t),
+                               tab bar, back stack, transitions, gates (Telegram only / signing in / offline / error)
+site/app/ds/                   (UI) design system: tokens.css, components.css, ui.js builders
+site/app/screens/<id>/         (UI) one module per screen: { meta, mount(root, ctx) }; registered in screens/index.js
+site/app/dev/styleguide.html   (UI) the living design-system page (same files the app loads)
 ```
+
+The shell's own reference (tokens, components, motion, the screen contract on top of the one below, routing, back
+order) is the design-system note that ships with the shell work; in short: a screen exports `meta` (id, title, icon or
+iconPaths, order, tab or parent, needs, keep, css) and `mount(root, ctx)`, which returns `unmount` (optionally with
+`onRoute`, `show`, `hide`). `ctx.api('crew/me')` calls `/app-api/crew/me` with the session's bearer token; the session
+signs in once with `initData` at `POST /app-api/auth` (the only place `initData` is sent) and signs in again once on a
+401 whose code is `session_expired`, `no_session` or `bad_session`. Routes are `#/<id>/<sub>`; Telegram deep links
+use `startapp=<id>__<sub>`.
 
 Data flows one way: `core/` never touches the DOM except `tg.js` setting four CSS variables on `<html>`
 (`--lw-inset-*`, below). The UI must render every number it shows from `data.js` or `game.js`, never type one in:
@@ -236,6 +249,10 @@ node site/app/core/test/game.test.mjs   # invariants over 1,500 seeded games, li
 node site/app/core/test/data.test.mjs   # real burns.json / supply.json / homepage, the claims check, cache/timeout/unavailable
 node site/app/core/test/tg.test.mjs     # fake Telegram 6.0 / 6.5 / 8.0, the script loader, a plain browser
 node server/scripts/miniapp-claims.mjs  # the CI claims rows for site/app/ alone
+node site/app/shell/test/router.test.mjs  # odd hashes, registry refusals, icon paths, access gates, CSS scoping
+node site/app/shell/test/ctx.test.mjs     # api paths, sign-in, bearer, one re-auth on session codes, store, t
+node site/app/shell/test/tgx.test.mjs     # the Telegram wrapper over the real core/tg.js, main/back buttons, links
+LEEWAY_CHROME=<chrome> node site/app/shell/test/shell.smoke.mjs [--shots <dir>]  # tabs, push/pop, gates, sheets
 
 # the game's lines against another leeway-mcp source, e.g. a release candidate (server/src and server/package.json):
 LEEWAY_GAME_SERVER_SRC=<checkout of the candidate>/server/src node site/app/core/test/game.test.mjs

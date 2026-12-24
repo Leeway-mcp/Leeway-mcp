@@ -1,0 +1,35 @@
+// More: everything that is not a tab. Burns, Receipts and About live here; the burn count is read live.
+import { getBurns } from '../../core/data.js';
+import { h, header, section, list, row, badge } from '../../ds/ui.js';
+import { anim } from '../../ui/fx.js';
+import { BOT_URL } from '../../shell/copy.js';
+
+export const meta = { id: 'more', title: 'More', icon: 'more', order: 50, needs: [], tab: true };
+
+const SUB = { burns: 'Every $LEEWAY burn, read from the chain', receipts: 'The decisions Leeway made for your agents', about: 'How Leeway sits between agent and wallet' };
+
+export function mount(root, ctx) {
+  const burnsVal = h('span.lw-mono.scr-more__v');
+  const rows = [
+    row({ icon: 'burns', title: 'Burns', sub: SUB.burns, nav: '#/burns', value: burnsVal }),
+    row({ icon: 'receipts', title: 'Receipts', sub: SUB.receipts, nav: '#/receipts', value: badge(ctx.t('state.coming'), 'gold') }),
+    row({ icon: 'about', title: 'What is Leeway', sub: SUB.about, nav: '#/about' }),
+  ];
+  const out = [
+    row({ icon: 'send', title: '@LeewayProBot', sub: 'The Leeway bot in Telegram', href: BOT_URL }),
+    row({ icon: 'ext', title: 'Docs', sub: 'Setup, limits, approvals', href: 'https://leeway.icu/docs.html' }),
+  ];
+  const intro = row({ icon: 'spark', title: 'Replay the intro', sub: 'The opening, once more', onClick: () => document.dispatchEvent(new CustomEvent('lw:intro')) });
+  const head = header({ kicker: 'More', title: 'Everything', accent: 'else.' });
+  const body = h('div.lw-stack', null, list(...rows), section('Elsewhere'), list(...out), section('App'), list(intro),
+    h('p.lw-foot', null, h('span.lw-serif', { text: 'Prompts are suggestions.' }), h('span.lw-mono', { text: 'Leeway is enforcement' })));
+  root.append(head, body);
+  [head, ...body.children].forEach((n, i) => anim(n, [{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }], { duration: 520, delay: 30 + i * 50 }));
+
+  let alive = true;
+  getBurns().then((b) => {
+    if (!alive) return;
+    if (b && b.source !== 'unavailable' && Number.isFinite(b.count)) burnsVal.textContent = `${b.count} burns`;
+  }).catch(() => {});
+  return { unmount() { alive = false; root.replaceChildren(); } };
+}
