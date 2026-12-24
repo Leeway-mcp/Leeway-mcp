@@ -223,6 +223,10 @@ Part of the MCP spend firewall preview: nothing changes unless you run `leeway-m
 
 **Tests:** `test/gateway-presets-rh-oak.js`, `test/redteam-presets-r1.js` to `test/redteam-presets-r7.js`, `test/gateway-presets-stop.js`; `wallet-presets`, `mcp-spend-firewall`, `mcp-spend-firewall-hardening`, `review-160-gateway` and `integration-160` follow the new rules.
 
+#### Bundled OFAC SDN list
+
+- **Refreshed** with `npm run update-sanctions` to the list dated 2026-12-18 (19,635 SDN entries; SDN.XML SHA-256 `85678d080394baa053f1cd85ad69e1a3586d781ea17e371e1cc9ef8de4623873`, equal to the Digest header of OFAC's export URL). The 0x address set is unchanged: 127 addresses, the same addresses digest. `BUNDLED_PIN` in `server/src/sanctions.js` moves with it, and so do the copies in Leeway Guard (`extension/lib/sanctions-list.js`) and on the site.
+
 #### Also in 1.9.0: the 1.8.0 work and 1.5.3 fixes
 
 1.9.0 includes 1.8.0 (notes below) and the fixes of the published 1.5.3:

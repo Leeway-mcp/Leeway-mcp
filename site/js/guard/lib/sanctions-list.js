@@ -1,12 +1,12 @@
 // GENERATED from extension/lib/sanctions-list.js by `npm run sync-site`. Do not edit here.
 // GENERATED from server/src/sanctions-ofac-sdn.json by extension/scripts/sync-core.mjs. Do not edit here.
-// OFAC SDN digital currency addresses (0x form), list dated 2026-12-10; 127 addresses. Same pin as server/src/sanctions.js.
+// OFAC SDN digital currency addresses (0x form), list dated 2026-12-18; 127 addresses. Same pin as server/src/sanctions.js.
 export const SANCTIONS = {
  "format": "leeway-sanctions/v1",
  "list": "OFAC SDN",
- "list_date": "2026-12-10",
+ "list_date": "2026-12-18",
  "url": "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.XML",
- "sha256": "741826d2ddc3ec608c71eaa76b39031020dfd82808036b88aaff607ade464682",
+ "sha256": "85678d080394baa053f1cd85ad69e1a3586d781ea17e371e1cc9ef8de4623873",
  "count": 127,
  "addresses_sha256": "6ec2fbc563843e93a197e132d867979385caaa29f1397fbbe534817c2964ed31",
  "addresses": [

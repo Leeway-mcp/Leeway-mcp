@@ -105,8 +105,8 @@ The 1.8.0 checklist this one replaces, with the merge history and suite runs of 
 - [ ] `node server/scripts/check-site-claims.mjs --base github/main` fails only "homepage v1.9.0 is published on npm".
   Rule 11e passes: every section of a site page that names a 1.6.0 to 1.8.0 feature says "available from 1.9.0"
   (`LAB_VERSION`), and the translated homepages carry "1.9.0 起可用" / "1.9.0부터 사용 가능" as often (i18n-claims).
-- [ ] **OFAC list.** The bundled list is dated **2026-12-10** (`server/src/sanctions.js` `BUNDLED_PIN`); `doctor` warns
-  once it is 30 days old (2027-01-09). **Refresh it in the release commit if release day is after about 2026-12-24**:
+- [x] **OFAC list.** Refreshed on 2026-12-24 to the list dated **2026-12-18** (`server/src/sanctions.js` `BUNDLED_PIN`);
+  `doctor` warns once it is 30 days old (2027-01-17). **Refresh it in the release commit if release day is after about 2026-12-24**:
   `cd server && npm run update-sanctions`, review the diff, `node extension/scripts/sync-core.mjs`, `npm run sync-site`,
   commit `server/src/sanctions-ofac-sdn.json`, `server/src/sanctions.js` and both copies together, and update the
   CHANGELOG line. The malicious-address list is static.
