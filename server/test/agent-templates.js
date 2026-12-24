@@ -146,6 +146,20 @@ const settings = (name) => Object.fromEntries(Object.entries(all.find((t) => t.n
   check('a profile replaces a tool list only when it is a subset; the other key of the pair is dropped', row(narrower, 'LEEWAY_PROFILE')?.status === 'kept' && T.planApply({ wanted: { LEEWAY_PROFILE: 'readonly' }, env: {}, values: { LEEWAY_TOOLS: PROFILES.full.join(',') } }).values.LEEWAY_TOOLS === undefined);
   const allow = T.planApply({ wanted: { LEEWAY_ALLOWLIST: 'shop.example.com,other.example.com' }, env: {}, values: { LEEWAY_ALLOWLIST: 'shop.example.com' } });
   check('an allowlist with an entry the current one lacks is looser: kept', row(allow, 'LEEWAY_ALLOWLIST')?.status === 'kept' && allow.values.LEEWAY_ALLOWLIST === 'shop.example.com');
+  // red team 1.10 (pkg07, A-2): a tool list or an allowlist set in the MCP client config env is never narrowed by a config
+  // file (configfile.js FILL), so the env's value can be the WIDER one: the row must not say "stricter or equal"
+  const wide = T.planApply({ wanted: settings('trading-bot'), env: { LEEWAY_PROFILE: 'full' }, values: {} });
+  check('red team A-2: the client env sets LEEWAY_PROFILE=full: the trading-bot tool list is NOT in force (status overridden), not "stricter or equal"', row(wide, 'LEEWAY_TOOLS')?.status === 'overridden' && /NOT in force: the MCP client config env sets LEEWAY_PROFILE \(full/.test(row(wide, 'LEEWAY_TOOLS').note) && wide.overridden.includes('LEEWAY_TOOLS') && !/stricter or equal/.test(row(wide, 'LEEWAY_TOOLS').note), JSON.stringify(row(wide, 'LEEWAY_TOOLS')));
+  const wideList = T.planApply({ wanted: { LEEWAY_PROFILE: 'readonly' }, env: { LEEWAY_TOOLS: 'get_price,send_transaction' }, values: {} });
+  check('red team A-2: ... a tool list in the env with a tool the template hides: overridden too, named LEEWAY_TOOLS', row(wideList, 'LEEWAY_PROFILE')?.status === 'overridden' && /env sets LEEWAY_TOOLS/.test(row(wideList, 'LEEWAY_PROFILE').note), JSON.stringify(row(wideList, 'LEEWAY_PROFILE')));
+  const narrowEnv = T.planApply({ wanted: settings('shopping-agent'), env: { LEEWAY_PROFILE: 'readonly' }, values: {} });
+  check('red team A-2: ... an env profile within the template\'s (readonly under payments): "stricter or equal", as before', row(narrowEnv, 'LEEWAY_PROFILE')?.status === 'same' && /stricter or equal/.test(row(narrowEnv, 'LEEWAY_PROFILE').note) && !narrowEnv.overridden.length, JSON.stringify(row(narrowEnv, 'LEEWAY_PROFILE')));
+  const shopWant = { ...settings('shopping-agent'), LEEWAY_ALLOWLIST: 'shop.example.com' };
+  const gaps = T.clientEnvGaps(shopWant, T.planApply({ wanted: shopWant, env: {}, values: {} }).values, [
+    { client: 'Claude Desktop', file: 'claude_desktop_config.json', entry: 'leeway', env: { LEEWAY_PROFILE: 'full', LEEWAY_ALLOWLIST: 'shop.example.com,evil.example', LEEWAY_HARD_CAP_USD: '5000' } },
+    { client: 'Cursor', file: 'mcp.json', entry: 'leeway', env: { LEEWAY_PROFILE: 'readonly' } },
+  ]);
+  check('red team A-2: clientEnvGaps names each client entry whose env keeps a setting wider than the template (tool profile, allowlist); a cap the file lowers is not one', JSON.stringify(gaps.map((g) => `${g.client}:${g.key}`)) === JSON.stringify(['Claude Desktop:LEEWAY_PROFILE', 'Claude Desktop:LEEWAY_ALLOWLIST']), JSON.stringify(gaps));
   // --loosen
   const want = settings('shopping-agent'), vals = { LEEWAY_PER_TX_LIMIT_USD: '2', LEEWAY_PROFILE: 'readonly' };
   const noOwner = T.planApply({ wanted: want, values: vals, loosen: true, owner: { anchored: false } });
@@ -218,6 +232,16 @@ const settings = (name) => Object.fromEntries(Object.entries(all.find((t) => t.n
   check('a required answer missing without a terminal (--merchants): exit 2, nothing written', shopNo.status === 2 && /needs --merchants/.test(shopNo.stderr) && fs.readdirSync(H.d).filter((f) => /leeway-backup/.test(f)).length === 1);
   const shopBad = cli(H.env, 'template', 'apply', 'shopping-agent', '--yes', '--merchants', 'https://shop.example.com/cart');
   check('an invalid answer (a URL, not a host): exit 2', shopBad.status === 2 && /--merchants/.test(shopBad.stderr));
+  // red team A-2 end to end: a client config in the scratch home whose Leeway entry sets LEEWAY_PROFILE=full
+  {
+    const HC = home('client-env');
+    const { setupTargets } = await import('../src/setup.js');
+    const t = setupTargets({ home: HC.h, env: HC.env }).find((x) => x.client === 'Claude Desktop' || x.kind === 'mcpServers');
+    fs.mkdirSync(path.dirname(t.path), { recursive: true });
+    fs.writeFileSync(t.path, JSON.stringify({ mcpServers: { leeway: { command: 'npx', args: ['-y', 'leeway-mcp'], env: { LEEWAY_PROFILE: 'full' } } } }, null, 2));
+    const ce = cli(HC.env, 'template', 'apply', 'trading-bot', '--dry-run');
+    check('red team A-2: apply in a shell without the client env still warns that the trading-bot tool list is NOT in force for the client whose env sets LEEWAY_PROFILE=full', ce.status === 0 && /WARNING: LEEWAY_TOOLS is NOT in force for [^\n]*entry "leeway"\): its env sets full \(\d+ tools\)/.test(ce.stdout), ce.stdout.slice(-900) + ce.stderr);
+  }
   const H2 = home('init');
   const init = cli(H2.env, 'init', '--template', 'read-only', '--yes');
   const iv = valuesOf(readCfg(H2));

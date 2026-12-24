@@ -144,6 +144,12 @@ current `config.env` and Leeway's defaults. Then:
 | `kept` | Your install is already stricter: the current value stays. A template never loosens anything by default |
 | `loosen` | Only with `--loosen`: written looser, and held at the next start until you confirm it (below) |
 | `refused` | `--loosen` was asked for a setting Leeway does not hold for confirmation, with no owner state to hold it, or with the owner key on probation |
+| `overridden` | Written, but NOT in force: the environment sets a wider tool list or allowlist (for a trusted file, any wider setting), and a config file cannot narrow it. Change it in the MCP client config env |
+
+The terminal you run `apply` in usually does not have the MCP client config env, so `apply` also reads the Leeway
+entries of the MCP client configs `setup` knows about (read only) and prints a `WARNING` for each setting an entry's env
+keeps wider than the template, for example `LEEWAY_PROFILE=full` next to the trading bot's tool list. A config file can
+lower a limit set there, but it cannot narrow a tool list or an allowlist set there.
 
 Lists are merged the strict way: the radar pause rules and the denylist are added to the file's, per-counterparty
 budgets keep the lower value per name. An allowlist or a tool list replaces the current one only when it is a subset.
