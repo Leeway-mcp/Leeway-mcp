@@ -120,7 +120,9 @@ console.log('-- P2-1: setup');
   const out = [];
   const r = await S.runSetup({ ask: async () => '', out: (l) => out.push(l), targets: [], wizard: async () => ({ written: true, clientEnv: { LEEWAY_PROFILE: 'readonly', LEEWAY_OWNER_PUBKEY: 'PK-A' }, ownerKeyCreated: 'K:/owner-key.json' }), doctor: async () => ({ code: 0, text: 'doc' }), ownerState: () => null, isolation: () => ({}) });
   const ot = out.join('\n');
-  check('P2-1: setup that wrote no client config says the key exists but is NOT pinned, with the exact next step', /the owner key exists \(K:\/owner-key\.json\) but it is NOT pinned/.test(ot) && /run `npx -y leeway-mcp setup` again/.test(ot) && /LEEWAY_OWNER_PUBKEY=PK-A/.test(ot) && r.pinned === false, ot.slice(-500));
+  check('P2-1: setup that wrote no client config says the key exists but is NOT pinned, with the exact next step', /the owner key exists \(K:\/owner-key\.json\) but it is NOT pinned/.test(ot) && /Next: add LEEWAY_OWNER_PUBKEY=PK-A to the env block of your Leeway entry yourself/.test(ot) && r.pinned === false, ot.slice(-500));
+  // final review 1.9.0, N3: with no MCP client config found, a rerun cannot write one, so the advice is the pin by hand
+  check('N3: no client config found: no "run setup again ... y to write a client config" advice; it says a rerun does not pin the key', !/run `npx -y leeway-mcp setup` again and answer y/.test(ot) && /running it again does not pin the key until a supported client/.test(ot) && /It exits with 1; add the pin by hand as named above/.test(ot) && r.problems?.length === 1, ot.slice(-700));
   // and one that wrote the pin says where
   const dir = path.join(ROOT, 'proj'); fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, '.mcp.json');

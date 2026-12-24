@@ -571,14 +571,22 @@ export async function runSetup(io) {
   // the pin is in no client config this run wrote (declined, none found, or not writable): never "pinned" (P2-1)
   const pinnedIn = env.LEEWAY_OWNER_PUBKEY ? [...docTargets.filter((d) => d.env?.LEEWAY_OWNER_PUBKEY === env.LEEWAY_OWNER_PUBKEY), ...pinnedAlready] : [];
   const keyNotPinned = Boolean(env.LEEWAY_OWNER_PUBKEY) && !pinnedIn.length;
+  // a rerun pins the key only when a client config was offered and turned down (final review 1.9.0, N3): with no client
+  // config found or writable, the way out is the pin added by hand
+  const rerunHelps = skipped.some((x) => x.why === 'declined' || x.why === 'not created' || x.why === 'no Leeway entry; not added');
   out('');
   if (iso?.container || iso?.separateUser) out(`Lock or diary: Leeway runs ${iso.container ? `in a container (${iso.container})` : 'as a separate OS user'}. With the owner key above and the agent unable to reach this ${iso.container ? 'container or the Docker daemon' : 'user'}, the limits are a lock.`);
   else out('Lock or diary: Leeway runs as your OS user. The owner key stops forged approvals, but an agent with a shell as your user can read the wallet key or rewrite Leeway\'s files: for real money, isolate Leeway (docs/ISOLATION.md). Until then the limits are a lock against an agent without a shell, and an honest record (a diary) against one with it.');
   if (keyNotPinned) {
     out('');
     out(`WARNING: the owner key exists${w.ownerKeyCreated ? ` (${w.ownerKeyCreated})` : ''} but it is NOT pinned: no client config was written with its pin. Until it is pinned, anything running as your OS user could replace the key file and be trusted as the owner.`);
-    out('Next, in your own terminal: run `npx -y leeway-mcp setup` again and answer y to "Overwrite it when done?" (your current settings are the defaults), y to pin the key it shows (compare the fingerprint first), and y to write a client config;');
-    out(`or add LEEWAY_OWNER_PUBKEY=${env.LEEWAY_OWNER_PUBKEY} to the env block of your Leeway entry yourself, then restart the client.`);
+    if (rerunHelps) {
+      out('Next, in your own terminal: run `npx -y leeway-mcp setup` again and answer y to "Overwrite it when done?" (your current settings are the defaults), y to pin the key it shows (compare the fingerprint first), and y to write a client config;');
+      out(`or add LEEWAY_OWNER_PUBKEY=${env.LEEWAY_OWNER_PUBKEY} to the env block of your Leeway entry yourself, then restart the client.`);
+    } else {
+      out(`Next: add LEEWAY_OWNER_PUBKEY=${env.LEEWAY_OWNER_PUBKEY} to the env block of your Leeway entry yourself (for Claude Code, the \`claude mcp add\` line above with \`-e LEEWAY_OWNER_PUBKEY=…\`), then restart the client.`);
+      out('Setup found no MCP client config it could write, so running it again does not pin the key until a supported client (Claude Desktop, a project .mcp.json, Cursor, VS Code) is installed.');
+    }
   } else if (pinnedIn.length) out(`\nThe owner key is pinned (LEEWAY_OWNER_PUBKEY) in ${[...new Set(pinnedIn.map((d) => d.file))].join(' and ')}. A \`leeway-mcp doctor\` run in a shell reads those files when its own environment has no pin.`);
   // the exit code (hands-on review 1.9.0, P4-5): setup is done only when the owner key is pinned and its own doctor found
   // no problem; a script or a person who checks $? must not read "success" over a WARNING or a ✗
@@ -588,7 +596,7 @@ export async function runSetup(io) {
   const docBad = doctors.filter((x) => x?.code !== 0).length;
   if (docBad) problems.push(`doctor found ${docBad > 1 ? 'problems' : 'a problem'} (the ✗ rows above)`);
   if (docFailed) problems.push('doctor could not run');
-  if (problems.length) out(`\nsetup is not done: ${problems.join('; ')}. It exits with 1; fix what is named above, then run \`npx -y leeway-mcp setup\` again.`);
+  if (problems.length) out(`\nsetup is not done: ${problems.join('; ')}. It exits with 1; ${keyNotPinned && !rerunHelps && problems.length === 1 ? 'add the pin by hand as named above, then run `leeway-mcp doctor`' : 'fix what is named above, then run `npx -y leeway-mcp setup` again'}.`);
   return { wizard: w, written, skipped, doctor: doc, doctors, pinned: !keyNotPinned && pinnedIn.length > 0, problems };
 }
 
