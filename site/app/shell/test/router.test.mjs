@@ -1,0 +1,108 @@
+// Router and registry: odd hashes, Object.prototype names, launch parameters, aliases, nav kinds.
+// Run: node site/app/shell/test/router.test.mjs
+import { loadShell, reporter } from './_load.mjs';
+
+const R = await loadShell('router');
+const I = await loadShell('icons');
+const G = await loadShell('registry');
+const { check, done } = reporter('shell router + registry');
+const mount = () => ({ unmount() {} });
+const mod = (meta) => ({ meta: { title: meta.id, ...meta }, mount });
+const reg = G.createRegistry([
+  mod({ id: 'console', tab: true, order: 10 }), mod({ id: 'check', tab: true, order: 20 }), mod({ id: 'crew', tab: true, order: 30 }),
+  mod({ id: 'play', tab: true, order: 40, keep: true }), mod({ id: 'more', tab: true, order: 50 }),
+  mod({ id: 'burns', parent: 'more', order: 10 }), mod({ id: 'about', parent: 'more', order: 30 }), mod({ id: 'receipts', parent: 'more', order: 20 }),
+]);
+const aliases = new Map([['home', 'console'], ['game', 'play']]);
+const P = (h) => R.parseRoute(h, reg, aliases);
+
+// ---- the good ones -----------------------------------------------------------------------------------------------------
+check('#/console is the console tab', P('#/console')?.id === 'console' && P('#/console').sub.length === 0 && P('#/console').path === '#/console');
+check('#/crew/pass/abc keeps its sub path', JSON.stringify(P('#/crew/pass/abc')?.sub) === '["pass","abc"]' && P('#/crew/pass/abc').path === '#/crew/pass/abc');
+check('no leading slash (#play, old links) and no hash sign both work', P('#play')?.id === 'play' && P('/play')?.id === 'play' && P('play')?.id === 'play');
+check('trailing and doubled slashes are ignored', P('#/play/')?.path === '#/play' && P('#//crew//pass')?.path === '#/crew/pass');
+check('aliases: #/home opens console, #/game opens play', P('#/home')?.id === 'console' && P('#/game')?.id === 'play');
+check('Telegram launch params after the path are ignored (? and &)', P('#/play?tgWebAppData=x%3D1&tgWebAppVersion=8.0')?.path === '#/play' && P('#/crew&tgWebAppPlatform=ios')?.path === '#/crew');
+check('percent-encoded segments decode', P('#/%63rew')?.id === 'crew');
+
+// ---- the odd ones: never a screen, never a throw --------------------------------------------------------------------------
+const odd = ['', '#', '#/', '#/constructor', '#/__proto__', '#/toString', '#/hasOwnProperty', '#/valueOf', '#/prototype', '#/nope', '#/Console',
+  '#tgWebAppData=query_id%3Dx&tgWebAppVersion=8.0', '#tgWebAppVersion=8.0', '#/play%2F..', '#/%E0%A4%A', '#/../play', '#/./play', '#/<img src=x>',
+  '#/crew/<script>', '#/crew/a b', `#/${'a'.repeat(65)}`, '#/console/' + 'x/'.repeat(300), '#javascript:alert(1)', '#/%00', '#/play\u0000', null, undefined, 42, {}];
+let bad = [];
+for (const h of odd) {
+  let r;
+  try { r = P(h); } catch (e) { bad.push(`${String(h).slice(0, 30)} threw ${e.message}`); continue; }
+  const longOk = typeof h === 'string' && h.startsWith('#/console/x') && r?.id === 'console' && r.sub.length <= R.MAX_SUB;
+  if (r !== null && !longOk) bad.push(`${String(h).slice(0, 30)} -> ${JSON.stringify(r)}`);
+}
+check(`${odd.length} odd hashes resolve to no screen (or a capped sub path) and never throw`, bad.length === 0, bad.join(' | '));
+check('a sub segment that is not [A-Za-z0-9_-] rejects the whole route', P('#/crew/pa.ss') === null && P('#/crew/pa%2Fss') === null);
+check('an over-long hash is cut at 512 characters before parsing', R.splitHash('#/' + 'a/'.repeat(400)) === null || R.splitHash('#/' + 'a/'.repeat(400)).length <= 256);
+check('sub paths are capped at 6 segments', P('#/crew/1/2/3/4/5/6/7/8')?.sub.length === 6);
+
+// ---- formatting and normalising ------------------------------------------------------------------------------------------
+check('formatRoute builds #/id/sub', R.formatRoute('crew', ['pass']) === '#/crew/pass');
+let threw = false; try { R.formatRoute('crew', ['../x']); } catch { threw = true; }
+check('formatRoute refuses a segment the router would reject', threw);
+check('normalizePath accepts #/, /, bare and array forms', R.normalizePath('#/a') === '#/a' && R.normalizePath('/a/b') === '#/a/b' && R.normalizePath('a') === '#/a' && R.normalizePath(['a', 'b']) === '#/a/b' && R.normalizePath('') === null && R.normalizePath(7) === null);
+
+// ---- nav kinds -------------------------------------------------------------------------------------------------------------
+const K = (a, b) => R.navKind(a && P(a), P(b), { tabOf: reg.tabOf, depth: reg.depth });
+check('tab to tab is "tab"', K('#/console', '#/crew') === 'tab');
+check('more to burns (deeper in the same tab) is "push", back up is "pop"', K('#/more', '#/burns') === 'push' && K('#/burns', '#/more') === 'pop');
+check('burns to about (siblings) is "tab"', K('#/burns', '#/about') === 'tab');
+check('crew to crew/pass is "push", and back is "pop"', K('#/crew', '#/crew/pass') === 'push' && K('#/crew/pass', '#/crew') === 'pop');
+check('burns to console (another tab) is "tab"', K('#/burns', '#/console') === 'tab');
+check('first screen is "tab", the same route is "none"', K(null, '#/play') === 'tab' && K('#/play', '#/play') === 'none');
+
+// ---- registry -------------------------------------------------------------------------------------------------------------
+check('tabs() is the five tabs in order', reg.tabs().map((s) => s.meta.id).join(',') === 'console,check,crew,play,more');
+check('children(more) lists burns, receipts, about in order', reg.children('more').map((s) => s.meta.id).join(',') === 'burns,receipts,about');
+check('tabOf: a tab is its own, a child is its parent\'s, unknown is null', reg.tabOf('play') === 'play' && reg.tabOf('burns') === 'more' && reg.tabOf('constructor') === null && reg.tabOf('nope') === null);
+check('has/get never see Object.prototype', !reg.has('constructor') && !reg.has('__proto__') && !reg.has('toString') && reg.get('constructor') === null && reg.get(undefined) === null);
+const refuse = (m) => { try { G.createRegistry([m]); return false; } catch { return true; } };
+check('registry refuses ids Object.prototype has', refuse(mod({ id: 'constructor' })) && refuse(mod({ id: 'toString' })) && refuse(mod({ id: '__proto__' })) && refuse(mod({ id: 'valueOf' })));
+check('registry refuses bad ids (case, length, characters)', refuse(mod({ id: 'Crew' })) && refuse(mod({ id: 'a'.repeat(33) })) && refuse(mod({ id: 'cr ew' })) && refuse(mod({ id: '1crew' })) && refuse(mod({ id: '' })));
+check('registry refuses a module without mount() or meta', refuse({ meta: { id: 'x', title: 'X' } }) && refuse({ mount }) && refuse(null));
+check('registry refuses unknown needs, a tab with a parent, a bad title', refuse(mod({ id: 'x', needs: ['root'] })) && refuse(mod({ id: 'x', tab: true, parent: 'more' })) && refuse({ meta: { id: 'x', title: '' }, mount }));
+let dup = false; try { G.createRegistry([mod({ id: 'x' }), mod({ id: 'x' })]); } catch { dup = true; }
+check('registry refuses a duplicate id', dup);
+const m = reg.get('play').meta;
+check('meta is frozen and normalised (keep, css default true, needs [])', Object.isFrozen(m) && m.keep === true && m.css === true && m.needs.length === 0 && reg.get('burns').meta.parent === 'more');
+
+// ---- icons: a name, or path data ---------------------------------------------------------------------------------------
+const withPaths = G.createRegistry([mod({ id: 'crew', tab: true, icon: 'shield', iconPaths: ['M12 3 5 6v5.5c0 4.3 3 7.9 7 9.5 4-1.6 7-5.2 7-9.5V6Z', 'm9 12 2 2 4-4'] })]);
+check('meta.iconPaths (path data) is kept, frozen, next to the icon name', withPaths.get('crew').meta.iconPaths.length === 2 && Object.isFrozen(withPaths.get('crew').meta.iconPaths) && withPaths.get('crew').meta.icon === 'shield');
+check('meta.iconPaths refuses markup, URLs and too many paths', refuse(mod({ id: 'x', iconPaths: ['M0 0"/><script>'] })) && refuse(mod({ id: 'x', iconPaths: ['url(#a)'] })) && refuse(mod({ id: 'x', iconPaths: Array(9).fill('M0 0') })) && refuse(mod({ id: 'x', iconPaths: 'M0 0' })) && refuse(mod({ id: 'x', iconPaths: [] })));
+check('icon names: shield is known, an unknown name falls back to the dot', I.hasIcon('shield') && I.icon('nope') === I.ICONS.dot && I.icon('constructor') === I.ICONS.dot);
+
+// ---- access gate --------------------------------------------------------------------------------------------------------
+check('access: no needs is ok anywhere', G.access({ needs: [] }) === 'ok');
+check('access: auth outside Telegram asks to open Telegram', G.access({ needs: ['auth'] }, { inTelegram: false }) === 'telegram');
+check('access: auth inside Telegram without a session signs in first', G.access({ needs: ['auth'] }, { inTelegram: true, signedIn: false }) === 'auth');
+check('access: auth inside Telegram with a session is ok', G.access({ needs: ['auth'] }, { inTelegram: true, signedIn: true }) === 'ok');
+check('access: telegram-only needs no session', G.access({ needs: ['telegram'] }, { inTelegram: true }) === 'ok');
+
+// ---- the real registry of the app --------------------------------------------------------------------------------------
+import fs from 'node:fs';
+import path from 'node:path';
+import { appDir } from './_load.mjs';
+const idx = fs.readFileSync(path.join(appDir, 'screens', 'index.js'), 'utf8');
+const ids = [...idx.matchAll(/from '\.\/([a-z][a-z0-9-]*)\/index\.js'/g)].map((x) => x[1]);
+const metas = ids.map((id) => {
+  const src = fs.readFileSync(path.join(appDir, 'screens', id, 'index.js'), 'utf8');
+  const mm = src.match(/export const meta = (\{[^\n]*\});/);
+  return { id, src, meta: mm ? Function(`return ${mm[1]}`)() : null };
+});
+check('app: every screen in screens/index.js has a one-line meta whose id is its folder', metas.every((x) => x.meta && x.meta.id === x.id), metas.filter((x) => !x.meta || x.meta.id !== x.id).map((x) => x.id).join(','));
+const appReg = G.createRegistry(metas.map((x) => ({ meta: x.meta, mount })));
+check('app: the tab bar is Console, Check, Crew, Play, More', appReg.tabs().map((s) => s.meta.id).join(',') === 'console,check,crew,play,more');
+check('app: More holds Burns, Receipts, About', appReg.children('more').map((s) => s.meta.id).join(',') === 'burns,receipts,about');
+check('app: every screen with css !== false ships screens/<id>/<id>.css', metas.every((x) => x.meta.css === false || fs.existsSync(path.join(appDir, 'screens', x.id, `${x.id}.css`))));
+check('app: every screen css is scoped under .scr-<id>', metas.filter((x) => x.meta.css !== false).every((x) => {
+  const css = fs.readFileSync(path.join(appDir, 'screens', x.id, `${x.id}.css`), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/@keyframes[^{]+\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g, '');
+  const sels = [...css.matchAll(/(^|\})\s*([^{}@]+)\{/g)].map((s) => s[2].trim()).filter(Boolean);
+  return sels.every((s) => s.split(',').every((one) => one.trim().startsWith(`.scr-${x.id}`)));
+}));
+done();
