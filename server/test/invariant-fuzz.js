@@ -25,7 +25,9 @@ fs.mkdirSync(root, { recursive: true });
 const trace = flag('--trace');
 const nOps = Number(arg('--ops', 60));
 const budgetMs = Number(arg('--budget', 40_000)); // CI mode: no new seed starts after 40 s (a run takes ~5-10 s)
-const base = Number(arg('--base', 0x1EE7));
+// CI mode's fixed seeds: the first four start on probation, as `leeway-mcp stdio` and from the modules, and reach the 1.9.0
+// paths (a breaker stop, an agent stop, a resume signed on probation, the keystore wallet on Windows)
+const base = Number(arg('--base', 7048));
 const single = arg('--seed', null);
 const seeds = single != null ? [Number(single)] : Array.from({ length: Number(arg('--seeds', 1000)) }, (_, i) => base + i);
 const replay = arg('--replay', null);
