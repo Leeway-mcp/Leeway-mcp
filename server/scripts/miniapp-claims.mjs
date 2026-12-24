@@ -96,8 +96,14 @@ export const TEAM_WALLET_FILE = 'community/probot/buys.mjs';
 export const teamWalletOf = (js) => String(js ?? '').match(/export const DEPLOYER = '(0x[0-9a-fA-F]{40})'/)?.[1]?.toLowerCase() ?? null;
 export const TEAM_CLAIM = /\bteam(?:'s)? wallet\b/i;
 
-/** Server code bundled for the browser by site/app/engine/build.mjs, and the script itself (owner-approved 2026-12-24). */
-export const ENGINE_GENERATED = Object.freeze(['site/app/engine/leeway-engine.js', 'site/app/engine/build.mjs']);
+/**
+ * Server code bundled for the browser, and the Node scripts that build it: site/app/engine/build.mjs (owner-approved
+ * 2026-12-24) and the Verify screen's site/app/screens/verify/build.mjs (the same kind: server/src verbatim, guarded by
+ * `build.mjs --check` and its parity test). They use what Node has (.at, Object.hasOwn, findLast), so the app loads
+ * site/app/core/compat.js first (checked below).
+ */
+export const ENGINE_GENERATED = Object.freeze(['site/app/engine/leeway-engine.js', 'site/app/engine/build.mjs',
+  'site/app/screens/verify/ledger-tools.js', 'site/app/screens/verify/build.mjs']);
 
 /**
  * Not shipped copy, so not checked for wording or hosts: the tests of the core and the shell (site/app/core/test/,
@@ -191,6 +197,18 @@ export function checkMiniApp({ files, burnsDoc, supplyDoc = null, homeHtml, site
     for (const m of f.body.matchAll(/\.at\(|\bObject\.hasOwn\(|\.findLast(?:Index)?\(|\bstructuredClone\(/g)) modern.push(`${f.rel}: ${m[0]}`);
   }
   add('mini app: no API newer than iOS 15.0 web views (.at(), Object.hasOwn, findLast, structuredClone)', modern.length === 0, [...new Set(modern)].slice(0, 6).join('; '));
+  // the generated bundles do use them: core/compat.js adds them, imported first by main.js
+  const gen = files.filter((f) => ENGINE_GENERATED.includes(f.rel) && /\.js$/.test(f.rel));
+  if (gen.length) {
+    const main = files.find((f) => f.rel === 'site/app/main.js')?.body ?? '';
+    const compat = files.find((f) => f.rel === 'site/app/core/compat.js')?.body ?? '';
+    const genModern = [...new Set(gen.flatMap((f) => [...f.body.matchAll(/\.at\(|\bObject\.hasOwn\(|\.findLast(?:Index)?\(|\bstructuredClone\(/g)].map((m) => m[0])))];
+    const covered = { '.at(': /'at'/, 'Object.hasOwn(': /'hasOwn'/, '.findLast(': /'findLast'/, '.findLastIndex(': /'findLastIndex'/ };
+    const missing = genModern.filter((k) => !covered[k] || !covered[k].test(compat));
+    add('mini app: the generated bundles\' newer APIs are added by core/compat.js, which main.js imports first',
+      /^import\s/m.exec(main)?.index === main.indexOf("import './core/compat.js';") && missing.length === 0,
+      missing.length ? `not in compat.js: ${missing.join(', ')}` : 'main.js must import ./core/compat.js before anything else');
+  }
 
   // the modelled version: one constant (core/game.js VERSION), never ahead of the release the homepage names
   if (gameJs !== null) {

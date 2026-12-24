@@ -14,6 +14,24 @@ export function hintOf(raw) {
   return { kind: 'unknown', label: 'Not an address, link or URL', ok: false };
 }
 
+/**
+ * What a link asks Check to look at: `#/check?url=<encoded>` (Merchants' "Check this endpoint"). The shell's router puts
+ * the query on route.query and keeps only the path in the address bar; a page opened at that hash before the shell
+ * routed it still has it in location.hash, so both are read. Only text Check can check is taken (hintOf ok); it only
+ * fills the field, the user starts the check.
+ */
+export function prefillOf(route, hash = '') {
+  let v = route && typeof route === 'object' && route.query && typeof route.query.url === 'string' ? route.query.url : '';
+  if (!v && typeof hash === 'string' && hash.length <= 8192) {
+    const q = hash.indexOf('?');
+    if (q >= 0 && /^#?\/?check(?:[/?]|$)/.test(hash)) {
+      try { v = new URLSearchParams(hash.slice(q + 1)).get('url') || ''; } catch { v = ''; }
+    }
+  }
+  const t = String(v).trim();
+  return t.length <= 2048 && hintOf(t).ok ? t : '';
+}
+
 const WORDS = {
   ok: { stamp: 'OK', headline: 'Nothing wrong found' },
   careful: { stamp: 'Careful', headline: 'Look closer before paying' },

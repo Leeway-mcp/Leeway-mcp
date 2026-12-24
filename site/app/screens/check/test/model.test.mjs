@@ -1,7 +1,7 @@
 // Check before you pay: node tests of the screen's pure parts (no DOM, no network). The typing hint is compared with
 // the API's own classifier (community/crew/lib/miniapp/check-input.mjs) so the hint never promises what the API refuses.
 // Run: node site/app/screens/check/test/model.test.mjs
-import { hintOf, short, summarize, shareText, verdictWords, levelIcon, HISTORY_MAX, SAVED_MAX } from '../model.js';
+import { hintOf, prefillOf, short, summarize, shareText, verdictWords, levelIcon, HISTORY_MAX, SAVED_MAX } from '../model.js';
 import { meta } from '../index.js';
 import { classify } from '../../../../../community/crew/lib/miniapp/check-input.mjs';
 
@@ -52,6 +52,14 @@ check('share text without reasons', shareText({ kind: 'address', verdict: 'stop'
 
 check('verdict words', verdictWords('ok').stamp === 'OK' && verdictWords('stop').headline === 'Do not pay this' && verdictWords('nonsense').stamp === 'Careful');
 check('level icons', levelIcon('stop') === '✕' && levelIcon('ok') === '✓' && levelIcon('x') === '·');
+{
+  const U = 'https://api.shop.example/v1/data?x=1';
+  const enc = encodeURIComponent(U);
+  check('prefill: route.query.url (the shell router) fills the field', prefillOf({ query: { url: U } }) === U);
+  check('prefill: location.hash #/check?url= when the route has none', prefillOf({ query: {} }, `#/check?url=${enc}`) === U && prefillOf(null, `#/check?url=${enc}&tgWebAppVersion=8.0`) === U);
+  check('prefill: an address or payment link works too', prefillOf({ query: { url: A } }) === A);
+  check('prefill: nothing Check cannot check, nothing from another screen\'s hash, nothing over 2048', prefillOf({ query: { url: 'javascript:alert(1)' } }) === '' && prefillOf(null, `#/crew?url=${enc}`) === '' && prefillOf({ query: { url: 'https://x.example/' + 'a'.repeat(2048) } }) === '' && prefillOf(undefined, undefined) === '' && prefillOf({ query: { url: 5 } }) === '');
+}
 check('history and saved caps', HISTORY_MAX === 12 && SAVED_MAX === 200);
 
 console.log(`\n${pass} passed, ${fail} failed`);

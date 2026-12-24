@@ -64,6 +64,7 @@ jobs:
           node site/app/core/test/game.test.mjs
           node site/app/core/test/data.test.mjs
           node site/app/core/test/tg.test.mjs
+          node site/app/core/test/compat.test.mjs
           node site/app/screens/crew/test/view.test.mjs
           node site/app/screens/check/test/model.test.mjs
           node site/app/screens/check/test/saved.test.mjs
@@ -157,6 +158,14 @@ jobs:
           node site/app/screens/policy/test/presets.test.mjs
           node site/app/screens/policy/test/fields.test.mjs
           node site/app/screens/policy/test/roundtrip.test.mjs
+      - name: "Mini App Merchants and Verify (offline: the verifier bundle is current with server/src and gives server/src's ledger, export and receipt verdicts on generated and tampered files)"
+        run: |
+          node site/app/screens/verify/build.mjs --check
+          node site/app/screens/verify/test/bundle.test.mjs
+          node site/app/screens/verify/test/model.test.mjs
+          node site/app/screens/verify/test/css.test.mjs
+          node site/app/screens/verify/test/parity.test.mjs --seeds 3
+          node site/app/screens/merchants/test/model.test.mjs
       - name: Extension package validates
         run: node extension/scripts/pack.mjs
   policy-check-pinned-engine:

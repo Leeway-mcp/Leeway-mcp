@@ -1,7 +1,7 @@
 // Check before you pay: paste an address, a payment link or a paid (x402) URL and get Leeway's own checks before paying.
 // Every verdict comes from the API (/app-api/check, community/crew/lib/miniapp/check.mjs), which runs leeway-mcp's checks;
 // this screen only shows them. Everything from the API or the user is set as textContent, never as HTML.
-import { hintOf, verdictWords, shareText, summarize, levelIcon, short, HISTORY_MAX, SAVED_MAX } from './model.js';
+import { hintOf, prefillOf, verdictWords, shareText, summarize, levelIcon, short, HISTORY_MAX, SAVED_MAX } from './model.js';
 import { drawShareCard } from './share.js';
 import { createSavedStore, cloudStorageOf } from './saved.js';
 
@@ -225,6 +225,9 @@ export function mount(root, ctx) {
   }
   drawHistory();
 
+  // a link may hand Check something to look at (#/check?url=…): it fills the field, the user taps Check
+  const pre = prefillOf(ctx.route, typeof location !== 'undefined' ? location.hash : '');
+  if (pre) { input.value = pre; onInput(); }
   return { unmount() { alive = false; root.textContent = ''; root.classList.remove('scr-check'); }, run, enter() { input.focus({ preventScroll: true }); } };
 }
 

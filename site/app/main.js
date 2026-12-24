@@ -1,4 +1,6 @@
 // Leeway Mini App: boot. Telegram first (its script only inside Telegram), then the shell, the screens and the intro.
+// first: standard methods iOS 15.0-15.3 web views lack, used by the bundles generated from server/src
+import './core/compat.js';
 import { initTelegram, loadTelegramSdk } from './core/tg.js';
 import { createTg } from './shell/tgx.js';
 import { createRegistry } from './shell/registry.js';

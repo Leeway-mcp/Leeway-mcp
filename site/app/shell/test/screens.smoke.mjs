@@ -148,6 +148,25 @@ try {
     check('Policy Builder opens from a share link with its setup (Team)', await p.until(`${visible('policy')} && ${SCR('policy')}.querySelector('.pb-preset.is-on')?.dataset.preset === 'team'`, 15000), await p.ev(`${SCR('policy')}?.textContent.slice(0, 160)`));
     check('Policy Builder: the address bar keeps the path, not the token', await p.ev(`location.hash === '#/policy'`), await p.ev('location.hash'));
     await sleep(900); await p.shot('11-policy-team');
+    // Merchants (More > Tools): a merchant's "Check this …" opens Check with the endpoint filled in (#/check?url=…)
+    await p.ev(`location.hash = '#/merchants'`);
+    check('Merchants opens with the x402 index', await p.until(`${visible('merchants')} && ${SCR('merchants')}.querySelectorAll('.xp-row').length > 5`, 15000));
+    await sleep(700); await p.shot('12-merchants');
+    await p.ev(`${SCR('merchants')}.querySelector('.xp-row').click(), true`);
+    check('Merchants: a merchant view offers a check', await p.until(`[...${SCR('merchants')}.querySelectorAll('button')].some((b) => /^Check this/.test(b.textContent.trim()))`, 8000));
+    await sleep(700); await p.shot('12b-merchant');
+    await p.ev(`[...${SCR('merchants')}.querySelectorAll('button')].find((b) => /^Check this/.test(b.textContent.trim())).click(), true`);
+    check('Merchants -> Check: the endpoint is filled in, the address bar keeps #/check', await p.until(`${visible('check')} && /^https:\\/\\//.test(${SCR('check')}.querySelector('textarea').value) && location.hash === '#/check'`, 8000), await p.ev(`(${SCR('check')}?.querySelector('textarea')?.value || '') + ' ' + location.hash`));
+    await sleep(500); await p.shot('12c-check-prefilled');
+    // Verify (More > Tools): the clean sample verifies on the phone
+    await p.ev(`location.hash = '#/verify'`);
+    check('Verify opens', await p.until(`${visible('verify')} && ${SCR('verify')}.querySelector('.xp-chip--ico')`, 15000));
+    await p.ev(`${SCR('verify')}.querySelector('.xp-chip--ico').click(), true`);
+    await p.until(`!${SCR('verify')}.querySelector('.xp-go')?.disabled`, 15000);
+    await p.ev(`${SCR('verify')}.querySelector('.xp-go').click(), true`);
+    check('Verify: the clean sample is "Hash chain intact"', await p.until(`/Hash chain intact/.test(${SCR('verify')}.textContent)`, 20000), await p.ev(`${SCR('verify')}.textContent.slice(0, 200)`));
+    check('Verify and Merchants use the shell\'s Instrument Serif', await p.ev(`(() => { const e = ${SCR('verify')}.querySelector('.xp-title em'); return Boolean(e) && getComputedStyle(e).fontFamily.trim().startsWith('"Instrument Serif"') && document.fonts.check('italic 30px "Instrument Serif"'); })()`));
+    await sleep(700); await p.shot('13-verify');
 
     const errs = await errorsOf(p);
     check('demo: no uncaught error, no CSP violation', errs.length === 0, errs.join(' | '));

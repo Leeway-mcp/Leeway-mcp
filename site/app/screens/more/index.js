@@ -6,12 +6,14 @@ import { BOT_URL } from '../../shell/copy.js';
 
 export const meta = { id: 'more', title: 'More', icon: 'more', order: 50, needs: [], tab: true };
 
-const SUB = { policy: 'Build a setup, try it on a sample day, export it', burns: 'Every $LEEWAY burn, read from the chain', receipts: 'The decisions Leeway made for your agents', about: 'How Leeway sits between agent and wallet' };
+const SUB = { merchants: 'The x402 index, and what Leeway would do', verify: 'Check a ledger, an export or a receipt on this phone', policy: 'Build a setup, try it on a sample day, export it', burns: 'Every $LEEWAY burn, read from the chain', receipts: 'The decisions Leeway made for your agents', about: 'How Leeway sits between agent and wallet' };
 
 export function mount(root, ctx) {
   const burnsVal = h('span.lw-mono.scr-more__v');
   const tools = [
-    row({ icon: 'console', title: 'Policy Builder', sub: SUB.policy, nav: '#/policy' }),
+    row({ icon: 'shield', title: 'Policy Builder', sub: SUB.policy, nav: '#/policy' }),
+    row({ icon: 'spark', title: 'Merchants', sub: SUB.merchants, nav: '#/merchants' }),
+    row({ icon: 'check', title: 'Verify', sub: SUB.verify, nav: '#/verify' }),
   ];
   const rows = [
     row({ icon: 'burns', title: 'Burns', sub: SUB.burns, nav: '#/burns', value: burnsVal }),

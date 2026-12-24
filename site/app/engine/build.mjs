@@ -297,7 +297,8 @@ export function build() {
   L.push('/**');
   L.push(' * A fresh, isolated copy of the engine: its own (in-memory) state folder, environment, clock and random source.');
   L.push(' * `env`: the whole environment the server would read (LEEWAY_* settings; HOME defaults to /home/agent). `now`: the');
-  L.push(' * clock start (ms). `seed`: the random source (ids). Returns { mod(id), policy, approvals, owner, clock, fs, logs }.');
+  L.push(' * clock start (ms). `seed`: the random source (ids). Returns { mod(id), policy, approvals, owner, clock, fs, logs, env, runtime }');
+  L.push(' * (runtime: the process, Buffer, Date and timers of this engine, for a bundle that adds server modules on top: screens/verify).');
   L.push(' */');
   L.push('export function createEngine({ env = {}, now, seed, files = {} } = {}) {');
   L.push("  const rt = createRuntime({ env: { HOME: '/home/agent', ...env }, now, seed, files: { ...DATA, ...files } });");
@@ -322,7 +323,7 @@ export function build() {
   L.push('    busy.add(id); const m = defs[id](__req); busy.delete(id); done.set(id, m); return m;');
   L.push('  };');
   L.push(`  for (const id of ${JSON.stringify(ENTRIES)}) __req(id);`);
-  L.push("  return { mod: __req, policy: __req('policy.js'), approvals: __req('approvals.js'), owner: __req('owner.js'), clock: rt.clock, fs: rt.fs, logs: rt.logs, env: rt.process.env };");
+  L.push("  return { mod: __req, policy: __req('policy.js'), approvals: __req('approvals.js'), owner: __req('owner.js'), clock: rt.clock, fs: rt.fs, logs: rt.logs, env: rt.process.env, runtime: rt };");
   L.push('}');
   L.push('');
   return L.join('\n');
