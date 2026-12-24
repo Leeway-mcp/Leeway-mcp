@@ -11,6 +11,7 @@ const SUB = { burns: 'Every $LEEWAY burn, read from the chain', receipts: 'The d
 export function mount(root, ctx) {
   const burnsVal = h('span.lw-mono.scr-more__v');
   const rows = [
+    row({ icon: 'console', title: 'Insights', sub: 'What your agents spent, and what Leeway held or refused', nav: '#/insights' }),
     row({ icon: 'burns', title: 'Burns', sub: SUB.burns, nav: '#/burns', value: burnsVal }),
     row({ icon: 'receipts', title: 'Receipts', sub: SUB.receipts, nav: '#/receipts', value: badge(ctx.t('state.coming'), 'gold') }),
     row({ icon: 'about', title: 'What is Leeway', sub: SUB.about, nav: '#/about' }),
