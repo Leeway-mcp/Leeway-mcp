@@ -4,14 +4,20 @@
 // (policy.js tgAcknowledged), which used to read every line of the ledger at once.
 import fs from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
+import { ledgerFilesOf } from './ledgersegments.js';
 
 const CHUNK = 1 << 20;
 /**
  * Calls `fn(line)` for every line of `file` that contains `needle`, in order. `fn` returning `true` stops the scan. A
  * missing or unreadable file is no lines. A line longer than `maxLine` characters is skipped whole (a forged line that
  * never ends cannot grow memory without bound). Returns whether `fn` stopped it. A read error after the open throws.
+ * A rotated ledger (ledgersegments.js) is read whole: its sealed segments in order, then the active file.
  */
-export function forEachLedgerLine(file, needle, fn, { maxLine = 4 << 20 } = {}) {
+export function forEachLedgerLine(file, needle, fn, opts = {}) {
+  for (const f of ledgerFilesOf(file)) if (scanFile(f, needle, fn, opts)) return true;
+  return false;
+}
+function scanFile(file, needle, fn, { maxLine = 4 << 20 } = {}) {
   let fd;
   try { fd = fs.openSync(file, 'r'); } catch { return false; }
   try {

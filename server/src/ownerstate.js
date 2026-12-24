@@ -516,6 +516,8 @@ const SETUP_KINDS = new Set(['agent_added', 'agent_disabled', 'agent_token_revok
 // The stop switch (policy.js stopSpending / resumeSpending) counts like them: anyone may stop, and a stop written before
 // the first start (`leeway-mcp stop`, Telegram /stop) says nothing about a server having started on this ledger
 const STOP_KINDS = new Set(['spend_stop', 'spend_resume']);
+// a rotation (ledgersegments.js) records where the entries before it are stored, nothing else: it counts like them too
+const NEUTRAL_KINDS = new Set([...STOP_KINDS, 'ledger_rotated']);
 const ledgerHasLines = () => { try { return fs.statSync(ledgerLog).size > 0; } catch { return false; } };
 /** Whether the ledger holds an entry other than the setup records above (an unreadable line counts: fail closed). */
 const ledgerEntries = () => {
@@ -524,7 +526,7 @@ const ledgerEntries = () => {
     return forEachLedgerLine(ledgerLog, '', (l) => {
       if (!l.trim()) return false;
       let k; try { k = JSON.parse(l)?.kind; } catch { return true; }
-      return !SETUP_KINDS.has(k) && !STOP_KINDS.has(k);
+      return !SETUP_KINDS.has(k) && !NEUTRAL_KINDS.has(k);
     });
   } catch { return true; }
 };

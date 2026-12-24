@@ -135,6 +135,7 @@ export const STEPS = [
   "node test/radar.js",
   "node test/incremental-ledger.js",
   "node test/ledger-memory.js",
+  "node test/ledger-scale.js",
   "node test/intents.js",
   "node test/round1-mandate-pins.js",
   "node test/intents-layers.js",
