@@ -22,7 +22,7 @@ Leeway refuses these whatever the phone, the relay or the Mini App sends. There 
 - create a **spend grant** or a **budget session** (a Telegram owner-chat press can; the console cannot);
 - raise or change a **limit**, a cap, an allowlist, the policy file or the chain list;
 - pair or revoke a device, enroll a passkey, confirm an owner-state change, lift probation;
-- approve in **team mode** (it can deny there), approve a team roster change, or vote;
+- approve in **team mode** (any team setting in the environment, also one that does not load, as for decision links; it can deny there), approve a team roster change, or vote;
 - approve after a request expired, for other parameters, for another request, or on another machine.
 
 An approval from the console is an approval of one exact action, used once, like any other Leeway approval.

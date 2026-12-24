@@ -9,6 +9,7 @@
 import { consolePreview, activeDevice, approveSetting } from './store.js';
 import { decisionPayloadOf, verifyWith, pinOk, unb64u, ID_RE, COMMAND_MAX_MS } from './wire.js';
 import { ownerKeyConfigured } from '../owner.js';
+import { teamRequested } from '../team.js';
 import { ledgerFirstDecision, ledgerApprovalRequest } from '../policy.js';
 
 /**
@@ -38,7 +39,8 @@ export function approveRuleProblem({ usd, unpriced, entry = null }) {
  */
 export function verifyConsoleProof(payload, proof, { atUse = false } = {}) {
   try {
-    if (!consolePreview() || !ownerKeyConfigured()) return false;
+    // any team setting (like decision links, team.js linkCanApprove): a console approval carries no approver identity
+    if (!consolePreview() || !ownerKeyConfigured() || teamRequested()) return false;
     if (!proof || proof.via !== 'console' || proof.v !== 1 || payload?.t !== 'leeway-approval' || payload?.decision !== 'approve') return false;
     if (!ID_RE.test(String(proof.dev)) || !ID_RE.test(String(proof.n)) || typeof proof.c !== 'string' || typeof proof.sig !== 'string') return false;
     if (!Number.isSafeInteger(proof.iat) || !Number.isSafeInteger(proof.exp) || !(proof.exp > proof.iat) || proof.exp - proof.iat > COMMAND_MAX_MS) return false;

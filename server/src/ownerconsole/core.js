@@ -9,7 +9,10 @@ import { shapeProblem, freshnessProblem, envelopeSigned, openBody, seal, verifyW
 import { approveRuleProblem } from './proof.js';
 import { getApprovalRecord, decide, listApprovals, APPROVAL_ID_RE, approvalUseMin } from '../approvals.js';
 import { contentDigest } from '../decisions.js';
-import { teamEnabled } from '../team.js';
+import { teamEnabled, teamRequested } from '../team.js';
+// team mode for the console, as for decision links: any team setting in the environment, also one that does not load (a
+// quorum without a registry, both registry settings): a console command carries no approver identity (red team RT-C5)
+const teamOn = () => teamEnabled() || teamRequested();
 import { ownerKeyConfigured } from '../owner.js';
 import { ownerTrustNow } from '../probation.js';
 import { stopSpending, spendStop, verifyLedger, report, recordConsoleEvent, ledgerApprovalRequest } from '../policy.js';
@@ -88,7 +91,7 @@ function doDecision(env, body, d, m, reply, now) {
   if (p.decision === 'deny') {
     try { const out = decide(rec.id, 'deny', by, { guard }); return reply('ok', `request ${rec.id} denied`, { approval: { id: out.id, status: out.status } }); } catch (e) { return reply('refused', clean(e.message, 300), { approval }); }
   }
-  if (teamEnabled()) return reply('team', 'team approvals are on: approve as a registered approver (your own key or your own Telegram button); the console can only deny', { approval });
+  if (teamOn()) return reply('team', 'team approvals are on: approve as a registered approver (your own key or your own Telegram button); the console can only deny', { approval });
   if (!ownerKeyConfigured()) return reply('no-owner-key', 'console approvals need an owner key on this machine', { approval });
   const req = ledgerApprovalRequest(rec.id);
   const rule = approveRuleProblem({ usd: req?.usd ?? null, unpriced: !req || req.unpriced, entry: d.entry });
@@ -127,7 +130,7 @@ export function stateBody(dev, now = Date.now()) {
   const m = machine();
   const d = activeDevice(dev);
   const set = approveSetting(d.entry ?? null);
-  const team = teamEnabled();
+  const team = teamOn();
   const pending = [], recent = [];
   let items = [];
   try { items = listApprovals(); } catch { items = []; }
