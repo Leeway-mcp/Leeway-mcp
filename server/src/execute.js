@@ -31,7 +31,7 @@ import { randomBytes } from 'node:crypto';
 import { configErrors, unattendedSetting, UNATTENDED_REASON } from './config.js';
 import { isAddress, getAddress, parseSignature, encodeFunctionData, decodeFunctionData, keccak256, toBytes, domainSeparator } from 'viem';
 import { merchantFetch, merchantUrlVerdict, redirectOwnerText } from './outbound.js';
-import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails } from './x402-post.js';
+import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails, requestKept } from './x402-post.js';
 import { mppOn, MPP_DISABLED, MAX_CHALLENGES, readPaymentChallenges, checkChallenge, nonceFor, credentialFor, credentialHeader, readReceipt, problemTypeOf, merchantUrlProblem, cleanText, challengeRef } from './mpp.js';
 
 const lc = (s) => String(s).toLowerCase();
@@ -1516,7 +1516,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const g = await gate({
     kind: 'x402', params, summary: `Pay ${what} to ${merchant} for ${summaryUrl(url)}${requestLabel(rq)}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
     details: { ...requestDetails(rq), out: [{ amount: String(usd), symbol: sym, value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} ${sym} → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: [...(rq.post ? [`POST: the body (Arguments) was written by the agent and is sent with the payment; sha256 ${rq.digest}`] : []), ...(upto ? ['upto: the merchant decides the final amount, up to this maximum'] : gw ? [`Circle Gateway: the authorization for exactly this amount stays valid ${gwDays} days (Gateway requires at least ${gwMinDays}) and is settled in a batch; it counts against the limits from now`] : [])], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
-    grantable: false, sessionHost: held?.length ? null : x402Host, meta: x402Meta, agent: ctx.agent,
+    grantable: false, sessionHost: held?.length ? null : x402Host, meta: x402Meta, agent: ctx.agent, fullArguments: requestKept(rq),
     // upto: the authorized maximum is held as a reservation in the ledger until the settlement is known
     ...(upto && { reserve: { protocol: 'x402-upto', ttlMs: Math.max(reservationTtlMs(), RESERVATION_MIN_MS) } }),
     // Circle Gateway: the authorization is for exactly the price but stays valid at least 7 days (circle.js). It is held as a ledger

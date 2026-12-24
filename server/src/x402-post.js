@@ -11,6 +11,7 @@
 // or content type is refused (the parameters differ). The paid request is the same method, bytes and content type plus
 // PAYMENT-SIGNATURE (v2) or X-PAYMENT (v1), sent once: never retried after signing, never redirected.
 import { createHash } from 'node:crypto';
+import { printable } from './teamlog.js';
 
 const ON = ['preview'];
 export const X402_POST_FLAG = 'LEEWAY_X402_POST';
@@ -27,6 +28,17 @@ export const POST_DISABLED = 'method, body and content_type are not available: x
 
 /** The SHA-256 of the bytes x402_pay sends (hex). */
 export const bodyDigest = (bytes) => createHash('sha256').update(bytes ?? Buffer.alloc(0)).digest('hex');
+/** The most of the (escaped) body text the approval record keeps for `leeway-mcp approvals <id>` (approvals.js ARGS_KEPT_MAX). */
+export const BODY_KEPT_MAX = 65536;
+
+// the body as the owner reads it (red team 1.10, F1): agent-written text, so every character a screen would not show as
+// a glyph of its own (bidi overrides and isolates, zero-width characters, line and paragraph separators, C1 controls,
+// private use, unassigned, Default_Ignorable: teamlog.js printable) is written as \uXXXX, as the MCP spend firewall's
+// arguments are (mcpgateway.js argsText). A line break or tab is a space, as every channel shows it (and as the stored
+// copy is, approvals.js cutText, so the kept copy starts with it). The bytes sent, their size and their digest are
+// unchanged: only what the card shows is escaped
+const shownBody = (text) => printable(text.replace(/[\r\n\t]/g, ' '));
+const cutUnits = (s, n) => (s.length <= n ? s : s.slice(0, /[\ud800-\udbff]/.test(s[n - 1]) ? n - 1 : n)); // never half a surrogate pair
 
 // canonical JSON of a JSON value: object keys sorted (code unit order), no whitespace, bounded nesting. Refuses what
 // JSON cannot carry exactly (a non-finite number, a bigint, a function, undefined inside an array)
@@ -69,7 +81,7 @@ export function x402Request({ method, body, contentType } = {}, { enabled = x402
   if (body === undefined) {
     if (contentType !== undefined) return { error: 'content_type without a body: give the body, or leave content_type out. Nothing was requested' };
     const bytes = Buffer.alloc(0);
-    return { post: true, method: 'POST', bytes, contentType: null, digest: bodyDigest(bytes), size: 0, shown: '' };
+    return { post: true, method: 'POST', bytes, contentType: null, digest: bodyDigest(bytes), size: 0, shown: '', shownBytes: 0, kept: null };
   }
   const ct = contentType ?? 'application/json';
   let text;
@@ -83,7 +95,10 @@ export function x402Request({ method, body, contentType } = {}, { enabled = x402
   } else return { error: 'body must be a JSON object or a string. Nothing was requested' };
   const bytes = Buffer.from(text, 'utf8');
   if (bytes.length > POST_BODY_MAX_BYTES) return { error: `body is ${bytes.length} bytes; x402_pay sends at most ${POST_BODY_MAX_BYTES}. Nothing was requested` };
-  return { post: true, method: 'POST', bytes, contentType: ct, digest: bodyDigest(bytes), size: bytes.length, shown: text.length > BODY_SHOWN_MAX ? text.slice(0, /[\ud800-\udbff]/.test(text[BODY_SHOWN_MAX - 1]) ? BODY_SHOWN_MAX - 1 : BODY_SHOWN_MAX) : text };
+  // `shown`: the first BODY_SHOWN_MAX characters of the escaped text; `shownBytes` its full size, so every channel can
+  // count what it does not show; `kept`: a longer text, up to BODY_KEPT_MAX characters, kept with the approval record
+  const all = shownBody(text);
+  return { post: true, method: 'POST', bytes, contentType: ct, digest: bodyDigest(bytes), size: bytes.length, shown: cutUnits(all, BODY_SHOWN_MAX), shownBytes: Buffer.byteLength(all), kept: all.length > BODY_SHOWN_MAX ? cutUnits(all, BODY_KEPT_MAX) : null };
 }
 
 /** fetch init for the request (unpaid or paid): GET exactly as 1.9.0 sent it; POST with its method, bytes and content type. */
@@ -98,5 +113,12 @@ export const requestParams = (r) => (r?.post ? { method: 'POST', bodySha256: r.d
 export const requestMeta = (r) => (r?.post ? { httpMethod: 'POST', bodyDigest: r.digest } : {});
 /** How the approval summary names the request: "POST <url> (body 123 bytes, sha256 0123abcd…89ef)". */
 export const requestLabel = (r) => (r?.post ? ` (POST, body ${r.size} bytes${r.contentType ? ` ${r.contentType}` : ''}, sha256 ${r.digest.slice(0, 12)}…${r.digest.slice(-4)})` : '');
-/** The card details a POST adds: the body as the agent wrote it, for every channel's "Arguments" line (approvals.js boundedDetails). */
-export const requestDetails = (r) => (r?.post ? { arguments: r.shown, arguments_bytes: r.size } : {});
+/**
+ * The card details a POST adds: the body as the agent wrote it (escaped, see shownBody), for every channel's "Arguments"
+ * line (approvals.js boundedDetails). `arguments_bytes` is the size of the escaped text (what the channels count as not
+ * shown; the summary names the size sent). A longer body names the size and SHA-256 of the copy the approval record
+ * keeps (requestKept), so `leeway-mcp approvals <id>` shows it all and can tell a copy that is not this request's.
+ */
+export const requestDetails = (r) => (r?.post ? { arguments: r.shown, arguments_bytes: r.shownBytes ?? r.size, ...(r.kept != null && { arguments_kept: Buffer.byteLength(r.kept), arguments_kept_sha256: createHash('sha256').update(r.kept, 'utf8').digest('hex') }) } : {});
+/** The text the approval record keeps for `leeway-mcp approvals <id>` (gate fullArguments), or null when the card shows it all. */
+export const requestKept = (r) => (r?.post ? r.kept ?? null : null);
