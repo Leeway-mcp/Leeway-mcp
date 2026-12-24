@@ -96,9 +96,10 @@ for (const [text, wantV] of [['lc1_test', 1], ['https://t.me/LeewayProBot/app?st
   check(`matrix ${q.version}-L: the data read back from the matrix is the byte stream, and its RS codewords verify`, eq(cw.slice(0, nData), want) && eq(cw.slice(nData, Math.floor(qr.rawDataModules(q.version) / 8)), qr.rsRemainder(want, Math.floor(qr.rawDataModules(q.version) / 8) - nData)));
 }
 
-// the pairing payloads: a 222-character pairing string and the startapp link, every mask valid
-const pairing = `lc1_${crypto.randomBytes(163).toString('base64url')}`;
-check('pairing string: 222 characters, Telegram start_param alphabet', pairing.length === 222 && /^[A-Za-z0-9_-]+$/.test(pairing));
+// the pairing payloads: a 200-character pairing string (pairing v2: version, pair id and the machine's public keys, no
+// secret) and the startapp link, every mask valid
+const pairing = `lc2_${crypto.randomBytes(147).toString('base64url')}`;
+check('pairing string: 200 characters, Telegram start_param alphabet', pairing.length === 200 && /^[A-Za-z0-9_-]+$/.test(pairing));
 const link = `https://t.me/LeewayProBot/console?startapp=${pairing}`;
 const qp = qr.encodeQr(pairing, { ecl: 'L' }), ql = qr.encodeQr(link, { ecl: 'L' });
 check('pairing string QR: version 9 (53 modules)', qp.version === 9 && qp.size === 53, `${qp.version}-${qp.ecl}`);

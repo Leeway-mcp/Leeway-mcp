@@ -33,7 +33,8 @@ export function revokeDevice(dev, reason = null, now = Date.now()) {
 /**
  * Handles one envelope that arrived in mailbox `mbox`. Returns { drop: why } when nothing can be answered (it is not
  * from a device that can act here), else { dev, reply: { ref, kind, ok, code, message, ... } } for link.js to seal and
- * send. `hooks.onStop(stop)` (optional): told after a stop was written (owner notification).
+ * send. `hooks.onStop(stop)` (optional): told after a stop was written; `hooks.onApprove(a)`: told after a console
+ * approval was recorded (owner notifications, ownerconsole/announce.js).
  */
 export function handleEnvelope(env, { mbox, now = Date.now(), hooks = {} } = {}) {
   const bad = shapeProblem(env);
@@ -58,7 +59,7 @@ export function handleEnvelope(env, { mbox, now = Date.now(), hooks = {} } = {})
   if (!body || typeof body !== 'object') return reply('bad-body', 'the command body is malformed: nothing was done');
   if (env.kind === 'ping') return reply('ok', 'pong');
   if (env.kind === 'stop') return doStop(env, body, d, m, reply, hooks);
-  return doDecision(env, body, d, m, reply, now);
+  return doDecision(env, body, d, m, reply, now, hooks);
 }
 
 function doStop(env, body, d, m, reply, hooks) {
@@ -73,7 +74,7 @@ function doStop(env, body, d, m, reply, hooks) {
   return reply('ok', `spending is stopped (ledger entry ${r.seq}). Only your terminal can resume it: leeway-mcp resume`, { stop: { seq: r.seq, since: r.at } });
 }
 
-function doDecision(env, body, d, m, reply, now) {
+function doDecision(env, body, d, m, reply, now, hooks = {}) {
   const p = body.d;
   if (!p || typeof p !== 'object' || p.t !== 'leeway-console-decision' || p.v !== 1 || (p.decision !== 'approve' && p.decision !== 'deny')) return reply('bad-body', 'the decision is malformed: nothing was decided');
   if (p.machine !== m.id || p.dev !== env.from || p.n !== env.n || p.iat !== env.iat || p.exp !== env.exp) return reply('bad-signature', 'the decision does not belong to this envelope: nothing was decided');
@@ -119,6 +120,9 @@ function doDecision(env, body, d, m, reply, now) {
   const proof = { via: 'console', v: 1, dev: env.from, sig: body.s, c: p.c, n: env.n, iat: env.iat, exp: env.exp, pin: body.pin, useBy: p.useBy };
   try {
     const out = decide(rec.id, 'approve', by, { signer: { via: 'console', proof }, guard });
+    // told on the owner's other channels (Telegram owner chat), from this machine and not through the relay, so the relay
+    // cannot hide it: the owner sees every console approval, also one made by altered Mini App code (THREAT-MODEL R1)
+    try { hooks.onApprove?.({ id: out.id, summary: clean(rec.summary ?? '', 200), usd: req?.usd ?? rec.valueUsd ?? null, useBy: out.use_by ?? null, device: d.entry.record.label, dev: env.from }); } catch { /* best effort */ }
     return reply('ok', `request ${rec.id} approved: it can be used once, until ${String(out.use_by ?? '').slice(11, 16)} UTC`, { approval: { id: out.id, status: out.status } });
   } catch (e) { return reply('refused', clean(e.message, 300), { approval }); }
 }

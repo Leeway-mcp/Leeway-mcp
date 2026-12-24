@@ -1,5 +1,5 @@
 // Owner Console (PREVIEW) pairing in the terminal: the QR code `leeway-mcp console pair` prints, and what it says after
-// the pairing about the link (does a running server pick the phone up, or is a restart needed). Display only.
+// the pairing about the link (does a running server pick the phone up, or is a restart needed), and the approve rule a new pairing signs. Display and argument checks only.
 import { encodeQr, qrLines } from './qr.js';
 import { readLinkStatus, ago } from './status.js';
 
@@ -13,6 +13,28 @@ export function pairingQr(o, { ansi = true } = {}) {
   let q;
   try { q = encodeQr(text, { ecl: 'L' }); } catch { return ''; }
   return `\n${qrLines(q, { ansi }).join('\n')}\n`;
+}
+
+/**
+ * The approve rule a new pairing signs into the device's enrollment (red team RT-C1, default deny-only since pairing v2):
+ * deny-only unless `approve` is "full"; `maxUsd` ("<usd>" or "none") only with full. Without --max-usd, a cap set in the
+ * environment now is signed in too (it is stricter, never looser). Throws on a value it does not know.
+ */
+export function pairingRule({ approve = null, maxUsd = null, envRule = { mode: 'full', maxUsd: null } } = {}) {
+  if (approve != null && approve !== 'full' && approve !== 'deny-only') throw new Error('--approve is full or deny-only');
+  if (maxUsd != null && maxUsd !== 'none' && !(/^\d+(\.\d{1,2})?$/.test(maxUsd))) throw new Error('--max-usd is an amount in USD (up to 2 decimals) or none');
+  if (maxUsd != null && approve !== 'full') throw new Error('--max-usd goes with --approve full (a new pairing is deny-only: the phone views, denies and stops)');
+  if (approve !== 'full') return { mode: 'deny-only', maxUsd: null };
+  return { mode: 'full', maxUsd: maxUsd == null ? envRule?.maxUsd ?? null : maxUsd === 'none' ? null : Number(maxUsd) };
+}
+
+/** The rule in words, for the terminal (shown before the pairing and again before the passphrase that signs it). */
+export function ruleText(rule, envRule = null) {
+  const what = rule.mode === 'full'
+    ? `the phone may APPROVE held requests with its PIN${rule.maxUsd != null ? `, up to $${rule.maxUsd} each` : ', with no cap of its own'} (and deny, and STOP).`
+    : 'deny-only: the phone views, denies and STOPs; it never approves (pass --approve full, optionally with --max-usd <usd>, to let it approve).';
+  const env = rule.mode === 'full' && envRule?.mode === 'deny-only' ? ' The environment of this command says deny-only (LEEWAY_CONSOLE_APPROVE), so it stays deny-only while that holds.' : '';
+  return `${what}${env}`;
 }
 
 const alive = (pid) => { try { process.kill(Number(pid), 0); return true; } catch (e) { return e.code === 'EPERM'; } };

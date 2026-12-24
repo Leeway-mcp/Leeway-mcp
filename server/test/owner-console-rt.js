@@ -79,14 +79,21 @@ const PASS = 'correct horse battery';
 owner.initOwnerKey(PASS);
 const signer = owner.unlockOwnerKey(PASS);
 
+// the phone's relay calls (pairing v2): claim over HTTP, the outbox and the inbox in process
+const rc = {
+  claim: async (pair, env) => (await fetch(`${relay.url}/dev/pair/claim`, { method: 'POST', body: JSON.stringify({ pair, env }), headers: { 'content-type': 'application/json', connection: 'close' } })).json(),
+  outbox: async (mbox) => relay.outbox(mbox),
+  send: async (mbox, env) => { relay.inject(mbox, env); return { ok: true }; },
+};
+// pairs `phone`; with no `approve` in opts the rule is completePairing's default (deny-only since pairing v2)
 async function pair(phone, opts = {}) {
   const o = await link.openPairing({ label: null });
   await phone.takePairing(o.pairing);
-  const hello = await phone.hello();
-  const res = await fetch(`${relay.url}/dev/pair/claim`, { method: 'POST', body: JSON.stringify({ pair: phone.m.pair, env: hello }), headers: { 'content-type': 'application/json', connection: 'close' } });
-  const { mbox } = await res.json();
-  const h = await link.awaitHello({ waitS: 1 });
-  const rec = await link.completePairing(h, { code: await phone.code(), signer, ...opts });
+  const hp = link.awaitHello({ waitS: 1 });
+  hp.catch(() => {});
+  const { mbox, code } = await phone.pairThrough(rc);
+  const h = await hp;
+  const rec = await link.completePairing(h, { code, signer, ...opts });
   phone.mbox = mbox;
   return rec;
 }
@@ -198,7 +205,7 @@ const rec = await pair(phone);
 
 /* ---------- second phone for the rest ---------- */
 const phone2 = await Phone.create({ label: 'Second phone', pin: '135790' });
-await pair(phone2);
+await pair(phone2, { approve: { mode: 'full', maxUsd: null } });
 
 /* ---------- RT-C5: team settings that do not load leave the console approving (decision links are deny-only there) ---------- */
 {
@@ -269,11 +276,12 @@ await pair(phone2);
   // the first phone (revoked in RT-C4) says hello again with the same keys (a Mini App that kept its keys)
   const o = await link.openPairing({ label: null });
   await phone.takePairing(o.pairing);
-  const hello = await phone.hello();
-  await fetch(`${relay.url}/dev/pair/claim`, { method: 'POST', body: JSON.stringify({ pair: phone.m.pair, env: hello }), headers: { 'content-type': 'application/json', connection: 'close' } });
-  const h = await link.awaitHello({ waitS: 1 });
+  const hp = link.awaitHello({ waitS: 1 });
+  hp.catch(() => {});
+  const { code } = await phone.pairThrough(rc);
+  const h = await hp;
   let threw = '';
-  try { await link.completePairing(h, { code: await phone.code(), signer }); } catch (e) { threw = e.message; }
+  try { await link.completePairing(h, { code, signer }); } catch (e) { threw = e.message; }
   check('RT-C8: pairing a revoked phone key is refused with a clear message (not a silent dead device)', /revoked/.test(threw), threw || 'enrolled');
 }
 

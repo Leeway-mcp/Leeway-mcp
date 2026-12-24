@@ -8,9 +8,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { machine, readPending, writePending, clearPending, storedDevices, updateDevices, listDevices, deviceRecordPayload, takeLease, dropLease, consolePreview, relaySetting, approveSetting, approveFields, consoleDir, MAX_DEVICES } from './store.js';
+import { machine, readPending, writePending, clearPending, storedDevices, updateDevices, listDevices, deviceRecordPayload, takeLease, dropLease, consolePreview, relaySetting, approveFields, consoleDir, MAX_DEVICES } from './store.js';
 import { linkRecorder } from './status.js';
-import { b64u, unb64u, idOf, publicFromB64u, pairingString, pairCode, normCode, shapeProblem, envelopeSigned, openBody, keyHashOf, fingerprint, ID_RE, STATE_MAX } from './wire.js';
+import { b64u, unb64u, idOf, publicFromB64u, pairingString, pairCode, pairCommit, normCode, shapeProblem, envelopeSigned, openBody, seal, keyHashOf, fingerprint, ID_RE, STATE_MAX, PAIR_V } from './wire.js';
 import { handleEnvelope, sealedState, sealedReply, stateBody } from './core.js';
 import { recordConsoleEvent, ledgerConsole } from '../policy.js';
 import { ownerKeyConfigured, signAsOwner } from '../owner.js';
@@ -23,6 +23,8 @@ const STOPS_MAX = 50; // stops handled per poll (all of them come first)
 // with nothing or with replays, cannot make it spin and load the MCP server's process and disk (red team RT-C2)
 export const MIN_CYCLE_MS = 1000;
 const LABEL_RE = /^[\p{L}\p{N} ._'()-]{1,40}$/u;
+/** The rule a new pairing gets when the owner names none: the phone views, denies and stops (`--approve full` to approve). */
+export const DEFAULT_RULE = Object.freeze({ mode: 'deny-only', maxUsd: null });
 
 /** A JSON request to the relay with a timeout and a cap on what is read back. Throws on network errors and non-2xx. */
 export async function relayCall(base, method, p, { token = null, body = null, timeoutMs = 15_000, fetchImpl = globalThis.fetch, signal = null } = {}) {
@@ -55,62 +57,112 @@ export async function openPairing({ label = null, relay = relaySetting(), appLin
   if (label != null && !LABEL_RE.test(String(label))) throw new Error('the label must be 1-40 letters, digits, spaces or ._\'()-');
   if (storedDevices().length >= MAX_DEVICES) throw new Error(`${MAX_DEVICES} console devices are paired: revoke one first (leeway-mcp console revoke <id>)`);
   const m = machine({ create: true });
-  const p = { v: 1, pair: b64u(crypto.randomBytes(16)), secret: b64u(crypto.randomBytes(16)), mbox: b64u(crypto.randomBytes(16)), tok: b64u(crypto.randomBytes(32)), exp: now + PAIR_TTL_MS, label: label ?? null, machine: m.id };
+  // pairing v2: no secret in the record or in the string. The machine nonce is drawn in memory by awaitHello, only after
+  // the phone's commitment arrived (RT-C9)
+  const p = { v: PAIR_V, pair: b64u(crypto.randomBytes(16)), mbox: b64u(crypto.randomBytes(16)), tok: b64u(crypto.randomBytes(32)), exp: now + PAIR_TTL_MS, label: label ?? null, machine: m.id };
   await relayCall(relay.url, 'POST', '/pair/open', { body: { pair: p.pair, mbox: p.mbox, tokenHash: crypto.createHash('sha256').update(p.tok, 'utf8').digest('hex'), exp: p.exp }, fetchImpl });
   writePending(p);
-  const s = pairingString({ pair: p.pair, secret: p.secret, signPub: m.signPub, boxPub: m.boxPub });
+  const s = pairingString({ pair: p.pair, signPub: m.signPub, boxPub: m.boxPub });
   const link = appLink && /^https:\/\/t\.me\/[A-Za-z0-9_]{3,64}\/[A-Za-z0-9_]{1,64}$/.test(String(appLink).trim()) ? `${String(appLink).trim()}?startapp=${s}` : null;
   return { pairing: s, link, exp: p.exp, machine: { id: m.id, fingerprint: fingerprint(m.signPub) } };
 }
 
-/** Checks a pair-hello envelope against the pending pairing; returns the device it names, or throws. */
-export function readHello(env, p, m) {
+const pendingOk = (p, m) => p && m && p.v === PAIR_V && p.machine === m.id && typeof p.pair === 'string';
+
+/** Checks a pair-commit envelope against the pending pairing; returns the device it commits to, or throws. */
+export function readCommit(env, p, m) {
   const bad = shapeProblem(env);
-  if (bad) throw new Error(`malformed hello: ${bad}`);
-  if (env.kind !== 'pair-hello' || env.to !== m.id) throw new Error('not a hello for this machine');
+  if (bad) throw new Error(`malformed commit: ${bad}`);
+  if (env.kind !== 'pair-commit' || env.to !== m.id) throw new Error('not a pairing commit for this machine');
   const body = openBody(env, m.boxPriv);
-  if (!body || body.pair !== p.pair || typeof body.signPub !== 'string' || typeof body.boxPub !== 'string') throw new Error('the hello is not for this pairing');
+  if (!body || body.pv !== PAIR_V || body.pair !== p.pair || typeof body.signPub !== 'string' || typeof body.boxPub !== 'string' || typeof body.commit !== 'string') throw new Error('the commit is not for this pairing');
   publicFromB64u(body.signPub); publicFromB64u(body.boxPub);
-  if (idOf(body.signPub) !== env.from) throw new Error('the hello device id does not match its key');
-  if (!envelopeSigned(env, publicFromB64u(body.signPub))) throw new Error('the hello is not signed by its device key');
-  const label = typeof body.label === 'string' && LABEL_RE.test(body.label) ? body.label : 'phone';
-  unb64u(body.pinKey, 32, 'pin key');
-  return { dev: env.from, signPub: body.signPub, boxPub: body.boxPub, label: p.label ?? label, phoneLabel: label, pinKey: body.pinKey, n: env.n, fingerprint: fingerprint(body.signPub) };
+  if (idOf(body.signPub) !== env.from) throw new Error('the commit device id does not match its key');
+  if (!envelopeSigned(env, publicFromB64u(body.signPub))) throw new Error('the commit is not signed by its device key');
+  // the label is part of the commitment and of the code: one Leeway would not accept is refused, not replaced
+  if (typeof body.label !== 'string' || !LABEL_RE.test(body.label)) throw new Error('the commit label is not one Leeway accepts');
+  unb64u(body.commit, 32, 'commitment');
+  return { dev: env.from, signPub: body.signPub, boxPub: body.boxPub, phoneLabel: body.label, commit: body.commit, n: env.n };
 }
 
-/** Waits (long-poll) for the phone's hello in the pending pairing's mailbox. Resolves with the device. */
-export async function awaitHello({ relay = relaySetting(), fetchImpl, now = () => Date.now(), waitS = 20 } = {}) {
+/** Checks a pair-reveal envelope against the accepted commitment `c` (readCommit); returns the device, or throws. */
+export function readReveal(env, p, m, c) {
+  const bad = shapeProblem(env);
+  if (bad) throw new Error(`malformed reveal: ${bad}`);
+  if (env.kind !== 'pair-reveal' || env.to !== m.id || env.from !== c.dev) throw new Error('not the reveal of the committed device');
+  if (!envelopeSigned(env, publicFromB64u(c.signPub))) throw new Error('the reveal is not signed by the committed device key');
+  const body = openBody(env, m.boxPriv);
+  if (!body || body.pv !== PAIR_V || body.pair !== p.pair || body.commit !== c.commit || typeof body.nd !== 'string') throw new Error('the reveal is not for this commitment');
+  unb64u(body.nd, 32, 'device nonce');
+  unb64u(body.pinKey, 32, 'pin key');
+  const want = pairCommit({ pair: p.pair, device: { id: c.dev, signPub: c.signPub, boxPub: c.boxPub, label: c.phoneLabel }, nd: body.nd });
+  const a = Buffer.from(want), b = Buffer.from(body.commit);
+  if (!(a.length === b.length && crypto.timingSafeEqual(a, b))) throw new Error('the revealed nonce does not open the commitment');
+  return { nd: body.nd, pinKey: body.pinKey, n: env.n };
+}
+
+/**
+ * Waits (long-poll) for the phone in the pending pairing's mailbox: its commitment (the first valid one wins, the pairing
+ * takes no other), then sends the machine nonce for that commitment, then waits for the reveal that opens it. Resolves
+ * with the device (and both nonces, for the code). `onCommit(c)`: told when a commitment was accepted.
+ */
+export async function awaitHello({ relay = relaySetting(), fetchImpl, now = () => Date.now(), waitS = 20, onCommit = null } = {}) {
   const p = readPending();
   const m = machine();
-  if (!p || !m || p.machine !== m.id) throw new Error('no pairing is open: run `leeway-mcp console pair` again');
-  let after = null;
+  if (!pendingOk(p, m)) throw new Error('no pairing is open: run `leeway-mcp console pair` again');
+  let after = null, c = null, nm = null, nonceSent = false;
   while (now() < p.exp) {
     const cycleAt = Date.now();
     const pace = async () => { const left = MIN_CYCLE_MS - (Date.now() - cycleAt); if (left > 0) await new Promise((ok) => setTimeout(ok, left)); };
+    if (c && !nonceSent) {
+      try {
+        const env = seal({ kind: 'pair-nonce', from: m.id, to: c.dev, seq: 1, body: { pv: PAIR_V, pair: p.pair, commit: c.commit, nm }, signPriv: m.signPriv, toBoxPub: c.boxPub, ttlMs: Math.max(60_000, p.exp - Date.now()) });
+        await relayCall(relay.url, 'POST', `/m/${p.mbox}/outbox`, { token: p.tok, body: { env }, fetchImpl });
+        nonceSent = true;
+      } catch (e) { if (e.status === 404 || e.status === 403) throw new Error(`the relay refused this pairing (HTTP ${e.status})`); await new Promise((ok) => setTimeout(ok, 2000)); continue; }
+    }
     let r;
     try { r = await relayCall(relay.url, 'GET', `/m/${p.mbox}/inbox?wait=${waitS}${after ? `&after=${encodeURIComponent(after)}` : ''}`, { token: p.tok, timeoutMs: (waitS + 10) * 1000, fetchImpl }); } catch (e) { if (e.status === 404 || e.status === 403) throw new Error(`the relay refused this pairing (HTTP ${e.status})`); await new Promise((ok) => setTimeout(ok, 2000)); continue; }
-    if (typeof r?.cursor === 'string') after = r.cursor;
-    for (const it of Array.isArray(r?.items) ? r.items.slice(0, ITEMS_MAX) : []) {
-      try { return { ...readHello(it.env, p, m), machine: m }; } catch { /* not ours: keep waiting */ }
+    // the cursor moves only past what is looked at: a batch longer than ITEMS_MAX (noise put in front of the reveal) does
+    // not make the next poll skip the rest (as in runLink, red team RT-C3)
+    const items = Array.isArray(r?.items) ? r.items : [];
+    const cut = items.length > ITEMS_MAX ? items[ITEMS_MAX - 1]?.cursor : null;
+    if (typeof cut === 'string' && cut.length <= 200) after = cut; else if (typeof r?.cursor === 'string' && r.cursor.length <= 200) after = r.cursor;
+    for (const it of items.slice(0, ITEMS_MAX)) {
+      if (!it || typeof it !== 'object') continue;
+      if (!c) {
+        try { c = readCommit(it.env, p, m); } catch { continue; /* not ours: keep waiting */ }
+        // the machine nonce exists from now on, in this process only: never before a commitment, never on disk
+        nm = b64u(crypto.randomBytes(32));
+        try { onCommit?.(c); } catch { /* display only */ }
+        continue;
+      }
+      if (!nonceSent) continue; // the reveal can only answer a nonce the phone got: none was sent yet
+      try {
+        const rv = readReveal(it.env, p, m, c);
+        return { dev: c.dev, signPub: c.signPub, boxPub: c.boxPub, label: p.label ?? c.phoneLabel, phoneLabel: c.phoneLabel, pinKey: rv.pinKey, n: rv.n, commit: c.commit, nm, nd: rv.nd, fingerprint: fingerprint(c.signPub), machine: m };
+      } catch { /* a reveal that does not open the commitment, or noise: keep waiting */ }
     }
+    if (c && !nonceSent) continue;
     await pace();
   }
-  throw new Error('the pairing expired before the phone answered: run `leeway-mcp console pair` again');
+  throw new Error(c ? 'the pairing expired before the phone finished it: run `leeway-mcp console pair` again' : 'the pairing expired before the phone answered: run `leeway-mcp console pair` again');
 }
 
-/** The code the phone must show for this hello (wire.js pairCode over both sides' keys). */
+/** The code the phone must show for this hello (wire.js pairCode over both sides' keys and both nonces). */
 export function expectedCode(hello, p = readPending(), m = machine()) {
-  return pairCode({ secret: p.secret, pair: p.pair, machine: { id: m.id, signPub: m.signPub, boxPub: m.boxPub }, device: { id: hello.dev, signPub: hello.signPub, boxPub: hello.boxPub, label: hello.phoneLabel } });
+  if (typeof hello?.nm !== 'string' || typeof hello?.nd !== 'string' || typeof hello?.commit !== 'string') throw new Error('this pairing has no nonces: it was not completed by the phone');
+  return pairCode({ pair: p.pair, machine: { id: m.id, signPub: m.signPub, boxPub: m.boxPub }, device: { id: hello.dev, signPub: hello.signPub, boxPub: hello.boxPub, label: hello.phoneLabel }, commit: hello.commit, nm: hello.nm, nd: hello.nd });
 }
 
 /**
  * Finishes a pairing: the code the owner typed must be the one the phone shows; `signer` is the unlocked owner key. The
  * ledger records the enrollment first, then the device store. Sends the first state and the pairing result.
  */
-export async function completePairing(hello, { code, signer, approve = approveSetting(), relay = relaySetting(), fetchImpl, now = Date.now() } = {}) {
+export async function completePairing(hello, { code, signer, approve = DEFAULT_RULE, relay = relaySetting(), fetchImpl, now = Date.now() } = {}) {
   const p = readPending();
   const m = machine();
-  if (!p || !m || p.machine !== m.id || !(now <= p.exp)) throw new Error('the pairing expired or was replaced: nothing was enrolled');
+  if (!pendingOk(p, m) || !(now <= p.exp)) throw new Error('the pairing expired or was replaced: nothing was enrolled');
   const want = normCode(expectedCode(hello, p, m));
   const a = Buffer.from(normCode(code)), b = Buffer.from(want);
   if (!(a.length === b.length && crypto.timingSafeEqual(a, b))) { clearPending(); throw new Error('the code does not match the one on the phone: nothing was enrolled (if you did not open the pairing on your own phone, someone else did). Run `leeway-mcp console pair` again'); }
@@ -120,7 +172,8 @@ export async function completePairing(hello, { code, signer, approve = approveSe
   try { led = ledgerConsole(); } catch { led = null; }
   if (led?.revoked.has(hello.dev)) { clearPending(); throw new Error(`this phone key (device ${hello.dev.slice(0, 8)}) was revoked on this machine: nothing was enrolled. In the Mini App, forget this machine's pairing so it makes new keys, then run \`leeway-mcp console pair\` again`); }
   // the approve rule (mode and cap) is signed into the record with the device keys: the environment can tighten it later,
-  // never loosen it (red team RT-C1). `approve` defaults to the environment's setting at pairing; the terminal shows it
+  // never loosen it (red team RT-C1). A new pairing is deny-only unless the owner asks for `--approve full`; the terminal
+  // shows the rule before the passphrase that signs it
   if (!approve || (approve.mode !== 'full' && approve.mode !== 'deny-only') || (approve.maxUsd != null && !(Number.isFinite(Number(approve.maxUsd)) && Number(approve.maxUsd) >= 0))) throw new Error('the approve rule for this device is not readable: nothing was enrolled');
   const record = { dev: hello.dev, machine: m.id, signPub: hello.signPub, boxPub: hello.boxPub, label: hello.label, mbox: p.mbox, createdAt: new Date(now).toISOString(), ...approveFields(approve) };
   const proof = { via: 'owner', sig: signAsOwner(signer, deviceRecordPayload(record)) };
@@ -139,9 +192,10 @@ export async function completePairing(hello, { code, signer, approve = approveSe
 /**
  * Runs the link until `signal` aborts: for every device that can act, polls its mailbox, handles the commands (stops
  * first), sends each answer and pushes the state when it changed (and at least every `refreshMs`). Never throws.
- * `log(line)`: what to tell the owner (rate-limited here). `onStop`: called after a console stop was written.
+ * `log(line)`: what to tell the owner (rate-limited here). `onStop` / `onApprove`: called after a console stop / approval
+ * was written (owner notifications on the other channels, announce.js).
  */
-export async function runLink({ relay = relaySetting(), log = () => {}, signal = null, fetchImpl = globalThis.fetch, waitS = 20, refreshMs = 30_000, onStop = null, leaseOwner = `${process.pid}:${crypto.randomBytes(4).toString('hex')}` } = {}) {
+export async function runLink({ relay = relaySetting(), log = () => {}, signal = null, fetchImpl = globalThis.fetch, waitS = 20, refreshMs = 30_000, onStop = null, onApprove = null, leaseOwner = `${process.pid}:${crypto.randomBytes(4).toString('hex')}` } = {}) {
   if (!consolePreview() || relay.error) return { started: false, why: relay.error ?? 'LEEWAY_CONSOLE is not preview' };
   const cursors = new Map(), lastState = new Map();
   // stops already handled by this link (a stop re-delivered after a truncated poll is not answered twice)
@@ -181,7 +235,7 @@ export async function runLink({ relay = relaySetting(), log = () => {}, signal =
           const items = [...stops.map((it) => it.env).filter((e) => !doneStops.has(`${e.from}:${e.n}`)), ...handled.map((it) => it.env)];
           let acted = false;
           for (const env of items) {
-            const out = handleEnvelope(env, { mbox, hooks: { onStop } });
+            const out = handleEnvelope(env, { mbox, hooks: { onStop, onApprove } });
             if (out.drop) { say(`drop:${out.drop}`, `owner console: ignored an envelope (${out.drop})`); continue; }
             if (env.kind === 'stop' && out.reply?.ok) { doneStops.add(`${env.from}:${env.n}`); if (doneStops.size > 1000) doneStops.delete(doneStops.values().next().value); }
             acted = true;
@@ -219,7 +273,7 @@ export async function runLink({ relay = relaySetting(), log = () => {}, signal =
  * a device counts only with the owner's signature and its ledger entry (store.js deviceProblem), the same check as at
  * start-up, and anything that can restart the server could already start the link that way.
  */
-export function startConsoleLink({ log = () => {}, onStop = null, fetchImpl = globalThis.fetch, watchMs = 2000, waitS = 20 } = {}) {
+export function startConsoleLink({ log = () => {}, onStop = null, onApprove = null, fetchImpl = globalThis.fetch, watchMs = 2000, waitS = 20 } = {}) {
   if (!consolePreview()) return null;
   const relay = relaySetting();
   if (relay.error) { log(`owner console: not started (${relay.error})`); return null; }
@@ -228,7 +282,7 @@ export function startConsoleLink({ log = () => {}, onStop = null, fetchImpl = gl
   let timer = null;
   const start = () => {
     const rec = linkRecorder({ relayUrl: relay.url, base: fetchImpl });
-    runLink({ relay, log, signal: ac.signal, onStop, fetchImpl: rec.fetch, waitS }).catch(() => {});
+    runLink({ relay, log, signal: ac.signal, onStop, onApprove, fetchImpl: rec.fetch, waitS }).catch(() => {});
   };
   const stop = () => { if (timer) clearInterval(timer); timer = null; ac.abort(); };
   if (canAct()) { start(); stop.waiting = false; return stop; }

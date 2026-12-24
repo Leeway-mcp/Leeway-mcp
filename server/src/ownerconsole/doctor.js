@@ -1,7 +1,7 @@
 // Owner Console (PREVIEW) rows of `leeway-mcp doctor`: the flag, the relay (and whether it answers), the paired devices,
 // what the phone may approve, and the last link activity. No row at all while LEEWAY_CONSOLE is unset or off, and then
-// nothing here reads a console file or touches the network. Never prints a mailbox token, a mailbox id, a PIN key, a
-// machine key or a pairing secret: only device ids, labels, the relay host and times (doctor also scrubs the secrets
+// nothing here reads a console file or touches the network. Never prints a mailbox token, a mailbox id, a PIN key or a
+// machine key: only device ids, labels, the relay host and times (doctor also scrubs the secrets
 // consoleSecrets returns from every row).
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,12 +13,12 @@ import { ownerKeyConfigured } from '../owner.js';
 const clean = (s, n = 80) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, n);
 const STALE_MS = 2 * 60_000;
 
-/** The console's secrets on disk (mailbox tokens, PIN keys, an open pairing's secret and token), for doctor's scrub. */
+/** The console's secrets on disk (mailbox tokens, PIN keys, an open pairing's mailbox token), for doctor's scrub. */
 export function consoleSecrets(env = process.env) {
   if (String(env.LEEWAY_CONSOLE ?? '').trim() !== 'preview' || !fs.existsSync(consoleDir())) return [];
   const out = [];
   try { for (const x of storedDevices()) out.push(x.tok, x.pinKey, x.record?.mbox); } catch { /* unreadable: nothing to add */ }
-  try { const p = readPending(); if (p) out.push(p.secret, p.tok, p.mbox, p.pair); } catch { /* none */ }
+  try { const p = readPending(); if (p) out.push(p.tok, p.mbox, p.pair); } catch { /* none */ }
   try { const m = JSON.parse(fs.readFileSync(path.join(consoleDir(), 'machine.json'), 'utf8')); out.push(m.signPriv, m.boxPriv); } catch { /* none */ }
   return out.filter((s) => typeof s === 'string' && s.length >= 8);
 }
@@ -43,7 +43,17 @@ export async function ownerConsoleChecks(env, { ok, warn, bad }, { health = fals
   const active = (devs ?? []).filter((d) => !d.problem);
   const set = approveSetting();
   const team = teamEnabled();
-  const mode = team ? 'deny-only (team mode: the console can deny and stop, never approve)' : set.mode === 'full' ? `approve with the device PIN${set.maxUsd != null ? `, at most $${set.maxUsd} (LEEWAY_CONSOLE_APPROVE_MAX_USD)` : ', no cap of its own (LEEWAY_CONSOLE_APPROVE_MAX_USD unset)'}` : 'deny-only (LEEWAY_CONSOLE_APPROVE): the phone views, denies and stops';
+  // what the phone may approve: the stricter of the environment and the rule each device was paired with (signed into its
+  // enrollment; a new pairing is deny-only unless `console pair --approve full`). One text when every active device has
+  // the same effective rule, else per device
+  let stored = [];
+  try { stored = storedDevices(); } catch { stored = []; }
+  const ruleOf = (dev) => approveSetting(stored.find((x) => x.record?.dev === dev) ?? null);
+  const ruleWords = (s) => (s.mode === 'full'
+    ? `approve with the device PIN${s.maxUsd != null ? `, at most $${s.maxUsd}${s.env?.maxUsd === s.maxUsd ? ' (LEEWAY_CONSOLE_APPROVE_MAX_USD)' : ' (signed at pairing)'}` : ', no cap of its own (LEEWAY_CONSOLE_APPROVE_MAX_USD unset)'}`
+    : `deny-only (${(s.env ?? s).mode === 'deny-only' ? 'LEEWAY_CONSOLE_APPROVE' : 'paired deny-only; `console pair --approve full` to approve'}): the phone views, denies and stops`);
+  const activeRules = (devs ?? []).filter((d) => !d.problem).map((d) => ruleWords(ruleOf(d.dev)));
+  const mode = team ? 'deny-only (team mode: the console can deny and stop, never approve)' : !activeRules.length ? ruleWords(set) : new Set(activeRules).size === 1 ? activeRules[0] : 'differs per device (`leeway-mcp console list`)';
   const head = `on · relay ${host} · ${devs ? `${active.length} of ${devs.length} paired device(s) can act${active.length ? `: ${active.slice(0, 4).map((d) => `${d.dev.slice(0, 8)} (${clean(d.label, 40) || 'no label'})`).join(', ')}${active.length > 4 ? ', …' : ''}` : ''}` : 'devices unreadable'} · phone: ${mode} · STOP always`;
   if (devErr) bad('owner console (preview)', `${head} · ${devErr}`, 'check devices.json in the console folder (LEEWAY_CONSOLE_DIR) and `leeway-mcp ledger verify`');
   else if (!active.length) warn('owner console (preview)', head, devs.length ? 'no paired device can act (rows below): pair again with `leeway-mcp console pair` in your own terminal' : 'pair your phone with `leeway-mcp console pair` in your own terminal');

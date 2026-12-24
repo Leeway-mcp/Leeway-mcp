@@ -120,29 +120,42 @@ const signer = owner.unlockOwnerKey(PASS);
 check('owner key on', owner.ownerKeyConfigured());
 check('relay must be https or loopback', store.relaySetting('http://example.com/x').error && !store.relaySetting('https://relay.example/console/v1').error);
 
-// pairing helper: phone takes the string, says hello through the relay, the terminal checks the code
-async function pair(phone, { typed = null, tamperHello = null } = {}) {
+// pairing helper (pairing v2): the phone takes the string, commits through the relay, takes the machine nonce, reveals;
+// the terminal checks the code. `approve`: the rule signed into the enrollment (these tests approve, so full by default;
+// the CLI's default is deny-only, tested in owner-console-v2.js)
+async function pair(phone, { typed = null, approve = { mode: 'full', maxUsd: null } } = {}) {
   const o = await link.openPairing({ label: null });
   await phone.takePairing(o.pairing);
-  let hello = await phone.hello();
-  if (tamperHello) hello = await tamperHello(hello, o);
-  const { mbox } = await dev(relay).claim(phone.m.pair, hello);
-  const h = await link.awaitHello({ waitS: 1 });
-  const code = typed ?? await phone.code();
-  const rec = await link.completePairing(h, { code, signer });
+  const hp = link.awaitHello({ waitS: 1 });
+  hp.catch(() => {});
+  const { mbox, code: shown } = await phone.pairThrough(dev(relay));
+  const h = await hp;
+  const rec = await link.completePairing(h, { code: typed ?? shown, signer, approve });
   phone.mbox = mbox;
   return { o, h, rec };
 }
 
 const phone = await Phone.create({ label: 'Arthur iPhone', pin: '246810' });
 {
-  // a pairing string swapped in transit (relay or Telegram start_param): the codes differ, nothing is enrolled
+  // the relay (or Telegram) puts its own device in: it commits first. The machine nonce is bound to that commitment, so the
+  // real phone refuses it and never shows a code; whatever the owner types is refused, nothing is enrolled
   const evil = await Phone.create({ label: 'evil' });
+  const o = await link.openPairing({ label: null });
+  await phone.takePairing(o.pairing); await evil.takePairing(o.pairing);
+  const hp = link.awaitHello({ waitS: 1 });
+  hp.catch(() => {});
+  await phone.commit(); // dropped by the relay
+  const ev = await evil.pairThrough(dev(relay));
+  const h = await hp;
+  const nonceEnv = (await dev(relay).outbox(ev.mbox)).find((e) => e.kind === 'pair-nonce');
+  let refused = false;
+  try { await phone.takeNonce(nonceEnv); } catch { refused = true; }
+  let noReveal = false;
+  try { await phone.reveal(); } catch { noReveal = true; }
+  check('pairing MITM: the machine nonce is for the commitment it took (the relay\'s): the real phone refuses it and reveals nothing', h.dev === evil.id && refused && noReveal);
   let threw = '';
-  try {
-    await pair(phone, { tamperHello: async (hello, o) => { await evil.takePairing(o.pairing); return evil.hello(); } });
-  } catch (e) { threw = e.message; }
-  check('pairing MITM: a swapped device key gives a code the owner never sees: refused', /code does not match/.test(threw));
+  try { await link.completePairing(h, { code: 'AAAAA-AAAAA', signer }); } catch (e) { threw = e.message; }
+  check('pairing MITM: the owner has no code from his phone; a guess is refused', /code does not match/.test(threw));
   check('pairing MITM: nothing enrolled', store.listDevices().length === 0);
   let threw2 = '';
   try { await pair(phone, { typed: 'AAAAA-AAAAA' }); } catch (e) { threw2 = e.message; }
@@ -225,7 +238,7 @@ const A1 = mk(12);
   const item = pendingItem(B.a.id);
   // forged: signed with another key, claiming the phone's id
   const forger = await Phone.create();
-  await forger.takePairing(wire.pairingString({ pair: phone.m.pair, secret: pb64u(phone.m.secret), signPub: phone.m.signPub, boxPub: phone.m.boxPub }));
+  await forger.takePairing(wire.pairingString({ pair: phone.m.pair, signPub: phone.m.signPub, boxPub: phone.m.boxPub }));
   const forged = await phone.decision(item, 'approve', { signKey: forger.sign.privateKey });
   check('forged envelope signature: dropped, nothing decided', /signature/.test(H(forged).drop ?? '') && approvals.getApproval(B.a.id).status === 'pending');
   // forged inner signature with a valid envelope signature: the relay cannot do this, but check the inner check anyway

@@ -11,8 +11,10 @@ import crypto from 'node:crypto';
 
 export const T = 'leeway-console';
 export const V = 1;
-export const KINDS_TO_MACHINE = ['pair-hello', 'decision', 'stop', 'ping'];
-export const KINDS_TO_DEVICE = ['state', 'result'];
+// pairing v2 (2026-12-24, red team RT-C9): pair-commit and pair-reveal from the phone, pair-nonce from the machine. The v1
+// pair-hello is gone: a v1 phone's hello is an unknown kind here (dropped), a v2 phone refuses a v1 pairing string
+export const KINDS_TO_MACHINE = ['pair-commit', 'pair-reveal', 'decision', 'stop', 'ping'];
+export const KINDS_TO_DEVICE = ['state', 'result', 'pair-nonce'];
 export const COMMAND_MAX_MS = 5 * 60_000; // exp - iat of a command
 export const NOTE_MAX_MS = 24 * 3600_000; // exp - iat of a state or result
 export const SKEW_MS = 2 * 60_000; // how far ahead of this clock an iat may be
@@ -146,25 +148,43 @@ export function openBody(e, boxPriv) {
   return JSON.parse(pt.toString('utf8'));
 }
 
-/* ---------------- pairing ---------------- */
+/* ---------------- pairing (v2: commit, then reveal) ---------------- */
+// The pairing string carries no secret: only the pair id and the machine's public keys, so Telegram (start_param) and the
+// relay (which most likely sees initData) may read all of it (red team RT-C9). The confirmation code is computed from two
+// random nonces that are revealed in an order neither side can exploit (a short authenticated string, as in Bluetooth
+// numeric comparison / MANA IV):
+//   1. phone -> machine  pair-commit {pv, pair, signPub, boxPub, label, commit}, commit = H(pair, device keys, label, nd)
+//   2. machine -> phone  pair-nonce  {pv, pair, commit, nm}  (nm drawn only after a commit was accepted; one per pairing;
+//                         signed by the machine key from the pairing string, bound to that commit)
+//   3. phone -> machine  pair-reveal {pv, pair, commit, nd, pinKey}  (only after a pair-nonce for its own commit)
+//   code = base32(SHA-256("leeway-console-pair-v2/code\0" + canon({pair, machine, device, commit, nm, nd})))[0..10]
+// A man in the middle (the relay, Telegram, both) must fix his device's nd in a commitment before he learns nm, and nm is
+// fixed before he learns the phone's nd: whatever he computes, his code matches the phone's with probability 2^-50, and
+// the owner types the code once per pairing.
 
-export const PAIR_PREFIX = 'lc1_';
-/** The pairing string the terminal shows: lc1_ + base64url(0x01 | pair 16 | secret 16 | machine sign pub 65 | machine box pub 65). */
-export function pairingString({ pair, secret, signPub, boxPub }) {
-  return PAIR_PREFIX + b64u(Buffer.concat([Buffer.from([1]), unb64u(pair, 16), unb64u(secret, 16), unb64u(signPub, 65), unb64u(boxPub, 65)]));
+export const PAIR_PREFIX = 'lc2_';
+export const PAIR_V = 2;
+const PAIR_BYTES = 1 + 16 + 65 + 65;
+/** The pairing string the terminal shows: lc2_ + base64url(0x02 | pair 16 | machine sign pub 65 | machine box pub 65). */
+export function pairingString({ pair, signPub, boxPub }) {
+  return PAIR_PREFIX + b64u(Buffer.concat([Buffer.from([PAIR_V]), unb64u(pair, 16), unb64u(signPub, 65), unb64u(boxPub, 65)]));
 }
 export function parsePairing(s) {
   const str = String(s ?? '').trim();
+  if (str.startsWith('lc1_')) throw new Error('this pairing string is from an older Leeway (pairing v1): update leeway-mcp and the Mini App, then run `leeway-mcp console pair` again');
   if (!str.startsWith(PAIR_PREFIX)) throw new Error('not a Leeway pairing string');
-  const b = unb64u(str.slice(PAIR_PREFIX.length), 163, 'pairing string');
-  if (b[0] !== 1) throw new Error('unknown pairing string version');
-  const signPub = b64u(b.subarray(33, 98));
-  return { pair: b64u(b.subarray(1, 17)), secret: b64u(b.subarray(17, 33)), signPub, boxPub: b64u(b.subarray(98, 163)), machine: idOf(signPub) };
+  const b = unb64u(str.slice(PAIR_PREFIX.length), PAIR_BYTES, 'pairing string');
+  if (b[0] !== PAIR_V) throw new Error('unknown pairing string version');
+  const signPub = b64u(b.subarray(17, 82));
+  return { pair: b64u(b.subarray(1, 17)), signPub, boxPub: b64u(b.subarray(82, 147)), machine: idOf(signPub) };
 }
+const devView = (d) => ({ id: d.id, signPub: d.signPub, boxPub: d.boxPub, label: d.label });
+/** The phone's commitment: base64url(SHA-256("leeway-console-pair-v2/commit\0" + canon({pair, device, nd}))). */
+export const pairCommit = ({ pair, device, nd }) => b64u(sha256(Buffer.from(`leeway-console-pair-v2/commit\0${canon({ pair, device: devView(device), nd })}`, 'utf8')));
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-/** The confirmation code: HMAC(P) over both sides' keys as one side saw them; XXXXX-XXXXX. */
-export function pairCode({ secret, pair, machine, device }) {
-  const h = crypto.createHmac('sha256', unb64u(secret, 16, 'pairing secret')).update(`leeway-console-pair-v1\0${canon({ pair, machine: { id: machine.id, signPub: machine.signPub, boxPub: machine.boxPub }, device: { id: device.id, signPub: device.signPub, boxPub: device.boxPub, label: device.label } })}`, 'utf8').digest();
+/** The confirmation code (XXXXX-XXXXX, 50 bits) over both sides' keys as one side saw them and both nonces. */
+export function pairCode({ pair, machine, device, commit, nm, nd }) {
+  const h = sha256(Buffer.from(`leeway-console-pair-v2/code\0${canon({ pair, machine: { id: machine.id, signPub: machine.signPub, boxPub: machine.boxPub }, device: devView(device), commit, nm, nd })}`, 'utf8'));
   const s = [...h.subarray(0, 10)].map((x) => CODE_ALPHABET[x % 32]).join('');
   return `${s.slice(0, 5)}-${s.slice(5)}`;
 }

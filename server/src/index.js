@@ -224,11 +224,13 @@ const opts = (name) => argv.flatMap((a, i) => (a === `--${name}` && argv[i + 1] 
 const log = (...a) => console.error('[leeway-mcp]', ...a);
 // The Owner Console link (preview, ownerconsole/link.js): with LEEWAY_CONSOLE=preview only (otherwise the link module is
 // not even loaded). It connects once a paired device can act: at start, or when one is paired while the server runs (a
-// file watch, no connection before). A stop from the phone is told on the owner's other channels
+// file watch, no connection before). A stop and an approval from the phone are told on the owner's other channels
+// (the Telegram owner chat), from this machine, so the relay cannot hide them
 async function startOwnerConsole() {
   if (!consolePreview()) return;
   const { startConsoleLink } = await import('./ownerconsole/link.js');
-  const stop = startConsoleLink({ log: (l) => log(l), onStop: (r) => notifyOwner({ html: `<b>Leeway · stop</b>\nSpending STOPPED from the Owner Console (device ${String(r.device ?? '').replace(/[&<>]/g, '')}, ledger entry ${r.seq}). Only the owner can resume it, from a terminal.`, webhook: { type: 'spend_stop', alerts: ['Spending stopped from the Owner Console'] } }).catch(() => {}) });
+  const { consoleAnnouncers } = await import('./ownerconsole/announce.js');
+  const stop = startConsoleLink({ log: (l) => log(l), ...consoleAnnouncers(notifyOwner) });
   if (stop && !stop.waiting) log('owner console (preview): link to the relay started (outbound only); the phone can approve, deny and stop');
   else if (stop) log('owner console (preview): no paired device yet; the link starts by itself once `leeway-mcp console pair` completes (no restart needed)');
 }
@@ -2274,7 +2276,7 @@ switch (cmd) {
       }
       if (sub === 'status') {
         const r = relaySetting(), a = approveSetting();
-        console.log(`Owner Console (preview): relay ${r.error ? `NOT SET (${r.error})` : r.url}; approvals from the phone: ${a.mode}${a.maxUsd != null ? `, at most $${a.maxUsd}` : ''}${a.errors.length ? ` (${a.errors.join('; ')})` : ''}; owner key ${ownerKeyConfigured() ? 'on' : 'MISSING (pairing and approvals refused)'}; ${listDevices().filter((x) => !x.problem).length} active device(s). The link runs inside \`leeway-mcp\` (stdio) and \`leeway-mcp http\` (it starts by itself once a device is paired, no restart), or in the foreground with \`leeway-mcp console run\`.`);
+        console.log(`Owner Console (preview): relay ${r.error ? `NOT SET (${r.error})` : r.url}; approvals from the phone: as each device was paired (\`console list\`; a new pairing is deny-only unless \`--approve full\`), within this environment's ${a.mode}${a.maxUsd != null ? `, at most $${a.maxUsd}` : ''}${a.errors.length ? ` (${a.errors.join('; ')})` : ''}; owner key ${ownerKeyConfigured() ? 'on' : 'MISSING (pairing and approvals refused)'}; ${listDevices().filter((x) => !x.problem).length} active device(s). The link runs inside \`leeway-mcp\` (stdio) and \`leeway-mcp http\` (it starts by itself once a device is paired, no restart), or in the foreground with \`leeway-mcp console run\`.`);
         const { linkActivityLine } = await import('./ownerconsole/status.js');
         console.log(printable(linkActivityLine() ?? 'link: no Leeway process has run the link on this console folder yet'));
         break;
@@ -2298,36 +2300,42 @@ switch (cmd) {
       if (sub === 'run') {
         const r = relaySetting();
         if (r.error) throw new Error(r.error);
-        if (!listDevices().some((x) => !x.problem)) throw new Error('no console device can act: pair one with `leeway-mcp console pair`');
+        // as the server's link: also a device that can only stop now (the ledger fails verification, red team RT-C7)
+        if (!listDevices().some((x) => !x.problem || x.canStop)) throw new Error('no console device can act: pair one with `leeway-mcp console pair`');
         log(`owner console (preview): link to ${r.url} (outbound only). Ctrl-C to end.`);
         const ac = new AbortController();
         process.on('SIGINT', () => ac.abort());
         const { linkRecorder } = await import('./ownerconsole/status.js');
-        await link.runLink({ relay: r, log: (l) => log(l), signal: ac.signal, fetchImpl: linkRecorder({ relayUrl: r.url }).fetch });
+        const { consoleAnnouncers } = await import('./ownerconsole/announce.js');
+        // the link's waits are unref'd timers (so the MCP server can exit); in this foreground command nothing else holds the
+        // event loop, and the process would end at the first wait between polls. Keep it alive until the link ends (Ctrl-C)
+        const keep = setInterval(() => {}, 1 << 30);
+        try {
+          await link.runLink({ relay: r, log: (l) => log(l), signal: ac.signal, fetchImpl: linkRecorder({ relayUrl: r.url }).fetch, ...consoleAnnouncers(notifyOwner) });
+        } finally { clearInterval(keep); }
         break;
       }
       if (sub === 'pair') {
         if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('console pair is run from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
-        // the approve rule is signed into the device's enrollment (red team RT-C1): --approve / --max-usd, else the
-        // environment's setting now. The environment can tighten it later, never loosen it; changing it means pairing again
+        // the approve rule is signed into the device's enrollment (red team RT-C1). A new pairing is deny-only (the phone views,
+        // denies and stops) unless the owner passes --approve full, optionally with --max-usd. The environment can tighten it
+        // later, never loosen it; loosening means pairing again. Shown now and again before the passphrase that signs it
+        const { pairingQr, afterPairing, pairingRule, ruleText } = await import('./ownerconsole/pairui.js');
         const envRule = approveSetting();
-        const am = opt('approve', null), ax = opt('max-usd', null);
-        if (am != null && am !== 'full' && am !== 'deny-only') throw new Error('--approve is full or deny-only');
-        if (ax != null && ax !== 'none' && !(/^\d+(\.\d{1,2})?$/.test(ax))) throw new Error('--max-usd is an amount in USD (up to 2 decimals) or none');
-        const rule = { mode: am ?? envRule.mode, maxUsd: ax == null ? envRule.maxUsd : ax === 'none' ? null : Number(ax) };
+        const rule = pairingRule({ approve: opt('approve', null), maxUsd: opt('max-usd', null), envRule });
+        console.error(`This pairing: ${ruleText(rule, envRule)}`);
         const o = await link.openPairing({ label: opt('label', null) });
-        const { pairingQr, afterPairing } = await import('./ownerconsole/pairui.js');
         const qr = argv.includes('--no-qr') ? '' : pairingQr(o);
         if (qr) console.error(qr);
         const how = o.link ? `${qr ? 'Scan the QR code with your phone camera, or open' : 'Open'} this link on your phone:\n\n  ${o.link}\n\nor, in the Leeway Mini App, open the Owner Console and paste` : `In the Leeway Mini App on your phone, open the Owner Console and ${qr ? 'scan the QR code, or paste' : 'paste'}`;
         console.error(`Pair your phone with this machine (key ${o.machine.fingerprint}). ${how} this pairing string:\n\n  ${o.pairing}\n\nIt works once, until ${new Date(o.exp).toISOString().slice(11, 16)} UTC. Waiting for the phone...`);
-        const hello = await link.awaitHello();
+        const hello = await link.awaitHello({ onCommit: () => console.error('\nA phone started the pairing; waiting for it to finish...') });
         console.error(`\nA phone answered: "${printable(hello.phoneLabel)}", device ${hello.dev}, key ${hello.fingerprint}.`);
         const code = await promptPassphrase('Type the code your phone shows (XXXXX-XXXXX; it is not echoed): ');
-        console.error(`This device will ${rule.mode === 'full' ? `approve held requests (with its PIN)${rule.maxUsd != null ? ` up to $${rule.maxUsd}` : ', with no cap of its own'}` : 'NOT approve (deny-only: it views, denies and stops)'}; deny and STOP always. Your passphrase signs this rule: changing the environment later can only make it stricter.`);
+        console.error(`This device: ${ruleText(rule, envRule)} Your passphrase signs this rule: changing the environment later can only make it stricter; to loosen it, pair again.`);
         const signer = unlockOwnerKey(await promptPassphrase('Owner passphrase (signs this device and its rule): '));
         const rec = await link.completePairing(hello, { code, signer, approve: rule });
-        console.log(`Paired: console device ${rec.dev} (${printable(rec.label)}). It can approve (with its PIN) and deny held requests and stop spending; it can never resume, grant, open a session or change a limit. Revoke it with \`leeway-mcp console revoke ${rec.dev.slice(0, 8)}\`.`);
+        console.log(`Paired: console device ${rec.dev} (${printable(rec.label)}). It can ${rule.mode === 'full' ? 'approve (with its PIN) and deny' : 'deny (not approve: deny-only)'} held requests and stop spending; it can never resume, grant, open a session or change a limit. Revoke it with \`leeway-mcp console revoke ${rec.dev.slice(0, 8)}\`.`);
         console.log(printable(await afterPairing({ pairedAt: Date.parse(rec.createdAt) })));
         break;
       }

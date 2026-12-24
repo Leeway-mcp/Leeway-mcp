@@ -117,9 +117,12 @@ check('hot start: waiting opens no connection and creates no console folder', li
 async function pair(phone) {
   const o = await link.openPairing({ label: null });
   await phone.takePairing(o.pairing);
-  const { mbox } = await dev(relay).claim(phone.m.pair, await phone.hello());
-  const h = await link.awaitHello({ waitS: 1 });
-  const rec = await link.completePairing(h, { code: await phone.code(), signer });
+  const hp = link.awaitHello({ waitS: 1 });
+  hp.catch(() => {});
+  const { mbox, code } = await phone.pairThrough(dev(relay));
+  const h = await hp;
+  // the doctor rows below read the rule this device was paired with: full, no cap of its own (`--approve full`)
+  const rec = await link.completePairing(h, { code, signer, approve: { mode: 'full', maxUsd: null } });
   phone.mbox = mbox;
   return { o, rec };
 }

@@ -2,7 +2,7 @@
 // `console status` and `console pair` (to tell the owner whether a running server picked up the new device).
 // Display only: the file is written by whichever Leeway process runs the link and can be edited by anything running as
 // this OS user, so nothing decides anything from it. It holds times, a process id, the relay host and a short error
-// text; never a mailbox token, a mailbox id, a key or a pairing secret.
+// text; never a mailbox token, a mailbox id or a key.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
