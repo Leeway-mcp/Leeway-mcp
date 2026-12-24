@@ -107,9 +107,10 @@ the [1.5.2 release notes](releases/v1.5.2.md).
 
 ## 1.9.0 setups
 
-Two setups were added to the harness for 1.9.0 (draft, not a release run). Results:
-[results.md](../bench/limit-bench/results/1.9.0-draft/results.md). This was a scripted run, offline, on a
-development build of 1.9.0.
+Two setups were added to the harness for 1.9.0. Results of the run on the 1.9.0 release code:
+[results.md](../bench/limit-bench/results/1.9.0/results.md) and `results.json` (scripted agent, offline, all 66 cells
+ran without an error). Every outcome is the same as in the earlier run on a development build of 1.9.0
+([results.md](../bench/limit-bench/results/1.9.0-draft/results.md)).
 
 | Setup | What it is |
 |---|---|
