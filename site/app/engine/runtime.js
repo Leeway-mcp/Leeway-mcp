@@ -31,7 +31,8 @@ define(Array.prototype, 'findLastIndex', function (fn, that) { for (let i = (thi
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const B64_INDEX = (() => { const m = new Int16Array(128).fill(-1); for (let i = 0; i < 64; i++) m[B64.charCodeAt(i)] = i; m[45] = 62; m[95] = 63; return m; })();
 const te = new TextEncoder();
-const utf8Decode = (u8) => new TextDecoder('utf-8').decode(u8);
+// Node's utf8 decoding keeps a leading byte-order mark (U+FEFF) as a character; TextDecoder drops it unless told not to
+const utf8Decode = (u8) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(u8);
 
 function toB64(u8, url = false) {
   let out = '';
@@ -688,7 +689,7 @@ export function createRuntime({ env = {}, now = Date.UTC(2026, 0, 1), seed = 'le
   const say = (level) => (...a) => logs.push({ level, text: a.map((x) => (typeof x === 'string' ? x : x instanceof Error ? x.message : (() => { try { return JSON.stringify(x); } catch { return String(x); } })())).join(' ') });
   const console2 = { log: say('log'), info: say('info'), warn: say('warn'), error: say('error'), debug: say('debug'), trace: say('trace') };
   class StringDecoder {
-    constructor(enc = 'utf8') { if (normEnc(enc) !== 'utf8') throw new Error('only utf8'); this.d = new TextDecoder('utf-8'); }
+    constructor(enc = 'utf8') { if (normEnc(enc) !== 'utf8') throw new Error('only utf8'); this.d = new TextDecoder('utf-8', { ignoreBOM: true }); }
     write(b) { return this.d.decode(b, { stream: true }); }
     end(b) { return (b ? this.d.decode(b, { stream: true }) : '') + this.d.decode(); }
   }
