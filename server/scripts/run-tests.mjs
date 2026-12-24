@@ -81,6 +81,7 @@ export const STEPS = [
   "node test/r1-smtp-security.js",
   "node test/passkeys.js",
   "node test/owner-console.js",
+  "node test/owner-console-rt.js",
   "node test/decision-pages-browser.js",
   "node test/security.js",
   "node test/owner-key.js",
