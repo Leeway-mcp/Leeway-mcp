@@ -16,6 +16,7 @@ const teamOn = () => teamEnabled() || teamRequested();
 import { ownerKeyConfigured } from '../owner.js';
 import { ownerTrustNow } from '../probation.js';
 import { stopSpending, spendStop, verifyLedger, report, recordConsoleEvent, ledgerApprovalRequest } from '../policy.js';
+import { stateInsights, insightsSetting } from './insights.js';
 
 const STOP_REASON_MAX = 200;
 const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, n);
@@ -129,6 +130,7 @@ function doDecision(env, body, d, m, reply, now, hooks = {}) {
 
 /* ---------------- state ---------------- */
 
+const insightsOn = () => insightsSetting() === 'on';
 const num = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
 /** The state body for device `dev` (protocol section 4.1). Display data only; nothing in it decides anything. */
 export function stateBody(dev, now = Date.now()) {
@@ -166,6 +168,8 @@ export function stateBody(dev, now = Date.now()) {
     machine: { id: m?.id ?? null, label: m?.label ?? null },
     console: { mode: team ? 'deny-only' : set.mode, approve_max_usd: set.maxUsd, use_min: approvalUseMin(), device: { id: dev, label: view.entry?.record?.label ?? null }, pin_tries_left: Math.max(0, PIN_TRIES - fails) },
     stop, ledger, trust: t ? { label: t.label ?? null, probation: Boolean(t.probation) } : null, today, sessions, pending: pending.slice(0, 50), recent,
+    // opt-in (LEEWAY_CONSOLE_INSIGHTS=on): the last 14 days aggregated and capped (insights.js); absent otherwise
+    ...(ledger.ok && insightsOn() && { insights: stateInsights({ now }) }),
   };
 }
 /** The sealed state envelope for device `dev`, or null when the device cannot act. Keeps it under STATE_MAX. */

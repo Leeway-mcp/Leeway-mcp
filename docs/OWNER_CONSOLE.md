@@ -89,6 +89,7 @@ Settings (environment only):
 | `LEEWAY_CONSOLE_APPROVE` | `full` (default) or `deny-only`: with `deny-only` no phone approves, whatever it was paired with |
 | `LEEWAY_CONSOLE_APPROVE_MAX_USD` | the largest request a phone may approve (the stricter of this and the phone's own cap applies); above it, and for requests with no known value, approve from the terminal |
 | `LEEWAY_CONSOLE_DIR` | where the console keeps its files (default `~/.leeway-mcp/console`) |
+| `LEEWAY_CONSOLE_INSIGHTS` | `on` adds a summary of the last 14 days to the phone's state (see Insights below); unset or `off`: none |
 
 An unreadable `LEEWAY_CONSOLE_APPROVE` or `LEEWAY_CONSOLE_APPROVE_MAX_USD` makes the console deny-only.
 
@@ -145,6 +146,25 @@ extend that trust, keep the phone deny-only (the default for a new pairing: it v
 trust in Telegram and in whoever holds the bot token, with more power (they can also create grants and sessions).
 
 When the relay is down, nothing else changes: the terminal, Telegram, decision links and passkeys work as before.
+
+## Insights (optional)
+
+With `LEEWAY_CONSOLE_INSIGHTS=on`, the state Leeway sends to the paired phone also carries `insights`: a summary of the
+last 14 UTC days for the Mini App's Insights screen. It is off by default; any value other than `on` leaves it off.
+
+- What it holds: paid (count and USD), held for the owner (count, USD, how many were approved, denied, expired or are
+  still open), refused by policy (count and USD), STOPs, a row per day, the top merchants, chains, assets and agents
+  (6 each, the rest as "Other"), the 6 most common reasons Leeway held or refused, the median time the owner took to
+  decide and through which channel, up to 8 budget sessions with what was used of their budget, and the 5 largest
+  payments. No ledger entries, entry hashes or transaction hashes.
+- Where it comes from: the verified ledger only, counted the way `leeway-mcp ledger export` counts it (exact decimal
+  sums, UTC days). A ledger that fails verification sends no summary.
+- Size: each list is capped and every text field is cut; the whole section stays under 16 KiB (above that, sessions,
+  then the largest payments, then the reasons are left out, and the section says which).
+- Privacy: it travels only inside the state envelope (signed by this machine, encrypted to the phone); the relay sees
+  its size, not its content. Nothing new is written to disk. It names merchants and counterparties, as the pending
+  requests already do; leave it off if the phone should see only today and what is waiting.
+- It decides nothing: like `today`, it is display data.
 
 ## Files
 
