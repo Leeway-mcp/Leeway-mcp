@@ -16,6 +16,13 @@
 //     structural reason (the active file alone does not start at entry 1) is checked;
 //   - the parallel verifier (LEEWAY_LEDGER_VERIFY_THREADS) builds the same cache as the main thread alone, on ledgers
 //     that verify and on ledgers broken in different ways and places.
+//   - the 1.9.0 entries in a sealed segment, after a fresh start: a stop stays in force from the ledger itself (stop
+//     status, watch, doctor, export and upstream report all find it), a resume in a later segment lifts it, a ledger
+//     reservation still counts against the day; owner_trust_seen keeps a key on probation, the approval requests it
+//     bounds and a spend settled from a probation claim count as before; a revoke slot, a resume announcement and the
+//     circuit breaker's fold read the sealed entries too; a spend sealed in a segment keeps the ledger "used" for the
+//     stop-only fresh-folder rule. A segment cut before a stop, or the stop taken out and the whole logical ledger
+//     rechained, refuses every spend.
 // Offline; every scenario runs in its own process with its own HOME, APPDATA, LOCALAPPDATA and TEMP under a temp folder.
 // (LEEWAY_UNKEYED_OWNER, the opt-out npm test sets, survives this suite's LEEWAY_* scrubbing, as in incremental-ledger.js.)
 import { spawn, spawnSync } from 'node:child_process';
@@ -102,7 +109,7 @@ async function main() {
   check('hash: on a value that is not an entry it throws (or not) exactly as the original, with the same hash', differ.length === 0, JSON.stringify(differ));
 
   const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-ledger-scale-'));
-  const names = ['rotate', 'cli', 'continue', 'concurrent', 'tamper-segment-edit', 'tamper-segment-delete', 'tamper-segment-size', 'tamper-segment-rechained', 'tamper-checkpoint', 'rewind', 'crash', 'older', 'parallel'];
+  const names = ['rotate', 'cli', 'continue', 'concurrent', 'tamper-segment-edit', 'tamper-segment-delete', 'tamper-segment-size', 'tamper-segment-rechained', 'tamper-checkpoint', 'rewind', 'crash', 'older', 'parallel', 'stop-rotated', 'tamper-stop', 'probation-rotated', 'fresh-folder-rotated'];
   const only = process.env.LEDGER_SCALE_ONLY ? new Set(process.env.LEDGER_SCALE_ONLY.split(',')) : null;
   const run = (name) => new Promise((res) => {
     const home = path.join(ROOT, name);
@@ -169,6 +176,20 @@ async function scenario(name) {
     return p;
   };
   const S = (...xs) => JSON.stringify(xs);
+  // a real server start over stdio (the owner state is anchored and 1.9.0 writes owner_trust_seen at a start), then my_budget
+  const serve = async (senv) => {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { StdioClientTransport } = await import('@modelcontextprotocol/sdk/client/stdio.js');
+    const transport = new StdioClientTransport({ command: process.execPath, args: [path.join(SERVER, 'src', 'index.js')], env: senv, stderr: 'pipe' });
+    let err = '';
+    transport.stderr?.on('data', (b) => { err += b; });
+    const client = new Client({ name: 'ledger-scale', version: '1' });
+    try { await client.connect(transport); const r = await client.callTool({ name: 'my_budget', arguments: {} }); await sleep(300); return { err, budget: JSON.parse(r.content[0].text) }; } catch (e) { return { err: `${err}\n${e.message}`, budget: null }; } finally { await client.close().catch(() => {}); }
+  };
+  // an install with no owner key yet and owner-first limits (as test/owner-probation.js): the opt-out would make a later
+  // key self-declared
+  const OWNER_ENV = () => { const e = { ...process.env, LEEWAY_PER_TX_LIMIT_USD: '5', LEEWAY_DAILY_LIMIT_USD: '20', LEEWAY_HARD_CAP_USD: '500', LEEWAY_MICRO_DAILY_USD: '5', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000' }; delete e.LEEWAY_UNKEYED_OWNER; return e; };
+  const ownerRecords = () => { try { return linesOf(fs.readFileSync(path.join(D, 'ledger.owner.jsonl'))).map((l) => JSON.parse(l)); } catch { return []; } };
 
   switch (name) {
     case 'rotate': {
@@ -441,6 +462,189 @@ async function scenario(name) {
       const rot = fresh("P.rotateLedger({ by: 't' }); for (let i = 0; i < 3; i++) P.record({ valueUsd: 0.01, counterparty: 'm1.example', memo: 'r' + i }); P.rotateLedger({ by: 't' }); return { ok: P.verifyLedgerFull().ok };");
       const a = fresh(STATE, { LEEWAY_LEDGER_VERIFY_THREADS: '0' }), b = fresh(STATE, { LEEWAY_LEDGER_VERIFY_THREADS: '3' });
       check('parallel verifier on a rotated ledger (segments, then the active file): the same cache', rot.ok && a.ok && a.summary === b.summary && a.report === b.report, S(rot, a.ok, b.ok));
+      break;
+    }
+    case 'stop-rotated': {
+      // 1.9.0 entries in a sealed segment: a stop, a ledger reservation and a held request; then a resume in the next one.
+      // Every reader must still find them after a fresh start (the active file alone no longer holds them).
+      const p = await load();
+      spend(p, 30, 'before');
+      const stop = p.stopSpending({ by: 'cli', reason: 'stop sealed in a segment' });
+      const res = p.openReservation({ usd: 7, counterparty: 'hold.example', ttlMs: 3 * 3600_000 });
+      p.recordEvent('approval_requested', { approval: 'ABCDEF0123456789', usd: 2, counterparty: 'held.example', reasons: ['test'] });
+      const REVOKE = 'base:0x' + '7'.repeat(40) + ':0x' + '8'.repeat(40);
+      const slot = p.takeStopRevoke(REVOKE); // the one revoke of this allowance a stop lets through without the owner
+      spend(p, 10, 'stopped');
+      p.rotateLedger({ by: 'test' });
+      spend(p, 10, 'after');
+      const seg1 = linesOf(fs.readFileSync(path.join(SEG, 'ledger.000001.jsonl'))).map((l) => JSON.parse(l));
+      const active0 = linesOf(fs.readFileSync(LOG)).map((l) => JSON.parse(l));
+      check('control: the stop, the reservation and the held request are in sealed segment 1, not in ledger.jsonl', seg1.some((e) => e.kind === 'spend_stop' && e.seq === stop.seq) && seg1.some((e) => e.kind === 'reservation_opened' && e.reservation === res.reservation) && seg1.some((e) => e.kind === 'approval_requested') && !active0.some((e) => ['spend_stop', 'reservation_opened', 'approval_requested'].includes(e.kind)), S(stop.seq, res.reservation));
+      const STOPVIEW = "const s = P.spendStop(); const d = P.evaluate({ valueUsd: 0.5, merchant: 'm1.example' }); const b = P.agentBudget(); return { seq: s?.seq ?? null, fromCopy: Boolean(s?.fromCopy), decision: d.decision, reasons: (d.reasons ?? []).join('; ').slice(0, 300), atRisk: b.atRiskUsd, open: b.reservations?.open ?? 0, ok: P.verifyLedgerFull().ok };";
+      let v = fresh(STOPVIEW);
+      check('fresh start: the stop in the sealed segment is in force from the ledger itself (not only from its copy outside the state folder), and no spend is allowed', v.ok && v.seq === stop.seq && !v.fromCopy && v.decision === 'deny' && /stop/i.test(v.reasons), S(v));
+      check('fresh start: the ledger reservation in the sealed segment still holds its $7 against the day', v.atRisk === 7 && v.open === 1, S(v));
+      const again = fresh(`return P.takeStopRevoke(${JSON.stringify(REVOKE)});`);
+      check('fresh start: the revoke slot taken during the stop (stop_revoke, in the segment) is not given again', slot.ok === true && again.ok === false && /already revoked once during this stop/.test(again.why ?? ''), S(slot, again));
+      const vb = fresh(STOPVIEW, { LEEWAY_BREAKER: 'on' });
+      check('fresh start with the circuit breaker on (it folds every entry, the sealed ones too): still stopped from the ledger', vb.ok && vb.seq === stop.seq && !vb.fromCopy && vb.decision === 'deny', S(vb));
+      const st = cli(['stop', '--status', '--json']);
+      let sj = null; try { sj = JSON.parse(st.stdout); } catch { /* below */ }
+      check('`stop --status` finds it (exit 3, stopped, the segment entry\'s seq)', st.status === 3 && sj?.stopped === true && sj.stop?.seq === stop.seq && sj.ledger_ok === true, st.stdout.slice(0, 300) + st.stderr.slice(-300));
+      const w = cli(['watch', '--no-follow', '--json', '--since', 'all']);
+      const ev = w.stdout.split('\n').filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch { return {}; } });
+      const status = ev.filter((e) => e.type === 'status').at(-1);
+      check('`watch` shows the stop entry from the segment and reports spending stopped, with the reservation counted', w.status === 0 && ev.some((e) => e.type === 'decision' && e.seq === stop.seq && e.status === 'stop') && status?.stopped === true && status.stop?.seq === stop.seq && status.budget?.atRiskUsd === 7, w.stdout.slice(-600) + w.stderr.slice(-300));
+      const doc = cli(['doctor']);
+      check('`doctor` shows the stop switch row as stopped and the ledger as intact', /stop switch\s+spending STOPPED[^\n]*stop sealed in a segment/.test(doc.stdout) && /ledger\s+\S[^\n]*chain intact/.test(doc.stdout), doc.stdout.split('\n').filter((l) => /stop switch|ledger /.test(l)).join(' | ').slice(0, 600));
+      const xf = path.join(process.env.HOME, 'export.json');
+      const x = cli(['ledger', 'export', '--format', 'json', '--out', xf]);
+      let rows = []; try { rows = JSON.parse(fs.readFileSync(xf, 'utf8')).rows; } catch { /* below */ }
+      check('`ledger export` has every entry, the stop and the reservation from the segment among them', x.status === 0 && rows.length === seg1.length + active0.length && rows.some((r) => r.seq === stop.seq && r.kind === 'spend_stop') && rows.some((r) => r.kind === 'reservation_opened' && r.usd_value === 7), x.stderr.slice(-400));
+      const ur = cli(['upstream', 'report', '--json']);
+      let uj = null; try { uj = JSON.parse(ur.stdout); } catch { /* below */ }
+      check('`upstream report` reads the whole logical ledger: the held request in the segment is counted', ur.status === 0 && uj?.ledger?.entries === seg1.length + active0.length && uj.days?.[0]?.total?.held === 1 && uj.days[0].total.payments === 50, ur.stdout.slice(0, 300) + ur.stderr.slice(-300));
+      // the resume, sealed in segment 2: the stop stays lifted after a fresh start
+      const rs = fresh("const r = P.resumeSpending({ by: 'cli' }); return { resumed: r.resumed, seq: r.seq ?? null, why: r.why ?? null };");
+      const p2 = fresh("for (let i = 0; i < 5; i++) P.record({ valueUsd: 0.01, counterparty: 'm2.example', memo: 'after resume ' + i }); const e = P.rotateLedger({ by: 'test' }); for (let i = 0; i < 5; i++) P.record({ valueUsd: 0.01, counterparty: 'm2.example', memo: 'tail ' + i }); return { n: e?.segment?.n ?? null };");
+      const seg2 = linesOf(fs.readFileSync(path.join(SEG, 'ledger.000002.jsonl'))).map((l) => JSON.parse(l));
+      check('control: the resume is in sealed segment 2', rs.resumed === true && p2.n === 2 && seg2.some((e) => e.kind === 'spend_resume' && e.seq === rs.seq), S(rs, p2));
+      v = fresh(STOPVIEW);
+      check('fresh start: the resume in segment 2 lifts the stop in segment 1; a small spend is allowed', v.ok && v.seq === null && v.decision !== 'deny', S(v));
+      // the resume was written while no server ran: the next start announces it once (resume_announced), also when both
+      // the resume and the announcement are sealed
+      const an1 = fresh("const a = P.claimResumeAnnouncements(); P.rotateLedger({ by: 'test' }); P.record({ valueUsd: 0, counterparty: 'zero.example', memo: 'after the announcement' }); return { n: a.length, seq: a[0]?.seq ?? null };");
+      const an2 = fresh('return { n: P.claimResumeAnnouncements().length };');
+      check('the resume in a segment is announced once; the announcement, sealed in the next segment, is honoured after a fresh start', an1.n === 1 && an1.seq === rs.seq && an2.n === 0 && segFiles().length === 3, S(an1, an2, segFiles()));
+      // the reservation still counts against the day: 60 settled spends of $0.01 ($0.60) + $7 held, daily limit $9
+      const DAY = "const b = P.agentBudget(); return { settled: b.settledTodayUsd, atRisk: b.atRiskUsd, fits: P.evaluate({ valueUsd: 1.3, merchant: 'm1.example' }).decision, over: P.evaluate({ valueUsd: 1.5, merchant: 'm1.example' }), };";
+      const dv = fresh(DAY, { LEEWAY_DAILY_LIMIT_USD: '9' });
+      check('fresh start: the reservation sealed in segment 1 still counts against the day ($0.60 + $7 held: $1.30 fits $9, $1.50 is above the $1.40 left)', Math.abs(dv.settled - 0.6) < 1e-9 && dv.atRisk === 7 && dv.fits === 'allow' && dv.over?.decision !== 'allow' && /remaining daily budget \(\$1\.40 of \$9\)/.test(JSON.stringify(dv.over?.reasons ?? '')), S({ ...dv, over: { decision: dv.over?.decision, reasons: dv.over?.reasons } }));
+      break;
+    }
+    case 'tamper-stop': {
+      // a stop sealed in a segment, then the segment cut (the stop and what follows it gone) or the stop taken out with the
+      // whole logical ledger rechained (every rotation record recomputed to match): spending must stay refused
+      const p = await load();
+      spend(p, 20, 'before');
+      const stop = p.stopSpending({ by: 'cli', reason: 'stop in the cut segment' });
+      spend(p, 20, 'stopped');
+      p.rotateLedger({ by: 'test' });
+      spend(p, 10, 'after');
+      const SEG1 = path.join(SEG, 'ledger.000001.jsonl');
+      const seg0 = fs.readFileSync(SEG1), log0 = fs.readFileSync(LOG), head0 = fs.readFileSync(HEAD);
+      const segLines = linesOf(seg0), k = segLines.findIndex((l) => JSON.parse(l).seq === stop.seq);
+      check('control: the stop entry is in sealed segment 1', k > 0 && JSON.parse(segLines[k]).kind === 'spend_stop', S(k));
+      // (a) the segment cut just before the stop
+      fs.writeFileSync(SEG1, `${segLines.slice(0, k).join('\n')}\n`);
+      let v = view();
+      check('the segment cut before the stop: verification fails and no spend is allowed', !v.ok && denies(v), S(v));
+      // (b) the stop taken out, the logical ledger rechained from there, every rotation record matched to its segment
+      const all = [...segLines, ...linesOf(log0)].map((l) => JSON.parse(l)).filter((e) => e.seq !== stop.seq);
+      let prev = GENESIS, segBuf = [];
+      const outSeg = [], outLog = [];
+      for (let i = 0; i < all.length; i++) {
+        const { hash, ...e } = all[i]; void hash;
+        e.seq = i + 1; e.prev = prev;
+        if (e.kind === 'ledger_rotated') {
+          const bytes = Buffer.from(`${segBuf.join('\n')}\n`);
+          e.segment = { ...e.segment, firstSeq: 1, lastSeq: i, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), lastHash: prev };
+          outSeg.push(...segBuf); segBuf = null;
+        }
+        e.hash = hashOf(e); prev = e.hash;
+        const line = JSON.stringify(e);
+        if (segBuf) segBuf.push(line); else outLog.push(line);
+      }
+      fs.writeFileSync(SEG1, `${outSeg.join('\n')}\n`);
+      fs.writeFileSync(LOG, `${outLog.join('\n')}\n`);
+      const last = JSON.parse(outLog.at(-1));
+      fs.writeFileSync(HEAD, JSON.stringify({ seq: last.seq, hash: last.hash, at: last.at }));
+      check('control: the rechained ledger is one valid chain from entry 1 (checked independently) without the stop', chainFromOne([...outSeg, ...outLog]) === 0 && ![...outSeg, ...outLog].some((l) => JSON.parse(l).kind === 'spend_stop'));
+      v = view();
+      const s2 = fresh("const s = P.spendStop(); return { seq: s?.seq ?? null, fromCopy: Boolean(s?.fromCopy) };");
+      check('the stop taken out and everything rechained (head marker too): the copies outside the state folder still refuse every spend', denies(v) && (v.rewound || !v.ok || s2.fromCopy), S(v, s2));
+      // the process that had read the ledger before the rewrite refuses too
+      const d = p.evaluate({ valueUsd: 0.5, merchant: 'm1.example' });
+      check('the process that had read the ledger refuses too', d.decision === 'deny', d.decision);
+      fs.writeFileSync(SEG1, seg0); fs.writeFileSync(LOG, log0); fs.writeFileSync(HEAD, head0);
+      v = view();
+      const s3 = fresh("const s = P.spendStop(); return { seq: s?.seq ?? null, fromCopy: Boolean(s?.fromCopy) };");
+      check('control: put back, it verifies and the stop is in force from the ledger', v.ok && denies(v) && s3.seq === stop.seq && !s3.fromCopy, S(v, s3));
+      break;
+    }
+    case 'probation-rotated': {
+      // 1.9.0 probation facts in a sealed segment: owner_trust_seen (where 1.9.0 first saw the owner state; without it a key
+      // reads as one from before 1.9.0, with no probation), the approval_requested records whose values probation bounds,
+      // and a spend settled from a probation claim. A fresh start must keep the key on probation and the bounds as before.
+      const PASS = 'correct horse battery staple';
+      const E = OWNER_ENV();
+      const script = (env, code) => {
+        const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const U = (f) => ${JSON.stringify(pathToFileURL(path.join(SERVER, 'src')).href)} + '/' + f; ${code}`], { env, encoding: 'utf8', timeout: 5 * 60_000 });
+        try { return JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { return { error: `exit ${r.status}: ${r.stdout}${r.stderr}`.slice(-1500) }; }
+      };
+      const APPLY = `const O = await import(U('ownerstate.js')); const T = await import(U('ownertrust.js')); const PR = await import(U('probation.js')); const W = await import(U('owner.js')); const P = await import(U('policy.js')); const A = await import(U('approvals.js'));
+        T.applyOwnerStateWithTrust(O.evaluateOwnerState());
+        const key = W.unlockOwnerKey(${JSON.stringify(PASS)});
+        const cp = '0x' + '6'.repeat(40);
+        const request = (v, n) => { const params = { to: cp, value: String(v), n }; const a = A.createApproval({ kind: 'send_transaction', params, summary: 'pay $' + v, valueUsd: v, reasons: ['test'], counterparty: cp }); P.recordEvent('approval_requested', { approval: a.id, usd: Number(v), counterparty: cp, expiresAt: a.expires_at, reasons: ['test'] }); return [a.id, params]; };
+        const out = { probation: PR.onProbation(), label: PR.ownerTrustNow()?.label ?? null };`;
+      await serve(E); // the first start: no owner key, no Telegram; 1.9.0 writes owner_trust_seen
+      const k = script(E, "const W = await import(U('owner.js')); console.log(JSON.stringify(W.initOwnerKey('correct horse battery staple')));");
+      const PIN = { ...E, LEEWAY_OWNER_PUBKEY: k.publicKey };
+      const s1 = await serve(PIN);
+      check('control: the key added after the first start is adopted on probation', s1.budget?.owner?.probation === true, JSON.stringify(s1.budget?.owner ?? s1.err).slice(0, 300));
+      // on probation: a $400 request and a $3 one recorded (not yet decided), and a $3 approval used and settled (its claim)
+      const r1 = script(PIN, `${APPLY}
+        const [big, pBig] = request(400, 1); const [small, pSmall] = request(3, 2);
+        const [used, pUsed] = request(3, 3); A.decide(used, 'approve', 'cli', { signer: key });
+        const use = { usd: 3 }; out.why = A.consume(used, pUsed, null, use); out.claim = use.claim ?? null;
+        P.record({ valueUsd: 3, counterparty: cp, memo: 'paid on probation', approval: used, ...(use.claim && { claim: use.claim }) });
+        for (let i = 0; i < 20; i++) P.record({ valueUsd: 0, counterparty: 'zero.example', memo: 'filler ' + i });
+        P.rotateLedger({ by: 'test' });
+        for (let i = 0; i < 5; i++) P.record({ valueUsd: 0, counterparty: 'zero.example', memo: 'tail ' + i });
+        console.log(JSON.stringify({ ...out, big, pBig, small, pSmall, used, pUsed }));`);
+      const seg1 = linesOf(fs.readFileSync(path.join(SEG, 'ledger.000001.jsonl'))).map((l) => JSON.parse(l));
+      const active = linesOf(fs.readFileSync(LOG)).map((l) => JSON.parse(l));
+      check('control: owner_trust_seen, the approval requests and the spend from the probation claim are in sealed segment 1 only', r1.probation === true && r1.why === null && Boolean(r1.claim) && seg1.some((e) => e.kind === 'owner_trust_seen') && seg1.filter((e) => e.kind === 'approval_requested').length === 3 && seg1.some((e) => e.valueUsd === 3 && e.approval === r1.used) && !active.some((e) => ['owner_trust_seen', 'approval_requested'].includes(e.kind) || e.valueUsd === 3), S({ ...r1, pBig: undefined, pSmall: undefined, pUsed: undefined }));
+      const s2 = await serve(PIN);
+      check('fresh server start: the key stays on probation (owner_trust_seen read from the segment)', s2.budget?.owner?.probation === true && s2.budget.owner.label === 'unconfirmed', JSON.stringify(s2.budget?.owner ?? s2.err).slice(0, 300));
+      const r2 = script(PIN, `${APPLY}
+        const big = ${JSON.stringify(r1.big)}, small = ${JSON.stringify(r1.small)}, used = ${JSON.stringify(r1.used)};
+        A.decide(big, 'approve', 'cli', { signer: key }); A.decide(small, 'approve', 'cli', { signer: key });
+        out.big = A.checkApproval(big, ${JSON.stringify(r1.pBig)}); out.small = A.consume(small, ${JSON.stringify(r1.pSmall)}, null, { usd: 3 });
+        out.again = A.consume(used, ${JSON.stringify(r1.pUsed)}, null, { usd: 3 });
+        // $3 settled in the segment + $3 just reserved + four $3.50 uses: $20; a fifth of $2.50 is refused (it would fit if the
+        // $3 in the segment were not counted)
+        out.uses = [];
+        for (const [i, v] of [3.5, 3.5, 3.5, 3.5, 2.5].entries()) { const [id, p] = request(v, 10 + i); A.decide(id, 'approve', 'cli', { signer: key }); const why = A.consume(id, p, null, { usd: v }); out.uses.push(why ? String(why).slice(0, 160) : 'used'); }
+        console.log(JSON.stringify(out));`);
+      check('fresh start: probation still binds (on probation, unconfirmed)', r2.probation === true && r2.label === 'unconfirmed', S(r2));
+      check('fresh start: the $400 request recorded in the segment bounds its approval (above the per-transaction limit, not "no record")', /\$400 is above the per-transaction limit/.test(String(r2.big)) && !/holds no record of its request/.test(String(r2.big)), String(r2.big).slice(0, 300));
+      check('fresh start: a $3 request recorded in the segment is found and its approval can be used', r2.small === null, String(r2.small).slice(0, 300));
+      check('fresh start: the approval used before the rotation cannot be used again', r2.again != null && r2.again !== '', String(r2.again).slice(0, 300));
+      check('fresh start: the $3 settled from the probation claim in the segment counts against the daily limit ($3 + $3 + 4 x $3.50 = $20: a $2.50 use is refused)', r2.uses?.slice(0, 4).every((x) => x === 'used') && r2.uses[4] !== 'used' && /daily limit/.test(r2.uses[4]), S(r2.uses));
+      break;
+    }
+    case 'fresh-folder-rotated': {
+      // 1.9.0's stop-only fresh-folder rule on a rotated ledger: a ledger whose only entries are stops (and rotation
+      // records) is a fresh state folder's; one with a spend sealed in a segment is not, even when the active file holds
+      // only the rotation record and a stop
+      const E = OWNER_ENV();
+      const used = fresh("for (let i = 0; i < 5; i++) P.record({ valueUsd: 0.01, counterparty: 'm1.example', memo: 'before any start ' + i }); P.rotateLedger({ by: 'test' }); P.stopSpending({ by: 'cli', reason: 'stopped before the first start' }); return { ok: true };", E);
+      const active = linesOf(fs.readFileSync(LOG)).map((l) => JSON.parse(l).kind);
+      check('control: the active file holds only the rotation record and the stop; the spends are in segment 1', used.ok && JSON.stringify(active) === '["ledger_rotated","spend_stop"]' && segFiles().length === 1, S(used, active));
+      const s1 = await serve(E);
+      const a1 = ownerRecords()[0];
+      check('the first start anchors on a used ledger (the sealed spends count), on probation', a1?.onUsedLedger === true && s1.budget?.owner?.probation === true, S(a1?.onUsedLedger, s1.budget?.owner ?? s1.err.slice(-400)));
+      // the same with only stops: sealed in a segment, the rotation record and a resume in the active file
+      const H2 = path.join(process.env.HOME, 'stops-only');
+      const D2 = path.join(H2, '.leeway-mcp');
+      const E2 = { ...E, HOME: H2, USERPROFILE: H2, APPDATA: path.join(H2, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(H2, 'AppData', 'Local') };
+      fs.mkdirSync(D2, { recursive: true });
+      const so = fresh("P.stopSpending({ by: 'cli', reason: 'one' }); P.stopSpending({ by: 'cli', reason: 'two' }); const e = P.rotateLedger({ by: 'test' }); return { n: e?.segment?.n ?? null };", E2);
+      const s2 = await serve(E2);
+      const a2 = (() => { try { return JSON.parse(fs.readFileSync(path.join(D2, 'ledger.owner.jsonl'), 'utf8').split('\n')[0]); } catch { return null; } })();
+      check('control: a ledger of stops only, sealed in a segment, is still a fresh state folder\'s (no probation)', so.n === 1 && a2 && a2.onUsedLedger !== true && s2.budget?.owner?.probation !== true && Boolean(s2.budget?.stopped), S(so, a2?.onUsedLedger, s2.budget?.owner ?? s2.err.slice(-400)));
       break;
     }
     default: throw new Error(`unknown scenario ${name}`);
