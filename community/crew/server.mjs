@@ -52,6 +52,7 @@ import { DUE_SWEEP_MS, RECHECK_EVERY_MS, RECHECK_RETRY_MS, createRecheckMonitor,
 import { RETENTION_EVERY_MS, openStore } from './lib/store.mjs';
 import { createWatchEngine } from './lib/watch/engine.mjs';
 import { createMiniAppApi, isMiniAppPath } from './lib/miniapp/index.mjs';
+import { createAllowancesModule } from './lib/miniapp/allowances.mjs';
 import { makeNotifier } from './lib/watch/notifier.mjs';
 import { tr } from '../probot/i18n.mjs';
 
@@ -404,7 +405,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const api = createCrewApi({ store, cfg, linker, evaluate, notify, log, allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies, alerts });
   if (env.trustProxy && !env.proxySecret && !env.trustedProxies.length) console.warn('[crew] CREW_TRUST_PROXY=1 without CREW_PROXY_SECRET or CREW_TRUSTED_PROXIES: X-Forwarded-For is believed only from 127.0.0.1 and ::1');
   // Mini App API (/app-api/*, lib/miniapp): off (503) until CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET are both set
-  const miniapp = createMiniAppApi({ store, cfg, linker, botToken: env.botToken, sessionSecret: process.env.CREW_MINIAPP_SESSION_SECRET || '', launched, ownerId: env.ownerId, watch, alertsOn: !!alerts, publicUrl: env.publicUrl, log: (m) => log(`app-api: ${m}`), allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies });
+  const miniapp = createMiniAppApi({ store, cfg, linker, botToken: env.botToken, sessionSecret: process.env.CREW_MINIAPP_SESSION_SECRET || '', launched, ownerId: env.ownerId, watch, alertsOn: !!alerts, publicUrl: env.publicUrl, log: (m) => log(`app-api: ${m}`), allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies,
+    modules: { allowances: createAllowancesModule({ store, cfg, log: (m) => log(`allowances: ${m}`) }) } }); // Allowance Guard (lib/miniapp/allowances.mjs)
   if (!miniapp.auth.enabled) log('Mini App API off: needs CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET (32+ characters)');
   const server = http.createServer((req, res) => { if (isMiniAppPath(req.url)) miniapp.handle(req, res); else api.handle(req, res); });
   server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000;
