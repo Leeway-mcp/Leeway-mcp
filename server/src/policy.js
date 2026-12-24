@@ -323,13 +323,19 @@ const CHAT_LINK = 'passphrase:chat-link'; // decisions.js: the `by` of a wrong p
 const OVERLONG = `a line longer than ${MAX_LINE} characters`;
 const UNENDED = `an unterminated line longer than ${MAX_LINE} bytes (or one that never ends)`;
 const overlong = (line) => line.length > MAX_LINE;
+// The hash and canonical checks of a line read back. A line nested deeper than the stack allows (well-formed JSON under
+// MAX_LINE that the recursive hash or JSON.stringify cannot walk; no entry Leeway writes is nested more than a few
+// levels) is a line whose hash does not match, never an exception: verify_ledger names its entry, and the cache is never
+// left half-updated by a throw in ingest (1.9.1; red team pkg07 B-1, rt-ledger F2)
+const hashMatches = (e) => { try { return e.hash === hashOf(e); } catch { return false; } };
+const canonicalOk = (e, line) => { try { return canonicalLine(e, line); } catch { return false; } };
 const lineProblem = (e, line, seq, prev) => (overlong(line) ? OVERLONG
   : !e || typeof e !== 'object' ? 'line is not valid JSON'
   : e.seq !== seq ? `expected seq ${seq}, found ${Number.isSafeInteger(e.seq) ? e.seq : 'a seq that is not an integer'}` // never the line's own text
   : e.prev !== prev ? 'prev does not match the hash of the previous entry'
-  : e.hash !== hashOf(e) ? 'hash does not match the entry'
+  : !hashMatches(e) ? 'hash does not match the entry'
   : badAmount(e) ? 'an amount is negative or not a finite number (Leeway never writes one)'
-  : !canonicalLine(e, line) ? 'line is not the canonical JSON of the entry (duplicate keys or reformatted)'
+  : !canonicalOk(e, line) ? 'line is not the canonical JSON of the entry (duplicate keys or reformatted)'
   : null);
 
 // The whole ledger, as lines. A missing file is an empty ledger; any other read error throws (red team AB-5: an unreadable
@@ -732,7 +738,7 @@ function ingest(c, line, off = 0, end = 0) {
   if (e && typeof e === 'object') c.lastHash = e.hash;
   c.tip = tipAfter(c, e);
   if (c.chainOk) {
-    if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || e.hash !== hashOf(e) || !canonicalLine(e, line)) { c.chainOk = false; c.bad = { seq: c.lines, error: lineProblem(e, line, c.lines, c.prevHash) }; }
+    if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || !hashMatches(e) || !canonicalOk(e, line)) { c.chainOk = false; c.bad = { seq: c.lines, error: lineProblem(e, line, c.lines, c.prevHash) }; }
     else {
       c.prevHash = e.hash; pushVerified(c, e.hash, off); c.vEnd = end;
       // the first verified approval_decided of each id (ledgerDecisionsOf)
@@ -1940,7 +1946,7 @@ function liveEntries(c, from, n, end, size, digest) {
     let e = null;
     try { if (!overlong(line)) e = JSON.parse(line); } catch { /* below */ }
     // the whole-prefix digest matched: these are the verified lines themselves; otherwise each is checked against its hash
-    if (!e || typeof e !== 'object' || e.seq !== k + 1 || e.hash !== verifiedHash(c, k) || (!whole && (e.hash !== hashOf(e) || !canonicalLine(e, line)))) return fail(`entry ${k + 1}`);
+    if (!e || typeof e !== 'object' || e.seq !== k + 1 || e.hash !== verifiedHash(c, k) || (!whole && (!hashMatches(e) || !canonicalOk(e, line)))) return fail(`entry ${k + 1}`);
     out.push(spendObject(c, e) ?? e);
     k++;
   }
