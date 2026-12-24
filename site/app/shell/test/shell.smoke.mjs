@@ -58,10 +58,10 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
   const paint = await p.ev('(performance.getEntriesByName("first-contentful-paint")[0] || {}).startTime || 0');
   check('browser: first contentful paint under 1.5 s on a local server', paint > 0 && paint < 1500, String(paint));
   const tabs = await p.ev('[...document.querySelectorAll(".lw-tab")].map((b) => b.dataset.tab + ":" + b.textContent.trim())');
-  check('tabs: Console, Check, Crew, Play, More (in that order)', tabs.join(',') === 'console:Console,check:Check,crew:Crew,play:Play,more:More', tabs.join(','));
+  check('tabs: Console, Guard, Check, Crew, Play, More (in that order)', tabs.join(',') === 'console:Console,allowances:Guard,check:Check,crew:Crew,play:Play,more:More', tabs.join(','));
   check('tabs: Console is lit', (await p.ev('document.querySelector(".lw-tab[aria-selected=true]").dataset.tab')) === 'console');
   await sleep(900); await p.shot('phone-01-console', 300);
-  for (const [id, n] of [['check', '02'], ['crew', '03']]) {
+  for (const [id, n] of [['allowances', '02g'], ['check', '02'], ['crew', '03']]) {
     await p.ev(tap(`.lw-tab[data-tab=${id}]`));
     // a placeholder shows its "coming" badge and loads its CSS; a real screen that needs a session (the Crew Pass
     // screen once feat/miniapp-crew lands) shows the Telegram gate in a browser instead
