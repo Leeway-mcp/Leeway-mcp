@@ -335,14 +335,18 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   // LEEWAY_MPP=preview: the same two tools also read MPP challenges (WWW-Authenticate: Payment) and x402_pay takes a
   // `protocol` argument. With the flag off (the default) the tool list is byte-identical to 0.9.1: no MPP word, no argument.
   const mpp = mppOn();
+  // x402 POST (preview): x402_quote takes method / body / content_type only where x402_pay is visible too (red team 1.10,
+  // F2). A POST has effects at the merchant, so a server or agent without x402_pay (the readonly profile) keeps the
+  // GET-only quote of 1.9.0, schema and description byte-identical, instead of gaining a 64 KiB POST to any host
+  const quotePost = visible.has('x402_pay');
   server.registerTool('x402_quote', {
     title: 'Quote an x402 paywalled resource',
     description: (mpp
       ? 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header, or MPP WWW-Authenticate: Payment challenges), returns each payment option with its protocol (x402: scheme, price, asset, network, pay-to; mpp: method, intent, challenge id, price, asset, network, recipient), whether x402_pay can settle it and why not, plus the policy decision for the option x402_pay would settle (x402 first, then MPP). With LEEWAY_X402_INDEX set it also shows x402_index: facts about the endpoint and its pay-to from the open x402 Endpoint Facts index (recent uptime, price changes, metadata flags, pay-to age and payers; facts from public data, not ratings), which policy-file rules can test. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.'
-      : 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (scheme, price, asset, network, pay-to address, whether x402_pay can settle it and why not) plus the policy decision for the option x402_pay would settle. With LEEWAY_X402_INDEX set it also shows x402_index: facts about the endpoint and its pay-to from the open x402 Endpoint Facts index (recent uptime, price changes, metadata flags, pay-to age and payers; facts from public data, not ratings), which policy-file rules can test. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.') + (x402PostOn() ? POST_SENTENCE : ''),
-    inputSchema: { url: z.string().url().max(2048), ...postArgs() },
+      : 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (scheme, price, asset, network, pay-to address, whether x402_pay can settle it and why not) plus the policy decision for the option x402_pay would settle. With LEEWAY_X402_INDEX set it also shows x402_index: facts about the endpoint and its pay-to from the open x402 Endpoint Facts index (recent uptime, price changes, metadata flags, pay-to age and payers; facts from public data, not ratings), which policy-file rules can test. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.') + (quotePost && x402PostOn() ? POST_SENTENCE : ''),
+    inputSchema: { url: z.string().url().max(2048), ...(quotePost && postArgs()) },
     annotations: READ,
-  }, safe((args) => quoteX402(ctx, { url: args.url, ...postOf(args) })));
+  }, safe((args) => quoteX402(ctx, { url: args.url, ...(quotePost && postOf(args)) })));
 
   server.registerTool('spending_report', {
     title: 'Agent spending report',
