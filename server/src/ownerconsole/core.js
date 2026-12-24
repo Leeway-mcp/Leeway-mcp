@@ -95,6 +95,13 @@ function doDecision(env, body, d, m, reply, now) {
   if (rule) return reply(approveSetting(d.entry).mode !== 'full' ? 'mode' : 'cap', `not approved: ${rule}`, { approval });
   let pinKey;
   try { pinKey = unb64u(d.entry.pinKey, 32, 'pin key'); } catch { return reply('internal', 'this device has no PIN key stored: pair it again'); }
+  // locked after PIN_TRIES wrong PINs in a row, whatever PIN comes next, also when the revocation could not be written yet
+  // (the ledger could not be appended to): it is tried again, and a right PIN gets the same answer (red team RT-C4: before,
+  // a failed revocation left unlimited tries, and "refused" instead of "pin" told the right PIN)
+  if ((Number(d.entry.pinFails) || 0) >= PIN_TRIES) {
+    try { revokeDevice(env.from, 'too many wrong PINs', now); } catch { /* tried again at the next command */ }
+    return reply('pin', `wrong PIN ${PIN_TRIES} times in a row: this device is locked and is being revoked. Pair it again from your terminal (leeway-mcp console pair)`, { approval, pin_tries_left: 0, _boxPub: d.entry.record.boxPub });
+  }
   if (!pinOk(pinKey, signed, body.pin)) {
     let fails = PIN_TRIES;
     try { fails = notePinFail(env.from); } catch { /* counted as the last try */ }
