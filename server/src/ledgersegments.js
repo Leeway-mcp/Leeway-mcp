@@ -108,8 +108,9 @@ export function isRotated(log) {
 }
 
 /**
- * The files of the logical ledger in order (sealed segments, then the active file), for readers that only scan lines
- * (ledgerscan.js). A ledger that was never rotated is [log].
+ * The files of the logical ledger in order (sealed segments, then the active file). A ledger that was never rotated is
+ * [log]. A list only: a reader that opens the active file by path after reading the segments can miss the entries a
+ * rotation sealed in between (ledgerscan.js opens the active file first and passes its handle to ledgerSegments).
  */
 export function ledgerFilesOf(log) {
   try { return [...ledgerSegments(log).segments.map((s) => s.file), log]; } catch { return [log]; }

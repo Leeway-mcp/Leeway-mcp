@@ -4,7 +4,7 @@
 // (policy.js tgAcknowledged), which used to read every line of the ledger at once.
 import fs from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
-import { ledgerFilesOf } from './ledgersegments.js';
+import { ledgerSegments } from './ledgersegments.js';
 
 const CHUNK = 1 << 20;
 /**
@@ -12,29 +12,43 @@ const CHUNK = 1 << 20;
  * missing or unreadable file is no lines. A line longer than `maxLine` characters is skipped whole (a forged line that
  * never ends cannot grow memory without bound). Returns whether `fn` stopped it. A read error after the open throws.
  * A rotated ledger (ledgersegments.js) is read whole: its sealed segments in order, then the active file.
+ * The active file is opened first and read through that one handle, and the segments are the ones its first entry
+ * names: a rotation by another process while the scan runs (this runs outside the ledger lock) seals the file being
+ * read, so every line is still seen once. Listing the files first and opening the active file by path last skipped the
+ * entries a rotation sealed in between (red team rt-ledger F1: the owner-state scans then missed the anchoring entry).
  */
 export function forEachLedgerLine(file, needle, fn, opts = {}) {
-  for (const f of ledgerFilesOf(file)) if (scanFile(f, needle, fn, opts)) return true;
-  return false;
-}
-function scanFile(file, needle, fn, { maxLine = 4 << 20 } = {}) {
   let fd;
   try { fd = fs.openSync(file, 'r'); } catch { return false; }
   try {
-    const buf = Buffer.alloc(CHUNK), dec = new StringDecoder('utf8'); // a character split between chunks stays whole
-    let rest = '', skipping = false;
-    for (;;) {
-      const n = fs.readSync(fd, buf, 0, buf.length, null);
-      if (!n) break;
-      let text = dec.write(buf.subarray(0, n));
-      if (skipping) { const i = text.indexOf('\n'); if (i < 0) continue; text = text.slice(i + 1); skipping = false; }
-      const parts = (rest + text).split('\n');
-      rest = parts.pop();
-      for (const l of parts) if (l.length <= maxLine && l.includes(needle) && fn(l) === true) return true;
-      if (rest.length > maxLine) { rest = ''; skipping = true; }
-    }
-    rest += dec.end();
-    if (!skipping && rest && rest.length <= maxLine && rest.includes(needle) && fn(rest) === true) return true;
-    return false;
-  } finally { fs.closeSync(fd); } // a read error after the open throws (the caller decides; never a silent partial read)
+    let segs = [];
+    try { segs = ledgerSegments(file, { fd }).segments.map((s) => s.file); } catch { segs = []; }
+    for (const f of segs) if (scanFile(f, needle, fn, opts)) return true;
+    return scanFd(fd, needle, fn, opts);
+  } finally { fs.closeSync(fd); }
+}
+function scanFile(file, needle, fn, opts) {
+  let fd;
+  try { fd = fs.openSync(file, 'r'); } catch { return false; }
+  try { return scanFd(fd, needle, fn, opts); } finally { fs.closeSync(fd); }
+}
+// the lines of open file `fd` from its start (positioned reads, so the handle's own position does not matter). A read
+// error throws (the caller decides; never a silent partial read)
+function scanFd(fd, needle, fn, { maxLine = 4 << 20 } = {}) {
+  const buf = Buffer.alloc(CHUNK), dec = new StringDecoder('utf8'); // a character split between chunks stays whole
+  let rest = '', skipping = false, pos = 0;
+  for (;;) {
+    const n = fs.readSync(fd, buf, 0, buf.length, pos);
+    if (!n) break;
+    pos += n;
+    let text = dec.write(buf.subarray(0, n));
+    if (skipping) { const i = text.indexOf('\n'); if (i < 0) continue; text = text.slice(i + 1); skipping = false; }
+    const parts = (rest + text).split('\n');
+    rest = parts.pop();
+    for (const l of parts) if (l.length <= maxLine && l.includes(needle) && fn(l) === true) return true;
+    if (rest.length > maxLine) { rest = ''; skipping = true; }
+  }
+  rest += dec.end();
+  if (!skipping && rest && rest.length <= maxLine && rest.includes(needle) && fn(rest) === true) return true;
+  return false;
 }

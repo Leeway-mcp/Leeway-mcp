@@ -23,6 +23,9 @@
 //     circuit breaker's fold read the sealed entries too; a spend sealed in a segment keeps the ledger "used" for the
 //     stop-only fresh-folder rule. A segment cut before a stop, or the stop taken out and the whole logical ledger
 //     rechained, refuses every spend.
+//   - a line scan of the ledger (ledgerscan.js forEachLedgerLine: the owner-state scans, the Telegram acknowledgement
+//     check) that a rotation interrupts still sees every line: the rotation seals the active file it is reading, never
+//     a file it has not listed.
 // Offline; every scenario runs in its own process with its own HOME, APPDATA, LOCALAPPDATA and TEMP under a temp folder.
 // (LEEWAY_UNKEYED_OWNER, the opt-out npm test sets, survives this suite's LEEWAY_* scrubbing, as in incremental-ledger.js.)
 import { spawn, spawnSync } from 'node:child_process';
@@ -109,7 +112,7 @@ async function main() {
   check('hash: on a value that is not an entry it throws (or not) exactly as the original, with the same hash', differ.length === 0, JSON.stringify(differ));
 
   const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-ledger-scale-'));
-  const names = ['rotate', 'cli', 'continue', 'concurrent', 'tamper-segment-edit', 'tamper-segment-delete', 'tamper-segment-size', 'tamper-segment-rechained', 'tamper-checkpoint', 'rewind', 'crash', 'older', 'parallel', 'stop-rotated', 'tamper-stop', 'probation-rotated', 'fresh-folder-rotated'];
+  const names = ['rotate', 'cli', 'continue', 'concurrent', 'tamper-segment-edit', 'tamper-segment-delete', 'tamper-segment-size', 'tamper-segment-rechained', 'tamper-checkpoint', 'rewind', 'crash', 'older', 'parallel', 'stop-rotated', 'tamper-stop', 'probation-rotated', 'fresh-folder-rotated', 'scan-race'];
   const only = process.env.LEDGER_SCALE_ONLY ? new Set(process.env.LEDGER_SCALE_ONLY.split(',')) : null;
   const run = (name) => new Promise((res) => {
     const home = path.join(ROOT, name);
@@ -645,6 +648,47 @@ async function scenario(name) {
       const s2 = await serve(E2);
       const a2 = (() => { try { return JSON.parse(fs.readFileSync(path.join(D2, 'ledger.owner.jsonl'), 'utf8').split('\n')[0]); } catch { return null; } })();
       check('control: a ledger of stops only, sealed in a segment, is still a fresh state folder\'s (no probation)', so.n === 1 && a2 && a2.onUsedLedger !== true && s2.budget?.owner?.probation !== true && Boolean(s2.budget?.stopped), S(so, a2?.onUsedLedger, s2.budget?.owner ?? s2.err.slice(-400)));
+      break;
+    }
+    case 'scan-race': {
+      // forEachLedgerLine runs outside the ledger lock (doctor, watch, the read-only owner-state evaluation of every owner
+      // CLI command, the Telegram rewind-acknowledgement check). A rotation by another process may land while it reads;
+      // here it runs exactly when the scan opens a sealed segment to read it (after the ledger's files were listed). The
+      // scan must still see every line: the entries of the active file it reads are not skipped because they were sealed
+      // into a segment meanwhile. On Windows the rotation may be refused instead (the scan holds the active file open)
+      // (no opt-out: a raised limit is held, as on an install with owner-first limits)
+      delete process.env.LEEWAY_UNKEYED_OWNER;
+      fs.mkdirSync(D, { recursive: true });
+      const p = await load();
+      spend(p, 3, 'sr-early');
+      p.rotateLedger({ by: 'test' });
+      // a server start anchored the owner state with a $5 daily limit: its owner_state_anchored entry is in the active file
+      const a = fresh(`const O = await import(${JSON.stringify(srcUrl('ownerstate.js'))}); const ev = O.evaluateOwnerState({ write: true }); P.record({ valueUsd: 0.01, counterparty: 'm1.example', memo: 'after the anchoring' }); return { anchoredNow: ev.anchoredNow, daily: ev.accepted?.limits?.dailyLimitUsd ?? null };`, { LEEWAY_DAILY_LIMIT_USD: '5' });
+      const O = await import(srcUrl('ownerstate.js'));
+      const { forEachLedgerLine } = await import(srcUrl('ledgerscan.js'));
+      const calm = O.evaluateOwnerState();
+      check('control: anchored with a $5 daily limit; this process (a $100000 limit configured) reads it as anchored and holds the raise', a.anchoredNow === true && a.daily === 5 && calm.anchoredNow === false && calm.accepted?.limits?.dailyLimitUsd === 5 && calm.held.length === 1, S(a, calm.anchoredNow, calm.accepted?.limits?.dailyLimitUsd, calm.held.length));
+      const realOpen = fs.openSync;
+      let armed = false, fired = null;
+      fs.openSync = function (f, ...rest) {
+        if (armed && fired == null && String(f).includes('ledger.segments')) {
+          const st = new Error().stack;
+          if (/ledgerscan\.js/.test(st) && !/ledgersegments\.js/.test(st)) { const r = cli(['ledger', 'rotate', '--json']); fired = r.status === 0 ? 'rotated' : `refused: ${(r.stderr || r.stdout).trim().slice(0, 160)}`; }
+        }
+        return realOpen.call(this, f, ...rest);
+      };
+      const during = (fn) => { armed = true; fired = null; try { return fn(); } finally { armed = false; } };
+      try {
+        const ev = during(() => O.evaluateOwnerState());
+        check('a rotation during the read-only owner-state evaluation: the anchored owner state is still found (not "anchored now" with the configured limits)', fired != null && ev.anchoredNow === false && ev.accepted?.limits?.dailyLimitUsd === 5 && ev.held.length === 1, S(fired, ev.anchoredNow, ev.accepted?.limits?.dailyLimitUsd, ev.held.length, ev.warnings.map((w) => w.slice(0, 100))));
+        spend(p, 7, 'sr-tail');
+        const total = linesOf(logicalBytes()).filter((l) => l.includes('"valueUsd"')).length;
+        const count = () => { let n = 0; forEachLedgerLine(LOG, '"valueUsd"', () => { n++; }); return n; };
+        const n = during(count);
+        check(`a rotation during a line scan: the scan sees all ${total} spend lines`, fired != null && n === total, S(fired, n, total));
+      } finally { fs.openSync = realOpen; }
+      const v = view();
+      check('afterwards the ledger verifies and the scan sees every line', v.ok && (() => { let n = 0; forEachLedgerLine(LOG, '"valueUsd"', () => { n++; }); return n; })() === linesOf(logicalBytes()).filter((l) => l.includes('"valueUsd"')).length, S(v.ok, v.error));
       break;
     }
     default: throw new Error(`unknown scenario ${name}`);
