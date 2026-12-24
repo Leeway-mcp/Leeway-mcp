@@ -39,6 +39,7 @@ import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
 import { smtpSecurity } from './smtp.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
+import { ownerConsoleChecks, consoleSecrets } from './ownerconsole/doctor.js';
 import { listIntents } from './intents.js';
 import { ADOPTED_WARNING_RE, evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
 import { ownerTrust, probationEffective, PROBATION_EXECUTION_OFF, trustView } from './ownertrust.js';
@@ -667,6 +668,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   let cardPage = null;
   if (mcpAppsSetting(env).preview || elicitSetting(env).on) { try { cardPage = await checkDecisionPage(); } catch { cardPage = 'the check failed'; } }
   const linkChannels = channelChecks(env, { ok, warn, bad }, { cardPage });
+  // the Owner Console (preview): no row unless LEEWAY_CONSOLE is set; never a token or a key (ownerconsole/doctor.js)
+  await ownerConsoleChecks(env, { ok, warn, bad }, { health });
   // without an owner key (and without the opt-out) the CLI refuses to approve (1.3.0): say so instead of "CLI only" alone
   const cliNeedsKey = !ownerKeyConfigured() && !unkeyedOwnerActions();
   // the decision page reached from the chat client (the card preview, the elicitation preview) is a channel too: when its
@@ -1073,7 +1076,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // print, scrubbing any secret that slipped into an error message
   const decisionSecret = (() => { try { return fs.readFileSync(env.LEEWAY_DECISION_SECRET_FILE || path.join(os.homedir(), '.leeway-mcp', 'decision-link.key'), 'utf8').trim(); } catch { return null; } })();
   const secrets = [...fw.tokens.map((t) => t.token), env.LEEWAY_PROXY_UPSTREAM, tg, agentT, ownerT, env.LEEWAY_APPROVAL_WEBHOOK_SECRET, env.LEEWAY_AGENT_KEY, hook, env.LEEWAY_BUNDLER_URL, env.LEEWAY_PAYMASTER_URL,
-    env.LEEWAY_SLACK_WEBHOOK_URL, env.LEEWAY_SLACK_BOT_TOKEN, env.LEEWAY_DISCORD_WEBHOOK_URL, env.LEEWAY_SMTP_PASS, decisionSecret, ...Object.values(otel.headers), otel.pathSecret].filter((s) => s && s.length >= 8);
+    env.LEEWAY_SLACK_WEBHOOK_URL, env.LEEWAY_SLACK_BOT_TOKEN, env.LEEWAY_DISCORD_WEBHOOK_URL, env.LEEWAY_SMTP_PASS, decisionSecret, ...Object.values(otel.headers), otel.pathSecret, ...consoleSecrets(env)].filter((s) => s && s.length >= 8);
   // every row can carry text from the ledger, the roster file or the owner state: printed safely (teamlog.js printable)
   const scrub = (s) => printable(redactUrls(scrubRpcUrls(secrets.reduce((a, x) => a.split(x).join(mask(x)), String(s)))));
   out(`Leeway doctor${health ? ' --health' : ''}${version ? ` · v${version}` : ''}`);

@@ -6,7 +6,11 @@
 // Pairing (`leeway-mcp console pair`): openPairing -> awaitHello -> completePairing (the owner types the phone's code and
 // the owner passphrase in between). The link (`console run`, or inside the server): runLink.
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { machine, readPending, writePending, clearPending, storedDevices, updateDevices, listDevices, deviceRecordPayload, takeLease, dropLease, consolePreview, relaySetting, MAX_DEVICES } from './store.js';
+import { consoleDir } from './store.js';
+import { linkRecorder } from './status.js';
 import { b64u, unb64u, idOf, publicFromB64u, pairingString, pairCode, normCode, shapeProblem, envelopeSigned, openBody, keyHashOf, fingerprint, ID_RE, STATE_MAX } from './wire.js';
 import { handleEnvelope, sealedState, sealedReply, stateBody } from './core.js';
 import { recordConsoleEvent } from '../policy.js';
@@ -180,19 +184,46 @@ export async function runLink({ relay = relaySetting(), log = () => {}, signal =
 }
 
 /**
- * Starts the link in the background of a server process (stdio, http) when the preview is on and a device is paired.
- * Returns a stop function, or null when nothing was started (then nothing touches the network).
+ * Starts the link in the background of a server process (stdio, http) when the preview is on. Returns a stop function,
+ * or null when the preview is off or the relay setting is unusable (then nothing touches the network or the disk).
+ *
+ * With a device that can act, the link starts now (`stop.waiting` false). Without one, the function returns a watcher
+ * (`stop.waiting` true): it only looks at the console folder's devices.json (stat, every `watchMs`; it creates nothing,
+ * opens no connection) and starts the link once a device that can act appears, so a phone paired with
+ * `leeway-mcp console pair` while the server runs is picked up without restarting the MCP client. That is no new power:
+ * a device counts only with the owner's signature and its ledger entry (store.js deviceProblem), the same check as at
+ * start-up, and anything that can restart the server could already start the link that way.
  */
-export function startConsoleLink({ log = () => {}, onStop = null } = {}) {
+export function startConsoleLink({ log = () => {}, onStop = null, fetchImpl = globalThis.fetch, watchMs = 2000, waitS = 20 } = {}) {
   if (!consolePreview()) return null;
   const relay = relaySetting();
   if (relay.error) { log(`owner console: not started (${relay.error})`); return null; }
-  let devs = [];
-  try { devs = listDevices().filter((x) => !x.problem); } catch { devs = []; }
-  if (!devs.length) return null;
+  const canAct = () => { try { return listDevices().some((x) => !x.problem); } catch { return false; } };
   const ac = new AbortController();
-  runLink({ relay, log, signal: ac.signal, onStop }).catch(() => {});
-  return () => ac.abort();
+  let timer = null;
+  const start = () => {
+    const rec = linkRecorder({ relayUrl: relay.url, base: fetchImpl });
+    runLink({ relay, log, signal: ac.signal, onStop, fetchImpl: rec.fetch, waitS }).catch(() => {});
+  };
+  const stop = () => { if (timer) clearInterval(timer); timer = null; ac.abort(); };
+  if (canAct()) { start(); stop.waiting = false; return stop; }
+  const devFile = path.join(consoleDir(), 'devices.json');
+  const stamp = () => { try { const st = fs.statSync(devFile); return `${st.mtimeMs}:${st.size}`; } catch { return null; } };
+  let seen = stamp(), ticks = 0;
+  timer = setInterval(() => {
+    if (ac.signal.aborted) return;
+    const now = stamp();
+    // devices.json changed (a pairing), or now and then in case the owner key or the ledger made a stored device valid
+    if (now === seen && ++ticks % 15) return;
+    seen = now;
+    if (!now || !canAct()) return;
+    clearInterval(timer); timer = null;
+    log('owner console (preview): a paired device appeared: the link to the relay started (outbound only), no restart needed');
+    start();
+  }, watchMs);
+  timer.unref?.();
+  stop.waiting = true;
+  return stop;
 }
 
 /** Tells the relay to drop a revoked device's mailbox (best effort). */
