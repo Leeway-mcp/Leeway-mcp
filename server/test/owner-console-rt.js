@@ -107,7 +107,7 @@ const resume = () => { if (policy.spendStop()) policy.resumeSpending({ signer, b
 // An agent on the same OS user edits the MCP client config env (drops the setting, or sets full / a high cap) and restarts
 // the server. Nothing the owner signed records his choice, so the phone (or altered Mini App code) can approve again.
 process.env.LEEWAY_CONSOLE_APPROVE = 'deny-only';
-const phone = await Phone.create({ label: 'Owner phone', pin: '246810' });
+let phone = await Phone.create({ label: 'Owner phone', pin: '246810' });
 const rec = await pair(phone);
 {
   const A = mk(12);
@@ -123,11 +123,14 @@ const rec = await pair(phone);
   check('RT-C1: an agent editing the anchored mode in devices.json voids the device (owner signature breaks)', /not signed with the owner key/.test(store.listDevices().find((x) => x.dev === phone.id)?.problem ?? ''));
   store.updateDevices((d) => { for (const x of d.devices) if (x.record.dev === phone.id) x.record.approve = rec.approve; });
   check('RT-C1: restored record acts again', !store.listDevices().find((x) => x.dev === phone.id)?.problem);
-  // the owner loosens it on purpose, with the owner key
-  let threw = '';
-  try { store.setDeviceApprove?.(phone.id, { mode: 'full', maxUsd: 50 }, null); } catch (e) { threw = e.message; }
-  check('RT-C1: changing the anchored mode needs the owner key', typeof store.setDeviceApprove === 'function' && /owner key/.test(threw), threw);
-  try { store.setDeviceApprove?.(phone.id, { mode: 'full', maxUsd: 50 }, signer); } catch (e) { threw = e.message; }
+  // a record signed without a rule (or with one Leeway never writes) is deny-only
+  check('RT-C1: an enrollment record without an approve rule counts as deny-only', store.approveSetting({ record: { dev: 'x' } }).mode === 'deny-only' && store.approveSetting({ record: { approve: 'full', maxCents: -1 } }).mode === 'deny-only');
+  // the owner loosens it on purpose: he pairs again with the rule he wants (owner passphrase) and revokes the old device
+  const phoneB = await Phone.create({ label: 'Owner phone', pin: '246810' });
+  const recB = await pair(phoneB, { approve: { mode: 'full', maxUsd: 50 } });
+  core.revokeDevice(phone.id, 'paired again');
+  phone = phoneB;
+  check('RT-C1: the new enrollment carries the rule the owner signed (full, $50)', recB.approve === 'full' && recB.maxCents === 5000 && owner.verifyProof(store.deviceRecordPayload(recB), store.storedDevices().find((x) => x.record.dev === phoneB.id).proof));
   const ok = H(phone, await phone.decision(itemOf(phone, A.a.id), 'approve'));
   check('RT-C1: after the owner signs full + $50 cap, the $12 approve works and is usable', ok.reply?.code === 'ok' && approvals.checkApproval(A.a.id, A.params) === null, ok.reply?.message);
   // the env still tightens at once (no passphrase needed to take power away)
@@ -193,7 +196,6 @@ const rec = await pair(phone);
 /* ---------- second phone for the rest ---------- */
 const phone2 = await Phone.create({ label: 'Second phone', pin: '135790' });
 await pair(phone2);
-store.setDeviceApprove?.(phone2.id, { mode: 'full', maxUsd: null }, signer);
 
 /* ---------- RT-C5: team settings that do not load leave the console approving (decision links are deny-only there) ---------- */
 {

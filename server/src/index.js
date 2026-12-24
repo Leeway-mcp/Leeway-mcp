@@ -194,7 +194,7 @@ const USAGE_TEAM = teamGrantsEnabled() ? USAGE_BASE
 const PASSKEY_USAGE = 'passkey add [--label <name>] | passkey list | passkey revoke <id or label> [--unsigned] | passkey revoke --resign <id>';
 const USAGE_PK0 = passkeyPreview() ? USAGE_TEAM.replace(' | decision-secret ', ` | ${PASSKEY_USAGE} | decision-secret `) : USAGE_TEAM;
 // the Owner Console (preview): the command is listed only with LEEWAY_CONSOLE=preview
-const CONSOLE_USAGE = 'console pair [--label <name>] | console list | console revoke <device id or label> | console status | console run';
+const CONSOLE_USAGE = 'console pair [--label <name>] [--approve full|deny-only] [--max-usd <usd>|none] | console list | console revoke <device id or label> | console status | console run';
 const USAGE_PK = consolePreview() ? USAGE_PK0.replace(' | decision-secret ', ` | ${CONSOLE_USAGE} | decision-secret `) : USAGE_PK0;
 // portable owner-signed mandates (preview): issue, list, show and revoke are listed only with LEEWAY_MANDATES=preview;
 // `mandate verify` checks someone else's mandate and is always there
@@ -2267,7 +2267,7 @@ switch (cmd) {
       if (sub === 'list') {
         const all = listDevices();
         if (!all.length) { console.log('No console devices. Pair one with `leeway-mcp console pair` (your own terminal).'); break; }
-        for (const d of all) console.log(`${d.dev}  ${printable(d.label)}  paired ${String(d.createdAt ?? '?').slice(0, 16).replace('T', ' ')} UTC  ${d.problem ? `CANNOT ACT: ${printable(d.problem)}` : 'active'}${d.pinFails ? `  (${d.pinFails} wrong PIN${d.pinFails > 1 ? 's' : ''} in a row)` : ''}`);
+        for (const d of all) console.log(`${d.dev}  ${printable(d.label)}  paired ${String(d.createdAt ?? '?').slice(0, 16).replace('T', ' ')} UTC  ${d.approve.mode === 'full' ? `approves${d.approve.maxUsd != null ? ` up to $${d.approve.maxUsd}` : ''}` : 'deny-only'}  ${d.problem ? `CANNOT ACT: ${printable(d.problem)}` : 'active'}${d.pinFails ? `  (${d.pinFails} wrong PIN${d.pinFails > 1 ? 's' : ''} in a row)` : ''}`);
         break;
       }
       if (sub === 'status') {
@@ -2303,13 +2303,21 @@ switch (cmd) {
       }
       if (sub === 'pair') {
         if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('console pair is run from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
+        // the approve rule is signed into the device's enrollment (red team RT-C1): --approve / --max-usd, else the
+        // environment's setting now. The environment can tighten it later, never loosen it; changing it means pairing again
+        const envRule = approveSetting();
+        const am = opt('approve', null), ax = opt('max-usd', null);
+        if (am != null && am !== 'full' && am !== 'deny-only') throw new Error('--approve is full or deny-only');
+        if (ax != null && ax !== 'none' && !(/^\d+(\.\d{1,2})?$/.test(ax))) throw new Error('--max-usd is an amount in USD (up to 2 decimals) or none');
+        const rule = { mode: am ?? envRule.mode, maxUsd: ax == null ? envRule.maxUsd : ax === 'none' ? null : Number(ax) };
         const o = await link.openPairing({ label: opt('label', null) });
         console.error(`Pair your phone with this machine (key ${o.machine.fingerprint}). In the Leeway Mini App on your phone, open the Owner Console and ${o.link ? `open this link:\n\n  ${o.link}\n\nor ` : ''}paste this pairing string:\n\n  ${o.pairing}\n\nIt works once, until ${new Date(o.exp).toISOString().slice(11, 16)} UTC. Waiting for the phone...`);
         const hello = await link.awaitHello();
         console.error(`\nA phone answered: "${printable(hello.phoneLabel)}", device ${hello.dev}, key ${hello.fingerprint}.`);
         const code = await promptPassphrase('Type the code your phone shows (XXXXX-XXXXX; it is not echoed): ');
-        const signer = unlockOwnerKey(await promptPassphrase('Owner passphrase (signs this device): '));
-        const rec = await link.completePairing(hello, { code, signer });
+        console.error(`This device will ${rule.mode === 'full' ? `approve held requests (with its PIN)${rule.maxUsd != null ? ` up to $${rule.maxUsd}` : ', with no cap of its own'}` : 'NOT approve (deny-only: it views, denies and stops)'}; deny and STOP always. Your passphrase signs this rule: changing the environment later can only make it stricter.`);
+        const signer = unlockOwnerKey(await promptPassphrase('Owner passphrase (signs this device and its rule): '));
+        const rec = await link.completePairing(hello, { code, signer, approve: rule });
         console.log(`Paired: console device ${rec.dev} (${printable(rec.label)}). It can approve (with its PIN) and deny held requests and stop spending; it can never resume, grant, open a session or change a limit. Revoke it with \`leeway-mcp console revoke ${rec.dev.slice(0, 8)}\`. Restart your MCP client (or run \`leeway-mcp console run\`) so the link starts.`);
         break;
       }

@@ -6,7 +6,7 @@
 // Pairing (`leeway-mcp console pair`): openPairing -> awaitHello -> completePairing (the owner types the phone's code and
 // the owner passphrase in between). The link (`console run`, or inside the server): runLink.
 import crypto from 'node:crypto';
-import { machine, readPending, writePending, clearPending, storedDevices, updateDevices, listDevices, deviceRecordPayload, takeLease, dropLease, consolePreview, relaySetting, MAX_DEVICES } from './store.js';
+import { machine, readPending, writePending, clearPending, storedDevices, updateDevices, listDevices, deviceRecordPayload, takeLease, dropLease, consolePreview, relaySetting, approveSetting, approveFields, MAX_DEVICES } from './store.js';
 import { b64u, unb64u, idOf, publicFromB64u, pairingString, pairCode, normCode, shapeProblem, envelopeSigned, openBody, keyHashOf, fingerprint, ID_RE, STATE_MAX } from './wire.js';
 import { handleEnvelope, sealedState, sealedReply, stateBody } from './core.js';
 import { recordConsoleEvent } from '../policy.js';
@@ -97,7 +97,7 @@ export function expectedCode(hello, p = readPending(), m = machine()) {
  * Finishes a pairing: the code the owner typed must be the one the phone shows; `signer` is the unlocked owner key. The
  * ledger records the enrollment first, then the device store. Sends the first state and the pairing result.
  */
-export async function completePairing(hello, { code, signer, relay = relaySetting(), fetchImpl, now = Date.now() } = {}) {
+export async function completePairing(hello, { code, signer, approve = approveSetting(), relay = relaySetting(), fetchImpl, now = Date.now() } = {}) {
   const p = readPending();
   const m = machine();
   if (!p || !m || p.machine !== m.id || !(now <= p.exp)) throw new Error('the pairing expired or was replaced: nothing was enrolled');
@@ -105,7 +105,10 @@ export async function completePairing(hello, { code, signer, relay = relaySettin
   const a = Buffer.from(normCode(code)), b = Buffer.from(want);
   if (!(a.length === b.length && crypto.timingSafeEqual(a, b))) { clearPending(); throw new Error('the code does not match the one on the phone: nothing was enrolled (if you did not open the pairing on your own phone, someone else did). Run `leeway-mcp console pair` again'); }
   if (!ownerKeyConfigured() || !signer || typeof signer !== 'object') throw new Error('an owner key is needed: the enrollment is signed with it');
-  const record = { dev: hello.dev, machine: m.id, signPub: hello.signPub, boxPub: hello.boxPub, label: hello.label, mbox: p.mbox, createdAt: new Date(now).toISOString() };
+  // the approve rule (mode and cap) is signed into the record with the device keys: the environment can tighten it later,
+  // never loosen it (red team RT-C1). `approve` defaults to the environment's setting at pairing; the terminal shows it
+  if (!approve || (approve.mode !== 'full' && approve.mode !== 'deny-only') || (approve.maxUsd != null && !(Number.isFinite(Number(approve.maxUsd)) && Number(approve.maxUsd) >= 0))) throw new Error('the approve rule for this device is not readable: nothing was enrolled');
+  const record = { dev: hello.dev, machine: m.id, signPub: hello.signPub, boxPub: hello.boxPub, label: hello.label, mbox: p.mbox, createdAt: new Date(now).toISOString(), ...approveFields(approve) };
   const proof = { via: 'owner', sig: signAsOwner(signer, deviceRecordPayload(record)) };
   recordConsoleEvent('console_enrolled', { dev: record.dev, keyHash: keyHashOf(record.signPub), label: record.label }, now);
   updateDevices((d) => { d.devices = d.devices.filter((x) => x.record?.dev !== record.dev); d.devices.push({ record, proof, tok: p.tok, pinKey: hello.pinKey, pinFails: 0 }); });

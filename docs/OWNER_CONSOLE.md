@@ -59,6 +59,13 @@ Settings (environment only):
 
 An unreadable `LEEWAY_CONSOLE_APPROVE` or `LEEWAY_CONSOLE_APPROVE_MAX_USD` makes the console deny-only.
 
+**The approve rule is signed into each device.** `console pair` records the approve mode and cap with the device and your
+owner passphrase signs them: `--approve full|deny-only` and `--max-usd <usd>|none`, or else the two settings above as
+they are when you pair (the terminal shows the rule before it asks the passphrase). From then on the phone may approve
+only within the **stricter** of that signed rule and the environment: the environment can make it stricter at any time,
+but an edit of the environment (or of `devices.json`) can never loosen it. To loosen it, pair the phone again with the
+new rule and revoke the old device (`leeway-mcp console list` shows each device's rule).
+
 ## How it works
 
 Leeway on your machine makes **outbound** HTTPS requests to a relay (no inbound port). The relay only stores and forwards

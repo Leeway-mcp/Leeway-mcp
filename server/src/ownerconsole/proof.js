@@ -11,13 +11,22 @@ import { decisionPayloadOf, verifyWith, pinOk, unb64u, ID_RE, COMMAND_MAX_MS } f
 import { ownerKeyConfigured } from '../owner.js';
 import { ledgerFirstDecision, ledgerApprovalRequest } from '../policy.js';
 
-/** Why the console approve setting in force refuses an approval of `usd` (`unpriced`: no value known), or null. */
-export function approveRuleProblem({ usd, unpriced }) {
-  const s = approveSetting();
-  if (s.mode !== 'full') return `console approvals are deny-only on this machine (LEEWAY_CONSOLE_APPROVE${s.errors.length ? ', unreadable setting' : '=deny-only'})`;
+/**
+ * Why the console approve rule in force for device `entry` refuses an approval of `usd` (`unpriced`: no value known), or
+ * null. The rule is the stricter of the environment and the one the owner signed into the device's enrollment (store.js
+ * approveSetting; red team RT-C1): editing the environment can tighten it, never loosen it. No entry: deny-only.
+ */
+export function approveRuleProblem({ usd, unpriced, entry = null }) {
+  const s = approveSetting(entry ?? null);
+  const capBy = (max) => (s.env.maxUsd === max ? 'LEEWAY_CONSOLE_APPROVE_MAX_USD' : 'the cap this device was paired with');
+  if (s.mode !== 'full') {
+    return s.env.mode !== 'full'
+      ? `console approvals are deny-only on this machine (LEEWAY_CONSOLE_APPROVE${s.errors.length ? ', unreadable setting' : '=deny-only'})`
+      : 'this device was paired deny-only: it can view, deny and stop (to let a phone approve, pair it again with `leeway-mcp console pair --approve full`, owner passphrase)';
+  }
   if (s.maxUsd != null) {
-    if (unpriced || !(Number.isFinite(Number(usd)))) return `its value is unknown, and console approvals are capped at $${s.maxUsd} (LEEWAY_CONSOLE_APPROVE_MAX_USD)`;
-    if (Number(usd) > s.maxUsd) return `$${Number(usd)} is above the console approval cap of $${s.maxUsd} (LEEWAY_CONSOLE_APPROVE_MAX_USD): approve it from your terminal`;
+    if (unpriced || !(Number.isFinite(Number(usd)))) return `its value is unknown, and console approvals are capped at $${s.maxUsd} (${capBy(s.maxUsd)})`;
+    if (Number(usd) > s.maxUsd) return `$${Number(usd)} is above the console approval cap of $${s.maxUsd} (${capBy(s.maxUsd)}): approve it from your terminal`;
   }
   return null;
 }
@@ -41,7 +50,7 @@ export function verifyConsoleProof(payload, proof, { atUse = false } = {}) {
     try { pinKey = unb64u(d.entry.pinKey, 32, 'pin key'); } catch { return false; }
     if (!pinOk(pinKey, signed, proof.pin)) return false;
     const req = ledgerApprovalRequest(payload.id);
-    if (approveRuleProblem({ usd: req?.usd ?? null, unpriced: !req || req.unpriced })) return false;
+    if (approveRuleProblem({ usd: req?.usd ?? null, unpriced: !req || req.unpriced, entry: d.entry })) return false;
     if (atUse) {
       const rec = ledgerFirstDecision(payload.id);
       if (!rec || rec.decision !== 'approve' || !rec.console || rec.console.dev !== proof.dev || rec.console.n !== proof.n || rec.paramsHash !== payload.paramsHash) return false;

@@ -39,8 +39,34 @@ export function relaySetting(v = env.LEEWAY_CONSOLE_RELAY) {
   if (u.protocol === 'https:' || (u.protocol === 'http:' && loop)) return { url: s };
   return { error: 'LEEWAY_CONSOLE_RELAY must be https (http only on a loopback address)' };
 }
-/** What console approvals may do: { mode: 'full'|'deny-only', maxUsd: number|null, errors: [] }. Pinned per call (env). */
-export function approveSetting() {
+/**
+ * The approve rule the owner signed into a device's enrollment record (red team RT-C1): `approve` ('full' | 'deny-only')
+ * and `maxCents` (an integer, or null for no cap). The environment alone cannot loosen it: an agent that edits the MCP
+ * client config env and restarts the server could otherwise switch deny-only back to full or raise the cap. A record
+ * without the fields, or with values Leeway never writes, counts as deny-only. Changing it means pairing again (a new
+ * device id: the old one is revoked in the ledger, so an older devices.json cannot bring a looser record back).
+ */
+export function anchoredApprove(record) {
+  const mode = record?.approve === 'full' ? 'full' : 'deny-only';
+  const c = record?.maxCents;
+  if (c != null && !(Number.isSafeInteger(c) && c >= 0)) return { mode: 'deny-only', maxUsd: null };
+  return { mode, maxUsd: c == null ? null : c / 100 };
+}
+/** The fields an approve rule { mode, maxUsd } adds to an enrollment record. */
+export const approveFields = ({ mode, maxUsd }) => ({ approve: mode === 'full' ? 'full' : 'deny-only', maxCents: maxUsd == null ? null : Math.max(0, Math.floor(Number(maxUsd) * 100)) });
+/**
+ * What console approvals may do: { mode: 'full'|'deny-only', maxUsd: number|null, errors: [] }. Pinned per call (env).
+ * With a device `entry` (store entry or record; null: none): the stricter of the environment and the rule the owner signed
+ * into that device's enrollment (anchoredApprove); `env` and `anchored` say which is which. The environment only tightens.
+ */
+export function approveSetting(entry = undefined) {
+  const own = envApproveSetting();
+  if (entry === undefined) return own;
+  const anchored = anchoredApprove(entry?.record ?? entry);
+  const caps = [own.maxUsd, anchored.maxUsd].filter((x) => x != null);
+  return { mode: own.mode === 'full' && anchored.mode === 'full' ? 'full' : 'deny-only', maxUsd: caps.length ? Math.min(...caps) : null, errors: own.errors, env: own, anchored };
+}
+function envApproveSetting() {
   const errors = [];
   const m = String(env.LEEWAY_CONSOLE_APPROVE ?? '').trim() || 'full';
   if (m !== 'full' && m !== 'deny-only') errors.push(`LEEWAY_CONSOLE_APPROVE=${m.slice(0, 20)} is neither "full" nor "deny-only": console approvals are off (deny-only)`);
@@ -92,7 +118,9 @@ export function nextSeq(dev) {
 /* ---------------- devices ---------------- */
 
 /** The enrollment record the owner key signs. */
-export const deviceRecordPayload = (r) => ({ t: 'leeway-console-device', v: 1, dev: r.dev, machine: r.machine, signPub: r.signPub, boxPub: r.boxPub, label: r.label, mbox: r.mbox, createdAt: r.createdAt });
+// `approve` / `maxCents`: the approve rule the owner signed (anchoredApprove); left out of the payload only when the record
+// has none (then the device is deny-only)
+export const deviceRecordPayload = (r) => ({ t: 'leeway-console-device', v: 1, dev: r.dev, machine: r.machine, signPub: r.signPub, boxPub: r.boxPub, label: r.label, mbox: r.mbox, createdAt: r.createdAt, ...(r.approve !== undefined && { approve: r.approve }), ...(r.maxCents !== undefined && { maxCents: r.maxCents }) });
 const readDevices = () => { const d = readJson(f('devices.json')); return { v: 1, devices: Array.isArray(d?.devices) ? d.devices.filter((x) => x && typeof x === 'object' && x.record && typeof x.record === 'object') : [] }; };
 /** Every stored device (raw entries), for listing. */
 export const storedDevices = () => readDevices().devices;
@@ -135,7 +163,7 @@ export function listDevices() {
   const m = machine();
   let led = null;
   try { led = ledgerConsole(); } catch { led = null; }
-  return readDevices().devices.map((x) => ({ dev: String(x.record?.dev ?? ''), label: String(x.record?.label ?? ''), mbox: String(x.record?.mbox ?? ''), createdAt: x.record?.createdAt ?? null, pinFails: Number(x.pinFails) || 0, problem: deviceProblem(x, led, m) }));
+  return readDevices().devices.map((x) => ({ dev: String(x.record?.dev ?? ''), label: String(x.record?.label ?? ''), mbox: String(x.record?.mbox ?? ''), createdAt: x.record?.createdAt ?? null, pinFails: Number(x.pinFails) || 0, approve: anchoredApprove(x.record), problem: deviceProblem(x, led, m) }));
 }
 /** Counts a wrong PIN; returns the number of wrong PINs in a row now. */
 export const notePinFail = (dev) => updateDevices((d) => { let n = 0; for (const x of d.devices) if (x.record?.dev === dev) { x.pinFails = (Number(x.pinFails) || 0) + 1; n = Math.max(n, x.pinFails); } return n; });

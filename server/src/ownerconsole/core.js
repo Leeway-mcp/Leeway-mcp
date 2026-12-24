@@ -91,8 +91,8 @@ function doDecision(env, body, d, m, reply, now) {
   if (teamEnabled()) return reply('team', 'team approvals are on: approve as a registered approver (your own key or your own Telegram button); the console can only deny', { approval });
   if (!ownerKeyConfigured()) return reply('no-owner-key', 'console approvals need an owner key on this machine', { approval });
   const req = ledgerApprovalRequest(rec.id);
-  const rule = approveRuleProblem({ usd: req?.usd ?? null, unpriced: !req || req.unpriced });
-  if (rule) return reply(approveSetting().mode !== 'full' ? 'mode' : 'cap', `not approved: ${rule}`, { approval });
+  const rule = approveRuleProblem({ usd: req?.usd ?? null, unpriced: !req || req.unpriced, entry: d.entry });
+  if (rule) return reply(approveSetting(d.entry).mode !== 'full' ? 'mode' : 'cap', `not approved: ${rule}`, { approval });
   let pinKey;
   try { pinKey = unb64u(d.entry.pinKey, 32, 'pin key'); } catch { return reply('internal', 'this device has no PIN key stored: pair it again'); }
   if (!pinOk(pinKey, signed, body.pin)) {
@@ -119,7 +119,7 @@ const num = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v))
 export function stateBody(dev, now = Date.now()) {
   const m = machine();
   const d = activeDevice(dev);
-  const set = approveSetting();
+  const set = approveSetting(d.entry ?? null);
   const team = teamEnabled();
   const pending = [], recent = [];
   let items = [];
@@ -129,7 +129,7 @@ export function stateBody(dev, now = Date.now()) {
       const rec = getApprovalRecord(a.id);
       if (!rec || rec.status !== 'pending') continue;
       const req = ledgerApprovalRequest(a.id);
-      const why = team ? 'team approvals are on: the console can only deny' : !ownerKeyConfigured() ? 'no owner key on this machine' : approveRuleProblem({ usd: req?.usd ?? null, unpriced: !req || req.unpriced });
+      const why = team ? 'team approvals are on: the console can only deny' : !ownerKeyConfigured() ? 'no owner key on this machine' : approveRuleProblem({ usd: req?.usd ?? null, unpriced: !req || req.unpriced, entry: d.entry });
       pending.push({ id: a.id, kind: a.kind, chain: a.chain ?? null, summary: a.summary, value_usd: num(a.value_usd), counterparty: a.counterparty ?? null, reasons: a.reasons ?? [], details: a.details ?? null, agent_id: a.agent_id ?? null, agent_name: a.agent_name ?? null, agent_label: a.agent_label ?? null, session_host: a.session_host ?? null, sessions: a.sessions ?? [], created_at: a.created_at, expires_at: a.expires_at, params_hash: rec.paramsHash, c: contentDigest(rec), can_approve: !why, why_not: why || null });
     } else if (recent.length < 10 && a.status !== 'pending') recent.push({ id: a.id, status: a.effective_status ?? a.status, decided_by: a.decided_by ?? null, summary: a.summary, value_usd: num(a.value_usd) });
   }
