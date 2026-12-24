@@ -41,7 +41,8 @@ export function handleEnvelope(env, { mbox, now = Date.now(), hooks = {} } = {})
   if (!['decision', 'stop', 'ping'].includes(env.kind)) return { drop: `a ${env.kind} envelope is not a command` };
   const m = machine();
   if (!m || env.to !== m.id) return { drop: 'addressed to another machine' };
-  const d = activeDevice(env.from);
+  // a stop is taken from an enrolled device also while the ledger fails verification (store.js deviceProblem forStop)
+  const d = activeDevice(env.from, { forStop: env.kind === 'stop' });
   if (!d.entry) return { drop: `device ${env.from.slice(0, 8)}: ${d.problem}` };
   if (d.entry.record.mbox !== mbox) return { drop: 'arrived in another device\'s mailbox' };
   if (!envelopeSigned(env, d.signKey)) return { drop: 'bad device signature' };
@@ -139,7 +140,7 @@ export function stateBody(dev, now = Date.now()) {
       const rec = getApprovalRecord(a.id);
       if (!rec || rec.status !== 'pending') continue;
       const req = ledgerApprovalRequest(a.id);
-      const why = team ? 'team approvals are on: the console can only deny' : !ownerKeyConfigured() ? 'no owner key on this machine' : approveRuleProblem({ usd: req?.usd ?? null, unpriced: !req || req.unpriced, entry: d.entry });
+      const why = !d.entry ? `this device cannot approve now: ${d.problem}` : team ? 'team approvals are on: the console can only deny' : !ownerKeyConfigured() ? 'no owner key on this machine' : approveRuleProblem({ usd: req?.usd ?? null, unpriced: !req || req.unpriced, entry: d.entry });
       pending.push({ id: a.id, kind: a.kind, chain: a.chain ?? null, summary: a.summary, value_usd: num(a.value_usd), counterparty: a.counterparty ?? null, reasons: a.reasons ?? [], details: a.details ?? null, agent_id: a.agent_id ?? null, agent_name: a.agent_name ?? null, agent_label: a.agent_label ?? null, session_host: a.session_host ?? null, sessions: a.sessions ?? [], created_at: a.created_at, expires_at: a.expires_at, params_hash: rec.paramsHash, c: contentDigest(rec), can_approve: !why, why_not: why || null });
     } else if (recent.length < 10 && a.status !== 'pending') recent.push({ id: a.id, status: a.effective_status ?? a.status, decided_by: a.decided_by ?? null, summary: a.summary, value_usd: num(a.value_usd) });
   }
@@ -153,18 +154,20 @@ export function stateBody(dev, now = Date.now()) {
     sessions = (r.sessions ?? []).slice(0, 20).map((x) => ({ id: x.id, merchants: x.merchants ?? [], budget_usd: num(x.maxUsdTotal), left_usd: num(x.remainingUsd), per_payment_usd: num(x.maxUsdPerPayment), expires_at: x.expiresAt ?? null, agent_id: x.agentId ?? null }));
   } catch { today = null; }
   const t = ownerTrustNow();
-  const fails = Number(d.entry?.pinFails) || 0;
+  // label and PIN count also for a device that can only stop now (the ledger fails verification: RT-C7)
+  const view = d.entry ? d : activeDevice(dev, { forStop: true });
+  const fails = Number(view.entry?.pinFails) || 0;
   return {
     kind: 'state', generated_at: now,
     machine: { id: m?.id ?? null, label: m?.label ?? null },
-    console: { mode: team ? 'deny-only' : set.mode, approve_max_usd: set.maxUsd, use_min: approvalUseMin(), device: { id: dev, label: d.entry?.record?.label ?? null }, pin_tries_left: Math.max(0, PIN_TRIES - fails) },
+    console: { mode: team ? 'deny-only' : set.mode, approve_max_usd: set.maxUsd, use_min: approvalUseMin(), device: { id: dev, label: view.entry?.record?.label ?? null }, pin_tries_left: Math.max(0, PIN_TRIES - fails) },
     stop, ledger, trust: t ? { label: t.label ?? null, probation: Boolean(t.probation) } : null, today, sessions, pending: pending.slice(0, 50), recent,
   };
 }
 /** The sealed state envelope for device `dev`, or null when the device cannot act. Keeps it under STATE_MAX. */
 export function sealedState(dev, now = Date.now()) {
   const m = machine();
-  const d = activeDevice(dev);
+  const d = activeDevice(dev, { forStop: true });
   if (!m || !d.entry) return null;
   const body = stateBody(dev, now);
   let env = seal({ kind: 'state', from: m.id, to: dev, seq: nextSeq(dev), body, signPriv: m.signPriv, toBoxPub: d.boxPub, now, ttlMs: NOTE_MAX_MS });
@@ -178,7 +181,7 @@ export function sealedState(dev, now = Date.now()) {
 /** Seals a reply from handleEnvelope for its device, or null when it cannot be answered. */
 export function sealedReply(dev, reply, now = Date.now()) {
   const m = machine();
-  const d = activeDevice(dev);
+  const d = activeDevice(dev, { forStop: true });
   // a device revoked by this very command (PIN lockout) still gets its answer, with the key it was enrolled with
   const boxPub = d.entry?.record?.boxPub ?? reply?._boxPub;
   if (!m || !boxPub) return null;

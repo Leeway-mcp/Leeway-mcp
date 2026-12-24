@@ -147,7 +147,8 @@ export async function runLink({ relay = relaySetting(), log = () => {}, signal =
     while (!signal?.aborted) {
       const cycleAt = Date.now();
       if (!takeLease(leaseOwner)) { await sleep(10_000); continue; }
-      const devs = listDevices().filter((x) => !x.problem);
+      // devices that can act, and those that can still stop while the ledger fails verification (RT-C7)
+      const devs = listDevices().filter((x) => !x.problem || x.canStop);
       const entries = storedDevices();
       if (!devs.length) { await sleep(5000); continue; }
       let ok = true;
@@ -209,7 +210,7 @@ export function startConsoleLink({ log = () => {}, onStop = null } = {}) {
   const relay = relaySetting();
   if (relay.error) { log(`owner console: not started (${relay.error})`); return null; }
   let devs = [];
-  try { devs = listDevices().filter((x) => !x.problem); } catch { devs = []; }
+  try { devs = listDevices().filter((x) => !x.problem || x.canStop); } catch { devs = []; }
   if (!devs.length) return null;
   const ac = new AbortController();
   runLink({ relay, log, signal: ac.signal, onStop }).catch(() => {});

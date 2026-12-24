@@ -275,7 +275,7 @@ await pair(phone2);
   check('RT-C7 setup: the terminal stop works on a broken ledger', Boolean(cli?.seq), JSON.stringify(cli).slice(0, 160));
   resume();
   const s = H(phone2, await phone2.stop('ledger looks wrong'));
-  check('RT-C7: a STOP from the phone works while the ledger fails verification (it only takes power away)', s.reply?.code === 'ok' && Boolean(policy.spendStop()), s.drop ?? s.reply?.message);
+  check('RT-C7: a STOP from the phone works while the ledger fails verification (it only takes power away)', s.reply?.code === 'ok' && /^console:/.test(policy.spendStop()?.by ?? ''), s.drop ?? s.reply?.message);
   check('RT-C7: ... and its answer can be sealed for the phone', Boolean(s.reply) && core.sealedReply(phone2.id, s.reply) !== null);
   const F = mk(2);
   const d = H(phone2, await phone2.decision({ id: F.a.id, params_hash: 'x', c: 'y' }, 'approve'));

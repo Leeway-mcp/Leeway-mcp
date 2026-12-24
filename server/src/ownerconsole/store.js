@@ -128,23 +128,26 @@ export function updateDevices(fn) { return locked('devices.json', () => { const 
 
 /**
  * Why stored device entry `x` cannot act on this machine, or null. `led`: ledgerConsole(); `m`: machine().
- * `forStop`: the checks a stop needs (the same: an enrolled, unrevoked device; see docs/OWNER_CONSOLE.md).
+ * `forStop`: the checks a stop (and the answer or state sent back to the device) needs: the same, except that a ledger
+ * failing verification or gone backwards does not refuse it. A stop only takes power away, the terminal's `leeway-mcp
+ * stop` works on such a ledger too, and that is when the owner most needs it (red team RT-C7). The enrollment is still
+ * read from verified lines only, a revocation from any line, and the record must carry the owner signature.
  */
-export function deviceProblem(x, led, m) {
+export function deviceProblem(x, led, m, { forStop = false } = {}) {
   const r = x?.record;
   if (!r || typeof r.dev !== 'string' || !ID_RE.test(r.dev) || typeof r.signPub !== 'string' || typeof r.boxPub !== 'string') return 'malformed entry';
   try { if (idOf(r.signPub) !== r.dev) return 'device id does not match its key'; publicFromB64u(r.signPub); publicFromB64u(r.boxPub); } catch { return 'malformed entry'; }
   if (!m || r.machine !== m.id) return 'enrolled for another machine key';
   if (!led) return 'the ledger cannot be read';
   if (led.revoked.has(r.dev)) return 'revoked';
-  if (!led.ok) return 'the ledger fails verification or went backwards';
+  if (!led.ok && !forStop) return 'the ledger fails verification or went backwards';
   if (led.enrolled.get(r.dev)?.keyHash !== keyHashOf(r.signPub)) return 'not recorded in the ledger (console_enrolled)';
   if (!ownerKeyConfigured()) return 'no owner key (console devices need one)';
   if (!(x.proof?.via === 'owner' && verifyProof(deviceRecordPayload(r), x.proof))) return 'not signed with the owner key in force';
   return null;
 }
 /** The stored entry of device `dev` that can act now (with `.signKey`, `.boxKey` node keys), or { problem }. */
-export function activeDevice(dev) {
+export function activeDevice(dev, { forStop = false } = {}) {
   const m = machine();
   let led = null;
   try { led = ledgerConsole(); } catch { led = null; }
@@ -152,7 +155,7 @@ export function activeDevice(dev) {
   if (!all.length) return { problem: led?.revoked.has(dev) ? 'revoked' : 'unknown device' };
   let problem = null;
   for (const x of all) {
-    const p = deviceProblem(x, led, m);
+    const p = deviceProblem(x, led, m, { forStop });
     if (!p) return { entry: x, signKey: publicFromB64u(x.record.signPub), boxPub: x.record.boxPub, machine: m };
     problem ??= p;
   }
@@ -163,7 +166,7 @@ export function listDevices() {
   const m = machine();
   let led = null;
   try { led = ledgerConsole(); } catch { led = null; }
-  return readDevices().devices.map((x) => ({ dev: String(x.record?.dev ?? ''), label: String(x.record?.label ?? ''), mbox: String(x.record?.mbox ?? ''), createdAt: x.record?.createdAt ?? null, pinFails: Number(x.pinFails) || 0, approve: anchoredApprove(x.record), problem: deviceProblem(x, led, m) }));
+  return readDevices().devices.map((x) => ({ dev: String(x.record?.dev ?? ''), label: String(x.record?.label ?? ''), mbox: String(x.record?.mbox ?? ''), createdAt: x.record?.createdAt ?? null, pinFails: Number(x.pinFails) || 0, approve: anchoredApprove(x.record), problem: deviceProblem(x, led, m), canStop: !deviceProblem(x, led, m, { forStop: true }) }));
 }
 /** Counts a wrong PIN; returns the number of wrong PINs in a row now. */
 export const notePinFail = (dev) => updateDevices((d) => { let n = 0; for (const x of d.devices) if (x.record?.dev === dev) { x.pinFails = (Number(x.pinFails) || 0) + 1; n = Math.max(n, x.pinFails); } return n; });
