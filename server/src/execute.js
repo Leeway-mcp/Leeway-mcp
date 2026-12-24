@@ -31,7 +31,7 @@ import { randomBytes } from 'node:crypto';
 import { configErrors, unattendedSetting, UNATTENDED_REASON } from './config.js';
 import { isAddress, getAddress, parseSignature, encodeFunctionData, decodeFunctionData, keccak256, toBytes, domainSeparator } from 'viem';
 import { merchantFetch, merchantUrlVerdict, redirectOwnerText } from './outbound.js';
-import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails, requestKept } from './x402-post.js';
+import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails, requestKept, postHostRefusal } from './x402-post.js';
 import { mppOn, MPP_DISABLED, MAX_CHALLENGES, readPaymentChallenges, checkChallenge, nonceFor, credentialFor, credentialHeader, readReceipt, problemTypeOf, merchantUrlProblem, cleanText, challengeRef } from './mpp.js';
 
 const lc = (s) => String(s).toLowerCase();
@@ -1281,6 +1281,9 @@ export async function quoteX402(ctx, { url, fetchImpl, method, body, contentType
   // the merchant URL is checked before anything is requested, whatever fetch is used: public https only (S49)
   const refused = urlRefusal(ctx, url, 'x402');
   if (refused) return { url, status: 'blocked', paywalled: false, reason: refused, error: refused };
+  // a POST goes only to a host the owner listed (LEEWAY_X402_POST_HOSTS, x402-post.js postHostRefusal)
+  const unlisted = rq.post ? postHostRefusal(url) : null;
+  if (unlisted) return { url, status: 'blocked', paywalled: false, reason: unlisted, error: unlisted };
   // a POST is a request with an effect: none is sent while spending is stopped
   if (rq.post && spendStop()) { const why = stopReason(spendStop()); return { url, status: 'blocked', paywalled: false, reason: `${why}: the POST was not sent`, error: `${why}: the POST was not sent` }; }
   let res;
@@ -1360,6 +1363,9 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   fetchImpl ??= ctx.x402Fetch ?? merchantFetch;
   if (!['auto', 'x402', 'mpp'].includes(protocol)) return { status: 'blocked', reason: `protocol must be auto, x402 or mpp (got "${protocol}")` };
   if (rq.post && protocol === 'mpp') return { status: 'blocked', reason: 'a POST is paid over x402 only (protocol "mpp" was asked). Nothing was requested' };
+  // a POST goes only to a host the owner listed (LEEWAY_X402_POST_HOSTS, x402-post.js postHostRefusal)
+  const unlisted = rq.post ? postHostRefusal(url) : null;
+  if (unlisted) return { status: 'blocked', reason: unlisted };
   // a POST is a request with an effect: none is sent while spending is stopped (the gate would refuse the payment anyway)
   if (rq.post && spendStop()) return { status: 'blocked', reason: `${stopReason(spendStop())}: the POST was not sent` };
   let first;

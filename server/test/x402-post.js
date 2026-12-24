@@ -124,6 +124,7 @@ const merchant = http.createServer((req, res) => {
 await new Promise((r) => merchant.listen(0, '127.0.0.1', r));
 const port = merchant.address().port;
 const base = `http://127.0.0.1:${port}`;
+process.env.LEEWAY_X402_POST_HOSTS = `127.0.0.1:${port}`; // the owner lists the merchant for POST (red team F3)
 const ctx = { ...contextFor(null), addressSecurity: async () => ({ cybercrime: '0', phishing_activities: '0', contract_address: '0' }) };
 const pay = (p, extra = {}) => payX402(ctx, { url: base + p, ...extra });
 const hits = (p, paid) => seen.filter((s) => s.path === p && (paid == null || s.paid === paid)).length;

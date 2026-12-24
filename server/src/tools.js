@@ -39,7 +39,7 @@ import { ownerTrustNow, ownerNoticeText } from './probation.js';
 
 // LEEWAY_X402_POST=preview (1.10, x402-post.js): x402_quote and x402_pay also take method, body and content_type. Off
 // (the default): no new argument and no new word, so the tool list is byte-identical to 1.9.0
-const POST_SENTENCE = ` x402 POST (preview): method "POST" with an optional body (a JSON object, sent as canonical JSON, or a string; at most ${POST_BODY_MAX_BYTES} bytes) and content_type (${POST_CONTENT_TYPES.join(', ')}) sends that exact request, unpaid and then paid; an approval binds the method and the SHA-256 of the body, so an approved POST is paid only with the same body. POST is paid over x402 only.`;
+const POST_SENTENCE = ` x402 POST (preview): method "POST" with an optional body (a JSON object, sent as canonical JSON, or a string; at most ${POST_BODY_MAX_BYTES} bytes) and content_type (${POST_CONTENT_TYPES.join(', ')}) sends that exact request, unpaid and then paid, to a merchant host the owner listed (LEEWAY_X402_POST_HOSTS); an approval binds the method and the SHA-256 of the body, so an approved POST is paid only with the same body. POST is paid over x402 only.`;
 const postArgs = () => (x402PostOn() ? {
   method: z.enum(['GET', 'POST']).optional().describe('HTTP method (default GET). POST sends `body` with the request and again with the payment'),
   body: z.union([z.record(z.string(), z.unknown()), z.string().max(POST_BODY_MAX_BYTES)]).optional().describe('POST only: the request body, a JSON object (sent as canonical JSON, keys sorted) or a string (sent as it is)'),

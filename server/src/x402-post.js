@@ -17,6 +17,24 @@ const ON = ['preview'];
 export const X402_POST_FLAG = 'LEEWAY_X402_POST';
 /** LEEWAY_X402_POST=preview: x402_quote and x402_pay take method, body and content_type. Environment only (configfile.js). */
 export const x402PostOn = (env = process.env) => ON.includes(String(env.LEEWAY_X402_POST ?? '').trim().toLowerCase());
+/**
+ * LEEWAY_X402_POST_HOSTS (red team 1.10, F3; DESIGN open question 1): the merchant hosts a POST may go to, comma
+ * separated, each `host` or `host:port` exactly as the URL names it (case and spaces ignored; no wildcard). Environment
+ * only (configfile.js ENV_ONLY: a file would widen it). Unset or empty: no POST is sent at all, so the flag alone never
+ * turns Leeway into a POST relay to any public host (S69) and an unlisted host never receives the unpaid POST (S70).
+ * A GET is not affected.
+ */
+export const X402_POST_HOSTS_FLAG = 'LEEWAY_X402_POST_HOSTS';
+export const postHosts = (env = process.env) => String(env.LEEWAY_X402_POST_HOSTS ?? '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+/** Why a POST to `url` is refused before anything is requested (its host is not listed), or null. */
+export function postHostRefusal(url, env = process.env) {
+  let host;
+  try { host = new URL(String(url)).host.toLowerCase(); } catch { return null; } // an invalid URL is refused by urlRefusal first
+  const list = postHosts(env);
+  if (!list.length) return 'x402 POST goes only to merchant hosts the owner lists in LEEWAY_X402_POST_HOSTS, and none is listed. Nothing was requested';
+  if (!list.includes(host)) return `${host} is not listed in LEEWAY_X402_POST_HOSTS (x402 POST goes only to merchant hosts the owner lists). Nothing was requested`;
+  return null;
+}
 /** The largest request body x402_pay sends (bytes, after serialisation). */
 export const POST_BODY_MAX_BYTES = 64 * 1024;
 /** The content types a POST body may have (sent as written here). Multipart and everything else are refused. */
