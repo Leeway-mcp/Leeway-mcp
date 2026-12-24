@@ -1,0 +1,962 @@
+{
+  "suite": "ledger-scale",
+  "base": "7772930c",
+  "date": "2026-12-23",
+  "note": "quiet machine, back to back; see docs/LEDGER-SCALE.md",
+  "runs": {
+    "before": {
+      "at": "2026-12-23T13:32:15.427Z",
+      "server": "7772930c checkout",
+      "node": "v24.16.0",
+      "cpu": "Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz",
+      "logical_cpus": 8,
+      "ram_gb": 31.8,
+      "os": "Windows_NT 10.0.26100",
+      "rotate_mb": null,
+      "sizes": {
+        "10000": {
+          "ledger_mb": 4.2,
+          "gen_ms": 222,
+          "probe": {
+            "wall_ms": 4058,
+            "size": 10000,
+            "metrics": {
+              "import_ms": 564.589,
+              "first_decision_ms": 310.176,
+              "first_decision_cpu_ms": 390,
+              "decision": {
+                "n": 300,
+                "median_ms": 1.111,
+                "p95_ms": 1.63,
+                "max_ms": 3.595
+              },
+              "append": {
+                "n": 40,
+                "median_ms": 4.623,
+                "p95_ms": 6.556,
+                "max_ms": 21.269
+              },
+              "after_write": {
+                "n": 20,
+                "median_ms": 1.489,
+                "p95_ms": 1.893,
+                "max_ms": 1.942
+              },
+              "verify_ms": 149.015,
+              "verify_cpu_ms": 156,
+              "live_ms": 53.975,
+              "live_cpu_ms": 78,
+              "reverify_bg_ms": 14.926
+            },
+            "errors": {},
+            "memory_before": {
+              "rss_mb": 62.2,
+              "heap_mb": 4.3,
+              "external_mb": 1.9
+            },
+            "first_decision": "allow",
+            "memory_after_start": {
+              "rss_mb": 121.3,
+              "heap_mb": 23.9,
+              "external_mb": 5
+            },
+            "verified_entries": 10060,
+            "memory_after_verify": {
+              "rss_mb": 124.1,
+              "heap_mb": 24.5,
+              "external_mb": 5
+            },
+            "live_entries": 10060,
+            "memory_after_live": {
+              "rss_mb": 123.5,
+              "heap_mb": 24.5,
+              "external_mb": 5
+            },
+            "peak_rss_mb": 165
+          },
+          "server_start": {
+            "connect_ms": 1590,
+            "first_my_budget_ms": 10,
+            "first_policy_check_ms": 5,
+            "policy_check": "allow",
+            "second_policy_check_ms": 3,
+            "verify_ledger_tool_ms": 158,
+            "verify_ledger_ok": true,
+            "peak_rss_mb": 222.5
+          },
+          "cli_verify": {
+            "ms": 1617,
+            "peak_rss_mb": 197.7,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          },
+          "cli_watch": {
+            "ms": 1642,
+            "peak_rss_mb": 193.4,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 2704
+          },
+          "cli_upstream": {
+            "ms": 2240,
+            "peak_rss_mb": 196.7,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 1
+          },
+          "cli_export": {
+            "ms": 2335,
+            "peak_rss_mb": 248,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          }
+        },
+        "100000": {
+          "ledger_mb": 41.7,
+          "gen_ms": 1826,
+          "probe": {
+            "wall_ms": 7752,
+            "size": 100000,
+            "metrics": {
+              "import_ms": 604.395,
+              "first_decision_ms": 2330.623,
+              "first_decision_cpu_ms": 2609,
+              "decision": {
+                "n": 300,
+                "median_ms": 1.107,
+                "p95_ms": 1.578,
+                "max_ms": 2.368
+              },
+              "append": {
+                "n": 40,
+                "median_ms": 4.391,
+                "p95_ms": 5.372,
+                "max_ms": 8.384
+              },
+              "after_write": {
+                "n": 20,
+                "median_ms": 1.562,
+                "p95_ms": 2.024,
+                "max_ms": 3.115
+              },
+              "verify_ms": 1330.084,
+              "verify_cpu_ms": 1453,
+              "live_ms": 354.421,
+              "live_cpu_ms": 422,
+              "reverify_bg_ms": 118.769
+            },
+            "errors": {},
+            "memory_before": {
+              "rss_mb": 62.3,
+              "heap_mb": 4.3,
+              "external_mb": 1.9
+            },
+            "first_decision": "allow",
+            "memory_after_start": {
+              "rss_mb": 271.2,
+              "heap_mb": 74.8,
+              "external_mb": 12.4
+            },
+            "verified_entries": 100060,
+            "memory_after_verify": {
+              "rss_mb": 280.4,
+              "heap_mb": 75.3,
+              "external_mb": 12.4
+            },
+            "live_entries": 100060,
+            "memory_after_live": {
+              "rss_mb": 279.7,
+              "heap_mb": 75.3,
+              "external_mb": 12.4
+            },
+            "peak_rss_mb": 386.5
+          },
+          "server_start": {
+            "connect_ms": 4152,
+            "first_my_budget_ms": 15,
+            "first_policy_check_ms": 13,
+            "policy_check": "allow",
+            "second_policy_check_ms": 4,
+            "verify_ledger_tool_ms": 1503,
+            "verify_ledger_ok": true,
+            "peak_rss_mb": 429.2
+          },
+          "cli_verify": {
+            "ms": 4564,
+            "peak_rss_mb": 475.1,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          },
+          "cli_watch": {
+            "ms": 4705,
+            "peak_rss_mb": 444,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 27221
+          },
+          "cli_upstream": {
+            "ms": 4704,
+            "peak_rss_mb": 474,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 1
+          },
+          "cli_export": {
+            "ms": 5964,
+            "peak_rss_mb": 638.5,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          }
+        },
+        "1000000": {
+          "ledger_mb": 418.8,
+          "gen_ms": 17853,
+          "probe": {
+            "wall_ms": 40361,
+            "size": 1000000,
+            "metrics": {
+              "import_ms": 491.652,
+              "first_decision_ms": 18922.274,
+              "first_decision_cpu_ms": 20766,
+              "decision": {
+                "n": 300,
+                "median_ms": 0.971,
+                "p95_ms": 1.433,
+                "max_ms": 2.094
+              },
+              "append": {
+                "n": 40,
+                "median_ms": 3.861,
+                "p95_ms": 4.517,
+                "max_ms": 8.775
+              },
+              "after_write": {
+                "n": 20,
+                "median_ms": 1.293,
+                "p95_ms": 2.868,
+                "max_ms": 18.201
+              },
+              "verify_ms": 12724.741,
+              "verify_cpu_ms": 13344,
+              "live_ms": 3463.047,
+              "live_cpu_ms": 5110,
+              "reverify_bg_ms": 1069.019
+            },
+            "errors": {},
+            "memory_before": {
+              "rss_mb": 62.2,
+              "heap_mb": 4.3,
+              "external_mb": 1.9
+            },
+            "first_decision": "allow",
+            "memory_after_start": {
+              "rss_mb": 798.5,
+              "heap_mb": 548.8,
+              "external_mb": 101.3
+            },
+            "verified_entries": 1000060,
+            "memory_after_verify": {
+              "rss_mb": 834.5,
+              "heap_mb": 548.5,
+              "external_mb": 101.3
+            },
+            "live_entries": 1000060,
+            "memory_after_live": {
+              "rss_mb": 875,
+              "heap_mb": 548,
+              "external_mb": 101.3
+            },
+            "peak_rss_mb": 1701.8
+          },
+          "server_start": {
+            "connect_ms": 24761,
+            "first_my_budget_ms": 13,
+            "first_policy_check_ms": 6,
+            "policy_check": "allow",
+            "second_policy_check_ms": 2,
+            "verify_ledger_tool_ms": 13153,
+            "verify_ledger_ok": true,
+            "peak_rss_mb": 2625.3
+          },
+          "cli_verify": {
+            "ms": 33776,
+            "peak_rss_mb": 2162.9,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          },
+          "cli_watch": {
+            "ms": 36008,
+            "peak_rss_mb": 1767.9,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 274293
+          },
+          "cli_upstream": {
+            "ms": 38491,
+            "peak_rss_mb": 2181,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 1
+          },
+          "cli_export": {
+            "ms": 55952,
+            "peak_rss_mb": 4003.9,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          }
+        }
+      }
+    },
+    "after": {
+      "at": "2026-12-23T13:28:29.355Z",
+      "server": "feat/next-ledger-scale",
+      "node": "v24.16.0",
+      "cpu": "Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz",
+      "logical_cpus": 8,
+      "ram_gb": 31.8,
+      "os": "Windows_NT 10.0.26100",
+      "rotate_mb": null,
+      "sizes": {
+        "10000": {
+          "ledger_mb": 4.2,
+          "gen_ms": 222,
+          "probe": {
+            "wall_ms": 4228,
+            "size": 10000,
+            "metrics": {
+              "import_ms": 607.343,
+              "first_decision_ms": 283.713,
+              "first_decision_cpu_ms": 313,
+              "decision": {
+                "n": 300,
+                "median_ms": 1.607,
+                "p95_ms": 2.411,
+                "max_ms": 4.72
+              },
+              "append": {
+                "n": 40,
+                "median_ms": 6.086,
+                "p95_ms": 7.361,
+                "max_ms": 11.983
+              },
+              "after_write": {
+                "n": 20,
+                "median_ms": 2.238,
+                "p95_ms": 2.517,
+                "max_ms": 3.052
+              },
+              "verify_ms": 23.148,
+              "verify_cpu_ms": 15,
+              "live_ms": 104.904,
+              "live_cpu_ms": 78,
+              "reverify_bg_ms": 12.281
+            },
+            "errors": {},
+            "memory_before": {
+              "rss_mb": 62.2,
+              "heap_mb": 4.3,
+              "external_mb": 1.9
+            },
+            "first_decision": "allow",
+            "memory_after_start": {
+              "rss_mb": 120.6,
+              "heap_mb": 24,
+              "external_mb": 5
+            },
+            "verified_entries": 10060,
+            "memory_after_verify": {
+              "rss_mb": 122.7,
+              "heap_mb": 24.7,
+              "external_mb": 5
+            },
+            "live_entries": 10060,
+            "memory_after_live": {
+              "rss_mb": 122.8,
+              "heap_mb": 24.7,
+              "external_mb": 5
+            },
+            "peak_rss_mb": 161.9
+          },
+          "server_start": {
+            "connect_ms": 1845,
+            "first_my_budget_ms": 12,
+            "first_policy_check_ms": 6,
+            "policy_check": "allow",
+            "second_policy_check_ms": 2,
+            "verify_ledger_tool_ms": 13,
+            "verify_ledger_ok": true,
+            "peak_rss_mb": 205.6
+          },
+          "cli_verify": {
+            "ms": 1634,
+            "peak_rss_mb": 191.2,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          },
+          "cli_watch": {
+            "ms": 1650,
+            "peak_rss_mb": 191.8,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 2704
+          },
+          "cli_upstream": {
+            "ms": 1597,
+            "peak_rss_mb": 191.7,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 1
+          },
+          "cli_export": {
+            "ms": 2069,
+            "peak_rss_mb": 234.4,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          }
+        },
+        "100000": {
+          "ledger_mb": 41.7,
+          "gen_ms": 1826,
+          "probe": {
+            "wall_ms": 6102,
+            "size": 100000,
+            "metrics": {
+              "import_ms": 494.312,
+              "first_decision_ms": 2077.912,
+              "first_decision_cpu_ms": 2329,
+              "decision": {
+                "n": 300,
+                "median_ms": 1.043,
+                "p95_ms": 1.509,
+                "max_ms": 3.742
+              },
+              "append": {
+                "n": 40,
+                "median_ms": 3.692,
+                "p95_ms": 4.13,
+                "max_ms": 7.603
+              },
+              "after_write": {
+                "n": 20,
+                "median_ms": 1.243,
+                "p95_ms": 1.427,
+                "max_ms": 1.671
+              },
+              "verify_ms": 124.516,
+              "verify_cpu_ms": 234,
+              "live_ms": 356.907,
+              "live_cpu_ms": 390,
+              "reverify_bg_ms": 100.659
+            },
+            "errors": {},
+            "memory_before": {
+              "rss_mb": 62.1,
+              "heap_mb": 4.3,
+              "external_mb": 1.9
+            },
+            "first_decision": "allow",
+            "memory_after_start": {
+              "rss_mb": 270.6,
+              "heap_mb": 74.9,
+              "external_mb": 12.4
+            },
+            "verified_entries": 100060,
+            "memory_after_verify": {
+              "rss_mb": 271.6,
+              "heap_mb": 75.5,
+              "external_mb": 12.4
+            },
+            "live_entries": 100060,
+            "memory_after_live": {
+              "rss_mb": 271.2,
+              "heap_mb": 75.5,
+              "external_mb": 12.4
+            },
+            "peak_rss_mb": 344.8
+          },
+          "server_start": {
+            "connect_ms": 3299,
+            "first_my_budget_ms": 9,
+            "first_policy_check_ms": 5,
+            "policy_check": "allow",
+            "second_policy_check_ms": 3,
+            "verify_ledger_tool_ms": 113,
+            "verify_ledger_ok": true,
+            "peak_rss_mb": 395.4
+          },
+          "cli_verify": {
+            "ms": 3159,
+            "peak_rss_mb": 358.1,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          },
+          "cli_watch": {
+            "ms": 4343,
+            "peak_rss_mb": 377.3,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 27221
+          },
+          "cli_upstream": {
+            "ms": 3361,
+            "peak_rss_mb": 357.1,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 1
+          },
+          "cli_export": {
+            "ms": 4769,
+            "peak_rss_mb": 638.1,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          }
+        },
+        "1000000": {
+          "ledger_mb": 418.8,
+          "gen_ms": 17853,
+          "probe": {
+            "wall_ms": 29731,
+            "size": 1000000,
+            "metrics": {
+              "import_ms": 492.134,
+              "first_decision_ms": 19189.429,
+              "first_decision_cpu_ms": 20829,
+              "decision": {
+                "n": 300,
+                "median_ms": 1.012,
+                "p95_ms": 1.654,
+                "max_ms": 2.682
+              },
+              "append": {
+                "n": 40,
+                "median_ms": 3.701,
+                "p95_ms": 4.906,
+                "max_ms": 10.927
+              },
+              "after_write": {
+                "n": 20,
+                "median_ms": 1.272,
+                "p95_ms": 1.515,
+                "max_ms": 2.12
+              },
+              "verify_ms": 1255.66,
+              "verify_cpu_ms": 1860,
+              "live_ms": 3711.767,
+              "live_cpu_ms": 4078,
+              "reverify_bg_ms": 1242.401
+            },
+            "errors": {},
+            "memory_before": {
+              "rss_mb": 62.3,
+              "heap_mb": 4.3,
+              "external_mb": 1.9
+            },
+            "first_decision": "allow",
+            "memory_after_start": {
+              "rss_mb": 792.2,
+              "heap_mb": 549,
+              "external_mb": 101.3
+            },
+            "verified_entries": 1000060,
+            "memory_after_verify": {
+              "rss_mb": 794,
+              "heap_mb": 548.7,
+              "external_mb": 101.3
+            },
+            "live_entries": 1000060,
+            "memory_after_live": {
+              "rss_mb": 857.2,
+              "heap_mb": 548.7,
+              "external_mb": 101.3
+            },
+            "peak_rss_mb": 1245.6
+          },
+          "server_start": {
+            "connect_ms": 25205,
+            "first_my_budget_ms": 9,
+            "first_policy_check_ms": 5,
+            "policy_check": "allow",
+            "second_policy_check_ms": 2,
+            "verify_ledger_tool_ms": 1157,
+            "verify_ledger_ok": true,
+            "peak_rss_mb": 1379.3
+          },
+          "cli_verify": {
+            "ms": 22276,
+            "peak_rss_mb": 1362,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          },
+          "cli_watch": {
+            "ms": 38324,
+            "peak_rss_mb": 1187.3,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 274293
+          },
+          "cli_upstream": {
+            "ms": 25931,
+            "peak_rss_mb": 1478.5,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 1
+          },
+          "cli_export": {
+            "ms": 41222,
+            "peak_rss_mb": 3664.5,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          }
+        }
+      }
+    },
+    "after_threads_auto": {
+      "at": "2026-12-23T13:37:10.075Z",
+      "server": "feat/next-ledger-scale",
+      "node": "v24.16.0",
+      "cpu": "Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz",
+      "logical_cpus": 8,
+      "ram_gb": 31.8,
+      "os": "Windows_NT 10.0.26100",
+      "rotate_mb": null,
+      "sizes": {
+        "100000": {
+          "ledger_mb": 41.7,
+          "gen_ms": 1826,
+          "probe": {
+            "wall_ms": 5639,
+            "size": 100000,
+            "metrics": {
+              "import_ms": 559.529,
+              "first_decision_ms": 1460.194,
+              "first_decision_cpu_ms": 3578,
+              "decision": {
+                "n": 300,
+                "median_ms": 1.072,
+                "p95_ms": 1.709,
+                "max_ms": 2.341
+              },
+              "append": {
+                "n": 40,
+                "median_ms": 3.995,
+                "p95_ms": 4.734,
+                "max_ms": 8.225
+              },
+              "after_write": {
+                "n": 20,
+                "median_ms": 1.403,
+                "p95_ms": 2.284,
+                "max_ms": 2.286
+              },
+              "verify_ms": 145.829,
+              "verify_cpu_ms": 187,
+              "live_ms": 338.143,
+              "live_cpu_ms": 390,
+              "reverify_bg_ms": 112.885
+            },
+            "errors": {},
+            "memory_before": {
+              "rss_mb": 62.3,
+              "heap_mb": 4.3,
+              "external_mb": 1.9
+            },
+            "first_decision": "allow",
+            "memory_after_start": {
+              "rss_mb": 301.5,
+              "heap_mb": 75,
+              "external_mb": 76.4
+            },
+            "verified_entries": 100060,
+            "memory_after_verify": {
+              "rss_mb": 334.4,
+              "heap_mb": 75.6,
+              "external_mb": 76.4
+            },
+            "live_entries": 100060,
+            "memory_after_live": {
+              "rss_mb": 332.9,
+              "heap_mb": 75.6,
+              "external_mb": 76.4
+            },
+            "peak_rss_mb": 406.9
+          },
+          "server_start": {
+            "connect_ms": 3215,
+            "first_my_budget_ms": 12,
+            "first_policy_check_ms": 5,
+            "policy_check": "allow",
+            "second_policy_check_ms": 3,
+            "verify_ledger_tool_ms": 115,
+            "verify_ledger_ok": true,
+            "peak_rss_mb": 427.5
+          }
+        },
+        "1000000": {
+          "ledger_mb": 418.8,
+          "gen_ms": 17853,
+          "probe": {
+            "wall_ms": 21984,
+            "size": 1000000,
+            "metrics": {
+              "import_ms": 566.244,
+              "first_decision_ms": 11209.775,
+              "first_decision_cpu_ms": 31312,
+              "decision": {
+                "n": 300,
+                "median_ms": 1.174,
+                "p95_ms": 2.617,
+                "max_ms": 27.329
+              },
+              "append": {
+                "n": 40,
+                "median_ms": 4.524,
+                "p95_ms": 5.984,
+                "max_ms": 9.622
+              },
+              "after_write": {
+                "n": 20,
+                "median_ms": 1.409,
+                "p95_ms": 1.897,
+                "max_ms": 1.938
+              },
+              "verify_ms": 1202.399,
+              "verify_cpu_ms": 1734,
+              "live_ms": 3804.002,
+              "live_cpu_ms": 4000,
+              "reverify_bg_ms": 1193.827
+            },
+            "errors": {},
+            "memory_before": {
+              "rss_mb": 62.2,
+              "heap_mb": 4.3,
+              "external_mb": 1.9
+            },
+            "first_decision": "allow",
+            "memory_after_start": {
+              "rss_mb": 889.9,
+              "heap_mb": 549.1,
+              "external_mb": 165.3
+            },
+            "verified_entries": 1000060,
+            "memory_after_verify": {
+              "rss_mb": 891.9,
+              "heap_mb": 549.7,
+              "external_mb": 165.3
+            },
+            "live_entries": 1000060,
+            "memory_after_live": {
+              "rss_mb": 924.8,
+              "heap_mb": 549.7,
+              "external_mb": 165.3
+            },
+            "peak_rss_mb": 1342.4
+          },
+          "server_start": {
+            "connect_ms": 17410,
+            "first_my_budget_ms": 10,
+            "first_policy_check_ms": 6,
+            "policy_check": "allow",
+            "second_policy_check_ms": 3,
+            "verify_ledger_tool_ms": 1205,
+            "verify_ledger_ok": true,
+            "peak_rss_mb": 1478.1
+          }
+        }
+      }
+    },
+    "after_rotated_64mb": {
+      "at": "2026-12-23T13:39:42.525Z",
+      "server": "feat/next-ledger-scale",
+      "node": "v24.16.0",
+      "cpu": "Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz",
+      "logical_cpus": 8,
+      "ram_gb": 31.8,
+      "os": "Windows_NT 10.0.26100",
+      "rotate_mb": "64",
+      "sizes": {
+        "100000": {
+          "ledger_mb": 41.7,
+          "gen_ms": 1826,
+          "probe": {
+            "wall_ms": 6359,
+            "size": 100000,
+            "metrics": {
+              "import_ms": 575.116,
+              "first_decision_ms": 1968.927,
+              "first_decision_cpu_ms": 2281,
+              "decision": {
+                "n": 300,
+                "median_ms": 1.342,
+                "p95_ms": 2.136,
+                "max_ms": 3.258
+              },
+              "append": {
+                "n": 40,
+                "median_ms": 4.251,
+                "p95_ms": 6.406,
+                "max_ms": 45.283
+              },
+              "after_write": {
+                "n": 20,
+                "median_ms": 1.516,
+                "p95_ms": 2.274,
+                "max_ms": 2.429
+              },
+              "verify_ms": 226.276,
+              "verify_cpu_ms": 360,
+              "live_ms": 353.976,
+              "live_cpu_ms": 375,
+              "reverify_bg_ms": 99.657
+            },
+            "errors": {},
+            "memory_before": {
+              "rss_mb": 62.2,
+              "heap_mb": 4.3,
+              "external_mb": 1.9
+            },
+            "first_decision": "allow",
+            "memory_after_start": {
+              "rss_mb": 269.7,
+              "heap_mb": 74.9,
+              "external_mb": 12.4
+            },
+            "verified_entries": 100062,
+            "memory_after_verify": {
+              "rss_mb": 270.7,
+              "heap_mb": 75.5,
+              "external_mb": 12.4
+            },
+            "live_entries": 100062,
+            "memory_after_live": {
+              "rss_mb": 276.5,
+              "heap_mb": 75.5,
+              "external_mb": 12.4
+            },
+            "peak_rss_mb": 341.9
+          },
+          "server_start": {
+            "connect_ms": 3266,
+            "first_my_budget_ms": 11,
+            "first_policy_check_ms": 6,
+            "policy_check": "needs_approval",
+            "second_policy_check_ms": 4,
+            "verify_ledger_tool_ms": 223,
+            "verify_ledger_ok": true,
+            "peak_rss_mb": 380.4
+          },
+          "cli_verify": {
+            "ms": 3083,
+            "peak_rss_mb": 326.7,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          },
+          "cli_export": {
+            "ms": 6183,
+            "peak_rss_mb": 664.2,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          }
+        },
+        "1000000": {
+          "ledger_mb": 418.8,
+          "gen_ms": 17853,
+          "probe": {
+            "wall_ms": 29280,
+            "size": 1000000,
+            "metrics": {
+              "import_ms": 550.06,
+              "first_decision_ms": 17705.139,
+              "first_decision_cpu_ms": 19282,
+              "decision": {
+                "n": 300,
+                "median_ms": 1.426,
+                "p95_ms": 2.126,
+                "max_ms": 2.468
+              },
+              "append": {
+                "n": 40,
+                "median_ms": 4.788,
+                "p95_ms": 5.685,
+                "max_ms": 19.679
+              },
+              "after_write": {
+                "n": 20,
+                "median_ms": 1.619,
+                "p95_ms": 1.934,
+                "max_ms": 5.263
+              },
+              "verify_ms": 2287.024,
+              "verify_cpu_ms": 2265,
+              "live_ms": 3647.135,
+              "live_cpu_ms": 4140,
+              "reverify_bg_ms": 1140.683
+            },
+            "errors": {},
+            "memory_before": {
+              "rss_mb": 62.2,
+              "heap_mb": 4.3,
+              "external_mb": 1.9
+            },
+            "first_decision": "allow",
+            "memory_after_start": {
+              "rss_mb": 791.9,
+              "heap_mb": 548.9,
+              "external_mb": 101.3
+            },
+            "verified_entries": 1000062,
+            "memory_after_verify": {
+              "rss_mb": 798.6,
+              "heap_mb": 549.6,
+              "external_mb": 101.3
+            },
+            "live_entries": 1000062,
+            "memory_after_live": {
+              "rss_mb": 857.9,
+              "heap_mb": 549.6,
+              "external_mb": 101.3
+            },
+            "peak_rss_mb": 905.4
+          },
+          "server_start": {
+            "connect_ms": 19314,
+            "first_my_budget_ms": 10,
+            "first_policy_check_ms": 6,
+            "policy_check": "needs_approval",
+            "second_policy_check_ms": 4,
+            "verify_ledger_tool_ms": 2017,
+            "verify_ledger_ok": true,
+            "peak_rss_mb": 949.6
+          },
+          "cli_verify": {
+            "ms": 29199,
+            "peak_rss_mb": 872,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          },
+          "cli_export": {
+            "ms": 43847,
+            "peak_rss_mb": 3762.8,
+            "status": 0,
+            "signal": null,
+            "stdout_kb": 0
+          }
+        }
+      }
+    }
+  }
+}
