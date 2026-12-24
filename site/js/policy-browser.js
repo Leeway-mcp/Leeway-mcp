@@ -6,7 +6,7 @@
 // server/test/policy-playground.js runs this module in Node and checks it against server/src decision by decision.
 import { createCanon, createMerchantPatterns } from './hosts-core.js';
 import { createPolicyCore } from './policy-core.js';
-import { CHAIN_NAMES, TEMPLATES, PSL_TEXT } from './policy-data.js';
+import { CHAIN_NAMES, LATE_CHAINS, TEMPLATES, PSL_TEXT } from './policy-data.js';
 
 export * from './policy-core.js';
 export { CHAIN_NAMES, TEMPLATES };
@@ -108,6 +108,7 @@ export const hosts = { ...createCanon(domainToASCII), ...createMerchantPatterns(
 /** The engine: validatePolicy, parsePolicy, normAction, matchRule, applyRules, entryContext, methodSelector, fixtureInput, checkCase. */
 export const engine = createPolicyCore({
   chains: CHAIN_NAMES,
+  lateChains: LATE_CHAINS,
   canonCounterparty: hosts.canonCounterparty,
   counterpartyEntryError: hosts.counterpartyEntryError,
   normSessionMerchant: hosts.normSessionMerchant,

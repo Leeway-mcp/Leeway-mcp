@@ -81,8 +81,9 @@ export function endpointKey(raw) {
  */
 export const NETWORK_ALIASES = Object.freeze({
   arbitrum: 'eip155:42161', avalanche: 'eip155:43114', 'avalanche-fuji': 'eip155:43113', base: 'eip155:8453', 'base-sepolia': 'eip155:84532',
-  bsc: 'eip155:56', celo: 'eip155:42220', ethereum: 'eip155:1', gnosis: 'eip155:100', mode: 'eip155:34443', optimism: 'eip155:10',
-  polygon: 'eip155:137', 'polygon-amoy': 'eip155:80002', robinhood: 'eip155:4663', sepolia: 'eip155:11155111',
+  bsc: 'eip155:56', celo: 'eip155:42220', elysium: 'eip155:99901', 'elysium-testnet': 'eip155:99801', ethereum: 'eip155:1', gnosis: 'eip155:100',
+  hyperevm: 'eip155:999', mode: 'eip155:34443', optimism: 'eip155:10', polygon: 'eip155:137', 'polygon-amoy': 'eip155:80002', robinhood: 'eip155:4663',
+  sepolia: 'eip155:11155111',
 });
 /** A network id in its canonical form (CAIP-2 for a known name), the id itself when unknown, null when not a token. */
 export const canonNetwork = (v) => {

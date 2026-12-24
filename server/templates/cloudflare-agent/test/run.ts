@@ -96,7 +96,7 @@ check('the throwaway key is in the state folder, never printed', /^[0-9a-f]{64}$
 check('...and in no project file', ![...fs.readdirSync(PROJECT), ...fs.readdirSync(path.join(PROJECT, 'test')).map((f) => `test/${f}`)].some((f) => { try { return fs.statSync(path.join(PROJECT, f)).isFile() && fs.readFileSync(path.join(PROJECT, f), 'utf8').toLowerCase().includes(hex); } catch { return false; } }));
 
 /* ---------- 3. testnet only ---------- */
-check('TESTNETS: Base Sepolia, Sepolia, Polygon Amoy', JSON.stringify(TESTNETS) === '["base-sepolia","sepolia","polygon-amoy"]');
+check('TESTNETS: Base Sepolia, Sepolia, Polygon Amoy, Elysium testnet', JSON.stringify(TESTNETS) === '["base-sepolia","sepolia","polygon-amoy","elysium-testnet"]');
 const refused = (c: unknown, a: unknown) => { try { assertChain(c, a); return false; } catch { return true; } };
 check('a mainnet CHAIN is refused unless ALLOW_MAINNET is exactly true', refused('base', false) && refused('base', 'true') && refused('base', 1) && !refused('base', true) && !refused('base-sepolia', false) && refused('../x', true));
 

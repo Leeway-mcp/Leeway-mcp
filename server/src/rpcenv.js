@@ -26,9 +26,12 @@ export const RPC_ENV = Object.freeze({
   gnosis: 'LEEWAY_RPC_GNOSIS',
   celo: 'LEEWAY_RPC_CELO',
   mode: 'LEEWAY_RPC_MODE',
+  hyperevm: 'LEEWAY_RPC_HYPEREVM',
+  elysium: 'LEEWAY_RPC_ELYSIUM',
   'base-sepolia': 'LEEWAY_RPC_BASE_SEPOLIA',
   sepolia: 'LEEWAY_RPC_SEPOLIA',
   'polygon-amoy': 'LEEWAY_RPC_POLYGON_AMOY',
+  'elysium-testnet': 'LEEWAY_RPC_ELYSIUM_TESTNET',
 });
 const PREFIX = RPC_ENV.ethereum.slice(0, -'ETHEREUM'.length); // the shared prefix, spelled once above
 const MAX_LEN = 2048;

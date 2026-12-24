@@ -40,7 +40,7 @@ ENTRY = HERE / "node_modules" / "leeway-mcp" / "src" / "index.js"
 OFFLINE = HERE / "offline.mjs"
 STATE_MARKER = ".leeway-demo-state"
 # Testnets Leeway knows. Any other chain name counts as a mainnet.
-TESTNETS: tuple[str, ...] = ("base-sepolia", "sepolia", "polygon-amoy")
+TESTNETS: tuple[str, ...] = ("base-sepolia", "sepolia", "polygon-amoy", "elysium-testnet")
 # what a Node process needs from your environment; nothing else of it reaches the Leeway CLI
 PASS = ("PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "NO_COLOR")
 

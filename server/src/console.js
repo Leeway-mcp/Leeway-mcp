@@ -539,6 +539,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // transfers included (fail closed; the same gap as HyperEVM's public RPC)
   if (execution.chains.includes('avalanche') && !CHAINS.avalanche.rpcOverride) warn('avalanche', 'no public RPC supports eth_simulateV1; every transaction will need a human, plain AVAX transfers too', 'expected: on the public RPC every transaction on avalanche asks you first; use a keyed RPC that supports simulation (LEEWAY_RPC_AVALANCHE) for automatic decisions');
   else if (execution.chains.includes('avalanche')) ok('avalanche', 'LEEWAY_RPC_AVALANCHE is set: transactions are decided automatically only if that node answers eth_simulateV1 (otherwise every transaction needs a human)');
+  // HyperEVM's public RPC (rpc.hyperliquid.xyz/evm) answers eth_simulateV1 with "Method not found" (checked 2026-12-23): the
+  // same fail-closed outcome, unless LEEWAY_RPC_HYPEREVM points at a node that simulates
+  if (execution.chains.includes('hyperevm') && !CHAINS.hyperevm.rpcOverride) warn('hyperevm', 'the public RPC does not support eth_simulateV1; contract calls will always need a human, plain HYPE transfers too', 'expected: every transaction on hyperevm asks you first (without eth_simulateV1 nothing leaving can be traced). LEEWAY_RPC_HYPEREVM can point at a node that answers eth_simulateV1');
+  else if (execution.chains.includes('hyperevm')) ok('hyperevm', 'LEEWAY_RPC_HYPEREVM is set: contract calls are checked only if that node answers eth_simulateV1 (otherwise every transaction needs a human)');
   // x402: the networks x402_pay can sign on with these chains, and the asset each one pays (Robinhood Chain: USDG, not USDC)
   if (execution.enabled) {
     const x402 = execution.chains.filter((c) => X402_USDC[c]);
