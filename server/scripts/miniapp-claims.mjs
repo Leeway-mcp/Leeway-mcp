@@ -84,7 +84,8 @@ export function checkMiniApp({ files, burnsDoc, supplyDoc = null, homeHtml, site
   const rows = [];
   const add = (name, ok, extra = '') => rows.push([name, Boolean(ok), ok ? '' : extra]);
   if (!files.length) { add('mini app: site/app/ not present (nothing to check)', true); return rows; }
-  const shipped = files.filter((f) => !f.rel.startsWith('site/app/core/test/'));
+  // tests (core/test/, screens/<name>/test/) are not app text: they name fake hosts and test-only words
+  const shipped = files.filter((f) => !/^site\/app\/(?:[^/]+\/)*test\//.test(f.rel));
 
   // the ledger is read, never copied
   const reads = /site\('token\/burns\.json'\)/.test(dataJs ?? '');
@@ -134,7 +135,7 @@ export function checkMiniApp({ files, burnsDoc, supplyDoc = null, homeHtml, site
 
   // wording, in every file of the app (tests excluded: they quote the banned words to test them)
   const words = [];
-  for (const f of files.filter((x) => !x.rel.startsWith('site/app/core/test/'))) {
+  for (const f of shipped) {
     const t = stripApiNames(readerText(f.rel, f.body));
     for (const [label, re] of [['banned word', BANNED_WORDS], ['price talk', PRICE_WORDS], ['yield talk', YIELD_WORDS], ['prompt-injection overclaim', OVERCLAIM]]) {
       const m = t.match(re);
