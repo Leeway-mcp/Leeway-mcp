@@ -15,6 +15,10 @@ import { configFor, generate, runCase, shrink, INVARIANTS } from './fuzz/harness
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const flag = (k) => argv.includes(k);
+if (flag('--help') || flag('-h')) { console.log('usage: node test/invariant-fuzz.js [--seed n | --seeds n --base n] [--ops n] [--budget ms] [--replay file] [--shrink] [--trace] [--out file]'); process.exit(0); }
+{ const valued = ['--base', '--budget', '--ops', '--out', '--replay', '--seed', '--seeds'], known = [...valued, '--shrink', '--trace'];
+  const bad = argv.filter((a, i) => a.startsWith('-') && !known.includes(a) && !valued.includes(argv[i - 1]));
+  if (bad.length) { console.error(`unknown option ${bad.join(' ')} (try --help)`); process.exit(2); } }
 const root = path.join(process.env.LEEWAY_FUZZ_DIR || path.join(os.tmpdir(), 'leeway-fuzz'), `run-${Date.now().toString(36)}`);
 fs.mkdirSync(root, { recursive: true });
 

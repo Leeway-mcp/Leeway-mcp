@@ -14,6 +14,10 @@ import path from 'node:path';
 const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
+if (argv.includes('--help') || argv.includes('-h')) { console.log('usage: node scripts/invariant-fuzz-long.mjs [--minutes 60] [--parallel 4] [--ops 80] [--base 100000] [--out <dir>] [--no-shrink]'); process.exit(0); }
+const known = new Set(['--minutes', '--parallel', '--ops', '--base', '--out', '--no-shrink']);
+const unknown = argv.filter((a, i) => a.startsWith('--') && !known.has(a) && !['--minutes', '--parallel', '--ops', '--base', '--out'].includes(argv[i - 1]));
+if (unknown.length) { console.error(`unknown option ${unknown.join(' ')} (try --help)`); process.exit(2); }
 const minutes = Number(arg('--minutes', 60));
 const parallel = Math.max(1, Number(arg('--parallel', 4)));
 const nOps = Number(arg('--ops', 80));
