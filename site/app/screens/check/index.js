@@ -135,7 +135,7 @@ export function mount(root, ctx) {
   }
   function showError(e) {
     out.textContent = '';
-    const msg = e?.status === 429 || e?.code === 'rate_limited' ? 'Too many checks. Please wait a moment.' : e?.code === 'auth_off' || e?.code === 'no_session' || e?.status === 401 ? 'Sign-in is not available right now. Open the app from @LeewayProBot and try again.' : String(e?.message || 'Something went wrong. Please try again.');
+    const msg = e?.status === 429 || e?.code === 'rate_limited' || e?.error === 'rate_limited' ? 'Too many checks. Please wait a moment.' : e?.code === 'auth_off' || e?.code === 'no_session' || e?.code === 'bad_session' || e?.status === 401 || e?.status === 503 ? 'Sign-in is not available right now. Open the app from @LeewayProBot and try again.' : String(e?.message || 'Something went wrong. Please try again.');
     out.append(h('div.ck-err', { role: 'alert' }, h('b', {}, 'Could not check'), h('span', {}, msg)));
   }
 

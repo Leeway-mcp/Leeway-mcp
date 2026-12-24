@@ -21,7 +21,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as data from '../../../server/src/data.js';
 import { screenReasonsDetail, loadSanctions } from '../../../server/src/sanctions.js';
-import { createCheckEngine, createCheckRoute, allowedHosts, PROBE_CHAINS, GOPLUS_HOST, CHECK_LIMITS, CHECK_PATH, MERCHANT } from '../lib/miniapp/check.mjs';
+import { createCheckEngine, createCheckRoute, createCheckModule, CHECK_FIELDS, allowedHosts, PROBE_CHAINS, GOPLUS_HOST, CHECK_LIMITS, CHECK_PATH, MERCHANT } from '../lib/miniapp/check.mjs';
 import { defaultDecision, DEFAULT_LIMITS } from '../lib/miniapp/limits.mjs';
 import { classify } from '../lib/miniapp/check-input.mjs';
 import { FIXTURES, OTHER, URL_OF, PAY_TO, fixtureFetch } from './miniapp-x402-fixtures.mjs';
@@ -352,6 +352,40 @@ globalThis.fetch = realFetch;
   r = await call(null, { method: 'GET', path: '/api/crew/health' });
   check('the rest of the crew API is unchanged (/api/crew/health still answers)', r.status === 200 && r.body.ok === true);
   await new Promise((res) => srv.close(res));
+}
+
+// ---- the module for the Mini App API (lib/miniapp/index.mjs o.modules): the call shape index.mjs makes ---------------
+{
+  let t = 5_000_000;
+  const engine = { run: async ({ input, known, linked }) => (input === 'junk' ? { ok: false, code: 'unrecognised', message: 'Paste an address.' } : { ok: true, verdict: 'ok', reasons: [], input, known, linked }) };
+  const mod = createCheckModule({ engine, now: () => t, walletsFor: (sub) => (sub === '77' ? ['0x' + '77'.repeat(20)] : []) });
+  const call = (body, { method = 'POST', path: p = '', sub = '42' } = {}) => mod.route({ method, path: p, session: { sub, exp: 0 }, body, rate: () => null, query: new URLSearchParams() });
+  check('module: index.mjs field list for POST /app-api/check is input, known', JSON.stringify(mod.fields['']) === JSON.stringify(CHECK_FIELDS) && typeof mod.route === 'function');
+  let r = await call({ input: '0x' + '11'.repeat(20) });
+  check('module: a check answers 200 with the engine result', r.status === 200 && r.body.ok && r.body.verdict === 'ok');
+  r = await call({ input: '0x' + '11'.repeat(20) }, { sub: '77' });
+  check('module: the user\'s linked wallets reach the engine', r.body.linked[0] === '0x' + '77'.repeat(20));
+  r = await call(null, { method: 'GET' });
+  check('module: GET is 405 with the Mini App API error shape', r.status === 405 && r.body.error === 'method' && r.body.code === 'method' && r.headers.allow === 'POST');
+  r = await call({ input: 'x' }, { path: 'more' });
+  check('module: /app-api/check/<anything> is 404', r.status === 404 && r.body.error === 'not_found');
+  r = await call({ input: 'junk' });
+  check('module: input the API cannot read is 422 with error + code + message', r.status === 422 && r.body.error === 'unrecognised' && r.body.code === 'unrecognised' && r.body.message === 'Paste an address.');
+  r = await call({ input: 'x', known: ['nope'] });
+  check('module: saved addresses are still validated', r.status === 400 && r.body.error === 'bad_known');
+  r = await call({ input: '' });
+  check('module: an empty input is 400 bad_input', r.status === 400 && r.body.error === 'bad_input');
+  r = await call({ input: 'x' }, { sub: 'abc' });
+  check('module: a session without a Telegram id is 401', r.status === 401);
+  let last = null;
+  for (let i = 0; i < CHECK_LIMITS.perUserMinute + 1; i++) last = await call({ input: '0x' + '33'.repeat(20) }, { sub: '9001' });
+  check(`module: per user ${CHECK_LIMITS.perUserMinute} checks a minute, then 429 with retry-after (index.mjs adds its own per-account and global limits)`, last.status === 429 && last.body.error === 'rate_limited' && Number(last.headers['retry-after']) > 0);
+  t += 120_000;
+  r = await call({ input: '0x' + '33'.repeat(20) }, { sub: '9001' });
+  check('module: the minute limit resets', r.status === 200);
+  const boom = createCheckModule({ engine: { run: async () => { throw new Error('rpc exploded'); } }, log: () => {} });
+  r = await boom.route({ method: 'POST', path: '', session: { sub: '1' }, body: { input: '0x' + '11'.repeat(20) } });
+  check('module: an engine failure is a plain 500, no internals', r.status === 500 && r.body.error === 'internal' && !/exploded/.test(JSON.stringify(r.body)));
 }
 
 // ---- the real engine through the route, cached across users --------------------------------------------------------

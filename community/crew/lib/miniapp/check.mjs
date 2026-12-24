@@ -334,15 +334,67 @@ export const CHECK_PATH = '/app-api/check';
  * allowedOrigin(origin) -> boolean come from server.mjs (createCrewApi passes its own to handle()), or from `o`.
  * o.walletsFor(sub) -> the user's linked Crew Pass wallets (optional, used only to spot look-alikes of them).
  */
-export function createCheckRoute(o = {}) {
+// errors carry both "error" (the Mini App API's key, lib/miniapp/index.mjs) and "code" (the screen's ctx.api)
+const failBody = (code, message) => ({ ok: false, error: code, code, message });
+
+/** The check itself, shared by the module (index.mjs) and the standalone route: rate limits, the body, the engine. */
+function checkCore(o) {
   const engine = o.engine || createCheckEngine(o);
   const now = o.now || Date.now;
   const lim = {
     user: limiter(CHECK_LIMITS.perUserMinute, 60_000, now), day: limiter(CHECK_LIMITS.perUserDay, 86_400_000, now),
     net: limiter(CHECK_LIMITS.perNetworkMinute, 60_000, now), all: limiter(CHECK_LIMITS.globalMinute, 60_000, now),
   };
-  const send = (res, status, body, headers = {}) => { res.writeHead(status, { ...JSON_HEADERS, ...headers }); res.end(JSON.stringify(body)); };
-  const fail = (res, status, code, message, headers) => send(res, status, { ok: false, code, message }, headers);
+  const reply = (status, body, headers) => ({ status, body, headers: headers || {} });
+  const fail = (status, code, message, headers) => reply(status, failBody(code, message), headers);
+  /** null, or the 401/429 answer. netKey is null when the caller limits networks itself (index.mjs limits sign-ins). */
+  function gate(session, netKey) {
+    const sub = String(session?.sub ?? '');
+    if (!/^[1-9]\d{0,15}$/.test(sub)) return fail(401, 'no_session', 'Please sign in again.');
+    const over = (l, k) => (l.hit(k) ? l.retryMs(k) : 0);
+    const wait = over(lim.user, sub) || over(lim.day, sub) || (netKey ? over(lim.net, netKey) : 0) || over(lim.all, 'g');
+    return wait ? fail(429, 'rate_limited', 'Too many checks. Please wait a moment.', { 'retry-after': String(Math.max(1, Math.ceil(wait / 1000))) }) : null;
+  }
+  async function answer(session, body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return fail(400, 'bad_json', 'Send a JSON object.');
+    for (const k of Object.keys(body)) if (!CHECK_FIELDS.includes(k)) return fail(400, 'bad_field', `Unknown field "${String(k).slice(0, 30)}".`);
+    if (typeof body.input !== 'string' || !body.input.trim() || body.input.length > MAX_INPUT) return fail(400, 'bad_input', 'Paste an address, a payment link or a URL.');
+    const known = body.known == null ? [] : body.known;
+    if (!Array.isArray(known) || known.length > CHECK_LIMITS.maxKnown || !known.every((k) => typeof k === 'string' && ADDR.test(k.toLowerCase()))) return fail(400, 'bad_known', `Saved addresses: at most ${CHECK_LIMITS.maxKnown} 0x addresses.`);
+    let linked = [];
+    try { linked = o.walletsFor ? (await o.walletsFor(String(session.sub))) || [] : []; } catch { linked = []; }
+    const out = await engine.run({ input: body.input, known, linked });
+    return out.ok ? reply(200, out) : reply(422, { ...out, ...failBody(out.code || 'bad_input', out.message || 'Paste an address, a payment link or a URL.') });
+  }
+  return { engine, gate, answer, fail };
+}
+
+export const CHECK_FIELDS = Object.freeze(['input', 'known']);
+
+/**
+ * The check as a Mini App API module (lib/miniapp/index.mjs, o.modules): POST /app-api/check. index.mjs has already
+ * checked the origin, the session (auth.requireSession), the JSON content type, the 8 KB body and the field list.
+ *   createMiniAppApi({ ..., modules: { check: createCheckModule({ walletsFor, log }) } })
+ */
+export function createCheckModule(o = {}) {
+  const core = checkCore(o);
+  async function route({ method, path, session, body }) {
+    try {
+      if (path !== '') return core.fail(404, 'not_found', 'Not found.');
+      if (method !== 'POST') return core.fail(405, 'method', 'Method not allowed.', { allow: 'POST' });
+      return core.gate(session, null) || await core.answer(session, body);
+    } catch (e) {
+      (o.log || (() => {}))(`check failed: ${String(e?.message).slice(0, 160)}`);
+      return core.fail(500, 'internal', 'Something went wrong. Please try again.');
+    }
+  }
+  return { route, fields: { '': [...CHECK_FIELDS] }, engine: core.engine };
+}
+
+/** The standalone route (until index.mjs is on this branch): the same check behind its own origin, session and body checks. */
+export function createCheckRoute(o = {}) {
+  const core = checkCore(o);
+  const send = (res, r) => { res.writeHead(r.status, { ...JSON_HEADERS, ...r.headers }); res.end(JSON.stringify(r.body)); };
   function readBody(req) {
     return new Promise((resolve, reject) => {
       if (Number(req.headers['content-length'] || 0) > CHECK_LIMITS.maxBody) { req.resume(); reject(Object.assign(new Error('Request too large.'), { status: 413, code: 'too_large' })); return; }
@@ -355,35 +407,23 @@ export function createCheckRoute(o = {}) {
   async function handle(req, res, env = {}) {
     const allowedOrigin = env.allowedOrigin ?? o.allowedOrigin, clientIp = env.clientIp ?? o.clientIp;
     try {
-      if (req.method !== 'POST') return fail(res, 405, 'method', 'Method not allowed.', { allow: 'POST' });
+      if (req.method !== 'POST') return send(res, core.fail(405, 'method', 'Method not allowed.', { allow: 'POST' }));
       const origin = req.headers.origin || '';
-      if (origin && allowedOrigin && !allowedOrigin(origin)) return fail(res, 403, 'origin', 'Origin not allowed.');
-      if (!o.requireSession) return fail(res, 503, 'auth_off', 'Sign-in is not available right now.');
+      if (origin && allowedOrigin && !allowedOrigin(origin)) return send(res, core.fail(403, 'origin', 'Origin not allowed.'));
+      if (!o.requireSession) return send(res, core.fail(503, 'auth_off', 'Sign-in is not available right now.'));
       let session;
-      try { session = o.requireSession(req); } catch (e) { return fail(res, e?.status || 401, e?.code || 'no_session', e?.message || 'Please sign in again.'); }
-      const sub = String(session?.sub ?? '');
-      if (!/^[1-9]\d{0,15}$/.test(sub)) return fail(res, 401, 'no_session', 'Please sign in again.');
+      try { session = o.requireSession(req); } catch (e) { return send(res, core.fail(e?.status || 401, e?.code || 'no_session', e?.message || 'Please sign in again.')); }
       const ip = clientIp ? clientIp(req) : (req.socket?.remoteAddress || '0.0.0.0');
-      const netKey = rateKey(ip) ?? 'unknown';
-      const over = (l, k) => (l.hit(k) ? l.retryMs(k) : 0);
-      const wait = over(lim.user, sub) || over(lim.day, sub) || over(lim.net, netKey) || over(lim.all, 'g');
-      if (wait) return fail(res, 429, 'rate_limited', 'Too many checks. Please wait a moment.', { 'retry-after': String(Math.max(1, Math.ceil(wait / 1000))) });
-      if (!/^(application\/json|text\/plain)\b/i.test(String(req.headers['content-type'] || ''))) return fail(res, 415, 'bad_content_type', 'Send JSON.');
+      const stop = core.gate(session, rateKey(ip) ?? 'unknown');
+      if (stop) return send(res, stop);
+      if (!/^(application\/json|text\/plain)\b/i.test(String(req.headers['content-type'] || ''))) return send(res, core.fail(415, 'bad_content_type', 'Send JSON.'));
       let body;
-      try { body = JSON.parse(await readBody(req)); } catch (e) { return e?.status ? fail(res, e.status, e.code, e.message) : fail(res, 400, 'bad_json', 'Invalid JSON.'); }
-      if (!body || typeof body !== 'object' || Array.isArray(body)) return fail(res, 400, 'bad_json', 'Send a JSON object.');
-      for (const k of Object.keys(body)) if (!['input', 'known'].includes(k)) return fail(res, 400, 'bad_field', `Unknown field "${String(k).slice(0, 30)}".`);
-      if (typeof body.input !== 'string' || !body.input.trim() || body.input.length > MAX_INPUT) return fail(res, 400, 'bad_input', 'Paste an address, a payment link or a URL.');
-      const known = body.known == null ? [] : body.known;
-      if (!Array.isArray(known) || known.length > CHECK_LIMITS.maxKnown || !known.every((k) => typeof k === 'string' && ADDR.test(k.toLowerCase()))) return fail(res, 400, 'bad_known', `Saved addresses: at most ${CHECK_LIMITS.maxKnown} 0x addresses.`);
-      let linked = [];
-      try { linked = o.walletsFor ? (await o.walletsFor(sub)) || [] : []; } catch { linked = []; }
-      const out = await engine.run({ input: body.input, known, linked });
-      return send(res, out.ok ? 200 : 422, out);
+      try { body = JSON.parse(await readBody(req)); } catch (e) { return send(res, e?.status ? core.fail(e.status, e.code, e.message) : core.fail(400, 'bad_json', 'Invalid JSON.')); }
+      return send(res, await core.answer(session, body));
     } catch (e) {
       (o.log || (() => {}))(`check failed: ${String(e?.message).slice(0, 160)}`);
-      if (!res.headersSent) fail(res, 500, 'internal', 'Something went wrong. Please try again.');
+      if (!res.headersSent) send(res, core.fail(500, 'internal', 'Something went wrong. Please try again.'));
     }
   }
-  return { handle, engine, path: CHECK_PATH };
+  return { handle, engine: core.engine, path: CHECK_PATH };
 }

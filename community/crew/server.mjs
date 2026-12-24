@@ -405,6 +405,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const { allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies } = env;
   // Mini App "Check before you pay": answers 503 until the Mini App sign-in (lib/miniapp/auth.mjs, agent miniapp-crew)
   // is wired in as requireSession; linked Crew Pass wallets are compared for look-alikes only, never returned
+  // stand-in until lib/miniapp/index.mjs (feat/miniapp-crew) is here; then: createMiniAppApi({ ..., modules: { check: createCheckModule({ walletsFor, log }) } })
   const { createCheckRoute } = await import('./lib/miniapp/check.mjs');
   const miniappCheck = createCheckRoute({ requireSession: null, walletsFor: (sub) => { const m = store.getMemberByTg(sub); return m ? store.walletsOf(m.id).map((w) => w.address) : []; }, log: (m) => log(`check: ${m}`) });
   const api = createCrewApi({ store, cfg, linker, evaluate, notify, log, allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies, alerts, miniappCheck });
