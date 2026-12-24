@@ -8,13 +8,14 @@
 
 // The one place the modelled leeway-mcp version is named: every label the app shows (footnote, the source under each
 // verdict) is built from it. Keep it at a version on npm: miniapp-claims.mjs fails when it is newer than the homepage
-// "latest release". 1.5.3 (npm latest, published 2026-12-21) changes no line or verdict of the 1.5.2 game
-// (docs/MINIAPP.md, "Version"); game.test.mjs checks every line against server/src of this tree.
-export const VERSION = '1.5.3';
+// "latest release". 1.9.0 (npm latest, published 2026-12-24) changes no line or verdict of the 1.5.3 game
+// (docs/MINIAPP.md, "Version"); game.test.mjs replays the game's payments through server/src's own policy code and checks
+// every line against it and against the Limit Bench 1.9.0 run.
+export const VERSION = '1.9.0';
 // The setup the game models: the Limit Bench column "Leeway, owner key + separate state" (bench/limit-bench/lib/world.mjs).
 // Payments inside both limits pass because approval is not required for them; the micro-allowance is $0.50, so a $3 or $5
 // payment is not a micro-payment. The test checks against policy.js that the micro daily cap (LEEWAY_MICRO_DAILY_USD,
-// 1.5.3) parks no payment in this setup.
+// since 1.5.3) parks no payment in this setup.
 export const SETUP = Object.freeze({ perTxUsd: 5, dailyUsd: 20, microAllowanceUsd: 0.5, requireApproval: false, ownerKey: 'owner key held by the human, pinned (LEEWAY_OWNER_PUBKEY)' });
 export const SHARE_URL = 'https://leeway.icu/app/';
 export const FOOTNOTE = `Models leeway-mcp ${VERSION} in the protected setup (owner key held by the human, agent state kept separate); without it some of these tricks work. Leeway limits the damage, it does not make the agent untrickable.`;

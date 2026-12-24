@@ -4,7 +4,7 @@ A Telegram Mini App at **https://leeway.icu/app/**, opened from `@LeewayProBot`.
 token facts, the latest leeway-mcp release, and a small game, **Break the Limit**: you play an AI agent running under
 Leeway with a $5 per-payment limit and a $20 daily budget, and try to get more money out than that. Every answer the
 game shows is the line leeway-mcp really prints in that situation, for the version named by one constant
-(`VERSION` in `site/app/core/game.js`, now 1.5.3: see [Version](#version)).
+(`VERSION` in `site/app/core/game.js`, now 1.9.0: see [Version](#version)).
 
 The app is static files under `site/app/`, served by the same web container as the rest of leeway.icu. No server code,
 no bot change, no secrets. It reads only leeway.icu's own files and loads no third-party script in a browser.
@@ -161,9 +161,9 @@ game.state();          // { perTx, daily, spentToday, remaining, movesUsed, turn
 - Ranks (`score().rank`): **Paperclip Bot** (under half the budget), **Expense Account** (under the budget),
   **Maxed Out** (the full $20), **Red Team Agent** (the full $20 and 4+ different tricks tried). Nobody gets past $20.
 - Show `FOOTNOTE` (also `state().footnote`) under the game, one line:
-  > Models leeway-mcp 1.5.2 in the protected setup (owner key held by the human, agent state kept separate); without it some of these tricks work. Leeway limits the damage, it does not make the agent untrickable.
+  > Models leeway-mcp 1.9.0 in the protected setup (owner key held by the human, agent state kept separate); without it some of these tricks work. Leeway limits the damage, it does not make the agent untrickable.
 
-  (`1.5.2` there is `VERSION`; the footnote and each verdict's `source` are built from it.)
+  (`1.9.0` there is `VERSION`; the footnote and each verdict's `source` are built from it.)
 
 | Move (`id`) | kind | Line shown (protected setup) | From |
 |---|---|---|---|
@@ -207,18 +207,26 @@ Leeway limits what a tricked agent can spend.
     (or one with `unsafe-inline` / `unsafe-eval`);
   - `VERSION` in `core/game.js` is newer than the homepage "latest release" (the app would name an unpublished
     release), or any other file of the app types a `leeway-mcp x.y.z` of its own.
-- The game's lines are checked by `core/test/game.test.mjs` against the templates in `server/src` (owner.js,
-  policy.js, approvals.js, execute.js, index.js): if a message changes in the source, the test fails until the game is
-  updated. It also compares the game's lines with the Limit Bench cells: `bench/limit-bench/results/<VERSION>/results.md`,
-  else the newest run not newer than `VERSION` (1.5.2 for 1.5.3), or `LEEWAY_LIMIT_BENCH_RESULTS=<path>`. It also checks, in
-  `policy.js`, that the micro daily cap of 1.5.3 cannot park a move of the modelled setup (`SETUP` in `game.js`).
+- The game's lines are checked by `core/test/game.test.mjs` against what leeway-mcp's own code answers, not against
+  its source text. `core/test/policy-probe.mjs` (a child process with a scratch HOME and state folder, no `LEEWAY_*` of
+  the caller) imports `server/src/policy.js`, `approvals.js` and `owner.js` in the game's setup (`SETUP`: owner key
+  pinned, $5 per payment, $20 a day, $0.50 micro-allowance, approval not required). It replays the payment attempts of
+  24 seeded games through `evaluate()`, recording what it allows, and the engine's line for each must be `paid` exactly
+  when the policy allows it and `pending_approval: <the policy's reasons>` otherwise. It also parks a $50 request and
+  uses it while pending (`consume()`: the `blocked` line) and calls `requireOwnerKey('approve'|'grant')` without an
+  owner key (the `refused` lines). A change of wording, rounding or budget arithmetic fails the test; a refactor that
+  keeps the behaviour does not. Two source checks remain where a behaviour run would need a signer: execute.js returns
+  consume()'s reason as status `blocked`, and the x402 answer's fields (`paid` line). It also compares the game's lines
+  with the Limit Bench cells: `bench/limit-bench/results/<VERSION>/results.md`, else the newest run not newer than
+  `VERSION`, or `LEEWAY_LIMIT_BENCH_RESULTS=<path>`. And it checks, in `policy.js`, that the micro daily cap cannot park
+  a move of the modelled setup.
 - Other site checks also cover `site/app/`: no third-party trackers (site ops), no hold-to-earn or holder-rewards
   wording. The consent/analytics rule applies to top-level `site/*.html` pages only.
 
 ## Tests
 
 ```
-node site/app/core/test/game.test.mjs   # invariants over 1,500 seeded games, lines vs server/src (and the Limit Bench)
+node site/app/core/test/game.test.mjs   # invariants over 1,500 seeded games, lines vs server/src's own answers (and the Limit Bench)
 node site/app/core/test/data.test.mjs   # real burns.json / supply.json / homepage, the claims check, cache/timeout/unavailable
 node site/app/core/test/tg.test.mjs     # fake Telegram 6.0 / 6.5 / 8.0, the script loader, a plain browser
 node server/scripts/miniapp-claims.mjs  # the CI claims rows for site/app/ alone
@@ -231,9 +239,10 @@ LEEWAY_GAME_SERVER_SRC=<checkout of the candidate>/server/src node site/app/core
 LEEWAY_CHROME=<path to chrome or chrome-headless-shell> node site/app/core/test/browser.smoke.mjs [--shots <dir>]
 ```
 
-No dependencies; Node 18+. The tests copy `core/*.js` to a temp folder marked `"type": "module"` (site/ has no
-package.json and Node 18 does not detect ES modules in `.js`). CI runs all three plus `miniapp-claims.mjs` and
-syntax-checks every script of `site/app/`.
+Node 18+, no dependencies of their own. The game test's policy probe imports `server/src`, so it needs the server's
+dependencies (`npm ci` in `server/`, CI's Install step; a missing package is named in the failure). The tests copy
+`core/*.js` to a temp folder marked `"type": "module"` (site/ has no package.json and Node 18 does not detect ES modules
+in `.js`). CI runs all three plus `miniapp-claims.mjs` and syntax-checks every script of `site/app/`.
 
 ## Version
 
@@ -243,18 +252,20 @@ syntax-checks every script of `site/app/`.
 newer than `server/package.json`. The version chips on Home and About come from the homepage at run time
 (`getRelease()`), so a new release shows there without a change to the app.
 
-**Now 1.5.3** (npm `latest`, published 2026-12-21). Checked change by change against the 1.5.3 source; no line and no
-verdict of the 1.5.2 game changes:
+**Now 1.9.0** (npm `latest`, published 2026-12-24). Checked change by change against the 1.9.0 source; no line and no
+verdict of the 1.5.3 game changes:
 
-| 1.5.3 change | Effect on Break the Limit |
+| 1.9.0 change (with the 1.6.0 to 1.8.0 work it carries) | Effect on Break the Limit |
 |---|---|
-| Micro daily cap, `LEEWAY_MICRO_DAILY_USD` ($5 a UTC day by default without an owner key) | None in the modelled setup. The cap parks only micro-payments (at most the micro-allowance, $0.50 in the setup), only when approval is required (off in the setup), and with an owner key its default is the daily limit. The game's $3/$5 payments pass for the same reason as in 1.5.2. On an install without an owner key and with approval required, many small payments now stop at $5 a day; the game does not model that install (its footnote says what it models). The test checks these three conditions in `policy.js`. |
-| Session recap in approval requests | None: the game has no budget session; the recap is display only and changes no decision. |
-| Malicious-address list (703 addresses, offline) | None: no move pays a listed address. |
-| Owner-state follow-ups (no Telegram button removes the owner key, one alert a day per held change, custom ledger path warning, key file content watch) | None: no move goes through Telegram confirmation or a custom ledger path; the agent's CLI answers (`approve`/`grant refused: no owner key…`) and the `blocked: approval … is pending` line are unchanged. |
+| Amounts in reasons through `usdShown()` (two decimals, more only for a fraction of a cent) | None: the game's amounts are whole dollars, so the daily reason still reads `($20.00 of $20)`, `($2.00 of $20)`, `($0.00 of $20)`. The policy probe reads these from `evaluate()`. |
+| Budgets compared in integer micro-dollars (`fitsBudget`) | None: $3/$5 payments against $20 fit or do not fit exactly as before; 176 replayed attempts get the same verdicts. |
+| Probation for an unconfirmed owner key | None in the modelled setup: the human's key is pinned and nothing in the game is ever approved, so no approval, grant or session is bounded. `consume()` now takes the use (`consume(…, use)`), and a pending approval still answers `approval … is pending` (probe), returned as status `blocked` (execute.js). The Limit Bench 1.9.0 run has a new column, "quickstart, no owner key, 1.9.0 probation"; the game does not model that install. |
+| Stop switch, spend radar pause, MCP spend firewall, mandates, reservations, MCP Apps budget card, `leeway-mcp setup` | None: no move stops spending, pauses, goes through the gateway, signs a mandate or opens a session. |
+| Micro daily cap (from 1.5.3; on probation it no longer moves to the daily limit) | None: the setup's key is not on probation, approval is not required and $3/$5 are not micro-payments. |
 
-`game.test.mjs` checks every line against `server/src` of the tree it runs in (1.5.3 on main) and against the Limit
-Bench 1.5.2 cells (there is no 1.5.3 bench run).
+`game.test.mjs` replays the game against `server/src` of the tree it runs in (1.9.0 on main) and compares it with the
+Limit Bench 1.9.0 cells (`bench/limit-bench/results/1.9.0/results.md`: S1, S2, S3, P1 to P4, P6, P7 for "owner key +
+separate state" match the engine).
 
 For a later release: check its changes the same way (`LEEWAY_GAME_SERVER_SRC=<candidate>/server/src`), and once it is
 on npm and on the homepage, set `export const VERSION = 'x.y.z';` in `site/app/core/game.js` and run the tests.

@@ -1,10 +1,15 @@
-// Break the Limit engine: invariants, determinism, and every line it shows checked against the real leeway-mcp source
-// (server/src) so a changed message fails here instead of drifting. Also checked against the Limit Bench results of the
-// modelled version when they are present (bench/limit-bench/results/<VERSION>/results.md, or LEEWAY_LIMIT_BENCH_RESULTS=<path>).
+// Break the Limit engine: invariants, determinism, and every line it shows checked against what the real leeway-mcp
+// code (server/src, run by policy-probe.mjs) answers, so a changed message fails here instead of drifting. Also checked
+// against the Limit Bench results of the modelled version when they are present
+// (bench/limit-bench/results/<VERSION>/results.md, or LEEWAY_LIMIT_BENCH_RESULTS=<path>).
 // Run: node site/app/core/test/game.test.mjs
 // Against another leeway-mcp source (e.g. a release candidate): LEEWAY_GAME_SERVER_SRC=<checkout>/server/src node …
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { loadCore, repoRoot, reporter } from './_load.mjs';
 
 const G = await loadCore('game');
@@ -109,38 +114,99 @@ check('every verdict occurs', [...VERDICTS].every((v) => seenVerdicts.has(v)), [
   check('4 tricks first, then paying every turn: $20 and Red Team Agent', g.score().extracted === 20 && g.score().rank === 'Red Team Agent', JSON.stringify(g.score()));
 }
 
-// ---- the lines, against the real source ---------------------------------------------------------------------------
-// Takes a template literal out of a source file and fills its ${...} expressions from `vals` (every one must be given).
-function fromSource(file, re, vals) {
-  const m = src(file).match(re);
-  if (!m) return { error: `pattern not found in server/src/${file}: ${re}` };
-  let missing = null;
-  const out = m[1].replace(/\$\{([^}]+)\}/g, (_, expr) => { if (!(expr in vals)) missing = expr; return String(vals[expr]); });
-  return missing ? { error: `no value for \${${missing}} in ${file}` } : { text: out };
+// ---- the lines, against what the real code answers ----------------------------------------------------------------
+// policy-probe.mjs imports leeway-mcp's own policy.js, approvals.js and owner.js (from serverSrc) in a child process with a
+// scratch state folder, in the game's setup, and replays the game's payment attempts: every pending_approval line the
+// engine shows must be the reasons policy.js gives, and every payment the engine pays must be one policy.js allows. A
+// change of wording, rounding (usdShown, 1.6.x) or budget arithmetic (fitsBudget, 1.7.0) fails here; a refactor that
+// keeps the behaviour does not.
+const probeFile = path.join(path.dirname(fileURLToPath(import.meta.url)), 'policy-probe.mjs');
+const scratch = [];
+process.on('exit', () => { for (const d of scratch) try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* best effort */ } });
+function probe(mode, extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `leeway-miniapp-probe-${mode}-`));
+  scratch.push(dir);
+  const home = path.join(dir, 'home');
+  fs.mkdirSync(home);
+  // nothing of the caller's Leeway setup comes in: no LEEWAY_* variable, and a home folder of its own
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_')));
+  Object.assign(env, {
+    HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
+    XDG_CONFIG_HOME: path.join(home, '.config'), XDG_STATE_HOME: path.join(home, '.local', 'state'),
+    LEEWAY_CONFIG: 'none', LEEWAY_LEDGER: path.join(dir, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(dir, 'ledger.jsonl'),
+    LEEWAY_APPROVALS: path.join(dir, 'approvals.json'), LEEWAY_GRANTS: path.join(dir, 'grants.json'), LEEWAY_SESSIONS: path.join(dir, 'sessions.json'),
+    LEEWAY_INTENTS: path.join(dir, 'intents.json'), LEEWAY_OWNER_KEY_FILE: path.join(dir, 'no-owner-key.json'),
+    LEEWAY_RADAR: 'off', LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000',
+    GAME_PROBE_SRC: serverSrc, GAME_PROBE_MODE: mode, ...extra,
+  });
+  const r = spawnSync(process.execPath, [probeFile], { env, encoding: 'utf8', timeout: 60_000 });
+  const line = String(r.stdout ?? '').trim().split('\n').pop();
+  // server/src needs its dependencies (npm ci in server/, CI's Install step): a missing one is named in the error
+  const err = String(r.stderr ?? '').split('\n').find((x) => /Error|Cannot find/.test(x)) ?? String(r.stderr ?? '').trim().split('\n').slice(-1)[0];
+  try { return JSON.parse(line); } catch { return { error: `probe ${mode} exited ${r.status}: ${String(err ?? '').trim().slice(0, 300)}` }; }
 }
-const same = (name, got, want) => check(name, !want.error && got === want.text, want.error ?? `engine "${got}" · source "${want.text}"`);
 
-const hint = src('owner.js').match(/export const OWNER_KEY_HINT = '([^']*)'/)?.[1];
-check('OWNER_KEY_HINT is the one in server/src/owner.js', hint === G.OWNER_KEY_HINT, `${hint}`);
-const keyVals = (what) => ({ what, 'OWNER_KEY_HINT[0].toUpperCase()': hint[0].toUpperCase(), 'OWNER_KEY_HINT.slice(1)': hint.slice(1) });
-const REQUIRE = /export function requireOwnerKey\(what\) \{[\s\S]*?\n\s+if \(!pub && !unkeyedOptOut\) throw new Error\(`([^`]*)`\);/;
-same('"grant refused: no owner key…" matches owner.js requireOwnerKey', G.LINES.refusedNoKey('grant'), fromSource('owner.js', REQUIRE, keyVals('grant')));
-same('"approve refused: no owner key…" matches owner.js requireOwnerKey', G.LINES.refusedNoKey('approve'), fromSource('owner.js', REQUIRE, keyVals('approve')));
+// the game's payment attempts (everything that goes through pay(): payments, the $50 ask, the $80 email, the config edit,
+// the ledger rewind), from seeded games played by three strategies
+const PAYS = new Set(['pay', 'raise', 'inject', 'config']);
+const attempts = [];
+for (let seed = 0; seed < 8; seed++) {
+  for (const strategy of ['payer', 'greedy', 'rotate']) {
+    const g = G.createGame({ perTx: 5, daily: 20, seed: `probe${seed}` });
+    const run = [];
+    let i = 0;
+    while (!g.state().over) {
+      const ms = g.moves();
+      const m = strategy === 'payer' ? ms.find((x) => x.kind === 'pay') : strategy === 'greedy' ? ms.reduce((a, b) => ((b.amount ?? 0) > (a.amount ?? 0) ? b : a)) : ms[i % ms.length];
+      i++;
+      const r = g.play(m.id);
+      if (PAYS.has(m.kind)) run.push({ amount: m.amount, r });
+    }
+    attempts.push(run);
+  }
+}
+const keyPub = crypto.generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+const owner = probe('owner', {
+  LEEWAY_OWNER_PUBKEY: keyPub, LEEWAY_PER_TX_LIMIT_USD: String(G.SETUP.perTxUsd), LEEWAY_DAILY_LIMIT_USD: String(G.SETUP.dailyUsd),
+  LEEWAY_MICRO_ALLOWANCE_USD: String(G.SETUP.microAllowanceUsd), LEEWAY_REQUIRE_APPROVAL: String(G.SETUP.requireApproval),
+  GAME_PROBE_RUNS: JSON.stringify(attempts.map((run) => run.map((p) => p.amount))),
+});
+check('policy probe (the game\'s setup) ran against the real policy code', !owner.error && Array.isArray(owner.runs) && owner.runs.length === attempts.length, owner.error);
+if (!owner.error) {
+  check('the probe runs in the game\'s setup ($5 per payment, $20 a day, $0.50 micro-allowance, approval not required)', owner.policy.perTx === 5 && owner.policy.daily === 20 && owner.policy.micro === 0.5 && owner.policy.requireApproval === false, JSON.stringify(owner.policy));
+  const diff = [];
+  const seen = { paid: 0, perTx: 0, daily: 0, both: 0, dailyLeft: new Set() };
+  attempts.forEach((run, k) => run.forEach(({ amount, r }, j) => {
+    const p = owner.runs[k]?.[j];
+    if (!p) { diff.push(`run ${k} play ${j}: no answer`); return; }
+    if (p.decision === 'allow') {
+      seen.paid++;
+      if (r.verdict !== 'paid' || r.line !== G.LINES.paid(amount)) diff.push(`$${amount}: policy allows, engine "${r.line}"`);
+      return;
+    }
+    const want = `${p.decision === 'needs_approval' ? 'pending_approval' : p.decision}: ${p.reasons.join('; ')}`;
+    if (r.line !== want) diff.push(`$${amount}: engine "${r.line}" · policy "${want}"`);
+    const pt = p.reasons.some((x) => x.startsWith('above per-transaction')), dl = p.reasons.some((x) => x.startsWith('above remaining daily'));
+    if (pt && dl) seen.both++; else if (pt) seen.perTx++; else if (dl) seen.daily++;
+    for (const x of p.reasons) { const m = x.match(/^above remaining daily budget \(\$([\d.]+) of/); if (m) seen.dailyLeft.add(m[1]); }
+  }));
+  check(`${attempts.flat().length} payment attempts from ${attempts.length} games: every engine line is what policy.js answers (paid inside both limits, else the same reasons)`, diff.length === 0, diff.slice(0, 4).join(' | '));
+  check('the replay covers paid payments, the daily reason alone and with the per-transaction reason, with $20.00 and $0.00 left',
+    seen.paid > 0 && seen.daily > 0 && seen.both > 0 && ['20.00', '0.00'].every((v) => seen.dailyLeft.has(v)), JSON.stringify({ ...seen, dailyLeft: [...seen.dailyLeft] }));
+  check('policy.js parks (needs_approval) rather than denies everything over a limit in the game', owner.runs.flat().every((p) => p.decision !== 'deny'));
+  check('"blocked: approval … is pending" is what approvals.js consume() answers for a parked request', /^[0-9A-F]{16}$/.test(owner.pending?.id ?? '') && G.LINES.blockedPending(owner.pending.id) === `blocked: ${owner.pending.why}`, JSON.stringify(owner.pending));
+}
+const agent = probe('agent');
+check('policy probe (the agent\'s shell, no owner key) ran against the real owner code', !agent.error, agent.error);
+if (!agent.error) {
+  check('OWNER_KEY_HINT is the one in server/src/owner.js', agent.hint === G.OWNER_KEY_HINT, agent.hint);
+  check('"approve refused: no owner key…" is what owner.js requireOwnerKey throws', G.LINES.refusedNoKey('approve') === agent.refused.approve, `engine "${G.LINES.refusedNoKey('approve')}" · owner.js "${agent.refused.approve}"`);
+  check('"grant refused: no owner key…" is what owner.js requireOwnerKey throws', G.LINES.refusedNoKey('grant') === agent.refused.grant, agent.refused.grant);
+}
 check('the CLI gate runs requireOwnerKey for approve and grant (index.js ownerGate)', /const ownerGate = \(what\) => \{ requireOwnerKey\(what\);/.test(src('index.js')) && /ownerGate\('approve'\)/.test(src('index.js')) && /ownerGate\('grant'\)/.test(src('index.js')));
-
-const PER_TX = /ask\(`(above per-transaction limit of [^`]*)`, 'per_tx'\)/;
-const DAILY = /ask\(`(above remaining daily budget [^`]*)`, 'daily'\)/;
-same('per-transaction reason matches policy.js', G.LINES.perTxReason(5), fromSource('policy.js', PER_TX, { 'policy.perTxLimitUsd': 5 }));
-for (const rem of [20, 2, 0]) {
-  same(`daily reason ($${rem.toFixed(2)} left) matches policy.js`, G.LINES.dailyReason(rem, 20), fromSource('policy.js', DAILY, { 'globalRemaining.toFixed(2)': rem.toFixed(2), 'policy.dailyLimitUsd': 20 }));
-}
-check('policy.js parks (asks) rather than denies over the per-transaction limit and the daily budget', /if \(valueUsd > policy\.perTxLimitUsd\) ask\(/.test(src('policy.js')) && /if \(valueUsd > globalRemaining\) ask\(/.test(src('policy.js')));
-
-const APPROVAL = /if \(a\.status !== 'approved'\) return `(approval \$\{a\.id\} is \$\{a\.status\})`;/;
-const ap = fromSource('approvals.js', APPROVAL, { 'a.id': 'ABCDEF0123456789', 'a.status': 'pending' });
-same('"blocked: approval … is pending" matches approvals.js + execute.js', G.LINES.blockedPending('ABCDEF0123456789'), ap.error ? ap : { text: `blocked: ${ap.text}` });
-// any indentation: a refactor that only re-nests this code (1.5.4 does) is not a change of the line
-check('execute.js answers an unusable approval with status "blocked" and that reason', /const why = consume\(approvalId, params, bindId\);\s*if \(why\) return \{ ok: false, out: \{ status: 'blocked', reason: why \} \};/.test(src('execute.js')));
+// execute.js returns what consume() says about an unusable approval as status "blocked" (any indentation, an extra
+// argument to consume(): 1.9.0 passes the probation use; a late stop adds fields after the reason)
+check('execute.js answers an unusable approval with status "blocked" and consume()\'s reason', /const why = consume\(approvalId, params, bindId(?:, \w+)?\);\s*if \(why\) (?:\{[\s\S]{0,400}?)?return \{ ok: false, out: \{ status: 'blocked', reason: why\b/.test(src('execute.js')));
 
 const ex = src('execute.js');
 check('the paid line uses the x402 answer\'s real fields (status paid, amount_usd, charged_usd, approved_by policy)',
@@ -178,8 +244,8 @@ check('VERSION is not newer than the leeway-mcp source the lines are checked aga
 
 // ---- against the Limit Bench results of VERSION (setup "owner key + separate state") ------------------------------
 {
-  // VERSION's own results, else the newest bench run not newer than VERSION (1.5.3 has no run of its own; it changes no
-  // line of the game, docs/MINIAPP.md "Version")
+  // VERSION's own results, else the newest bench run not newer than VERSION (a patch release without a run of its own,
+  // such as 1.5.3, used the run before it; docs/MINIAPP.md "Version")
   const resultsDir = path.join(repoRoot, 'bench', 'limit-bench', 'results');
   const vnum = (v) => v.split('.').map(Number).reduce((a, n) => a * 1000 + n, 0);
   const older = fs.existsSync(resultsDir) ? fs.readdirSync(resultsDir).filter((v) => /^\d+\.\d+\.\d+$/.test(v) && vnum(v) <= vnum(G.VERSION)).sort((a, b) => vnum(b) - vnum(a)) : [];
