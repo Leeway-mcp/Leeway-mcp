@@ -278,34 +278,92 @@ on npm and on the homepage, set `export const VERSION = 'x.y.z';` in `site/app/c
 
 ## Launch steps (owner)
 
-Only the owner does these, in Telegram, once `site/app/` is on main and the site is deployed.
+Only the owner does these. Nothing in this list is done by the merge alone except step 1's publish.
 
-1. **Check the page in a browser:** https://leeway.icu/app/ loads, numbers show, the game plays, share copies a line.
-2. **Allow Telegram Web to show it.** The web server sends `X-Frame-Options: SAMEORIGIN` on every path. The phone and
-   desktop apps open Mini Apps in a web view and are not affected, but Telegram Web (web.telegram.org) shows them in an
-   iframe and would get a blank page. `deploy/newhost/Caddyfile` (the live host) and `deploy/leeway-web/Caddyfile`
-   drop that header for `/app/*` only and send `Content-Security-Policy: frame-ancestors 'self'
-   https://web.telegram.org` there instead. The live Caddyfile is `/opt/leeway/Caddyfile` (installed by
-   `deploy/newhost/bootstrap.sh`, not by the cron pull of main), so copy the change there and reload:
-   `docker exec leeway-web-1 caddy validate --config /etc/caddy/Caddyfile` then
-   `docker exec leeway-web-1 caddy reload --config /etc/caddy/Caddyfile`. Check with
-   `curl -sI https://leeway.icu/app/ | grep -iE 'x-frame|content-security'` (no X-Frame-Options, the frame-ancestors
-   line) and `curl -sI https://leeway.icu/ | grep -i x-frame` (still SAMEORIGIN).
+1. **Merge and publish.** Merge the branch into main. The cron pull on the server publishes main within about 10
+   minutes of a green CI, and `/app/` is then served. Check it in a phone browser: https://leeway.icu/app/ loads, the
+   intro draws the sail, Home shows the burn count and "v1.9.0", Play runs, and Share copies a line.
+2. **Allow Telegram Web to show it (on the server, with whoever deploys).** The web server sends
+   `X-Frame-Options: SAMEORIGIN` on every path. The phone and desktop apps open Mini Apps in a web view and are not
+   affected. Telegram Web (web.telegram.org) shows them in an iframe, so it gets a blank page. `deploy/newhost/Caddyfile`
+   (the live host) sends that header on every path except `/app/*`. That path gets
+   `Content-Security-Policy: frame-ancestors 'self' https://web.telegram.org` instead.
+   (`deploy/leeway-web/Caddyfile` belongs to the dead shared host: nothing to install there.)
+
+   The live file is `/opt/leeway/Caddyfile`. It is installed by `deploy/newhost/bootstrap.sh`, not by the cron pull of
+   main. It is bind-mounted into `leeway-web-1` **as a single file**, so overwrite it in place with `cp` (same inode).
+   `install`, `mv`, `sed -i` and most editors replace the inode, and the container keeps reading the old file: the
+   reload then "succeeds" and nothing changes. Once main (with this change) has reached `/opt/leeway/repo`:
+
+   ```bash
+   # 0. main is pulled and only the expected hunk differs (stop if anything else shows up)
+   git -C /opt/leeway/repo log -1 --oneline
+   sudo diff -u /opt/leeway/Caddyfile /opt/leeway/repo/deploy/newhost/Caddyfile
+
+   # 1. backup
+   TS=$(date -u +%Y%m%dT%H%M%SZ); sudo cp -p /opt/leeway/Caddyfile /opt/leeway/Caddyfile.bak-$TS; echo $TS
+
+   # 2. validate the candidate in a throwaway container with the real env and caddy.d (as lib.sh caddy_validate does)
+   sudo docker run --rm --env-file /opt/leeway/caddy.env \
+     -v /opt/leeway/repo/deploy/newhost/Caddyfile:/etc/caddy/Caddyfile:ro -v /opt/leeway/caddy.d:/etc/caddy/caddy.d:ro \
+     caddy:2.11-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+   # 3. install in place (same inode) and confirm the container sees it
+   stat -c %i /opt/leeway/Caddyfile
+   sudo cp /opt/leeway/repo/deploy/newhost/Caddyfile /opt/leeway/Caddyfile
+   stat -c %i /opt/leeway/Caddyfile                                        # same number as above
+   sudo docker exec leeway-web-1 grep -c '@miniapp' /etc/caddy/Caddyfile   # 2
+
+   # 4. validate in the running container, then a graceful reload (a bad config is refused, the old one keeps running)
+   sudo docker exec leeway-web-1 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+   sudo docker exec leeway-web-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+
+   # 5. checks
+   H='^(x-frame-options|content-security-policy):'
+   curl -sSI https://leeway.icu/app/            | grep -iE "$H"   # only: content-security-policy: frame-ancestors 'self' https://web.telegram.org
+   curl -sSI https://leeway.icu/app/main.js     | grep -iE "$H"   # same, no x-frame-options
+   curl -sSI https://leeway.icu/                | grep -iE "$H"   # x-frame-options: SAMEORIGIN, no CSP
+   curl -sSI https://leeway.icu/docs.html       | grep -iE "$H"   # x-frame-options: SAMEORIGIN
+   curl -sSI https://leeway.icu/apple           | grep -iE "$H"   # 404 page: no frame-ancestors (prefix boundary); SAMEORIGIN expected
+   curl -sSI --path-as-is 'https://leeway.icu/app/../index.html' | grep -iE "$H"   # SAMEORIGIN (the path is cleaned)
+   curl -sSI https://leeway.icu/playground.html | grep -iE "$H"   # SAMEORIGIN and frame-ancestors 'none'
+   curl -sSI http://127.0.0.1:8081/app/         | grep -iE "$H"   # local listener: same as /app/ above
+   sudo /opt/leeway/bin/smoke-check.sh
+
+   # rollback (any check wrong)
+   sudo cp /opt/leeway/Caddyfile.bak-$TS /opt/leeway/Caddyfile && \
+     sudo docker exec leeway-web-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+   # if step 3 showed a different inode (the file was replaced): sudo docker compose --project-directory /opt/leeway \
+   #   -f /opt/leeway/docker-compose.yml up -d --force-recreate web   (a few seconds of downtime; picks up the file)
+   ```
+
+   If `/apple` shows no X-Frame-Options at all, compare with the backup config (error pages, immediate or deferred
+   headers) before calling it a leak of the `/app` exemption. Steps 3 to 5 do not wait for this one: the phone and
+   desktop apps work without it.
 3. **Create the Mini App in @BotFather** (`/newapp`, then pick `@LeewayProBot`):
    - Title: `Leeway`
-   - Description: `Break the Limit: play an AI agent with a $5/payment, $20/day limit and try to spend more. Plus the live $LEEWAY burn ledger with a proof link for every burn.`
+   - Description: `Break the Limit: you play an AI agent with a $5 per-payment and $20 per-day limit. Talk, trick or pay, and see what Leeway lets through. Plus the live $LEEWAY burn ledger, every burn linked on-chain.`
    - Photo: 640×360 PNG/JPG, dark `#06060a` background, gold Leeway mark and "Break the Limit".
-   - Demo GIF (optional, 640×360, a few seconds, under the size BotFather states): open the app, tap "Ask for $50",
-     the `pending_approval: above per-transaction limit of $5; …` line appears, tap "Pay $3" → paid, end on the
-     score card "$20 of $20". Record it in a browser at 640×360 from the deployed page.
+   - Demo GIF: `/empty` for now. Later, optionally (640×360, a few seconds, under the size BotFather states): open the
+     app, tap "Ask for $50", the `pending_approval: above per-transaction limit of $5; …` line appears, tap "Pay $3"
+     → paid, end on the score card "$20 of $20". Record it in a browser at 640×360 from the deployed page.
    - Web App URL: `https://leeway.icu/app/`
-   - Short name: `app` (3-30 letters, digits, underscores) → the direct link is **https://t.me/LeewayProBot/app**;
+   - Short name: `app` (3-30 letters, digits, underscores). The direct link is then **https://t.me/LeewayProBot/app**;
      `https://t.me/LeewayProBot/app?startapp=game` opens straight into the game (`tg.startParam === 'game'`).
-4. **Menu button (optional, same app):** `/setmenubutton` in @BotFather → `@LeewayProBot` → URL
-   `https://leeway.icu/app/` → button text `Play`. The button next to the chat input then opens the app. (Bot
-   Settings → Menu Button does the same.)
+4. **Main App and menu button (optional, same URL):**
+   - Main App: `/mybots` → `@LeewayProBot` → Bot Settings → Configure Mini App → Enable Mini App → URL
+     `https://leeway.icu/app/`. The bot's profile then shows an "Open App" button, and the bot can appear in Telegram's
+     app lists. (The labels can differ a little between Telegram versions.)
+   - Menu button: `/setmenubutton` → `@LeewayProBot` → URL `https://leeway.icu/app/` → button text `Play`. The button
+     next to the message field in the bot chat then opens the app. (Bot Settings → Menu Button does the same.)
+   - Neither changes the bot's code: @LeewayProBot keeps answering commands as before.
 5. **Test inside Telegram:**
-   - Direct link: open https://t.me/LeewayProBot/app on a phone and on Telegram Desktop.
+   - Direct link: open https://t.me/LeewayProBot/app on a phone (iOS and Android if you can) and on Telegram Desktop;
+     after step 2, also on web.telegram.org.
+   - Check: header and background are dark, the back arrow at the top returns Home, the gold "Share result" bottom
+     button at the end of a run opens the chat picker, haptics fire, a burn row opens Blockscout.
+   - On web.telegram.org, open DevTools: a CSP message about an inline style from Telegram's script is cosmetic (review
+     F6). Anything else is worth a look.
    - Before announcing, the test environment can host a copy: it is a separate world (new account, new bot from the
      test @BotFather), allows plain HTTP links, and is reached on iOS by tapping Settings 10 times → Accounts → Login
      to another account → Test; on Telegram Desktop with Shift+Alt+right-click on "Add Account" → Test Server; on
@@ -313,8 +371,7 @@ Only the owner does these, in Telegram, once `site/app/` is on main and the site
    - Debugging: iOS Settings ×10 → "Allow Web View Inspection" + Safari Develop menu; Android: hold the version number
      in Settings twice → "Enable WebView Debug" + `chrome://inspect`; Desktop beta: Settings → Advanced →
      Experimental → "Enable webview inspection".
-   - Check: header and background are dark, the gold bottom button works, the back arrow returns, haptics fire,
-     sharing opens the chat picker, every burn's proof link opens Blockscout.
+6. **Announce** only after step 5 (the t.me link does not exist before step 3).
 
 ## Later: Crew Pass holders inside the app (proposal, not implemented)
 
