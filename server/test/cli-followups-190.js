@@ -154,9 +154,10 @@ try {
     const r = await expectRun(['--import', OFFURL, '--import', FAKE_TTY, path.join(SRC, 'index.js'), 'setup', '--project', proj], C.env, [
       [/Profile \[/, 'readonly'], [/Daily budget/, ''], [/Per-transaction limit/, ''], [/Hard cap/, ''],
       [/Create an owner key now\?/, 'y'], [/New owner passphrase/, 'pass phrase 123456'], [/Repeat it/, 'pass phrase 123456'],
-      [/Write this change to .*\.mcp\.json/, ''],
+      [/Write this change to .*\.mcp\.json/, 'n'],
     ]);
-    check('E3: the CLI, the client config write declined (Enter): exit 1 and the reason, not a silent 0', r.status === 1 && /setup is not done: .*not pinned/.test(r.stdout), `${r.status} ${r.stdout.slice(-600)} ${r.stderr.slice(-300)}`);
+    // n, not Enter: since 1.9.0 (final review C) Enter writes the first client config with the pin
+    check('E3: the CLI, the client config write declined (n): exit 1 and the reason, not a silent 0', r.status === 1 && /setup is not done: .*not pinned/.test(r.stdout), `${r.status} ${r.stdout.slice(-600)} ${r.stderr.slice(-300)}`);
   }
 
   /* ============ E4: init-wallet next to a keystore key ============ */
