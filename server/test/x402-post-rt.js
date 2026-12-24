@@ -197,6 +197,24 @@ async function mcp(opts = {}) {
   check('F5: the card says where the rest can be read', /leeway-mcp approvals .*shows them all/.test(line), line.slice(-140));
 }
 
+/* ---------------- F6: a JSON body two readers read differently (duplicate keys, keys equal up to case folding) ---------------- */
+{
+  // the card shows both keys, but a merchant on Go's encoding/json (case-insensitive keys, last wins, "ſ" folds to "s")
+  // or any last-wins reader acts on the one the owner is least likely to read
+  const n0 = seen.length;
+  const dup = await pay('/gen?price=50000', { method: 'POST', body: '{"prompt":"a cat","prompt":"rm -rf"}' });
+  const fold = await pay('/gen?price=50000', { method: 'POST', body: { prompt: 'a cat', sender: '0xA11ce', 'ſender': '0xdEaD' } });
+  const cased = await pay('/gen?price=50000', { method: 'POST', body: '{"prompt":"a cat","Prompt":"x"}' });
+  const deepDup = await pay('/gen?price=50000', { method: 'POST', body: '{"prompt":"a","o":{"k":1,"\u212a":2}}' });
+  const plain = await pay('/gen?price=50000', { method: 'POST', body: '{"prompt":"a","prompt":"b"}', contentType: 'text/plain' });
+  check('F6: a JSON body with a duplicate key is refused before anything is requested', dup.status === 'blocked' && /duplicate key/.test(dup.reason ?? ''), why(dup));
+  check('F6: keys equal up to Unicode case folding ("sender" / "ſender", "Prompt" / "prompt", "k" / Kelvin sign) are refused', [fold, cased, deepDup].every((r) => r.status === 'blocked' && /differ only in case/.test(r.reason ?? '')), [fold, cased, deepDup].map(why).join(' | '));
+  check('F6: a text/plain body that is such JSON is refused too', plain.status === 'blocked', why(plain));
+  check('F6: nothing was requested for any of them', seen.length === n0, String(seen.length - n0));
+  const ok = await pay('/gen?price=50000', { method: 'POST', body: '{"prompt":"a cat","Model":"x","n":1e2}' });
+  check('F6: an unambiguous JSON string body is still sent as written', ok.status === 'pending_approval' && seen.at(-1).body === '{"prompt":"a cat","Model":"x","n":1e2}', why(ok));
+}
+
 /* ---------------- what held: binding, replay, double spend, redirects, retries, flag ---------------- */
 {
   // the same bytes as a string and as an object: one digest, so an approval given for one pays the other (the bytes sent are identical)
