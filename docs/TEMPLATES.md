@@ -73,10 +73,13 @@ Companion (optional): the `x402-api-consumer` policy template (only the API host
 
 The merchant allowlist in an untrusted config file narrows who may be paid, but it does not make a merchant "known" to
 the new-recipient check ([SCREENING.md](SCREENING.md#new-recipients-first-payments)): the first payment to each listed
-merchant is parked once, and paid ones are known from then on. On an install Leeway has already started on, setting
-the allowlist where there was none (or adding a budget for a new counterparty) is in force from the next start, but
-the change is held until you confirm it, and only then do its entries count as known to you (1.9.0). The plan row says
-so.
+merchant is parked once, and paid ones are known from then on. That stays so after any confirmation: only the MCP
+client config env (or a trusted, root-owned file on Linux or macOS) can make a counterparty known. On an install
+Leeway has already started on, setting the allowlist where there was none (or adding a budget for a new counterparty)
+restricts spending from the next start, and Leeway also holds the change for you (1.9.0), because it adds
+counterparties the owner state did not have; `doctor` lists it until you confirm it. With no owner key and no Telegram
+owner chat anchored, or with the owner key on probation, nothing can confirm it: it stays held while `config.env` has
+those entries, and the allowlist still applies. The plan row says which case you are in.
 
 ### trading-bot
 

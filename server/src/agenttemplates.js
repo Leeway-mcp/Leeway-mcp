@@ -339,7 +339,13 @@ export function planApply({ wanted, env = {}, values = {}, trusted = false, loos
           // chat anchored before that key could confirm it (owner.telegramConfirms)
           : owner.probation && !owner.telegramConfirms ? 'the owner key in force is on probation (unconfirmed: Leeway cannot tell whether you or the agent created it), and `leeway-mcp owner-key confirm` cannot confirm a loosening with it, so the looser value would never apply'
             : null;
-  const confirmHow = owner?.probation ? 'the button in the Telegram owner chat (anchored before the owner key, which is on probation)' : 'your owner key (`leeway-mcp owner-key changes`, then `owner-key confirm <id>`) or the Telegram owner chat';
+  const confirmHow = owner?.probation ? 'the button in the Telegram owner chat (anchored before the owner key, which is on probation)'
+    : owner?.mode !== 'key' ? 'the button in the Telegram owner chat' : 'your owner key (`leeway-mcp owner-key changes`, then `owner-key confirm <id>`) or the Telegram owner chat';
+  // a held change nothing on this install can confirm: no owner key and no Telegram owner chat anchored (the first owner
+  // key created later is adopted on probation, which cannot confirm it either), or an owner key on probation without a
+  // Telegram owner chat anchored before it (ownerstate.js NO_CONFIRMER, ownertrust.js probationMayConfirm)
+  const noConfirmer = Boolean(owner?.anchored) && owner.mode !== 'key' && owner.mode !== 'opt-out' && !owner.telegram;
+  const stuck = noConfirmer || Boolean(owner?.anchored && owner.probation && !owner.telegramConfirms);
   const next = { ...values };
   const rows = [];
   const keys = Object.keys(wanted);
@@ -384,12 +390,21 @@ export function planApply({ wanted, env = {}, values = {}, trusted = false, loos
       // 1.9.0 (ownerstate.js knownGained, round 1 item 72): an allowlist set where there was none, or a budget for a new
       // counterparty, restricts spending at once, but makes those counterparties known to the owner (no new-recipient or
       // look-alike check): with an anchored owner state that part is HELD until the owner confirms the change
-      const gained = !owner?.anchored || d !== 'tighter' ? []
+      // (with the opt-out anchored nothing is held: the engine applies it unprotected)
+      const gained = !owner?.anchored || owner.mode === 'opt-out' || d !== 'tighter' ? []
         : kind === 'allowlist' ? (!a.length && b.length ? b : [])
           : kind === 'budgets' ? Object.keys(b).filter((n) => !Object.hasOwn(a, n)) : [];
       if (gained.length) {
         row.known = gained;
-        row.note = `in force at the next start, but ${gained.length > 1 ? 'these entries count' : 'this entry counts'} as known to you (no new-recipient or look-alike check) only once you confirm the change with ${owner.probation && !owner.telegramConfirms ? 'a confirmed owner key (yours is on probation, so it stays held: they keep the new-recipient check)' : confirmHow}`;
+        // what confirming gives: an untrusted config file (every file on Windows) never makes a counterparty known (policy.js
+        // configKnownNames reads the environment before the file), so its entries keep the new-recipient and look-alike
+        // checks, confirmed or not; only a trusted file's entries count as known once the change is confirmed
+        const many = gained.length > 1;
+        row.note = `in force at the next start, and HELD for you (it adds ${many ? 'counterparties' : 'a counterparty'} the owner state did not have; doctor lists it): ${stuck
+          ? `nothing on this install can confirm it (${noConfirmer ? 'no owner key or Telegram owner chat is anchored' : 'the owner key is on probation'}), so it stays held while config.env has ${many ? 'them' : 'it'}; it still restricts spending`
+          : `confirm it with ${confirmHow}`}${trusted
+          ? (stuck ? '' : `, and only then ${many ? 'these entries count' : 'this entry counts'} as known to you (no new-recipient or look-alike check)`)
+          : `. ${many ? 'These entries never count' : 'This entry never counts'} as known to you from config.env, confirmed or not: the new-recipient and look-alike checks stay`}`;
       }
     }
     rows.push(row);
@@ -407,7 +422,7 @@ export function planApply({ wanted, env = {}, values = {}, trusted = false, loos
     }
   }
   const same = JSON.stringify(Object.entries(values).sort()) === JSON.stringify(Object.entries(next).sort());
-  return { rows, values: next, changed: !same, loosened, kept: rows.filter((r) => r.status === 'kept').map((r) => r.key), overridden: rows.filter((r) => r.status === 'overridden').map((r) => r.key), known: rows.filter((r) => r.known).map((r) => r.key), errors };
+  return { rows, values: next, changed: !same, loosened, kept: rows.filter((r) => r.status === 'kept').map((r) => r.key), overridden: rows.filter((r) => r.status === 'overridden').map((r) => r.key), known: rows.filter((r) => r.known).map((r) => r.key), knownStuck: stuck, knownEver: Boolean(trusted), errors };
 }
 
 /**
@@ -607,7 +622,7 @@ export async function templateMain(argv, io) {
     out(`\n✓ wrote ${file}${backup ? ` (backup: ${backup})` : ''}`);
     out('Restart your MCP client (or the Leeway server) so it starts with these settings, then check: npx -y leeway-mcp doctor');
     if (plan.loosened.length) out(`At the next start Leeway HOLDS ${plan.loosened.join(', ')} (the stricter value stays in force) until you confirm: ${owner?.probation ? 'with the button in the Telegram owner chat (your owner key is on probation, so owner-key confirm cannot)' : 'npx -y leeway-mcp owner-key changes, then owner-key confirm <id>, in your own terminal'}.`);
-    if (plan.known.length) out(`${plan.known.join(' and ')}: the new entries restrict spending from the next start; Leeway holds the change until you confirm it (npx -y leeway-mcp owner-key changes), and until then they still get the new-recipient check.`);
+    if (plan.known.length) out(`${plan.known.join(' and ')}: the new entries restrict spending from the next start, and Leeway holds the change for you because it adds counterparties (doctor lists it): ${plan.knownStuck ? 'nothing on this install can confirm it, so it stays held while config.env has them' : owner?.probation || owner?.mode !== 'key' ? 'confirm it with the button in the Telegram owner chat' : 'confirm it with npx -y leeway-mcp owner-key changes, then owner-key confirm <id> (or the Telegram owner chat)'}${plan.knownEver ? (plan.knownStuck ? '.' : '; then they count as known to you.') : '. Entries in config.env never count as known to you, confirmed or not: they keep the new-recipient and look-alike checks (the MCP client config env is where an entry can become known).'}`);
     out('config.env is a file the agent may be able to edit: once Leeway has started, a limit raised there is held for your owner key, but the tool profile is not. For an agent with a shell, also put these settings in the MCP client config env, or isolate Leeway (docs/ISOLATION.md).');
     if (io.init) out('Next, in your own terminal: npx -y leeway-mcp setup   (creates the owner key and writes its pin into your MCP client configs; its wizard starts from these values).');
   }
