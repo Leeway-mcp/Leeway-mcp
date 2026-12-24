@@ -165,7 +165,8 @@ async function mcp(opts = {}) {
 
 /* ---------------- F4: a long host name pushes "POST" out of the summary the owner reads ---------------- */
 {
-  const long = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.example`;
+  // a 253-character host name (the DNS maximum): the summary names it twice (merchant and URL, the URL cut at 120)
+  const long = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(53)}.example`;
   const url = `https://${long}/v1/outputs`;
   const before = process.env.LEEWAY_X402_POST_HOSTS;
   process.env.LEEWAY_X402_POST_HOSTS = long;
@@ -174,9 +175,9 @@ async function mcp(opts = {}) {
     return new Response('{}', { status: 402, headers: { 'PAYMENT-REQUIRED': b64({ x402Version: 2, resource: { url: u }, accepts: accepts('50000') }) } });
   };
   const r = await payX402(ctx, { url, method: 'POST', body: { model: 'flux', prompt: 'x' }, fetchImpl });
-  check('F4 setup: parked', r.status === 'pending_approval', why(r));
+  check('F4 setup: parked (host name of 253 characters)', r.status === 'pending_approval' && long.length === 253, why(r));
   const a = getApproval(r.approval_id);
-  const summaryLine = approvalLines(a, formats.plain)[2];
+  const summaryLine = approvalLines(a, formats.plain).find((l) => l.startsWith('Pay ')) ?? '';
   check('F4: the summary line every channel shows still says POST (not cut off by a long host name)', /\bPOST\b/.test(summaryLine), summaryLine.slice(-80));
   const tg = approvalText(a);
   check('F4: so does the Telegram card', /\bPOST\b/.test(tg.split('\n').slice(0, 4).join(' ')));

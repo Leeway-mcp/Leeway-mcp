@@ -129,8 +129,13 @@ export function requestInit(r, extraHeaders = {}) {
 export const requestParams = (r) => (r?.post ? { method: 'POST', bodySha256: r.digest, contentType: r.contentType } : {});
 /** The ledger fields a POST adds (policy.js cleanMeta keeps them for tool x402). */
 export const requestMeta = (r) => (r?.post ? { httpMethod: 'POST', bodyDigest: r.digest } : {});
-/** How the approval summary names the request: "POST <url> (body 123 bytes, sha256 0123abcd…89ef)". */
-export const requestLabel = (r) => (r?.post ? ` (POST, body ${r.size} bytes${r.contentType ? ` ${r.contentType}` : ''}, sha256 ${r.digest.slice(0, 12)}…${r.digest.slice(-4)})` : '');
+/**
+ * How the approval summary names the request: "… for POST <url> (body 123 bytes application/json, sha256 0123abcd…89ef)".
+ * `requestVerb` goes before the URL (red team 1.10, F4): every channel cuts the summary at 400 characters, and a long
+ * host name (twice: merchant and URL) pushed a label after the URL off the end, so the owner read a GET.
+ */
+export const requestVerb = (r) => (r?.post ? 'POST ' : '');
+export const requestLabel = (r) => (r?.post ? ` (body ${r.size} bytes${r.contentType ? ` ${r.contentType}` : ''}, sha256 ${r.digest.slice(0, 12)}…${r.digest.slice(-4)})` : '');
 /**
  * The card details a POST adds: the body as the agent wrote it (escaped, see shownBody), for every channel's "Arguments"
  * line (approvals.js boundedDetails). `arguments_bytes` is the size of the escaped text (what the channels count as not

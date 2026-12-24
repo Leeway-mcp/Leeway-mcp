@@ -204,7 +204,7 @@ let approvedId;
   approvedId = r.approval_id;
   const a = getApprovalRecord(approvedId);
   const canon = '{"model":"flux-schnell","prompt":"lighthouse at dusk","steps":4}', want = sha(canon), size = Buffer.byteLength(canon);
-  check('approval card: the summary names the method, the size and the digest', new RegExp(`\\(POST, body ${size} bytes application/json, sha256 ${want.slice(0, 12)}…${want.slice(-4)}\\)`).test(a?.summary ?? ''), a?.summary);
+  check('approval card: the summary names the method, the size and the digest', new RegExp(` for POST http\\S+ \\(body ${size} bytes application/json, sha256 ${want.slice(0, 12)}…${want.slice(-4)}\\)`).test(a?.summary ?? ''), a?.summary);
   check('approval card: the body is shown (Arguments) with its full size, and a warning carries the full digest', a?.details?.arguments === canon && a.details.arguments_bytes === size && a.details.warnings.some((w) => w.includes(want)), JSON.stringify(a?.details));
   decide(approvedId, 'approve', 'test');
   const n0 = hits('/gen', true);
