@@ -229,6 +229,7 @@ export const STEPS = [
   "node test/malicious-list.js",
   "node test/rewind-custom-ledger.js",
   "node test/lookalike.js",
+  "node test/counterparty-lookalike.js",
   "node test/claude-plugin.js",
   "node test/release-workflow.js",
   "node test/workflow-id-token.js",

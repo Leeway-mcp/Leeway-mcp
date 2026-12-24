@@ -1,0 +1,38 @@
+{
+ "_comment": "Synthetic, in the exact eth_getLogs answer shape: native transfers logged by EIP-7708 (emitter 0xff…fe) on sepolia.",
+ "chain": "sepolia",
+ "head": "0x895440",
+ "wallet": "0x7708000000000000000000000000000000007708",
+ "logs": [
+  {
+   "address": "0xfffffffffffffffffffffffffffffffffffffffe",
+   "topics": [
+    "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+    "0x0000000000000000000000007708000000000000000000000000000000007708",
+    "0x0000000000000000000000009a9a111111111111111111111111111111110b0b"
+   ],
+   "data": "0x00000000000000000000000000000000000000000000000006f05b59d3b20000",
+   "blockNumber": "0x88df10",
+   "transactionHash": "0x2758e93e4b3bd0c58698ebc63c958b22312ae9db2293506392a4ca591d8c87b0",
+   "transactionIndex": "0x0",
+   "blockHash": "0x90e97d865d422a4f1bf19a3bb194ca421cccb00f2efea5de0252572956bd5ce2",
+   "logIndex": "0x0",
+   "removed": false
+  },
+  {
+   "address": "0xfffffffffffffffffffffffffffffffffffffffe",
+   "topics": [
+    "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+    "0x0000000000000000000000009a9a999999999999999999999999999999990b0b",
+    "0x0000000000000000000000007708000000000000000000000000000000007708"
+   ],
+   "data": "0x0000000000000000000000000000000000000000000000000000000000000001",
+   "blockNumber": "0x88df1a",
+   "transactionHash": "0x60bf4c25757ba86ba2c6300814f0e661a2d544ca4782c02307477de977483e87",
+   "transactionIndex": "0x1",
+   "blockHash": "0x084f0d903dd31bc6fd934e6db147aaf176067358e5f7a5347e2870bf31aa0868",
+   "logIndex": "0x1",
+   "removed": false
+  }
+ ]
+}

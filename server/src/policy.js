@@ -616,6 +616,11 @@ export function lookalikesOf(addresses, c = readLog()) {
   }
   return out;
 }
+/** True when `a` is an address known to the owner for the look-alike rule (the ledger or the owner's configuration). */
+export function ownerKnownAddress(a, c = readLog()) {
+  const x = normAddress(a);
+  return Boolean(x && (c.known.has(x) || configKnownIndex().has(x)));
+}
 // Two texts. The agent, policy_check / policy_explain, tool results and Firewall clients get a shortened diff of both
 // addresses and never the known address in full or where it is known from (no oracle for which addresses the owner
 // pays). The owner's approval channels and the CLI get both full addresses and the source (lookalikeOwnerReasons).

@@ -4,6 +4,12 @@
 
 ### Unreleased
 
+#### On-chain counterparties (address poisoning)
+
+**Added**
+- **`LEEWAY_CHAIN_COUNTERPARTIES=on`** (off by default; a config file can turn it on, never off). Before a transaction is signed, the agent wallet's recent ERC-20 `Transfer` history on that chain is read (`src/counterparty-index.js`: newest first, at most 7 days, 16 log requests, 3,000 logs per direction, 3 s per request and 5 s in all, cached 10 minutes), and every recipient the simulation names is compared with it. Held for a human, whatever the amount: a look-alike of an address the wallet really paid or was paid by, a look-alike that sent the wallet poison dust (zero-value `transferFrom`, an amount below dust, or a token Leeway does not know), a look-alike that paid it a small real amount, and either of two counterparties that imitate each other. No micro-allowance, grant, session or mandate covers it; the approval offers no grant or session; the simulation hold is `counterparty_lookalike`. Only transfers of tokens Leeway knows count as evidence. A failed or partial read holds nothing. Docs: SCREENING.md, "On-chain counterparties". Test: `test/counterparty-lookalike.js` (recorded `eth_getLogs` answers, no network)
+- `src/logscan.js`: the adaptive `eth_getLogs` scanner the allowance watchdog used, shared now, with optional log, time and per-request caps. An RPC answer that is not a list is a failed range instead of an error out of the scan
+
 #### HyperEVM and Elysium (chains)
 
 **Added**

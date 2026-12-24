@@ -23,6 +23,7 @@ import { x402IndexFacts, factsLine, unknownFacts, indexSetting } from './x402ind
 import { X402_NETWORKS, x402AssetsText } from './x402-networks.js';
 import { isGatewayOption, gatewayOptionProblem, gatewayValiditySeconds, gatewayRequiredValidity, gatewayDomain, gatewayWalletOf, GATEWAY_WALLET_ABI, TRANSFER_WITH_AUTHORIZATION_TYPES } from './circle.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, touchedOnlyTokenList, knownToken } from './contracts.js';
+import { counterpartyHook } from './counterparties.js';
 import { pinAllows } from './approvalpins.js';
 import { screenCallsDetail, revokesConfirmed, confirmRevoke } from './sanctions.js';
 import { coverByMandate, txFact } from './intents.js';
@@ -72,7 +73,9 @@ function settle(results, calls, pulls) {
 }
 // The simulation measures the balances of every address this host treats as account-like (#account entries, detected
 // account targets) and of every known token, whatever context the caller passed: enforced here, like contractCallCheck.
-const measuring = (ctx) => ({ ...ctx, accountTargets: hostAccountTargets, knownTokens: knownTokenList, touchedOnlyTokens: touchedOnlyTokenList, approvalPinned: pinAllows, recipientRule: recipientRuleActive });
+// With LEEWAY_CHAIN_COUNTERPARTIES=on (counterparties.js) it also compares the recipients with the sender's on-chain
+// counterparties (only ever a hold).
+const measuring = (ctx) => ({ ...ctx, accountTargets: hostAccountTargets, knownTokens: knownTokenList, touchedOnlyTokens: touchedOnlyTokenList, approvalPinned: pinAllows, recipientRule: recipientRuleActive, ...((h) => h && { counterpartyCheck: h })(counterpartyHook()) });
 // The unrounded USD value a simulation (or a swap quote) evaluated: what gate() reserves and record() writes, so a
 // sub-cent spend is never charged as $0. value_out_usd / value_in_usd are the same rounded to cents, for display only.
 const simUsd = (sim) => (sim?.value_out_usd_exact !== undefined ? sim.value_out_usd_exact : sim?.value_out_usd);
@@ -490,7 +493,9 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   // records the address as confirmed, so a later spend to it is no longer a look-alike). The owner's channels get both
   // full addresses and the source; the agent's answer below keeps the shortened reasons
   const lookalike = Array.isArray(policy.lookalike) && policy.lookalike.length > 0;
-  const a = createApproval({ kind, params, summary, valueUsd, reasons: lookalike ? lookalikeOwnerReasons(reasons, policy) : reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike, sessionHost: kind === 'x402' && !lookalike ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, fullArguments, agentLabel: bindId == null && label ? String(label) : null, chain: displayChain, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))), evaluated: { verdict, reasons, warnings: details.warnings } });
+  // a look-alike of an on-chain counterparty (onchain.js, LEEWAY_CHAIN_COUNTERPARTIES): this one action only, no grant or session from it
+  const chainLook = Array.isArray(policy.chainLookalike) && policy.chainLookalike.length > 0;
+  const a = createApproval({ kind, params, summary, valueUsd, reasons: lookalike ? lookalikeOwnerReasons(reasons, policy) : reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike && !chainLook, sessionHost: kind === 'x402' && !lookalike && !chainLook ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, fullArguments, agentLabel: bindId == null && label ? String(label) : null, chain: displayChain, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))), evaluated: { verdict, reasons, warnings: details.warnings } });
   // why it was parked (the first three reasons, as policy_denied records them): the export's policy_rules column and
   // radar read it from the ledger; a new optional field, so older verifiers and exports read the entry as before
   recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, ...(unpriced && { unpriced: true }), counterparty: policy.counterparty || '', expiresAt: a.expires_at, reasons, ...(policy.action?.x402Index && { x402Index: policy.action.x402Index }) });

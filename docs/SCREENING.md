@@ -92,7 +92,41 @@ The agent, `policy_check`, every tool result and Firewall clients see only that 
 - **Known limits.** A first payment to a look-alike is caught only when the real address is already known: a counterparty paid on one day only is not known yet. The two days are UTC calendar days, not 24 hours apart: an address paid at 23:59 and again at 00:01 UTC is known. **Upgrading from 1.0.x:** x402 and MPP entries written before 1.1.0 record the merchant host only, not the pay-to, so pay-tos you paid before the upgrade are not known. Put the pay-tos you pay regularly in `LEEWAY_ALLOWLIST` or `LEEWAY_COUNTERPARTY_LIMITS` (environment or a trusted config file) so a look-alike of them is held from the first payment; `leeway-mcp doctor` counts x402 / MPP spends recorded without a pay-to.
 - **Approval, not deny.** A human can confirm a genuinely new address; the approved spend records it as confirmed, so the next payment to it is an ordinary one. No micro-allowance, grant, session or intent mandate covers a look-alike (a grant or session for the look-alike itself included), and the approval offers no grant or session.
 - **Settings:** `LEEWAY_LOOKALIKE_PREFIX` and `LEEWAY_LOOKALIKE_SUFFIX`, whole numbers from 3 to 6, default 4 and 4 (Leeway Guard's rule, from the same code). Lower is stricter; a config file can only lower them; an invalid value stops the server.
-- **Limits:** incoming dust is not observed (the server has no indexer), a look-alike paid first is the known one, approved spenders and recipients of non-curated tokens are not remembered unless confirmed, an address not word-shaped in the calldata is found only if value really moves to it, merchant hosts are not compared. Design: [design/server-lookalike.md](design/server-lookalike.md).
+- **Limits:** incoming dust is not observed unless `LEEWAY_CHAIN_COUNTERPARTIES=on` (below), a look-alike paid first is the known one, approved spenders and recipients of non-curated tokens are not remembered unless confirmed, an address not word-shaped in the calldata is found only if value really moves to it, merchant hosts are not compared. Design: [design/server-lookalike.md](design/server-lookalike.md).
+
+### On-chain counterparties (`LEEWAY_CHAIN_COUNTERPARTIES`)
+
+_New in 1.10, off by default._ With `LEEWAY_CHAIN_COUNTERPARTIES=on`, before a transaction is signed Leeway also reads
+the agent wallet's recent ERC-20 `Transfer` history on that chain and compares every recipient the simulation names
+with it. This covers what the ledger cannot see: addresses the wallet paid or was paid by outside Leeway, and the
+poisoner's own move, the dust it sends.
+
+```
+on-chain look-alike: 0x1a2b…cccccc…9f0e sent this wallet only dust or unverified-token transfers on base and imitates an address the wallet paid (0x1a2b…333333…9f0e; same first 4 and last 4 hex characters, a different address): address poisoning, so a human must compare the full address (no micro-allowance, grant, session or mandate covers it)
+```
+
+- **Evidence.** A counterparty is real only through a transfer of a token Leeway knows (the curated list, x402 USDC
+  and USDG, and native transfers where EIP-7708 logs them) of at least its dust amount (about 0.1 USDC; per token in
+  `server/src/counterparty-index.js`). A transfer the wallet sent is strong evidence; one it received is weaker. A
+  transfer of any other token (a fake token can log "you sent 25 USDC" for free), a zero-value `transferFrom` and an
+  amount below dust never make an address real.
+- **Held for a human, whatever the amount:** a recipient that shares the first and last hex characters with a real
+  counterparty but is a different address; one that sent the wallet dust or unverified transfers and imitates a real
+  counterparty (poison dust); a look-alike that paid the wallet a small real amount; one the wallet already paid after
+  it sent dust; and either of two counterparties with equal evidence that imitate each other. No micro-allowance, grant,
+  session or intent mandate covers it, the approval offers no grant or session, and the simulation names the hold
+  `counterparty_lookalike`. A plain look-alike of an address known to you (above) is not held twice; a poison-dust
+  sender always is.
+- **Bounds.** The last 7 days at most, newest first: 16 log requests, 3,000 logs per direction, 3 s per request and 5 s
+  in all, cached 10 minutes per wallet and chain (1 minute when the scan was cut short). The read runs while the
+  simulation does. A range limit the RPC names is used as is; an RPC that refuses queries without an address is asked
+  for the known tokens only (fake-token poisoning is then not seen). The simulation result's `counterparties` says what
+  was covered.
+- **Only ever a hold.** A read that fails or is cut short holds nothing and changes nothing else. A config file can turn
+  the setting on, never off; an invalid value stops the server.
+- **Not covered:** plain native transactions on chains without EIP-7708 (an RPC has no index of them), NFTs, history
+  older than the window or past the caps, a Safe's own history in safe-allowance mode (the delegate's is read), and the
+  read-only `simulate_tx` tool. The RPC sees which wallet is read, as it already sees every simulation.
 
 ## New recipients (first payments)
 
