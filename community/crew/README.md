@@ -431,6 +431,23 @@ per account; bodies up to 8 KB. Nothing logs `initData`, a token, a hash or a Te
 `node crew/test/miniapp.test.mjs` (part of `npm run test:crew`; fake bot token). The edge Caddy needs a route for
 `/app-api/*` to `leeway-crew:8791`, like `/api/crew/*`.
 
+### Home feed and "Open in app" links (`lib/miniapp/home.mjs`, `lib/miniapp/links.mjs`)
+
+| Route | What it does |
+|---|---|
+| `GET /app-api/home` | One answer for the Mini App home screen: `crew` (from `crew/me`), `alerts` (from `crew/alerts`: count, the 3 newest, each with an opaque `ref`), `console` (the Owner Console relay's metadata, when its relay is on), `daily` (Daily Break `today` and your board place, when that module is mounted). A section that is off answers `{state:'off'}`, one that fails `{state:'error'}`; the call still answers 200 |
+| `GET /app-api/home/alert/<ref>` | One Wallet Watch alert of the signed-in member by its ref; 404 for anything else |
+
+With `CREW_MINIAPP_LINKS=1` (off by default) Wallet Watch alerts, hourly-cap summaries, pass notices (activated,
+grace, paused, recovered, ended, wallet moves), profile notices and agent alerts get one more button row, "Open in
+app" (English, Chinese, Korean), to `https://t.me/<bot>/<CREW_MINIAPP_SHORT_NAME or app>?startapp=<param>`. The text of
+the message and its other buttons do not change. `param` is a Mini App route: `home__a__<ref>` (one alert),
+`crew__alerts`, `crew__pass`, `crew__profiles`, `console` (agent alerts, when `CREW_CONSOLE_RELAY=1`) or `home`. A
+`ref` is the first 64 bits of HMAC-SHA-256 over the alert's watch id, chain, tx hash and log index, keyed from
+`CREW_MINIAPP_SESSION_SECRET`: no address, Telegram id or text is ever in a link, and a ref resolves only among the
+signed-in member's own alerts. `CREW_MINIAPP_BUTTON=web_app` uses an inline `web_app` button on `CREW_MINIAPP_URL`
+instead (private chats only). Tests: `node crew/test/miniapp-home.test.mjs` (part of `npm run test:crew`).
+
 ## Privacy and security
 
 - Stored: the Telegram user id (= the private chat id), linked wallets (address, kind, time), the pass status from

@@ -316,6 +316,7 @@ export default {
   'w.viewWallet': '在浏览器上查看这个钱包',
   'w.btnWallet': '浏览器上的钱包',
   'w.btnRevoke': '在 revoke.cash 上撤销',
+  'app.open': '在应用中打开', // the Mini App button under alerts and notices (CREW_MINIAPP_LINKS=1)
   'w.br.text': '<b>Leeway Watch · {sev} · 新的{what}</b>（超出每小时上限，简短版）：{chain} 上的钱包 {wallet} 把 {token} 授权给了被授权方 {spender}。{late}',
   'w.br.unlimited': '无限授权',
   'w.br.approval': '授权',

@@ -6,6 +6,7 @@
 //   GET  /app-api/session       -> { ok, expiresAt }   (is my token still good?)
 //   *    /app-api/<module>/...  every other route needs the session (auth.requireSession). Modules register below:
 //          crew  lib/miniapp/crew.mjs
+//          home  lib/miniapp/home.mjs (the home feed; passed in o.modules, reads crew and daily through attach)
 //        another screen's backend passes its module in o.modules (one line in server.mjs)
 // Errors: { error: <machine code>, message: <for people> }; 429 adds Retry-After.
 // Off (503 auth_off) until both CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET are set.
@@ -58,6 +59,8 @@ export function createMiniAppApi(o) {
   const modules = Object.create(null);
   modules.crew = createCrewRoutes({ store: o.store, cfg: o.cfg, linker: o.linker, launched: o.launched, ownerId: o.ownerId, watch: o.watch, alertsOn: o.alertsOn, publicUrl: o.publicUrl, claims: o.claims, now, log });
   for (const [k, v] of Object.entries(o.modules || {})) if (MODULE_RE.test(k) && v && typeof v.route === 'function') modules[k] = v;
+  // a module that reads other modules (home: lib/miniapp/home.mjs) gets them once, after every module is in place
+  for (const v of Object.values(modules)) if (typeof v.attach === 'function') v.attach(Object.freeze({ ...modules }));
   const L = APP_API_LIMITS;
   const lim = {
     authNet: limiter(L.authPerNetworkMinute, 60_000, now), authAll: limiter(L.authGlobalMinute, 60_000, now),
