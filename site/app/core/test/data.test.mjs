@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadCore, repoRoot, reporter } from './_load.mjs';
-import { checkMiniApp, readMiniAppFiles } from '../../../../server/scripts/miniapp-claims.mjs';
+import { checkMiniApp, readMiniAppFiles, HOME_LATEST } from '../../../../server/scripts/miniapp-claims.mjs';
 
 const D = await loadCore('data');
 const { check, done } = reporter('data');
@@ -40,7 +40,8 @@ check('parseBurns refuses rows that do not add up to burned', throws(() => D.par
 check('parseBurns refuses a malformed tx (no javascript: links)', throws(() => D.parseBurns(mutate((d) => { d.burns[0].tx = 'javascript:alert(1)'; }))));
 check('parseBurns refuses a non-numeric amount', throws(() => D.parseBurns(mutate((d) => { d.burns[0].amount = '1e30'; }))));
 check('parseFacts refuses inconsistent supply', throws(() => D.parseFacts({ ...supplyDoc, breakdown: { ...supplyDoc.breakdown, total: { raw: '1' } } })));
-const homeVersion = home.match(/<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*latest release/i)?.[1];
+const homeVersion = home.match(HOME_LATEST)?.[1];
+check('data.js HOME_LATEST is the site claims pattern', String(D.HOME_LATEST) === String(HOME_LATEST));
 check('parseRelease reads the homepage "latest release" badge', JSON.stringify(D.parseRelease(home)) === JSON.stringify({ version: homeVersion, url: `https://www.npmjs.com/package/leeway-mcp/v/${homeVersion}` }), JSON.stringify(D.parseRelease(home)));
 check('parseRelease refuses a page without the badge', throws(() => D.parseRelease('<html><b>v1.2.3</b></html>')));
 
@@ -74,6 +75,7 @@ check('miniapp-claims fails on a claim about who burns (buy-and-burn, team buys,
   const neutral = files.files.map((x) => ({ ...x, body: x.body.replace(/so far all from the team wallet/g, 'whoever sent it') }));
   check('without "team wallet" copy a burn from any sender is fine', !team(checkMiniApp({ ...files, files: neutral, burnsDoc: stranger })) && checkMiniApp({ ...files, files: neutral, burnsDoc: stranger }).every(([, ok]) => ok));
 }
+check('miniapp-claims fails when data.js HOME_LATEST drifts from the site claims pattern', checkMiniApp({ ...files, dataJs: files.dataJs.replace(/export const HOME_LATEST = .*;/, 'export const HOME_LATEST = /<b>v([\\d.]+)<\\/b>/;') }).some(([n, ok]) => !ok && /HOME_LATEST/.test(n)));
 check('miniapp-claims fails on .at() in a shipped script (iOS 15.0-15.3)', checkMiniApp({ ...files, files: [...files.files, { rel: 'site/app/ui/q.js', body: 'const x = list.at(-1);' }] }).some(([n, ok]) => !ok && /iOS 15/.test(n)));
 check('miniapp-claims allows safe-area CSS and Telegram API names', checkMiniApp({ ...files, files: [...files.files, { rel: 'site/app/x.css', body: 'padding: env(safe-area-inset-top)' }, { rel: 'site/app/y.js', body: "on('contentSafeAreaChanged'); const t = 'safe-area';" }] }).every(([, ok]) => ok));
 check('miniapp-claims ignores JS keywords (return is not "returns")', checkMiniApp({ ...files, files: [...files.files, { rel: 'site/app/z.js', body: 'function f() { return 1; }' }] }).every(([, ok]) => ok));

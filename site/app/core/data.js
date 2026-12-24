@@ -97,7 +97,8 @@ function factsFrom({ token, chain, chainId, onchainRaw, burnedRaw, asOf }) {
   };
 }
 
-/** The homepage's "latest release" badge (the pattern check-site-claims reads, i18n-claims.mjs HOME_PATTERNS). */
+/** The homepage's "latest release" badge: the same regex as check-site-claims' (i18n-claims.mjs HOME_PATTERNS), which
+ * miniapp-claims.mjs checks (browser code cannot import it). */
 export const HOME_LATEST = /<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*latest release/i;
 /** The homepage HTML (leeway.icu/) -> { version, url }. Throws when the badge is not there. */
 export function parseRelease(html) {

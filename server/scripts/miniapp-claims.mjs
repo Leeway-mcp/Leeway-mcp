@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BANNED as YIELD_WORDS } from './crew-claims.mjs';
+import { HOME_PATTERNS } from './i18n-claims.mjs';
 
 export const TG_SDK_HOST = 'telegram.org';
 export const TG_SDK_FILE = 'site/app/core/tg.js';
@@ -53,7 +54,10 @@ export function readerText(rel, body) {
   return String(body);
 }
 
-const homepageVersion = (html) => String(html ?? '').match(/<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*latest release/i)?.[1] ?? null;
+// the one pattern for the homepage's "latest release" badge: check-site-claims' own (i18n-claims.mjs HOME_PATTERNS); the app's
+// copy (core/data.js HOME_LATEST, browser code that cannot import this file) is checked to be the same regex below
+export const HOME_LATEST = HOME_PATTERNS['index.html'].latest;
+const homepageVersion = (html) => String(html ?? '').match(HOME_LATEST)?.[1] ?? null;
 const grab = (re, s) => String(s ?? '').match(re)?.[1] ?? null;
 /** True when version a (x.y.z) is newer than b. */
 const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
@@ -127,6 +131,8 @@ export function checkMiniApp({ files, burnsDoc, supplyDoc = null, homeHtml, site
     }
   }
   add(`mini app: every URL in the app is on an allowed host (${ALLOWED_HOSTS.join(', ')})`, hosts.length === 0, [...new Set(hosts)].slice(0, 6).join('; '));
+  const appLatest = grab(/export const HOME_LATEST = (\/.+\/[a-z]*);/, dataJs);
+  add('mini app: core/data.js HOME_LATEST is the homepage pattern check-site-claims reads (i18n-claims.mjs)', appLatest === String(HOME_LATEST), `app ${appLatest} · site claims ${HOME_LATEST}`);
   add('mini app: no data from other hosts (core/data.js does not call registry.npmjs.org)', !/registry\.npmjs\.org/.test(dataJs ?? ''), 'read the release from the homepage instead');
 
   const siteExplorer = grab(/const EXPLORER = '([^']+)'/, siteBurnsJs), appExplorer = grab(/export const EXPLORER = '([^']+)'/, dataJs);

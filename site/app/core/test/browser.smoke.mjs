@@ -16,6 +16,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { HOME_LATEST } from '../../../../server/scripts/miniapp-claims.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const siteDir = path.resolve(here, '../../..');
@@ -31,7 +32,7 @@ let failed = 0, passed = 0;
 const check = (name, ok, extra = '') => { if (ok) passed++; else failed++; console.log(`${ok ? '✓' : '✕'} ${name}${!ok && extra ? `  · ${extra}` : ''}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const burnsDoc = JSON.parse(fs.readFileSync(path.join(siteDir, 'token', 'burns.json'), 'utf8'));
-const homeVersion = fs.readFileSync(path.join(siteDir, 'index.html'), 'utf8').match(/<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*latest release/i)[1];
+const homeVersion = fs.readFileSync(path.join(siteDir, 'index.html'), 'utf8').match(HOME_LATEST)[1];
 const gameVersion = fs.readFileSync(path.join(siteDir, 'app', 'core', 'game.js'), 'utf8').match(/export const VERSION = '([^']+)'/)[1];
 
 // ---- a static server shaped like leeway.icu -----------------------------------------------------------------------
