@@ -59,9 +59,9 @@ const isoDir = (home) => path.join(home, '.leeway-mcp', 'isolate');
   check('C-1: a Leeway entry whose name holds a newline or ESC is refused (exit 1), nothing written, no command run', code === 1 && /not a name isolate uses/.test(t.text()) && !fs.existsSync(isoDir(home)) && t.runs.length === 0 && fs.readFileSync(f, 'utf8') === before);
   check('C-1: the refusal prints the name escaped: no raw ESC and no injected line in the output', !t.text().includes(ESC) && t.text().includes('\\u001b[8m\\nLEEWAY_UNKEYED_OWNER') && !t.out.some((l) => l.split('\n').some((x) => /^LEEWAY_ADMIN_TOKEN=/.test(x))));
   const t2 = ioFor(home);
-  check('C-1: --name with a newline is refused by the argument parser', (await I.isolateMain(['--client', 'cursor', '--dry-run', `--name=leeway\nLEEWAY_X=1`], t2.io)) === 1 && /control character or a newline/.test(t2.text()));
+  check('C-1: --name with a newline is refused by the argument parser', (await I.isolateMain(['--client', 'cursor', '--dry-run', `--name=leeway\nLEEWAY_X=1`], t2.io)) === 2 && /control character or a newline/.test(t2.text()));
   const t3 = ioFor(home);
-  check('C-1: --name outside [A-Za-z0-9._-]{1,64} is refused', (await I.isolateMain(['--client', 'cursor', '--dry-run', '--name', 'lee way'], t3.io)) === 1 && /not an entry name isolate uses/.test(t3.text()));
+  check('C-1: --name outside [A-Za-z0-9._-]{1,64} is refused', (await I.isolateMain(['--client', 'cursor', '--dry-run', '--name', 'lee way'], t3.io)) === 2 && /not an entry name isolate uses/.test(t3.text()));
   // ANSI and bidi characters in the command, args and values: escaped in the plan
   const home2 = scratch();
   cursor(home2, { leeway: { command: 'npx', args: ['-y', `leeway-mcp${ESC}[8m`, 'x\u202ey'], env: { LEEWAY_NOTE: `a${ESC}[2Kb` } } });
@@ -259,7 +259,7 @@ const forged = (home, url, extra = {}) => {
   check('C-5: a record with an entry name isolate does not use is refused', (await I.isolateMain(['--undo', '--yes'], t4.io)) === 1 && /entry name isolate does not use/.test(t4.text()));
   // --config: only a file of that client
   const t5 = ioFor(scratch());
-  check('C-5: --config naming a file that is not that client\'s config is refused', (await I.isolateMain(['--client', 'cursor', '--config', path.join(base, 'x', 'settings.json'), '--dry-run'], t5.io)) === 1 && /is not a Cursor config file isolate knows/.test(t5.text()));
+  check('C-5: --config naming a file that is not that client\'s config is refused (a usage error, exit 2)', (await I.isolateMain(['--client', 'cursor', '--config', path.join(base, 'x', 'settings.json'), '--dry-run'], t5.io)) === 2 && /is not a Cursor config file isolate knows/.test(t5.text()));
 }
 
 /* ---------------- C-6: --build from a checkout the agent can write ---------------- */
@@ -280,28 +280,28 @@ const forged = (home, url, extra = {}) => {
 {
   const lx = (extra, over = {}) => { const t = linux(scratch(), [], {}, { run: () => { throw new Error('ran'); }, ...over }); return I.isolateMain(['--mode', 'user', '--dry-run', ...extra], t.io).then((code) => ({ code, text: t.text() })); };
   let r = await lx(['--node=--evil']);
-  check('C-7: an inline value starting with "-" is refused (--node=--evil)', r.code === 1 && /not one starting with "-"/.test(r.text));
+  check('C-7: an inline value starting with "-" is refused (--node=--evil)', r.code === 2 && /not one starting with "-"/.test(r.text));
   r = await lx(['--package=--registry=https://evil.example']);
-  check('C-7: --package=--registry=... is refused', r.code === 1 && /not one starting with "-"/.test(r.text));
+  check('C-7: --package=--registry=... is refused', r.code === 2 && /not one starting with "-"/.test(r.text));
   r = await lx(['--node', '/usr/bin/node\nExecStartPre=/bin/sh -c id']);
-  check('C-7: --node with a newline is refused before it can reach ExecStart=', r.code === 1 && /control character or a newline/.test(r.text));
+  check('C-7: --node with a newline is refused before it can reach ExecStart=', r.code === 2 && /control character or a newline/.test(r.text));
   r = await lx(['--node', 'node']);
-  check('C-7: --node must be an absolute path', r.code === 1 && /not an absolute path of plain characters/.test(r.text));
+  check('C-7: --node must be an absolute path', r.code === 2 && /not an absolute path of plain characters/.test(r.text));
   r = await lx(['--node', '/usr/bin/../bin/node']);
-  check('C-7: --node must be a normalized path', r.code === 1 && /not an absolute path/.test(r.text));
+  check('C-7: --node must be a normalized path', r.code === 2 && /not an absolute path/.test(r.text));
   r = await lx(['--node', '/opt/missing/node']);
   check('C-7: --node must exist', r.code === 1 && /does not exist/.test(r.text));
   r = await lx(['--package', 'leeway-mcp@1.8.0 --registry x']);
-  check('C-7: --package with spaces is refused', r.code === 1 && /is not a package name/.test(r.text));
+  check('C-7: --package with spaces is refused', r.code === 2 && /is not a package name/.test(r.text));
   r = await lx(['--package', '/srv/leeway-mcp-1.8.0.tgz']);
   check('C-7: --package as an absolute .tgz path is accepted', r.code === 0 && /leeway-mcp-1\.8\.0\.tgz/.test(r.text));
   let threw = false;
   try { I.serviceText({ node: '/usr/bin/node\nUser=root', port: 3333 }); } catch { threw = true; }
   check('C-7: serviceText refuses a node path it cannot write safely', threw);
   const t = ioFor(scratch());
-  check('C-7: --image must be an image reference', (await I.isolateMain(['--dry-run', '--image', 'a b'], t.io)) === 1 && /is not an image reference/.test(t.text()));
+  check('C-7: --image must be an image reference', (await I.isolateMain(['--dry-run', '--image', 'a b'], t.io)) === 2 && /is not an image reference/.test(t.text()));
   const t2 = ioFor(scratch());
-  check('C-7: a flag with an inline value is refused (--yes=no)', (await I.isolateMain(['--dry-run', '--yes=no'], t2.io)) === 1 && /unknown option/.test(t2.text()));
+  check('C-7: a flag with an inline value is refused (--yes=no)', (await I.isolateMain(['--dry-run', '--yes=no'], t2.io)) === 2 && /unknown option/.test(t2.text()));
 }
 
 /* ---------------- C-8: interpolation, the owner key mount, the temp file ---------------- */

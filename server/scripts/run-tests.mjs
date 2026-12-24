@@ -88,6 +88,7 @@ export const STEPS = [
   "node test/owner-notice.js",
   "node test/setup.js",
   "node test/rt190b-setup-case.js",
+  "node test/cli-followups-190.js",
   "node test/rt190-open-items.js",
   "node test/micro-daily.js",
   "node test/older-versions.js",

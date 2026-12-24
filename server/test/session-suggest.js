@@ -240,9 +240,9 @@ check('look-alike helper: subdomains of one registrable domain and unrelated nam
 {
   const before = listing(dir);
   const a = cli(['sessions', 'suggest']);
-  check('I-3: `sessions suggest` is refused, not read as `sessions list`', a.status === 1 && /did you mean `leeway-mcp session suggest`/.test(a.stderr), a.stderr.trim());
+  check('I-3: `sessions suggest` is refused, not read as `sessions list`', a.status === 2 && /did you mean `leeway-mcp session suggest`/.test(a.stderr), a.stderr.trim());
   const b = cli(['session', 'suggest', 'extra']);
-  check('I-3: `session suggest extra` is refused', b.status === 1 && /unexpected "extra"/.test(b.stderr), b.stderr.trim().split('\n')[0]);
+  check('I-3: `session suggest extra` is refused', b.status === 2 && /unexpected "extra"/.test(b.stderr), b.stderr.trim().split('\n')[0]);
   check('I-3: nothing written by either', listing(dir) === before);
   const leg = path.join(root, 'legacy');
   fs.mkdirSync(leg);

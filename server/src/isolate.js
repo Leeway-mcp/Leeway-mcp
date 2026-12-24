@@ -492,25 +492,25 @@ export function defaultIo(over = {}) {
  */
 export async function planIsolate(args, io) {
   const mode = args.values.mode ?? 'docker';
-  if (!['docker', 'user'].includes(mode)) return { error: `--mode must be docker or user, not ${quoted(mode, 30)}`, code: 1 };
+  if (!['docker', 'user'].includes(mode)) return { error: `--mode must be docker or user, not ${quoted(mode, 30)}`, code: 2 };
   const port = Number(args.values.port ?? DEFAULT_PORT);
-  if (!/^\d{1,5}$/.test(String(args.values.port ?? DEFAULT_PORT)) || port < 1 || port > 65535) return { error: `--port must be a port number, not ${quoted(args.values.port, 30)}`, code: 1 };
+  if (!/^\d{1,5}$/.test(String(args.values.port ?? DEFAULT_PORT)) || port < 1 || port > 65535) return { error: `--port must be a port number, not ${quoted(args.values.port, 30)}`, code: 2 };
   const dir = path.resolve(args.values.dir ?? defaultDir(io.home));
   const url = `http://127.0.0.1:${port}/mcp`;
   let rec;
   try { rec = readRecord(io.home); } catch (e) { return { error: `${e.message}: run \`leeway-mcp isolate --undo\`, or delete the file if you removed the setup by hand`, code: 1 }; }
   if (rec && rec.status !== 'undone') return { error: `Leeway is already isolated (${quoted(rec.mode, 20)}, ${quoted(rec.url, 60)}; record ${recordFile(io.home)}). Run \`leeway-mcp isolate --undo\` first to set it up again.`, code: 1 };
-  if (args.values.name != null && !NAME_RE.test(args.values.name)) return { error: `--name ${quoted(args.values.name, 80)} is not an entry name isolate uses: letters, digits, ".", "_" and "-", up to 64`, code: 1 };
+  if (args.values.name != null && !NAME_RE.test(args.values.name)) return { error: `--name ${quoted(args.values.name, 80)} is not an entry name isolate uses: letters, digits, ".", "_" and "-", up to 64`, code: 2 };
 
   // the client entry: read and checked now, so a dry run already says what would change
   let client = null;
   if (args.values.client) {
     const id = clientId(args.values.client);
-    if (!id) return { error: `unknown client ${quoted(args.values.client, 40)}: use one of ${Object.keys(CLIENTS).filter((c) => !CLIENTS[c].unsupported).join(', ')}`, code: 1 };
+    if (!id) return { error: `unknown client ${quoted(args.values.client, 40)}: use one of ${Object.keys(CLIENTS).filter((c) => !CLIENTS[c].unsupported).join(', ')}`, code: 2 };
     if (CLIENTS[id].unsupported) return { error: CLIENTS[id].unsupported, code: 2 };
     const where = { platform: io.platform, home: io.home, env: io.env };
     const file = path.resolve(args.values.config ?? clientFile(id, { ...where, exists: io.exists }));
-    if (!allowedClientFile(id, file, where)) return { error: `--config ${quoted(file, 120)} is not a ${CLIENTS[id].label} config file isolate knows (${CLIENTS[id].files.map(([p, b]) => (p ? `${p}/${b}` : b)).join(', ')})`, code: 1 };
+    if (!allowedClientFile(id, file, where)) return { error: `--config ${quoted(file, 120)} is not a ${CLIENTS[id].label} config file isolate knows (${CLIENTS[id].files.map(([p, b]) => (p ? `${p}/${b}` : b)).join(', ')})`, code: 2 };
     let cfg;
     try { cfg = readConfig(file); } catch (e) { return { error: e.message, code: 1 }; }
     const servers = cfg.json[CLIENTS[id].key];
@@ -550,10 +550,10 @@ export async function planIsolate(args, io) {
     ];
     // --dry-run prints the plan without Docker too (hands-on review 1.9.0 pre-final, P4-3): an owner deciding whether to
     // install Docker sees what isolate would do; every other run refuses here
-    if (!docker && !args.flags.has('dry-run')) return { code: 2, error: ['Docker was not found on this PATH, so `isolate --mode docker` cannot run here. Nothing was changed.', ...install].join('\n') };
+    if (!docker && !args.flags.has('dry-run')) return { code: 1, error: ['Docker was not found on this PATH, so `isolate --mode docker` cannot run here. Nothing was changed.', ...install].join('\n') };
     if (!docker) dockerMissing = ['NOTE: Docker was not found on this PATH. This is the plan isolate would run once it is installed; without --dry-run it refuses until then.', ...install];
-    if (args.values.image && args.flags.has('build')) return { error: '--image and --build exclude each other', code: 1 };
-    if (args.values.image && !IMAGE_RE.test(args.values.image)) return { error: `--image ${quoted(args.values.image, 80)} is not an image reference`, code: 1 };
+    if (args.values.image && args.flags.has('build')) return { error: '--image and --build exclude each other', code: 2 };
+    if (args.values.image && !IMAGE_RE.test(args.values.image)) return { error: `--image ${quoted(args.values.image, 80)} is not an image reference`, code: 2 };
     let build = null;
     if (args.flags.has('build')) {
       if (!io.exists(path.join(PKG_ROOT, 'Dockerfile'))) return { error: `--build needs a checkout with server/Dockerfile; ${PKG_ROOT} has none (an npm install). Use the published image (the default) or --image.`, code: 1 };
@@ -574,19 +574,19 @@ export async function planIsolate(args, io) {
     notes.push(`${path.join(dir, 'leeway.env')} holds the owner settings and the admin token, in your home folder: an agent with file tools as your user can read it. Keep the folder out of its reach (--dir), or delete leeway.env after the first start (the container keeps its settings until you recreate it). It is deleted if the start fails.`);
     files.push({ path: path.join(dir, 'leeway.env'), text: envText, mode: 0o600, secret: true, what: 'owner settings and tokens (the same values as the started container), for later commands' });
   } else {
-    if (io.platform !== 'linux') return { code: 2, error: `--mode user needs Linux with systemd; this is ${io.platform}. Nothing was changed. Use --mode docker (Docker Desktop), or on macOS a second user with launchd (docs/ISOLATION.md section 3). Guide: ${GUIDE}` };
-    if (!io.exists('/run/systemd/system')) return { code: 2, error: '--mode user needs systemd (no /run/systemd/system here). Nothing was changed. Use --mode docker, or set up the user by hand (docs/ISOLATION.md section 2).' };
-    if (sudo && !findOnPath('sudo', { env: io.env, platform: io.platform, exists: io.exists })) return { code: 2, error: '--mode user installs a system service and needs root: run it as root or install sudo. Nothing was changed.' };
+    if (io.platform !== 'linux') return { code: 1, error: `--mode user needs Linux with systemd; this is ${io.platform}. Nothing was changed. Use --mode docker (Docker Desktop), or on macOS a second user with launchd (docs/ISOLATION.md section 3). Guide: ${GUIDE}` };
+    if (!io.exists('/run/systemd/system')) return { code: 1, error: '--mode user needs systemd (no /run/systemd/system here). Nothing was changed. Use --mode docker, or set up the user by hand (docs/ISOLATION.md section 2).' };
+    if (sudo && !findOnPath('sudo', { env: io.env, platform: io.platform, exists: io.exists })) return { code: 1, error: '--mode user installs a system service and needs root: run it as root or install sudo. Nothing was changed.' };
     if (io.exists('/etc/systemd/system/leeway.service') && !args.flags.has('force')) return { code: 1, error: '/etc/systemd/system/leeway.service already exists (a setup from deploy/systemd?). isolate does not replace it; pass --force to overwrite the unit and /etc/leeway/leeway.env.' };
-    if (args.flags.has('build') || args.values.image) return { code: 1, error: '--build and --image are for --mode docker' };
+    if (args.flags.has('build') || args.values.image) return { code: 2, error: '--build and --image are for --mode docker' };
     const P = path.posix; // Linux paths, also when the plan is checked on another OS (tests)
     const node = args.values.node ?? io.execPath;
-    if (!NODE_RE.test(node) || P.normalize(node) !== node) return { code: 1, error: `--node ${quoted(node, 120)} is not an absolute path of plain characters (letters, digits, "._+-/")` };
+    if (!NODE_RE.test(node) || P.normalize(node) !== node) return { code: 2, error: `--node ${quoted(node, 120)} is not an absolute path of plain characters (letters, digits, "._+-/")` };
     if (!io.exists(node)) return { code: 1, error: `--node ${quoted(node, 120)} does not exist` };
     const rel = P.relative(io.home, node);
-    if (!rel.startsWith('..') && !P.isAbsolute(rel)) return { code: 2, error: `node ${quoted(node, 120)} is inside your home folder (nvm or similar): the agent could replace it, and the leeway user cannot read it. Install Node.js system-wide and pass --node /usr/bin/node. Nothing was changed.` };
+    if (!rel.startsWith('..') && !P.isAbsolute(rel)) return { code: 1, error: `node ${quoted(node, 120)} is inside your home folder (nvm or similar): the agent could replace it, and the leeway user cannot read it. Install Node.js system-wide and pass --node /usr/bin/node. Nothing was changed.` };
     const pkg = args.values.package ?? `leeway-mcp@${VERSION}`;
-    if (!PACKAGE_RE.test(pkg)) return { code: 1, error: `--package ${quoted(pkg, 120)} is not a package name (name@version) or an absolute .tgz path` };
+    if (!PACKAGE_RE.test(pkg)) return { code: 2, error: `--package ${quoted(pkg, 120)} is not a package name (name@version) or an absolute .tgz path` };
     const unit = serviceText({ node, port }), owner = ownerScriptText({ node });
     steps.push(cmd('useradd', ['--system', '--home-dir', '/var/lib/leeway', '--shell', '/usr/sbin/nologin', 'leeway'], 'the OS user leeway (skipped when it exists)', { root: true, skipIf: { cmd: 'id', args: ['-u', 'leeway'] } }));
     steps.push(cmd('install', ['-d', '-m', '755', '-o', 'root', '-g', 'root', OPT_DIR], 'the code folder, owned by root', { root: true }));
@@ -734,7 +734,7 @@ export async function applyIsolate(p, io) {
       io.err(`isolate: \`${showCmd(c)}\` failed${r.error ? ` (${r.error})` : ''}${r.stderr ? `: ${r.stderr.trim().split('\n')[0]}` : ''}. Nothing was changed.`);
       if (docker && c.args[0] === 'version') io.err('  Docker is installed but its daemon did not answer: start Docker Desktop (Windows, macOS) or the docker service (Linux), then run this again.');
       if (docker && c.args[0] === 'compose') io.err('  The Docker Compose plugin is missing: update Docker Desktop, or install docker-compose-plugin (Linux).');
-      return 2;
+      return 1;
     }
   }
   fs.mkdirSync(p.dir, { recursive: true, mode: 0o700 });
@@ -869,10 +869,12 @@ async function applyUndo(u, io) {
 }
 
 /* ------------------------------------------------------------------ entry */
+// exit codes (docs/EXIT_CODES.md): 0 done (or a dry run), 1 refused or failed here (no Docker, no systemd, node in the home
+// folder; nothing changed unless the message says so), 2 a usage error (an unknown option or client, a malformed value)
 export async function isolateMain(argv, over = {}) {
   const io = defaultIo(over);
   let args;
-  try { args = parseArgs(argv); } catch (e) { io.err(`isolate: ${e.message}\n${USAGE}`); return 1; }
+  try { args = parseArgs(argv); } catch (e) { io.err(`isolate: ${e.message}\n${USAGE}`); return 2; }
   const dryRun = args.flags.has('dry-run');
   if (args.flags.has('undo')) {
     const u = planUndo(args, io);

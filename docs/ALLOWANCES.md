@@ -19,7 +19,7 @@ leeway-mcp allowances --token 0xtoken...                # add a token to the can
 ```
 
 Exit code: **3** when a row says REVOKE (critical or high), else **2** when an allowance could not be read live (RPC
-trouble) or event pairs on unknown tokens were left unread (see below), else **0**. **1** is a usage or configuration error. A scan window that could not be covered in full is a
+trouble) or event pairs on unknown tokens were left unread (see below), else **0**. **2** is also a usage error (an unknown option or chain, a malformed value: no verdict either way); **1** is a failure (no agent wallet, an invalid configuration). [EXIT_CODES.md](EXIT_CODES.md) A scan window that could not be covered in full is a
 warning (`scanned.events_complete: false` in JSON), not an exit code, because public RPCs rarely allow a full scan.
 
 ## Sample output

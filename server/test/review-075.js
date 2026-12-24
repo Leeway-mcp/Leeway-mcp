@@ -150,7 +150,7 @@ for (const kind of ['agent', 'mandate']) {
   run(INDEX, ['--version'], { ...H.env, HOME: bare, USERPROFILE: bare });
   check('Low: --version on a machine without ~/.leeway-mcp creates nothing there', !fs.existsSync(path.join(bare, '.leeway-mcp')));
   const r = run(INDEX, ['aprove', '7D08FC393EC9FA72'], H.env);
-  check('Low: an unknown subcommand prints an error and the usage instead of starting the server', r.status === 1 && /unknown command "aprove"/.test(r.stderr) && /usage: leeway-mcp/.test(r.stderr) && !/ready over stdio/.test(r.stderr), r.stderr.trim().split('\n')[0]);
+  check('Low: an unknown subcommand prints an error and the usage instead of starting the server', r.status === 2 && /unknown command "aprove"/.test(r.stderr) && /usage: leeway-mcp/.test(r.stderr) && !/ready over stdio/.test(r.stderr), r.stderr.trim().split('\n')[0]);
   const b = run(INDEX, [], { ...H.env, LEEWAY_EXECUTION: 'on' }, '');
   check('Low: with no wallet the banner says execution cannot sign (as doctor does)', /execution base-sepolia \(no wallet yet: nothing can sign\)/.test(b.stderr), b.stderr.trim().split('\n')[0]);
 }

@@ -25,6 +25,11 @@ export async function runCli(args, env = process.env) {
   const sub = args[0] || 'status';
   const opt = (name, def) => { const i = args.indexOf(`--${name}`); return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : def; };
   const flag = (name) => args.includes(`--${name}`);
+  // an unknown subcommand is a usage error (exit 2, docs/EXIT_CODES.md), also while on-chain limits are off
+  if (!['init', 'renew', 'link', 'typed-data', 'store-signature', 'status', 'spend-calldata', 'revoke', 'revoke-as-spender'].includes(sub)) {
+    console.error(`unknown subcommand "${String(sub).replace(/[^\x20-\x7e]/g, '?').slice(0, 40)}"\nusage: leeway-mcp onchain-limits ${USAGE}`);
+    return 2;
+  }
   let mode;
   try { mode = OL.onchainLimitsMode(env); } catch (e) { console.error(e.message); return 1; }
   if (mode === 'off') {
@@ -47,7 +52,7 @@ export async function runCli(args, env = process.env) {
     if (sub === 'link') { console.log(OL.permitLink(pick(), cfg, flag('revoke') ? 'revoke' : 'sign')); return 0; }
     if (sub === 'store-signature') {
       const sig = args[1];
-      if (!sig || sig.startsWith('--')) { console.error('usage: leeway-mcp onchain-limits store-signature <0x signature from the signing page or your wallet>'); return 1; }
+      if (!sig || sig.startsWith('--')) { console.error('usage: leeway-mcp onchain-limits store-signature <0x signature from the signing page or your wallet>'); return 2; }
       const r = await OL.storeSignature({ file, signature: sig.trim(), client: flag('offline') ? null : clientFor(cfg), cfg, spender: await spender(), policy });
       console.log(`Signature verified (${r.method}) and stored for the ${r.slot === 'next' ? 'renewal' : 'current'} permission ${r.hash}.`);
       console.log('Leeway registers it on chain (approveWithSignature) in the same batch as the first spend it covers. Check: leeway-mcp onchain-limits status');
@@ -67,7 +72,7 @@ export async function runCli(args, env = process.env) {
     }
     if (sub === 'spend-calldata') {
       const raw = args[1];
-      if (!raw || raw.startsWith('--')) { console.error('usage: leeway-mcp onchain-limits spend-calldata <amount in USDC>'); return 1; }
+      if (!raw || raw.startsWith('--')) { console.error('usage: leeway-mcp onchain-limits spend-calldata <amount in USDC>'); return 2; }
       const value = parseUnits(raw, cfg.decimals);
       const client = clientFor(cfg);
       const s = await OL.readStatus(client, p, { chainId: cfg.chainId });
@@ -100,8 +105,8 @@ export async function runCli(args, env = process.env) {
       console.log(`revokeAsSpender sent: ${r.hash || r.user_op_hash} (${r.onchain_status}) · permission ${r.permission}`);
       return r.onchain_status === 'reverted' ? 1 : 0;
     }
-    console.error(`unknown subcommand "${sub}". Use: ${USAGE}`);
-    return 1;
+    console.error(`unknown subcommand "${sub}"\nusage: leeway-mcp onchain-limits ${USAGE}`);
+    return 2;
   } catch (e) {
     console.error(`onchain-limits: ${String(e.shortMessage || e.message).split('\n')[0]}`);
     return 1;

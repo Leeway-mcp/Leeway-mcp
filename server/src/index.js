@@ -125,7 +125,7 @@ import { startTelegramPolling, notifyOwnerChange, notifyKeyConfirm } from './tel
 // here, not lazily: it checks LEEWAY_OWNER when it loads (configErrors)
 import { applyOwnerStateWithTrust, selfDeclared, markSeen, ownerTrust, alertDue, noteAlerted, keyTag, probationMayConfirm, probationEffective, trustView, recordLimitsInForce } from './ownertrust.js';
 import { resumeAdvice } from './stopadvice.js';
-import { onProbation, ownerTrustNow, PROBATION_WHY, PROBATION_HOW, probationRosterSignProblem, probationVetoOffProblem, probationGrantProblem } from './probation.js';
+import { onProbation, ownerTrustNow, PROBATION_WHY, PROBATION_HOW, PROBATION_RESUME, probationRosterSignProblem, probationVetoOffProblem, probationGrantProblem } from './probation.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
 import { evaluateOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
@@ -202,10 +202,17 @@ const sessionUsage = () => [
   ...(teamGrantsEnabled() ? TEAM_GRANT_USAGE.session.split(' | ').map((a) => `       leeway-mcp ${a}`) : []),
   `merchant: api.example.com, api.example.com:8443 or *.api.example.com; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.sessionMaxHours}h`,
 ].join('\n');
+// Exit codes, the same for every command (docs/EXIT_CODES.md): 0 done; 1 failed or refused; 2 a usage error (an
+// unknown command, subcommand or option, an argument missing or malformed: the message carries a `usage: leeway-mcp`
+// line). A few commands add codes of their own from 3 up (stop --status, sanctions check, allowances), and the read-only
+// checks scan and allowances also use 2 when they reach no verdict (hands-on review 1.9.0, P4-4)
+const USAGE_EXIT = 2;
+const exitFor = (msg) => (/(^|\n)usage: leeway-mcp /.test(String(msg ?? '')) ? USAGE_EXIT : 1);
+function failCli(msg, print = console.error) { print(msg); process.exit(exitFor(msg)); }
 const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'init-wallet', 'key', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'isolate', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
-  process.exit(1);
+  process.exit(USAGE_EXIT);
 }
 const opt = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] ? argv[i + 1] : def; };
 // every value of a repeatable option: --merchant a.com --merchant b.com (each may also be a comma list)
@@ -414,7 +421,7 @@ const teamServerArg = () => {
   if (opt('server')) return opt('server');
   return defaultTeamServer();
 };
-const remoteServer = () => { try { return teamServerArg(); } catch (e) { console.error(e.message); process.exit(1); } };
+const remoteServer = () => { try { return teamServerArg(); } catch (e) { failCli(e.message); } };
 const remoteSigner = async () => {
   const signers = await approverSigners();
   if (!signers.length) throw new Error(`voting on ${remoteServer()} needs --as <approver> (your approver id; your key stays on this machine)`);
@@ -449,9 +456,9 @@ function reportRecorded(line, reports, hint = null) {
 // libuv while handles close, instead of exiting with the documented code).
 async function runTeamGrantCli(subject, sub) {
   let server;
-  try { server = teamServerArg(); } catch (e) { console.error(e.message); process.exitCode = 1; return; }
+  try { server = teamServerArg(); } catch (e) { console.error(e.message); process.exitCode = exitFor(e.message); return; }
   if (!server && !teamGrantsEnabled()) { console.error(TEAM_GRANTS_OFF); process.exitCode = 1; return; }
-  try { await teamGrantCli(subject, sub, server); } catch (e) { console.error(e.message); process.exitCode = 1; }
+  try { await teamGrantCli(subject, sub, server); } catch (e) { console.error(e.message); process.exitCode = exitFor(e.message); }
 }
 async function teamGrantCli(subject, sub, server) {
   const signers = sub === 'proposals' && !server ? [] : await approverSigners();
@@ -567,7 +574,7 @@ switch (cmd) {
         const r = await remotePending(remoteServer(), me);
         if (!r.pending.length) console.log(`No pending approval requests on ${remoteServer()}.`);
         for (const a of r.pending) { say(`${a.id}  ${a.status.padEnd(9)} ${valueText(a).padEnd(9)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : ''}${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}`); for (const l of requestLines(a).slice(a.agent_id || a.agent_label ? 2 : 1)) say(`    ${l}`); }
-      } catch (e) { console.error(e.message); process.exit(1); }
+      } catch (e) { failCli(e.message); }
       break;
     }
     // one request: every line, and an MCP spend firewall call's arguments in full (the copy the record keeps of a call
@@ -575,7 +582,7 @@ switch (cmd) {
     if (argv[1] && !argv[1].startsWith('--')) {
       let a;
       // a damaged approvals.json is refused with a message that names it (hands-on review 1.5.0, P3-6): no stack trace
-      try { a = getApproval(argv[1]); } catch (e) { console.error(e.message); process.exit(1); }
+      try { a = getApproval(argv[1]); } catch (e) { failCli(e.message); }
       if (!a) { console.error(`no approval with id ${argv[1]}`); process.exit(1); }
       say(`${a.id}  ${a.effective_status === 'used' ? 'used' : a.status}  ${valueText(a)}  ${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}`);
       for (const l of requestLines(a).filter((x) => !x.startsWith('Arguments: '))) say(`  ${l}`);
@@ -594,7 +601,7 @@ switch (cmd) {
     }
     let items;
     // a damaged approvals.json is refused with a message that names it (hands-on review 1.5.0, P3-6): no stack trace
-    try { items = listApprovals(); } catch (e) { console.error(e.message); process.exit(1); }
+    try { items = listApprovals(); } catch (e) { failCli(e.message); }
     if (!items.length) console.log('No approval requests.');
     for (const a of items) {
       say(`${a.id}  ${(a.effective_status === 'used' ? 'used' : a.status).padEnd(9)} ${valueText(a).padEnd(9)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : a.agent_label ? `[${a.agent_label}] ` : ''}${a.summary}`);
@@ -606,7 +613,7 @@ switch (cmd) {
   }
   case 'approve':
   case 'deny': {
-    if (!argv[1] || argv[1].startsWith('--')) { console.error(`usage: leeway-mcp ${cmd} <id>${teamEnabled() ? ' --as <approver>' : ''}`); process.exit(1); }
+    if (!argv[1] || argv[1].startsWith('--')) { console.error(`usage: leeway-mcp ${cmd} <id>${teamEnabled() ? ' --as <approver>' : ''}`); process.exit(USAGE_EXIT); }
     try {
       if (remoteServer()) {
         // one signed vote per --as approver, each signed on this machine and sent to the team server
@@ -636,7 +643,7 @@ switch (cmd) {
       const signer = cmd === 'approve' ? await ownerSigner() : null;
       const a = decide(argv[1], cmd, 'cli', { signer });
       console.log(printable(`${a.id} ${a.status}: ${a.summary}${a.use_by ? ` (use by ${a.use_by.slice(11, 16)} UTC)` : ''}`));
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'grants': {
@@ -651,7 +658,7 @@ switch (cmd) {
     if (TEAM_GRANT_SUBS.includes(argv[1])) { await runTeamGrantCli('grant', argv[1]); break; }
     // owner-only: the agent has no tool that creates or extends a grant
     const [who, usd, hours] = argv.slice(1).filter((a, i, all) => !a.startsWith('--') && !['--per-tx', '--agent', '--as', '--key-file'].includes(all[i - 1]));
-    if (!who || !usd || !hours) { console.error(`usage: leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>]   (counterparty: merchant host, 0x address or kyberswap:<chain>:<sellTokenAddress>; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.grantMaxHours}h)`); process.exit(1); }
+    if (!who || !usd || !hours) { console.error(`usage: leeway-mcp grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>]   (counterparty: merchant host, 0x address or kyberswap:<chain>:<sellTokenAddress>; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.grantMaxHours}h)`); process.exit(USAGE_EXIT); }
     try {
       if (!teamEnabled()) ownerGate('grant');
       probationGate('grant', usd);
@@ -659,22 +666,22 @@ switch (cmd) {
       if (team && !team.length) needAs('a grant');
       const g = createGrant({ counterparty: who, maxUsdTotal: usd, hours, maxUsdPerTx: opt('per-tx'), agent: opt('agent'), createdVia: 'cli', ...(team ? { approvers: team } : { signer: await ownerSigner() }) });
       console.log(`${g.id} granted: up to $${g.maxUsdTotal} to ${g.counterparty}${g.maxUsdPerTx != null ? ` (max $${g.maxUsdPerTx}/tx)` : ''} until ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC${g.agentId ? ` for agent ${g.agentId}` : ''}`);
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'revoke-grant': {
-    if (!argv[1]) { console.error('usage: leeway-mcp revoke-grant <id>'); process.exit(1); }
+    if (!argv[1]) { console.error('usage: leeway-mcp revoke-grant <id>'); process.exit(USAGE_EXIT); }
     try {
       const g = revokeGrant(argv[1], 'cli');
       console.log(`${g.id} revoked: ${g.counterparty}, $${g.spentUsd} of $${g.maxUsdTotal} was used`);
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'sessions':
   case 'session': {
     // owner-only: the agent has no tool that starts, extends or ends a session
     // `sessions` is `session list` only: any other word after it is refused, not read as `list` (red team AR I-3)
-    if (cmd === 'sessions' && argv[1] != null && argv[1] !== 'list' && !argv[1].startsWith('-')) { console.error(`leeway-mcp sessions only lists sessions: did you mean \`leeway-mcp session ${argv[1]}\`?`); process.exit(1); }
+    if (cmd === 'sessions' && argv[1] != null && argv[1] !== 'list' && !argv[1].startsWith('-')) { console.error(`leeway-mcp sessions only lists sessions: did you mean \`leeway-mcp session ${argv[1]}\`?`); process.exit(USAGE_EXIT); }
     const sub = cmd === 'sessions' ? 'list' : argv[1] || 'list';
     if (TEAM_GRANT_SUBS.includes(sub)) { await runTeamGrantCli('session', sub); break; }
     const when = (iso) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
@@ -735,7 +742,7 @@ switch (cmd) {
         const s = createSession({ merchants: merchants.length ? merchants : undefined, budgetUsd: opt('budget'), perPaymentUsd: opt('per-payment'), hours: opt('hours'), maxPayments: opt('max-payments'), template, agent: opt('agent'), createdVia: 'cli', ...(team ? { approvers: team } : { signer: await ownerSigner() }) });
         console.log(`${s.id} started: x402 payments to ${s.merchants.join(', ')}, up to $${s.maxUsdTotal} in total, max $${s.maxUsdPerPayment} per payment${s.maxPayments != null ? `, at most ${s.maxPayments} payments` : ''}, until ${when(s.expiresAt)}${s.signed_via ? ` (signed: ${s.signed_via})` : ''}`);
       } else throw new Error(usage());
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'radar': {
@@ -780,9 +787,9 @@ switch (cmd) {
     }
     const dur = opt('for');
     const m = dur == null ? null : /^(\d{1,6})(m|h|d)$/.exec(String(dur).trim());
-    if (dur != null && !m) { console.error('usage: leeway-mcp stop [--reason <text>] [--for <N>m|<N>h|<N>d]   (--for: the stop lifts itself after that time)'); process.exit(1); }
+    if (dur != null && !m) { console.error('usage: leeway-mcp stop [--reason <text>] [--for <N>m|<N>h|<N>d]   (--for: the stop lifts itself after that time)'); process.exit(USAGE_EXIT); }
     const minutes = m ? Number(m[1]) * { m: 1, h: 60, d: 1440 }[m[2]] : null;
-    if (minutes === 0) { console.error('--for must be more than 0'); process.exit(1); }
+    if (minutes === 0) { console.error('--for must be more than 0\nusage: leeway-mcp stop [--reason <text>] [--for <N>m|<N>h|<N>d]'); process.exit(USAGE_EXIT); }
     const reason = String(opt('reason', '') ?? '');
     if (reason.length > STOP_REASON_MAX) console.error(`[leeway-mcp] the reason is cut to ${STOP_REASON_MAX} characters`);
     let r;
@@ -814,6 +821,9 @@ switch (cmd) {
     const s = spendStop();
     if (!s) { console.log('not stopped: nothing to resume'); break; }
     console.error(`stopped since ${s.since.slice(0, 16).replace('T', ' ')} UTC by ${s.by}${s.reason ? ` (${printable(s.reason)})` : ''}${s.count > 1 ? `; ${s.count} stops in force, the resume lifts all of them` : ''}`);
+    // an owner key on probation lifts no stop (policy.js resumeSpending, RT1-1): said before the passphrase is asked, as
+    // `key export` and `key remove` do (hands-on review 1.9.0, P4-4)
+    if (ownerKeyConfigured() && onProbation()) { console.error(`not resumed: ${PROBATION_RESUME}. ${PROBATION_HOW}`); process.exit(1); }
     let r;
     try {
       if (!ownerKeyConfigured()) ownerGate('resume');
@@ -886,7 +896,7 @@ switch (cmd) {
           }
         }
       } else throw new Error('usage: leeway-mcp intent list | show <id> | approve <id> | deny <id> | end <id>');
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'upstream': {
@@ -1108,7 +1118,7 @@ switch (cmd) {
         ownerGate('upstream adopt');
         const names = argv.slice(2).filter((a) => !a.startsWith('--'));
         const plan = U.adoptPlan(names);
-        for (const r of plan.refused) printOut(`${r.name}: not confirmed: ${r.why}`);
+        for (const r of plan.refused) printOut(`${r.name}: not confirmed: ${r.why}${r.fix ? `\n  what to do: ${r.fix}` : ''}`);
         if (!plan.take.length) { printOut(names.length ? 'nothing to confirm' : 'nothing to confirm: every entry in the file is recorded by the owner (or refused: `leeway-mcp upstream list`; a refused entry is confirmed only by name)'); if (plan.refused.length) process.exitCode = 1; break; }
         printOut(`To confirm with the owner key, as they are in ${plan.file} now (an older copy restored by something else would look the same: check the date and the mapping):`);
         for (const { entry: e, state } of plan.take) {
@@ -1171,7 +1181,7 @@ switch (cmd) {
         break;
       }
       throw new Error('usage: leeway-mcp upstream list [--json] | add <name> ... | remove <name> | adopt [<name>...] | test [<name>] [--json] [--stderr] | presets [list|show <name>|apply <name> ...] | report [--days N] [--json]');
-    } catch (e) { printErr(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message, printErr); }
     break;
   }
   case 'gateway': {
@@ -1197,7 +1207,8 @@ switch (cmd) {
         commitOwnerState('[leeway-gateway]');
         await Promise.race([ownerStateStartup((l) => printErr(`[leeway-gateway] ${l}`)), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
       }
-      printErr(`[leeway-gateway] refusing to start: no usable upstream in ${u.file}${u.refused.some((r) => r.keyHeld) ? ' (an owner key change is held: see above)' : ' (leeway-mcp upstream add <name> ...)'}`);
+      const fixes = [...new Set(u.refused.map((r) => U.refusedFix(r)).filter(Boolean))];
+      printErr(`[leeway-gateway] refusing to start: no usable upstream in ${u.file}${u.refused.some((r) => r.keyHeld) ? ' (an owner key change is held: see above)' : fixes.length ? `. What to do: ${fixes.join(' · ')}` : ' (leeway-mcp upstream add <name> ...)'}`);
       process.exit(1);
     }
     let agent;
@@ -1325,7 +1336,7 @@ switch (cmd) {
       console.log(`Reset: ledger entry ${r.entry.seq} (owner_state_reset) records it.${r.moved ? ` The old owner state is in ${r.moved}.` : ''}${r.cleared.length ? ` Cleared: ${r.cleared.join(', ')}.` : ''}`);
       console.log('Restart your MCP client: the server anchors the settings it starts with. Create the owner key first if you want one (`leeway-mcp owner-key init`). Every start then warns about the reset until you run `leeway-mcp owner-state accept-reset`.');
       if (anchorConfigured()) console.log('The ledger head pinned in your Telegram owner chat is not reset (anything running as your OS user could run this command): if it names a later entry than this ledger has, or another owner key, unpin the "Leeway ledger anchor" message there yourself before you restart.');
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'owner-key': {
@@ -1392,7 +1403,7 @@ switch (cmd) {
           ? `${NO_OWNER_KEY_WARNING} (${UNKEYED_ENV}=${UNKEYED_VALUE} is set). Run \`leeway-mcp owner-key init\` in your own terminal.`
           : `${NO_OWNER_KEY_WARNING} by editing Leeway's settings and files. Approve, grant and session start are refused without one: ${OWNER_KEY_HINT}.`);
       } else throw new Error('usage: leeway-mcp owner-key init [--rotate --out <new key file>] | show | changes | confirm <change id> [--key-file <file>]');
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'agents': {
@@ -1430,7 +1441,7 @@ switch (cmd) {
         const r = disableAgent(argv[2], { signer: await ownerSigner() });
         console.log(`Agent ${r.agent.id} disabled: its token is refused from now on (recorded in the ledger).`);
       } else throw new Error('usage: leeway-mcp agents add <id> [options] | list | rotate <id> | disable <id>');
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'ledger': {
@@ -1472,7 +1483,7 @@ switch (cmd) {
         else if (r.mode === 'pending_approval') printOut(`The anchor transaction waits for the owner (approval ${r.approval_id}): ${r.reasons.join('; ')}\n  ${r.next}`);
         else if (r.mode === 'not_sent') { printErr(`Not sent (${r.status}): ${r.reason ?? 'see the policy decision'}. Nothing was recorded.`); process.exitCode = 1; }
         else printOut(`Anchored entry ${r.plan.anchor.seq} (head ${r.plan.anchor.head}) on ${r.plan.chain}: ledger entry ${r.entry} (ledger_anchor, ${r.mode})${r.tx_hash ? `\n  tx ${r.tx_hash}${r.explorer_url ? `\n  explorer: ${r.explorer_url}` : ''}` : '\n  no transaction: publish the calldata yourself and record it with --tx <hash>, or use --send'}`);
-      } catch (e) { printErr(e.message); process.exit(1); }
+      } catch (e) { failCli(e.message, printErr); }
       break;
     }
     if (argv[1] === 'export') {
@@ -1548,7 +1559,7 @@ switch (cmd) {
           if (manifest) writeManifest();
           process.stdout.write(r.data);
         }
-      } catch (e) { console.error(e.message); process.exit(1); }
+      } catch (e) { failCli(e.message); }
       break;
     }
     if (argv[1] === 'verify-export') {
@@ -1578,7 +1589,7 @@ switch (cmd) {
           if (v.ok && !v.anchored) console.log('UNPINNED (--allow-unpinned): the signer was not checked against a key you trust, so this result does not show who made the export');
         }
         if (!v.ok) process.exitCode = 1;
-      } catch (e) { console.error(e.message); process.exit(1); }
+      } catch (e) { failCli(e.message); }
       break;
     }
     // owner-only recovery after the ledger went backwards: needs a terminal, and the owner passphrase when an owner key is set
@@ -1599,7 +1610,7 @@ switch (cmd) {
       console.log(`Acknowledged: ledger entry ${r.seq} (rewind_acknowledged${r.signed_via ? `, signed: ${r.signed_via}` : ''}) records it, and the head marker now names it.`);
       if (anchorConfigured()) console.log(await publishAnchor({ force: true }) ? `The head pinned in the Telegram owner chat now names entry ${r.seq}.` : 'The Telegram owner chat could not be updated now: the server pins the new head at its next start (this acknowledgement names the old pin, so it is accepted until then).');
       console.log('Restart the server: a running server keeps refusing approvals until it restarts.');
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'sanctions': {
@@ -1645,7 +1656,7 @@ switch (cmd) {
         console.log(`wrote ${r.out}: ${r.count} addresses, OFAC SDN list dated ${r.list_date} (SDN.XML sha256 ${r.sha256}${r.digest_checked ? ', matches the server Digest header' : ''})${r.previous ? ` · replaced the list dated ${r.previous.list_date} (${r.previous.count} addresses)` : ''}`);
         console.log('Point LEEWAY_SANCTIONS_FILE at it in the MCP client config env and restart: its addresses are added to the bundled list.');
       } else throw new Error('usage: leeway-mcp sanctions status [--json] | check <address> | update --out <file> [--from <SDN.XML>] [--allow-older]');
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'mandates':
@@ -1735,7 +1746,7 @@ switch (cmd) {
         printOut(`  verify: npx leeway-mcp mandate verify ${out ?? '<file>'} --key ${r.envelope.payload.issuer.fingerprint.replace(/:/g, '')}`);
         printOut('  the agent sees it with the list_mandates tool (read-only: it can never create or widen one)');
       } else throw new Error(`usage: leeway-mcp ${MANDATE_USAGE} | ${MANDATE_VERIFY_USAGE}`);
-    } catch (e) { printErr(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message, printErr); }
     break;
   }
 
@@ -1831,7 +1842,7 @@ switch (cmd) {
           process.exitCode = s.verdict === 'invalid' ? 1 : 0;
         }
       } else throw new Error('usage: leeway-mcp verified issue [--expires 7d] [--disclose onchain,policy,lists,wallet] [--agent <id>] | show [--agent <id>] [--json] | attest <seq> [--expires 30d] [--disclose counterparty] [--agent <id>] [--json] | issuer init|rotate|revoke <fp>|show | keys [--json] | keys sign | verify <file|url> [--key K] [--keys F] [--ledger F] [--statement F] [--wallet 0x..] [--rpc URL] [--offline] [--json]');
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'approver-key': {
@@ -1850,7 +1861,7 @@ switch (cmd) {
         const d = JSON.parse(fs.readFileSync(file, 'utf8'));
         console.log(`approver ${id}: ${d.publicKey}  (fingerprint ${approverFingerprint(d.publicKey)}, ${file})`);
       }
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'approvers': {
@@ -1878,7 +1889,7 @@ switch (cmd) {
         const r = disableApprover(argv[2], { signer: await ownerSigner(), record: (approverId) => recordApproverEvent('approver_disabled', { approverId }) });
         console.log(`Approver ${r.approver.id} disabled: their votes no longer count (recorded in the ledger).`);
       } else throw new Error('usage: leeway-mcp approvers list | add <id> --public-key <key> [options] | disable <id>');
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'team': {
@@ -2085,7 +2096,7 @@ switch (cmd) {
         // the server pins its own owner key; without one, an owner-signed genesis stays unverified (exit 2)
         process.exitCode = exitCodeOf(log);
       } else throw new Error('usage: leeway-mcp team show | init [--quorum <rules>] [--approver <id>=<key>]... [--replace] | sign [--entry <ledger entry> | --rebind] | veto on|off | join <id> [--server <url>] | add <id> --public-key <key> [options] | remove <id> | quorum <rules> | log [--json] | log verify <ledger.jsonl>');
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'setup': {
@@ -2128,7 +2139,7 @@ switch (cmd) {
         if (!decisionSecretLoaded()) console.log(`no decision-link secret at ${decisionSecretFile}: run \`leeway-mcp decision-secret init\``);
         else console.log(`decision-link secret loaded from ${decisionSecretFile} · ${decisionBaseUrl() ? `links point to ${decisionBaseUrl()}/decide` : 'LEEWAY_DECISION_BASE_URL is not set, so messages carry no links'}`);
       } else throw new Error('usage: leeway-mcp decision-secret init | show');
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'passkey': {
@@ -2177,7 +2188,7 @@ switch (cmd) {
         break;
       }
       throw new Error(`usage: leeway-mcp ${PASSKEY_USAGE.replace(/ \| passkey /g, ' | ')}`);
-    } catch (e) { console.error(e.message); process.exit(1); }
+    } catch (e) { failCli(e.message); }
     break;
   }
   case 'decisions': {
@@ -2208,9 +2219,10 @@ switch (cmd) {
   }
   case 'help':
     if (helpFor === 'team' && argv[1] === 'sign') { console.log(TEAM_SIGN_USAGE); break; }
-    if (helpFor === 'session' || helpFor === 'sessions') { console.log(sessionUsage()); console.log('docs: https://github.com/Leeway-mcp/Leeway-mcp/tree/main/docs'); break; }
-    if (helpFor && usageFor(helpFor)) { console.log(usageFor(helpFor)); console.log('docs: https://github.com/Leeway-mcp/Leeway-mcp/tree/main/docs'); break; }
-    console.log(['usage: leeway-mcp [command] [options]', '  leeway-mcp                 (no command: the MCP server over stdio)', ...USAGE_LINES.map((a) => `  leeway-mcp ${a}`), 'leeway-mcp <command> --help shows the usage of one command.'].join('\n'));
+    // one command: its usage lines, then what it does, its options, its exit codes and its page (clihelp.js; P4-4)
+    if (helpFor === 'session' || helpFor === 'sessions') { console.log((await import('./clihelp.js')).helpBlock('session', sessionUsage())); break; }
+    if (helpFor && usageFor(helpFor)) { console.log((await import('./clihelp.js')).helpBlock(helpFor, usageFor(helpFor)) ?? `${usageFor(helpFor)}\ndocs: https://github.com/Leeway-mcp/Leeway-mcp/tree/main/docs`); break; }
+    console.log(['usage: leeway-mcp [command] [options]', '  leeway-mcp                 (no command: the MCP server over stdio)', ...USAGE_LINES.map((a) => `  leeway-mcp ${a}`), 'leeway-mcp <command> --help shows what one command does, its options and its exit codes.', 'exit codes: 0 done · 1 failed or refused · 2 a usage error · some commands add their own (docs/EXIT_CODES.md)'].join('\n'));
     console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>. Policy as code: LEEWAY_POLICY_FILE=<leeway.policy.json> (env only, can only restrict). Approval channels (Slack, Discord, email, webhook) and decision links: environment only (docs/APPROVAL_CHANNELS.md)');
     break;
   case 'http':

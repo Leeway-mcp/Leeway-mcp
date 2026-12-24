@@ -547,9 +547,23 @@ export function loadUpstreams(env = process.env, { adopt = false, binds = probat
     // a signed entry refused only because no owner key counts in this process (an owner key change is held, or the owner
     // state cannot be verified) says so: the entry is not the problem (hands-on review of 1.6.0, P3-2)
     else if (e?.proof?.via === 'owner' && ownerKeyRefusedWhy()) refused.push({ name: e.name, why: `not usable while no owner key counts in this process: ${ownerKeyRefusedWhy()} (\`leeway-mcp owner-key changes\` lists held changes)`, keyHeld: true });
-    else refused.push({ name: e.name, why: ownerKeyConfigured() ? 'no valid owner signature (added or edited without the owner key)' : UPSTREAMS_NO_KEY_HINT });
+    else refused.push({ name: e.name, why: ownerKeyConfigured() ? 'no valid owner signature (added or edited without the owner key)' : UPSTREAMS_NO_KEY_HINT, ...(ownerKeyConfigured() && { unsigned: true }) });
   }
   return { file, exists: true, upstreams, refused, errors: [], adopted, pending: !L.distrust && state.open && r.upstreams.length > 0, unconfirmed, ignored: keyed && !L.distrust ? state.ignored : 0, ...(adoptError && { adoptError }) };
+}
+/**
+ * What the owner does about a refused entry, or null (doctor's fix line, `upstream adopt`, the gateway's refusal). An entry
+ * without the owner signature (`upstream add` before the owner key existed, under the opt-out) gets it only from a new
+ * `upstream add --replace` with the key: `upstream adopt` confirms signed entries only, so naming it there was a dead end
+ * (hands-on review of the 1.9.0 release head, P4-5).
+ */
+export function refusedFix(r) {
+  const n = r?.name ?? '<name>';
+  if (r?.keyHeld) return '`leeway-mcp owner-key changes` lists the held owner key change: the entry is usable again once it is confirmed, or with the anchored owner key';
+  if (r?.adoptable) return `check it (\`leeway-mcp upstream list\`), then confirm it with the owner key: \`leeway-mcp upstream adopt ${n}\``;
+  if (r?.unsigned) return `if you added it yourself before the owner key existed (under the opt-out), check it with \`leeway-mcp upstream list\`, then add it again with the owner key: \`leeway-mcp upstream add ${n} ... --replace\` (from a preset: \`leeway-mcp upstream presets apply <preset> --name ${n} --replace\`). \`upstream adopt\` cannot confirm an entry without an owner signature. If you did not add it, something running as your OS user did: \`leeway-mcp upstream remove ${n}\` (docs/AGENT_PROOF.md)`;
+  if (r?.ledger) return `set the entry you mean with \`leeway-mcp upstream add ${n} ... --replace\` (owner key), or remove it: \`leeway-mcp upstream remove ${n}\``;
+  return null;
 }
 /** The text of the WARNING for entries used on the (unsigned) adoption alone (gateway start, doctor, `upstream list`). */
 export const unconfirmedText = (list) => `${list.map((x) => `${x.name}${x.updatedAt ? ` (updated ${timeText(x.updatedAt)})` : ''}`).join(', ')} ${list.length > 1 ? 'are' : 'is'} used as the adoption record (ledger entry ${list[0].seq}, ${timeText(list[0].at)}) names ${list.length > 1 ? 'them' : 'it'}, and that record is ${UNSIGNED_ADOPTION}: an older signed copy restored before it would be used too. Check ${list.length > 1 ? 'each' : 'it'} (\`leeway-mcp upstream list\`), then confirm with the owner key: \`leeway-mcp upstream adopt\``;
@@ -672,7 +686,7 @@ export function adoptPlan(names = [], env = process.env) {
     if (used.has(n)) { refused.push({ name: n, why: 'already recorded by the owner: nothing to confirm' }); continue; }
     const r = u.refused.find((x) => x.name === n);
     if (!r) { refused.push({ name: n, why: 'no upstream by this name in the file' }); continue; }
-    if (!r.adoptable) { refused.push({ name: n, why: `${r.why.split(': ')[0]}: not confirmed (a record of the owner's, or the signature, refuses it)` }); continue; }
+    if (!r.adoptable) { refused.push({ name: n, why: `${r.why.split(': ')[0]}: not confirmed (a record of the owner's, or the signature, refuses it)`, fix: refusedFix(r) }); continue; }
     const e = readForWrite(u.file).find((x) => x.name === n);
     take.push({ entry: e, state: r.unverifiedRemoval ? 'off after a removal not signed by the owner key' : 'refused: no record of the owner\'s vouches for it' });
   }

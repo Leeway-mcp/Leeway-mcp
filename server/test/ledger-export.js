@@ -217,7 +217,7 @@ const r3 = cli(['ledger', 'verify']);
 check('CLI: ledger verify reports the same head and that the head marker matches', r3.status === 0 && r3.stdout.includes(HEAD) && /head marker matches/.test(r3.stdout), r3.stdout + r3.stderr);
 
 const r4 = cli(['ledger', 'export', '--format', 'xml']);
-check('CLI: an unknown format is a usage error', r4.status === 1 && /csv\|json\|ndjson\|pdf/.test(r4.stderr));
+check('CLI: an unknown format is a usage error (exit 2)', r4.status === 2 && /csv\|json\|ndjson\|pdf/.test(r4.stderr));
 
 /* ---------------- the MCP tool over stdio, read-only, in READ_TOOLS ---------------- */
 const { READ_TOOLS, PROFILES } = await import('../src/profiles.js');

@@ -100,7 +100,11 @@ account; Leeway does not read it without the reference, and `key import` of the 
 - Loading checks the key against the address recorded at import and refuses a mismatch. With `LEEWAY_AGENT_KEY_STORE=os`
   a keystore that cannot be reached means nothing signs (the error says why); Leeway does not fall back to the key file
   or `LEEWAY_AGENT_KEY`.
-- `export` writes the key to a new file only (never over an existing one), with mode 0600 where the OS honours it.
+- `export` writes the key to a new file only (never over an existing one), readable by your OS user only: mode 0600, and
+  on Windows an owner-only ACL (inheritance removed, full control for your Windows user alone, set with the Windows
+  folder's `icacls` before the key is written). A file there would otherwise inherit its folder's ACL, which on a second
+  drive often lets Authenticated Users read and modify it. When the ACL cannot be set, nothing is written and the empty
+  file is removed.
 
 ## What doctor and scan say
 

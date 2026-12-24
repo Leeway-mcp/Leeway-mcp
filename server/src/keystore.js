@@ -154,10 +154,15 @@ export function trustedTool(candidates, fsx = FSX) {
  * there, a regular file, and reached without a link (its real path is itself). Returns { exe } or { why }.
  */
 export function windowsPowerShell(env = process.env, fsx = FSX) {
+  const r = windowsExe(['System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'], env, fsx);
+  return r.exe ? r : { why: `Windows PowerShell was not found at ${r.tried.join(' or ')}: Leeway uses it to reach DPAPI` };
+}
+/** A program of the Windows folder (`rel`: its path parts under it), found as windowsPowerShell finds PowerShell. */
+export function windowsExe(rel, env = process.env, fsx = FSX) {
   const roots = ['C:\\Windows', ...[env.SystemRoot, env.windir].filter((v) => typeof v === 'string' && /^[A-Za-z]:\\Windows$/i.test(v))];
   const tried = [];
   for (const root of [...new Set(roots.map((r) => r.toLowerCase()))].map((r) => roots.find((x) => x.toLowerCase() === r))) {
-    const exe = path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const exe = path.win32.join(root, ...rel);
     tried.push(exe);
     try {
       if (!fsx.existsSync(exe) || !fsx.statSync(exe).isFile()) continue;
@@ -165,7 +170,27 @@ export function windowsPowerShell(env = process.env, fsx = FSX) {
       return { exe, root };
     } catch { /* next */ }
   }
-  return { why: `Windows PowerShell was not found at ${tried.join(' or ')}: Leeway uses it to reach DPAPI` };
+  return { tried };
+}
+
+/**
+ * Windows: gives `file` an owner-only ACL, for a file that holds a secret in plain text (`key export`). Node's mode 0600
+ * means nothing there: a new file inherits its folder's ACL, which on a second drive or a shared folder often grants
+ * Authenticated Users or Users read or modify (hands-on review 1.9.0, F). icacls and whoami from the Windows folder
+ * (never PATH), a minimal environment: the inherited entries are removed, and this Windows user's SID gets full control,
+ * nothing else. Returns {ok: true, sid} or {ok: false, why}. `run` and `fsx` are for tests.
+ */
+export function ownerOnlyAcl(file, { env = process.env, fsx = FSX, run = spawnSync } = {}) {
+  const icacls = windowsExe(['System32', 'icacls.exe'], env, fsx);
+  const whoami = windowsExe(['System32', 'whoami.exe'], env, fsx);
+  if (!icacls.exe || !whoami.exe) return { ok: false, why: `${!icacls.exe ? 'icacls.exe' : 'whoami.exe'} was not found in the Windows folder` };
+  const cenv = { SystemRoot: icacls.root, windir: icacls.root };
+  const w = run(whoami.exe, ['/user', '/fo', 'csv', '/nh'], { env: cenv, encoding: 'utf8', windowsHide: true, timeout: 20000 });
+  const sid = /\bS-1-5-(?:\d+-)*\d+\b/.exec(String(w?.stdout ?? ''))?.[0];
+  if (w?.status !== 0 || !sid) return { ok: false, why: `whoami did not give this user's SID${w?.error ? ` (${w.error.code ?? w.error.message})` : ''}` };
+  const r = run(icacls.exe, [path.resolve(file), '/inheritance:r', '/grant:r', `*${sid}:(F)`], { env: cenv, encoding: 'utf8', windowsHide: true, timeout: 20000 });
+  if (r?.status !== 0) return { ok: false, why: `icacls failed (exit ${r?.status ?? r?.error?.code ?? '?'})` };
+  return { ok: true, sid };
 }
 
 /* ------------------------------------------------------------------ backends */

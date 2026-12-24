@@ -220,7 +220,7 @@ for (const platform of ['darwin', 'linux']) {
   const bad = path.join(folder, 'bad.json');
   fs.writeFileSync(bad, '{"privateKey": "not a key"}');
   check('key import: a file without a key is refused and left alone', (await runKeyCli(['import', '--from-file', bad, '--delete-source'], { keyFile, keyStore: { mode: 'os' }, ks, confirm: async () => {}, ...io })) === 1 && fs.existsSync(bad));
-  check('key import: --from-file is required', (await runKeyCli(['import'], { keyFile, keyStore: { mode: 'os' }, ks, confirm: async () => {}, ...io })) === 1);
+  check('key import: --from-file is required (a usage error, exit 2)', (await runKeyCli(['import'], { keyFile, keyStore: { mode: 'os' }, ks, confirm: async () => {}, ...io })) === 2);
   k.fill(0);
 }
 

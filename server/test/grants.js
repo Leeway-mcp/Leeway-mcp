@@ -147,7 +147,7 @@ check('CLI default: grants made under the opt-out read as unsigned to a process 
 check('CLI grant is used by this process (created via cli)', evaluate({ valueUsd: 4, merchant: 'cli.shop' }).grant === cliId && evaluate({ valueUsd: 6, merchant: 'cli.shop' }).decision === 'needs_approval' && listGrants().find((x) => x.id === cliId)?.createdVia === 'cli');
 const big = cli('grant', 'cli.shop', '999', '1');
 check('CLI: grant above the limit fails with a message', big.status === 1 && /LEEWAY_GRANT_MAX_USD/.test(big.stderr), big.stderr.trim());
-check('CLI: usage without arguments', cli('grant', 'cli.shop').status === 1);
+check('CLI: usage without arguments (exit 2)', cli('grant', 'cli.shop').status === 2);
 check('CLI: grants lists it', cli('grants').stdout.includes(`${cliId}  active`));
 const rv = cli('revoke-grant', cliId.toLowerCase());
 check('CLI: revoke-grant <id>', rv.status === 0 && rv.stdout.startsWith(`${cliId} revoked`) && evaluate({ valueUsd: 4, merchant: 'cli.shop' }).decision === 'needs_approval', rv.stdout.trim());

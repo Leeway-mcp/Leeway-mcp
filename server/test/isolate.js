@@ -148,18 +148,18 @@ check('clientId: known names and aliases; unknown is null', I.clientId('Cursor')
   check('dry run (user) as root: no sudo prefix', !/sudo useradd/.test(t.text()) && /useradd --system/.test(t.text()));
   t = lx({ execPath: '/home/me/.nvm/versions/node/v24/bin/node' });
   code = await I.isolateMain(['--dry-run', '--mode', 'user'], t.io);
-  check('user mode: node inside the home folder (nvm) is refused with guidance', code === 2 && /--node \/usr\/bin\/node/.test(t.text()));
+  check('user mode: node inside the home folder (nvm) is refused with guidance', code === 1 && /--node \/usr\/bin\/node/.test(t.text()));
   t = lx({ exists: (f) => [path.join('/usr/bin', 'sudo'), '/usr/bin/node'].includes(f) });
   t.io.home = path.join(base, 'lxhome');
   code = await I.isolateMain(['--dry-run', '--mode', 'user'], t.io);
-  check('user mode: no systemd is refused clearly', code === 2 && /needs systemd/.test(t.text()));
+  check('user mode: no systemd is refused clearly', code === 1 && /needs systemd/.test(t.text()));
   t = lx({ exists: (f) => ['/run/systemd/system', path.join('/usr/bin', 'sudo'), '/usr/bin/node', '/etc/systemd/system/leeway.service'].includes(f) });
   t.io.home = path.join(base, 'lxhome');
   code = await I.isolateMain(['--dry-run', '--mode', 'user'], t.io);
   check('user mode: an existing leeway.service is not replaced without --force', code === 1 && /already exists/.test(t.text()));
   const w = makeIo(scratch());
   code = await I.isolateMain(['--dry-run', '--mode', 'user'], w.io);
-  check('user mode on Windows: refused with guidance (Docker, launchd), nothing changed', code === 2 && /needs Linux with systemd/.test(w.text()) && /Nothing was changed/.test(w.text()) && !fs.existsSync(leewayDir(w.io.home)));
+  check('user mode on Windows: refused with guidance (Docker, launchd), nothing changed', code === 1 && /needs Linux with systemd/.test(w.text()) && /Nothing was changed/.test(w.text()) && !fs.existsSync(leewayDir(w.io.home)));
 }
 
 /* ---------------- Docker missing / daemon down / not confirmed ---------------- */
@@ -168,7 +168,7 @@ check('clientId: known names and aliases; unknown is null', I.clientId('Cursor')
   const { f, text: before } = cursorConfig(home);
   const t = makeIo(home, { exists: fs.existsSync, run: () => { throw new Error('ran a command without docker'); } });
   const code = await I.isolateMain(['--yes', '--client', 'cursor'], t.io);
-  check('Docker missing (Windows): exit 2 with Docker Desktop guidance, no crash', code === 2 && /Docker was not found/.test(t.text()) && /Docker Desktop/.test(t.text()) && /Nothing was changed/.test(t.text()));
+  check('Docker missing (Windows): exit 1 (a failure here, not a usage error) with Docker Desktop guidance, no crash', code === 1 && /Docker was not found/.test(t.text()) && /Docker Desktop/.test(t.text()) && /Nothing was changed/.test(t.text()));
   check('Docker missing: nothing written, client config unchanged', !fs.existsSync(leewayDir(home)) && fs.readFileSync(f, 'utf8') === before);
   const lx = makeIo(scratch(), { platform: 'linux', env: { PATH: '/usr/bin' }, exists: () => false });
   await I.isolateMain(['--dry-run'], lx.io);
@@ -176,7 +176,7 @@ check('clientId: known names and aliases; unknown is null', I.clientId('Cursor')
 
   const d = makeIo(home, { run: (cmd, args) => (args[0] === 'version' ? { status: 1, stderr: 'Cannot connect to the Docker daemon\n' } : { status: 0 }) });
   const c2 = await I.isolateMain(['--yes', '--client', 'cursor'], d.io);
-  check('Docker daemon down: exit 2, says to start Docker Desktop, nothing written', c2 === 2 && /start Docker Desktop/.test(d.text()) && !fs.existsSync(leewayDir(home)) && fs.readFileSync(f, 'utf8') === before);
+  check('Docker daemon down: exit 1, says to start Docker Desktop, nothing written', c2 === 1 && /start Docker Desktop/.test(d.text()) && !fs.existsSync(leewayDir(home)) && fs.readFileSync(f, 'utf8') === before);
 
   const nc = makeIo(home, { confirm: async () => null, run: () => { throw new Error('ran a command without confirmation'); } });
   const c3 = await I.isolateMain(['--client', 'cursor'], nc.io);
@@ -191,7 +191,7 @@ check('clientId: known names and aliases; unknown is null', I.clientId('Cursor')
   let t = makeIo(home);
   check('Claude Desktop: refused (stdio-only config) with guidance', (await I.isolateMain(['--dry-run', '--client', 'claude-desktop'], t.io)) === 2 && /reads only stdio servers/.test(t.text()));
   t = makeIo(home);
-  check('unknown client: exit 1 naming the supported ones', (await I.isolateMain(['--dry-run', '--client', 'emacs'], t.io)) === 1 && /claude-code, cursor, vscode, windsurf/.test(t.text()));
+  check('unknown client: a usage error (exit 2) naming the supported ones', (await I.isolateMain(['--dry-run', '--client', 'emacs'], t.io)) === 2 && /claude-code, cursor, vscode, windsurf/.test(t.text()));
   const f = path.join(home, '.cursor', 'mcp.json');
   fs.mkdirSync(path.dirname(f), { recursive: true });
   const jsonc = '{\n  // my servers\n  "mcpServers": { "leeway": { "command": "npx", "args": ["leeway-mcp"] } }\n}\n';
@@ -199,7 +199,7 @@ check('clientId: known names and aliases; unknown is null', I.clientId('Cursor')
   t = makeIo(home, { run: () => { throw new Error('ran'); } });
   check('a config with comments is refused, not rewritten', (await I.isolateMain(['--yes', '--client', 'cursor'], t.io)) === 1 && /not plain JSON/.test(t.text()) && fs.readFileSync(f, 'utf8') === jsonc);
   t = makeIo(home);
-  check('unknown option: usage, exit 1', (await I.isolateMain(['--bogus'], t.io)) === 1 && /usage: leeway-mcp isolate/.test(t.text()));
+  check('unknown option: usage, exit 2', (await I.isolateMain(['--bogus'], t.io)) === 2 && /usage: leeway-mcp isolate/.test(t.text()));
 }
 
 /* ---------------- apply (docker) with a recording runner: files, record, client rewrite, backup ---------------- */
@@ -370,7 +370,7 @@ const runAsync = (args, env) => new Promise((ok) => {
   check('CLI: `isolate --dry-run --client cursor` exits 0 and prints the plan', r.status === 0 && /Commands it runs, in order/.test(o) && /docker compose -p leeway-isolate -f - up -d leeway/.test(o), o.slice(-400));
   check('CLI: the dry run created no .leeway-mcp folder in the home', !fs.existsSync(leewayDir(home)));
   const nod = spawnSync(process.execPath, ['src/index.js', 'isolate'], { cwd: SERVER, env: childEnv(scratch(), { PATH: path.join(base, 'empty-bin') }), encoding: 'utf8', timeout: 60000 });
-  check('CLI: no docker on PATH: exit 2 with guidance, no stack trace', nod.status === 2 && /Docker was not found/.test(nod.stderr) && !/at .*\.js:\d+/.test(nod.stderr), nod.stderr.slice(0, 300));
+  check('CLI: no docker on PATH: exit 1 with guidance, no stack trace', nod.status === 1 && /Docker was not found/.test(nod.stderr) && !/at .*\.js:\d+/.test(nod.stderr), nod.stderr.slice(0, 300));
   // P4-3 (hands-on review 1.9.0 pre-final): --dry-run prints the plan without Docker, says Docker is missing, changes nothing
   const ndHome = scratch();
   const ndr = spawnSync(process.execPath, ['src/index.js', 'isolate', '--dry-run', '--client', 'cursor'], { cwd: SERVER, env: childEnv(ndHome, { PATH: path.join(base, 'empty-bin') }), encoding: 'utf8', timeout: 60000 });
