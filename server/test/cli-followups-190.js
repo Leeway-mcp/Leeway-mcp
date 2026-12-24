@@ -107,6 +107,20 @@ try {
     check('E1: docs/EXIT_CODES.md states the rule and the commands with codes of their own', /\*\*2\*\* \| A usage error/.test(doc) && /`stop --status`/.test(doc) && /`allowances`/.test(doc) && /`setup`/.test(doc));
   }
 
+  /* ============ N4 (final review 1.9.0): doctor rejects an option it does not know ============ */
+  {
+    const H = scratch('n4');
+    const wrong = [];
+    for (const a of [['doctor', '--bogus'], ['doctor', '--heath'], ['doctor', 'extra'], ['doctor', '--probe'], ['doctor', '--health', '--port']]) {
+      const r = cli(H, a);
+      if (r.status !== 2 || !/usage: leeway-mcp doctor/.test(r.err) || /problems? · \d+ warnings?/.test(r.out)) wrong.push(`${a.join(' ')} -> ${r.status}: ${r.err.trim().split('\n')[0]}`);
+    }
+    check('N4: doctor with an unknown option, a stray word or a missing value exits 2 with its usage, and checks nothing', wrong.length === 0, wrong.join('; '));
+    const h = cli(H, ['doctor', '--health']);
+    const hp = cli(H, ['doctor', '--health', '--probe', 'http://127.0.0.1:9/health']);
+    check('N4: doctor --health and --health --probe <url> still run (exit 0 or 1, not 2)', [0, 1].includes(h.status) && [0, 1].includes(hp.status) && /problems? · \d+ warnings?/.test(h.out), `${h.status} ${hp.status} ${h.err.slice(-300)}`);
+  }
+
   /* ============ E2: help is a usage block ============ */
   {
     const H = scratch('e2');

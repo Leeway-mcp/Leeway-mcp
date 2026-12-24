@@ -22,6 +22,7 @@ Fixes for the low-severity [Break Leeway](docs/BREAK_LEEWAY.md) Round 1 reports 
 - **`<command> --help` is a usage block:** the usage lines, what the command does, the options that need a word, its exit codes and its own page in docs/, where it was one usage line and a link to the docs root.
 - **`setup` exits 1 when it is not done:** when its closing `doctor` finds a problem (✗), the owner key is not pinned in any client config, or no owner key is pinned at all. It says why on its last line. Before, it exited 0 in every case.
 - **`resume` with an owner key on probation refuses before it asks for the passphrase**, as `key export` and `key remove` do. It exits 1 with the probation reason, also without a terminal.
+- **`doctor` rejects an option it does not know:** an unknown option, a stray word or a missing value after `--host`, `--port` or `--probe` is a usage error (exit 2, with the usage line) and nothing is checked. Up to 1.9.0 `doctor --heath` ran a full doctor and ignored the typo.
 
 **Fixed**
 - **Windows: `key export --to-file` gives the plain key file an owner-only ACL** (inheritance removed, full control for your Windows user only, set with the Windows folder's `icacls`) before the key is written into it. Before, the file inherited its folder's ACL, which on a second drive let Authenticated Users modify it. When the ACL cannot be set, nothing is written and the empty file is removed.

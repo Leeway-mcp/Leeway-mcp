@@ -75,7 +75,7 @@ export const HELP = {
     exit: '0 done (verify: the chain and the head check out) · 1 failed (verify: it does not) · 2 a usage error', docs: 'LEDGER_EXPORT.md',
   },
   sanctions: { what: ['Recipient screening: the bundled OFAC SDN list and your extra list. check looks one address up.'], exit: '0 done (check: not listed) · 1 failed · 2 a usage error, or (check) an extra list was skipped under LEEWAY_SANCTIONS_ON_ERROR=open · 3 (check) LISTED', docs: 'SCREENING.md' },
-  doctor: { what: ['Checks the configuration, the RPCs, the approval channel, the owner key and state, the ledger and the MCP spend', 'firewall, one row each, with a fix for each problem.'], options: [['--health', 'offline checks only, plus this server\'s /health (the Docker HEALTHCHECK)']], exit: '0 no problem (✗) · 1 at least one problem', docs: '../README.md' },
+  doctor: { what: ['Checks the configuration, the RPCs, the approval channel, the owner key and state, the ledger and the MCP spend', 'firewall, one row each, with a fix for each problem.'], options: [['--health', 'offline checks only, plus this server\'s /health (the Docker HEALTHCHECK)']], exit: '0 no problem (✗) · 1 at least one problem · 2 a usage error (an unknown option: nothing is checked)', docs: '../README.md' },
   isolate: {
     what: ['Moves Leeway out of the agent\'s reach in one command: a Docker container (--mode docker) or its own OS user', '(--mode user, Linux with systemd), and points the client at it over HTTP. It prints the plan first;', '--dry-run changes nothing. --undo puts the client config back.'],
     options: [['--client <name>', 'claude-code, cursor, vscode or windsurf'], ['--dry-run', 'print the plan, change nothing (works without Docker)'], ['--yes', 'do not ask before running the plan']],

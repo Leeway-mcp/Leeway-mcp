@@ -1242,6 +1242,18 @@ switch (cmd) {
     break;
   }
   case 'doctor': {
+    // an unknown option or a missing value is a usage error (exit 2), not a doctor run that ignores it (final review
+    // 1.9.0, N4): `doctor --heath` must not pass as a full doctor run. --host, --port and --probe take a value
+    {
+      const valued = new Set(['--host', '--port', '--probe']);
+      let bad = null;
+      for (let i = 1; i < argv.length && !bad; i++) {
+        if (argv[i] === '--health') continue;
+        if (valued.has(argv[i])) { if (argv[i + 1] == null || argv[i + 1].startsWith('--')) bad = `${argv[i]} needs a value`; i++; continue; }
+        bad = argv[i].startsWith('-') ? `unknown option ${argv[i]}` : `unexpected "${argv[i]}"`;
+      }
+      if (bad) { console.error(`${String(bad).replace(/[\u0000-\u001f\u007f-\u009f]/g, '?')}\n${usageFor('doctor')}`); process.exitCode = 2; break; }
+    }
     // exitCode, not exit(): a hard exit while fetch sockets close can abort on Windows
     process.exitCode = await doctor({ host: opt('host'), port: opt('port'), version: VERSION, health: argv.includes('--health'), probe: opt('probe') });
     break;
