@@ -7,15 +7,21 @@
 <!-- CSP: own files only; Telegram's script (loaded by core/tg.js only when Telegram opened the page) is the one exception.
      frame-ancestors (who may embed the page: web.telegram.org) cannot be set here: it is a header, see deploy/*/Caddyfile. -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
-<meta name="theme-color" content="#06060a">
+<meta name="theme-color" content="#07070b">
 <meta name="color-scheme" content="dark">
 <title>Leeway</title>
 <meta name="description" content="Leeway enforces spend limits for AI agents, outside the model. Play Break the Limit, and see every $LEEWAY burn on-chain.">
 <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="../assets/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="../assets/fonts/instrument-serif-latin-italic.woff2" as="font" type="font/woff2" crossorigin>
+<!-- design tokens, the first app's screen styles, the design system's components, the shell -->
+<link rel="stylesheet" href="ds/tokens.css">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="ds/components.css">
+<link rel="stylesheet" href="shell/shell.css">
 <link rel="modulepreload" href="main.js">
+<link rel="modulepreload" href="shell/shell.js">
+<link rel="modulepreload" href="ds/ui.js">
 </head>
 <body>
 <svg class="svg-defs" width="0" height="0" aria-hidden="true">
@@ -29,22 +35,12 @@
 <div class="ambient" aria-hidden="true"><i class="ambient__glow"></i><i class="ambient__grain"></i></div>
 
 <div id="app" class="app">
-  <main id="stage" class="stage">
-    <section class="screen" data-screen="home" aria-label="Home" hidden></section>
-    <section class="screen" data-screen="play" aria-label="Break the Limit" hidden></section>
-    <section class="screen" data-screen="burns" aria-label="Burns" hidden></section>
-    <section class="screen" data-screen="about" aria-label="What is Leeway" hidden></section>
-  </main>
-
-  <nav class="tabs" aria-label="Sections">
-    <div class="tabs__rail">
-      <i class="tabs__ind" aria-hidden="true"></i>
-      <button class="tab" data-tab="home" aria-label="Home"><svg viewBox="0 0 40 40" class="tab__ico"><use href="#sail"/></svg><span>Home</span></button>
-      <button class="tab" data-tab="play" aria-label="Play"><svg viewBox="0 0 24 24" class="tab__ico tab__ico--line"><path d="M4 15.5a8 8 0 0 1 16 0"/><path d="M12 15.5 16 10"/><path d="M3 19h18"/></svg><span>Play</span></button>
-      <button class="tab" data-tab="burns" aria-label="Burns"><svg viewBox="0 0 24 24" class="tab__ico tab__ico--line"><path d="M12 21c-3.9 0-6.5-2.6-6.5-6.1 0-3.3 2.4-5 3.6-7.6.4 1.6 1.2 2.6 2.3 3.2C11.2 7 12.6 4.6 15 3c-.3 3 1 4.8 2.2 6.4 1 1.4 1.3 2.6 1.3 4.6 0 4-2.7 7-6.5 7Z"/></svg><span>Burns</span></button>
-      <button class="tab" data-tab="about" aria-label="What is Leeway"><svg viewBox="0 0 24 24" class="tab__ico tab__ico--line"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5"/><path d="M12 7.6v.1"/></svg><span>Leeway</span></button>
-    </div>
-  </nav>
+  <!-- screens are mounted here by shell/shell.js, one <section class="screen" data-screen="<id>"> each -->
+  <main id="stage" class="stage"></main>
+  <div id="mainbtn" class="lw-mainbtn-host" hidden></div>
+  <nav id="tabs" class="lw-tabs" aria-label="Sections"></nav>
+  <div id="sheets" class="lw-sheets" hidden></div>
+  <div id="toasts" class="lw-toasts" role="status" aria-live="polite"></div>
 
   <section id="intro" class="intro" aria-label="Leeway" hidden>
     <div class="intro__mark">
@@ -67,7 +63,6 @@
     <button class="intro__tap mono" type="button">Tap to start</button>
   </section>
 
-  <div class="toast" role="status" aria-live="polite"></div>
 </div>
 
 <script type="module" src="main.js"></script>

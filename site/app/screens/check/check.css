@@ -1,0 +1,6 @@
+/* Check placeholder: the preview card */
+.scr-check .scr-check__field { padding: 14px; border-radius: 14px; border: 1px dashed var(--lw-line-2); }
+.scr-check .scr-check__field .lw-mono { display: block; color: var(--lw-mute); margin-bottom: 10px; }
+.scr-check .scr-check__stamps { display: flex; gap: 14px; justify-content: center; padding: 22px 0 6px; }
+.scr-check .scr-check__stamps .lw-stamp { position: static; }
+.scr-check .scr-check__stamps .lw-stamp:nth-child(2) { transform: rotate(4deg); }

@@ -1,0 +1,5 @@
+/* Owner console placeholder: the preview card */
+.scr-console .scr-console__top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.scr-console .scr-console__top .lw-stamp { position: static; transform: rotate(-8deg); }
+.scr-console .scr-console__gauge { position: relative; height: 8px; margin: 14px 0 18px; border-radius: 8px; background: rgba(255, 255, 255, .06); overflow: hidden; }
+.scr-console .scr-console__gauge i { position: absolute; inset: 0; width: 62%; border-radius: 8px; background: var(--lw-gold-grad); opacity: .35; }

@@ -1,0 +1,13 @@
+/* Crew placeholder: the pass card */
+.scr-crew .scr-crew__pass { position: relative; overflow: hidden; aspect-ratio: 1.586; padding: 18px 20px; border-radius: 22px; isolation: isolate;
+  background: radial-gradient(120% 90% at 100% 0%, rgba(255, 242, 196, .28), transparent 55%), linear-gradient(145deg, #2a2112, #120e07 70%); border: 1px solid rgba(231, 185, 79, .4);
+  box-shadow: 0 30px 60px -30px rgba(231, 185, 79, .45), inset 0 1px 0 rgba(255, 242, 196, .18); display: flex; flex-direction: column; }
+.scr-crew .scr-crew__row { display: flex; justify-content: space-between; align-items: center; color: var(--lw-gold-hi); }
+.scr-crew .scr-crew__sail { margin-top: auto; justify-items: start; place-items: start; }
+.scr-crew .scr-crew__tag { color: rgba(255, 242, 196, .55); }
+.scr-crew .scr-crew__sail svg { width: 40px; height: 40px; fill: url(#gGold); }
+.scr-crew .scr-crew__name { font-size: 34px; line-height: 1; margin-top: 8px; background: var(--lw-gold-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.scr-crew .scr-crew__sub { color: rgba(255, 242, 196, .6); margin-top: 6px; }
+.scr-crew .scr-crew__sheen { position: absolute; inset: 0; z-index: -1; background: linear-gradient(105deg, transparent 35%, rgba(255, 242, 196, .16) 48%, transparent 60%); transform: translateX(-60%); animation: scr-crew-sheen 4.8s var(--lw-ease-in-out) 1s infinite; }
+@keyframes scr-crew-sheen { 0% { transform: translateX(-60%); } 40%, 100% { transform: translateX(60%); } }
+@media (prefers-reduced-motion: reduce) { .scr-crew .scr-crew__sheen { animation: none; opacity: 0; } }
