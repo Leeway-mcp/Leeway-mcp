@@ -33,6 +33,7 @@ import { probationApprovalProblem, probationApprovalValue, probationBinds, onPro
 import { numEnv } from './config.js';
 import { markApprovalUsed, approvalUsedInLedger, ledgerApprovalUse, recordApprovalDecision, ledgerDecisionsOf, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost, withLock, probationClaim, releaseClaim, ledgerApprovalRequest } from './policy.js';
 import { verifyPasskeyProof, notePasskeyUse, assertionFields } from './passkeys.js';
+import { verifyConsoleProof } from './ownerconsole/proof.js';
 import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER, applyRosterChange, rosterRequirement, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, notApproverMessage } from './team.js';
 import { withFileLock } from './lockfile.js';
 /** Why a decision link cannot approve in team mode (decisions.js shows the same text). */
@@ -480,11 +481,23 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // a passkey approval (passkeys.js, preview: LEEWAY_PASSKEY=preview): the assertion signed a challenge over this request's
     // id, parameters hash and the use-by time fixed when the page was opened; it is checked again here, under the lock
     const pk = decision === 'approve' && signer && typeof signer === 'object' && signer.via === 'passkey' ? signer : null;
+    // an Owner Console approval (ownerconsole/, preview: LEEWAY_CONSOLE=preview): the enrolled device signed this request's id,
+    // parameters hash and the use-by time it chose (at most the use window plus two minutes of clock skew from now); it is
+    // checked here under the lock and again when the approval is used. Never without an owner key (its enrollment is signed)
+    const cs = decision === 'approve' && signer && typeof signer === 'object' && signer.via === 'console' ? signer : null;
+    if (cs && !ownerKeyConfigured()) throw new Error(`approve refused: console approvals need an owner key. ${noKeyHint}`);
     // without an owner key (1.3.0, owner.js ownerProofRequired) a passkey proves nothing: its enrollment was not signed
     if (pk && !ownerKeyConfigured() && ownerProofRequired()) throw new Error(`approve refused: passkey approvals need an owner key. ${noKeyHint}`);
     if (decision === 'approve') {
       let useBy, proof;
-      if (pk) {
+      if (cs) {
+        const t = Date.parse(cs.proof?.useBy);
+        if (!(t > now && t <= now + USE_MIN * 60_000 + 120_000)) throw new Error(`the console approval of ${a.id} is outside its use window: nothing was decided`);
+        useBy = new Date(t).toISOString();
+        const { useBy: _u, ...stored } = cs.proof;
+        proof = verifyConsoleProof(decisionPayload(a.id, a.paramsHash, useBy), stored) ? stored : null;
+        if (!proof) throw new Error(`the console approval does not cover approval ${a.id} with these parameters: nothing was decided`);
+      } else if (pk) {
         const t = Date.parse(pk.useBy);
         if (!(t > now && t <= now + USE_MIN * 60_000)) throw new Error(`the passkey approval of ${a.id} is outside its use window: nothing was decided`);
         useBy = new Date(t).toISOString();
@@ -509,12 +522,12 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // counts only approvals it can check were the owner's (red team AR-1)
     // an approval is refused when the ledger already holds a decision for this id (red team AH-1.5 F4: the first
     // approval_decided is the record later checks read); a deny is always recorded (it only takes permission away)
-    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs, n: pk.proof.n, ...assertionFields(pk.proof) } : null, proof: a.status === 'approved' ? a.proof ?? null : null, counterparty: a.counterparty ?? null, sessionHost: a.sessionHost ?? null, first: a.status === 'approved' }, now);
+    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs, n: pk.proof.n, ...assertionFields(pk.proof) } : null, console: cs && a.status === 'approved' ? { dev: cs.proof.dev, n: cs.proof.n } : null, proof: a.status === 'approved' ? a.proof ?? null : null, counterparty: a.counterparty ?? null, sessionHost: a.sessionHost ?? null, first: a.status === 'approved' }, now);
     try { write(db); } catch (e) {
       // the ledger holds the decision; approvals.json does not yet (R3-1). Say what is true and what happens next
       const next = a.status === 'denied' || (a.proof && (a.proof.via === 'owner' || a.proof.via === 'telegram'))
         ? 'it is completed from the ledger when approvals.json can be written again (any later read or decision; nothing else to do)'
-        : `this approval cannot be completed from the ledger (${pk ? 'a passkey approval: the ledger does not hold its assertion' : 'it carries no owner signature'}): deny it, and ask the agent to request it again`;
+        : `this approval cannot be completed from the ledger (${pk ? 'a passkey approval: the ledger does not hold its assertion' : cs ? 'a console approval: the ledger does not hold its signature' : 'it carries no owner signature'}): deny it, and ask the agent to request it again`;
       throw Object.assign(new Error(`approval ${a.id}: the ${a.status === 'approved' ? 'approval' : 'denial'} is recorded in the ledger, but ${e.message}. ${next[0].toUpperCase()}${next.slice(1)}.`), { code: e.code, cause: e });
     }
     if (pk && a.status === 'approved') noteUse = [pk.proof.cred, pk.signCount];
@@ -655,7 +668,7 @@ function proofProblem(a, hash, usd = undefined) {
   // the signature covers the id, the parameters actually being executed and the use-by time
   // a passkey proof (preview) is verified like an owner signature: the assertion, against a passkey still enrolled and not revoked,
   // and against the ledger's record of the decision (its counter and, since 1.5.0, the challenge nonce: red team NEW-3)
-  if (ownerKeyConfigured() && !(a.proof?.via === 'passkey' ? verifyPasskeyProof(decisionPayload(a.id, hash, a.useBy), a.proof, { atUse: true }) : verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) return `approval ${a.id} carries no valid owner signature`;
+  if (ownerKeyConfigured() && !(a.proof?.via === 'passkey' ? verifyPasskeyProof(decisionPayload(a.id, hash, a.useBy), a.proof, { atUse: true }) : a.proof?.via === 'console' ? verifyConsoleProof(decisionPayload(a.id, hash, a.useBy), a.proof, { atUse: true }) : verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) return `approval ${a.id} carries no valid owner signature`;
   // 1.9.0 probation (probation.js): an approval proven by an unconfirmed owner key (a passkey it enrolled, or a Telegram
   // chat paired after it) counts only within the limits in force; consume() reserves it under the ledger lock
   if (ownerKeyConfigured()) { const p = probationProblem(a, usd, false); if (p) return p; }

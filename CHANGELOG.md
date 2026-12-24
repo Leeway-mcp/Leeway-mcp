@@ -4,6 +4,22 @@
 
 ### Unreleased
 
+#### Owner Console (preview)
+
+**Added**
+- **Owner Console, behind `LEEWAY_CONSOLE=preview`** (environment only; unset = no connection, no file, nothing started). The owner sees held requests (summary, value, recipient, chain, agent, the reasons it was held, risk and simulation lines, x402 session context, expiry), today's spend against the limits, budget sessions, the stop state, the owner-key trust label and ledger verification on his phone in the Telegram Mini App, and can approve (with a device PIN), deny, or STOP. Leeway connects outbound to a relay (`LEEWAY_CONSOLE_RELAY`, https); it opens no port. Docs: `docs/OWNER_CONSOLE.md`
+- `leeway-mcp console pair | list | revoke | status | run`. Pairing needs a terminal and the owner key: the phone shows a code computed over both sides' keys, the owner types it and the owner passphrase, the device is signed with the owner key and recorded in the ledger (`console_enrolled`). `console revoke` records `console_revoked` (no passphrase: it only takes power away); a revoked device never counts again, whatever the device file says, and its unused approvals are void
+- Every envelope is end-to-end encrypted (ECDH P-256, AES-256-GCM) and signed (ECDSA P-256, WebCrypto-native so every Telegram WebView has it). A decision is signed over the request id, the exact parameters hash, a digest of what the phone showed, a single-use nonce and a 5-minute lifetime; Leeway checks it under the approvals lock and again when the approval is used (`approvals.js` proof `via: console`, verified like a passkey proof, never by `owner.js verifyProof`, so it can never stand for a grant, a session or a resume)
+- The console can approve or deny a pending request and stop spending; nothing else. It cannot resume, create a grant or a session, change a limit, cap or allowlist, pair devices, or approve in team mode. `LEEWAY_CONSOLE_APPROVE=deny-only` makes the phone view, deny and stop only; `LEEWAY_CONSOLE_APPROVE_MAX_USD` caps what it may approve (requests with no known value are then approved from the terminal). Five wrong PINs in a row revoke the device. STOP needs no PIN and is handled first, in every mode
+- Tests: `test/owner-console.js` (offline: a loopback mock relay and a simulated phone written only with WebCrypto, `test/owner-console-phone.js`, which is also the reference client for the Mini App)
+
+**Honest gaps**
+- Preview: one internal pass so far; a red team pass comes before it leaves preview
+- A Mini App host that served altered code while the app is open could use the phone's key (not copy it) and read the PIN, and so approve pending requests within the mode and cap. `deny-only` and the cap limit that; docs/OWNER_CONSOLE.md says so
+- The machine's signing key is a file readable by the OS user, as approvals.json and the bot token are: an agent running as that user can show the owner a misleading state on the phone (it still cannot make an approval the phone did not sign count). OS-user isolation (docs/ISOLATION.md) is the fix
+- The link starts with the server only when a device is already paired: after `console pair`, restart the MCP client or run `console run`
+- Probation and team mode follow the existing rules (console approvals are bounded like a passkey of the key on probation; in team mode the console only denies); neither has its own console test yet
+
 #### HyperEVM and Elysium (chains)
 
 **Added**

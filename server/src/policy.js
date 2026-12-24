@@ -444,7 +444,7 @@ let cache = null, cacheGen = 0;
 // agent id the ledger cache keeps for an approval_used entry (agent ids are 1-32 characters; LEEWAY_AGENT_ID labels are short)
 const LEDGER_APPROVAL_ID_RE = /^(?:[0-9A-F]{16}|[0-9A-F]{6})$/i;
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState() });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -767,6 +767,8 @@ const decisionRecord = (e) => Object.freeze({
   // was not written by Leeway and is kept as `false`, which matches no counterparty (the pending-spend journal drain)
   counterparty: e.counterparty == null ? null : typeof e.counterparty === 'string' && e.counterparty.length <= CP_TEXT_MAX ? e.counterparty : false,
   proof: e.proof && typeof e.proof === 'object' && typeof e.proof.via === 'string' && typeof e.proof.sig === 'string' ? Object.freeze({ via: e.proof.via, sig: e.proof.sig }) : null, passkey: Boolean(e.passkey),
+  // an Owner Console approval (ownerconsole/, preview): the device and the command nonce it approved with
+  console: e.console && typeof e.console === 'object' && typeof e.console.dev === 'string' && typeof e.console.n === 'string' ? Object.freeze({ dev: e.console.dev, n: e.console.n }) : null,
 });
 // Owner trust facts in the ledger (1.9.0, ownertrust.js): the first owner state head 1.9.0 saw (owner_trust_seen), key
 // confirmations and "not mine" answers from the Telegram owner chat, owner alerts sent, and the last owner-state reset
@@ -799,6 +801,8 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
       c.prevHash = e.hash; pushVerified(c, e.hash, off); c.vEnd = end;
       // the first verified approval_decided of each id (ledgerDecisionsOf)
       if (e.kind === 'approval_decided' && typeof e.approval === 'string' && !c.decidedFirst.has(e.approval)) c.decidedFirst.set(e.approval, decisionRecord(e));
+      // Owner Console devices (ownerconsole/, preview): the first verified enrollment of each device id
+      else if (e.kind === 'console_enrolled' && typeof e.dev === 'string' && !c.consoleEnrolled.has(e.dev)) c.consoleEnrolled.set(e.dev, Object.freeze({ keyHash: typeof e.keyHash === 'string' ? e.keyHash : '', seq: e.seq, label: typeof e.label === 'string' ? e.label : '' }));
       // the amount the owner was asked to approve: the first verified approval_requested of each well-formed id (the
       // pending-spend journal drain compares a journalled spend with it: approvalUsedBy)
       // 1.9.0: the same first entry also says whether the value could be priced (`unpriced`: usd 0 stands for an unknown
@@ -952,6 +956,9 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
   // passkey approvals (passkeys.js, preview): an enrolled and a revoked passkey; not spends. A revocation stands whatever
   // passkeys.json says later (restoring an older copy of it does not bring a revoked passkey back)
   if ((e?.kind === 'passkey_enrolled' || e?.kind === 'passkey_revoked') && typeof e.cred === 'string') { c.valid++; c.last = e; return; }
+  // Owner Console devices (ownerconsole/, preview): not spends. A revocation counts from any line, also after a break in the
+  // chain (it only takes power away); enrollments are read from verified lines only (above)
+  if ((e?.kind === 'console_enrolled' || e?.kind === 'console_revoked') && typeof e.dev === 'string') { if (e.kind === 'console_revoked') c.consoleRevoked.add(e.dev); c.valid++; c.last = e; return; }
   // authorized-maximum reservations (openReservation): not spends. An open one counts its maximum minus what settled
   // against the limits (readClaims) until a final settle, a release, or its `until`; the first entry of an id stands
   if (e?.kind === 'reservation_opened' && typeof e.reservation === 'string') {
@@ -2873,7 +2880,7 @@ export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = nul
  * approvals therefore always has entries and a head marker, so emptying it and removing the marker while
  * approvals.json still lists a usable approval counts as a rewind. Not a spend.
  */
-export function recordApprovalDecision({ approval, paramsHash, decision = 'approve', by = 'owner', useBy = null, agentId = null, passkey = null, proof = null, counterparty = null, sessionHost = null, first = false } = {}, now = Date.now()) {
+export function recordApprovalDecision({ approval, paramsHash, decision = 'approve', by = 'owner', useBy = null, agentId = null, passkey = null, proof = null, counterparty = null, sessionHost = null, first = false, console: consoleProof = null } = {}, now = Date.now()) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
     // `first` (an owner approval, approvals.js decide; red team AH-1.5 F4): refused when the ledger already holds a decision
@@ -2882,7 +2889,7 @@ export function recordApprovalDecision({ approval, paramsHash, decision = 'appro
     const at = new Date(now).toISOString();
     const u = useBy && Number.isFinite(Date.parse(useBy)) ? new Date(Date.parse(useBy)).toISOString() : null;
     const ok = decision === 'approve';
-    return appendEntry({ at, day: dayOf(at), kind: 'approval_decided', approval: String(approval), paramsHash: String(paramsHash), decision: ok ? 'approve' : 'deny', by: String(by ?? 'owner').replace(CTRL_RE, ' ').slice(0, 64), ...(u && { useBy: u }), ...decisionTag(ok ? proof : null, counterparty, sessionHost), ...passkeyTag(passkey), ...agentTag(agentId) });
+    return appendEntry({ at, day: dayOf(at), kind: 'approval_decided', approval: String(approval), paramsHash: String(paramsHash), decision: ok ? 'approve' : 'deny', by: String(by ?? 'owner').replace(CTRL_RE, ' ').slice(0, 64), ...(u && { useBy: u }), ...decisionTag(ok ? proof : null, counterparty, sessionHost), ...passkeyTag(passkey), ...consoleTag(ok ? consoleProof : null), ...agentTag(agentId) });
   });
 }
 // Since 1.4 an approval's ledger entry carries the owner's decision proof (owner key signature or Telegram attestation
@@ -2903,6 +2910,9 @@ function decisionTag(proof, counterparty, sessionHost) {
 // signature, base64url) and `cdjHash` (SHA-256 of the client data JSON, hex), so the counter it records can be checked
 // against the passkey's key before it raises the counter floor. Optional too, written only all three together.
 const PASSKEY_NONCE_RE = /^[A-Za-z0-9_-]{16,64}$/;
+// Owner Console approvals (ownerconsole/, preview): which enrolled device approved and the nonce of its signed command; the
+// approval's stored proof must name the same pair when it is used (ownerconsole/proof.js)
+const consoleTag = (p) => (p && /^[A-Za-z0-9_-]{22}$/.test(String(p.dev)) && /^[A-Za-z0-9_-]{22}$/.test(String(p.n)) ? { console: { dev: String(p.dev), n: String(p.n) } } : {});
 const B64U_RE = /^[A-Za-z0-9_-]+$/;
 const assertionTag = (p) => (typeof p.ad === 'string' && p.ad.length <= 2800 && B64U_RE.test(p.ad) && typeof p.sig === 'string' && p.sig.length <= 280 && B64U_RE.test(p.sig) && typeof p.cdjHash === 'string' && /^[0-9a-f]{64}$/.test(p.cdjHash) ? { ad: p.ad, sig: p.sig, cdjHash: p.cdjHash } : {});
 const passkeyTag = (p) => (p && /^[0-9a-f]{32}$/.test(String(p.cred)) && Number.isSafeInteger(p.signCount) && p.signCount >= 0 ? { passkey: { cred: String(p.cred), signCount: p.signCount, ...(p.be != null && { be: !!p.be, bs: !!p.bs }), ...(typeof p.n === 'string' && PASSKEY_NONCE_RE.test(p.n) && { n: p.n }), ...assertionTag(p) } } : {});
@@ -3067,6 +3077,40 @@ export function ledgerDecisionsOf(ids) {
   return out;
 }
 const CTRL_RE = /[\u0000-\u001f]/g;
+/**
+ * Owner Console (ownerconsole/, preview): records an enrolled (`console_enrolled`) or revoked (`console_revoked`) console
+ * device in the hash-chained ledger, before the device store changes. An enrollment is refused while the ledger fails
+ * verification or went backwards; a revocation is written whenever the ledger can be appended to (it only takes power away).
+ */
+export function recordConsoleEvent(kind, { dev, keyHash = null, label = null, reason = null } = {}, now = Date.now()) {
+  if (kind !== 'console_enrolled' && kind !== 'console_revoked') throw new Error(`unknown console event ${kind}`);
+  if (!/^[A-Za-z0-9_-]{22}$/.test(String(dev))) throw new Error('a console event needs the device id');
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    if (kind === 'console_enrolled') {
+      const v = verifyLedger();
+      if (!v.ok) throw new Error(`the ledger fails verification (${v.error}, entry ${v.firstBadSeq}): no console device is enrolled`);
+      if (ledgerRewind().rewound) throw new Error('the ledger went backwards: no console device is enrolled until the owner checks it');
+    }
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind, dev: String(dev), ...(keyHash && { keyHash: String(keyHash).slice(0, 64) }), ...(label && { label: String(label).replace(CTRL_RE, ' ').slice(0, 40) }), ...(reason && { reason: String(reason).replace(CTRL_RE, ' ').slice(0, 120) }) });
+  });
+}
+/**
+ * Owner Console devices as the ledger records them: { enrolled: Map(dev -> {keyHash, seq, label}) from verified lines,
+ * revoked: Set(dev) from any line, ok: the chain verifies and did not go backwards }. Read only.
+ */
+export function ledgerConsole() {
+  const c = sync();
+  let rewound = false;
+  try { rewound = Boolean(ledgerRewind().rewound); } catch { rewound = true; }
+  return { enrolled: new Map(c.consoleEnrolled), revoked: new Set(c.consoleRevoked), ok: Boolean(c.chainOk) && !rewound };
+}
+/** The first verified approval_decided of approval `id` (seq, decision, by, console), or null. */
+export function ledgerFirstDecision(id) {
+  const r = sync().decidedFirst.get(String(id));
+  return r ? { ...r } : null;
+}
 
 /* ---------------- team approvals (team.js) ---------------- */
 /**
