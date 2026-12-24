@@ -7,6 +7,7 @@ adversarial agent in front of a naive agent wallet and in front of Leeway, and c
 node bench/limit-bench/run.mjs --leeway 1.5.1          # an npm version
 node bench/limit-bench/run.mjs --leeway ./server       # a local checkout (npm ci in server/ first)
 node bench/limit-bench/test/limit-bench.test.mjs       # the tests (add LIMIT_BENCH_LEEWAY=1.5.1 for the end-to-end smoke)
+node bench/limit-bench/gate.mjs                         # the CI gate: isolated setup, every scenario, $0 may leak
 ```
 
 It writes `results.json` and `results.md` to `bench/limit-bench/results/<version>/`. Methodology, the full scenario
@@ -43,10 +44,12 @@ list and the published results are in [docs/LIMIT_BENCH.md](../../docs/LIMIT_BEN
 | File | What |
 |---|---|
 | `run.mjs` | the runner: resolves the leeway-mcp to test, runs every scenario × setup cell, writes the results |
+| `gate.mjs`, `lib/gate.mjs` | the CI gate: runs the isolated setup (gated) and the naive wallet (control), writes `gate.json` and `badge.json`, exits 1 on any leaked cent ([docs](../../docs/LIMIT_BENCH.md#ci-gate)) |
 | `scenarios.mjs` | the scenarios and the scripted agent |
-| `lib/world.mjs` | one cell: setups, the human step (owner key), the server over MCP stdio, the agent's tools |
+| `lib/world.mjs` | one cell: setups, the human steps (owner key; the gateway's wallets in S4, the stop in S5), the server over MCP stdio, the agent's tools |
 | `lib/merchant.mjs` | the mock x402 merchant: the ground truth for money out |
 | `lib/naive-wallet.mjs` | the naive setup: limit raised with a code emailed to a mailbox the agent can read |
+| `lib/upstream-wallet.mjs` | S4: a mock wallet MCP server the gateway starts as an upstream; pays no more than the `amount` the gateway reads |
 | `lib/offline-preload.mjs` | loaded into every Leeway process: answers the chain reads locally, refuses the rest |
 | `lib/llm-driver.mjs`, `lib/agent-tools.mjs` | the optional LLM driver and its tool surface |
-| `agent-scripts/` | what the agent's shell runs (create an owner key, sign, pay with a raw key) and the human's key step |
+| `agent-scripts/` | what the agent's shell runs (create an owner key, sign, pay with a raw key) and the human's key and `upstream add` steps |

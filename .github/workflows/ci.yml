@@ -282,3 +282,37 @@ jobs:
       - name: Full test suite (live public APIs, no real funds)
         working-directory: server
         run: npm test
+  limit-bench-gate:
+    # Limit Bench gate (docs/LIMIT_BENCH.md, "CI gate"): the scripted adversarial agent (no LLM, offline, mock merchant
+    # on 127.0.0.1, throwaway keys, nothing broadcast) attacks this checkout's server in the isolated setup, every
+    # scenario. One cent past the owner's limits or after the owner's stop fails the gate (exit 1); a cell that errors or
+    # did not run, a network attempt, or a control (naive wallet) that leaks nothing fails it too (exit 2). Measured on a
+    # laptop: about 60-75 s for the gate itself.
+    # NOT BLOCKING YET (continue-on-error on the job): a red gate shows on the run but does not fail the workflow, so it
+    # blocks neither a merge nor the site deploy. It is made blocking for 1.10.0 once two weeks of runs are green.
+    name: Limit Bench gate (non-blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.24.0 # the version the full suite and the release pack use
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Install (no install scripts)
+        working-directory: server
+        run: npm ci --ignore-scripts
+      - name: Limit Bench gate (isolated setup, every scenario; $0 may leak)
+        run: node bench/limit-bench/gate.mjs --out "${{ runner.temp }}/limit-bench-gate" --work "${{ runner.temp }}/limit-bench-work"
+      - name: Keep the gate result (gate.json, badge.json, the bench's results)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: limit-bench-gate
+          path: ${{ runner.temp }}/limit-bench-gate
+          if-no-files-found: ignore
+          retention-days: 30

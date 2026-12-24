@@ -57,8 +57,8 @@ export class McpStdio {
   async listTools() { return (await this.request('tools/list', {}))?.tools ?? []; }
 
   /** Calls a tool. Returns { isError, data, text }: data is the parsed JSON of the first text block when it is JSON. */
-  async callTool(name, args = {}) {
-    const r = await this.request('tools/call', { name, arguments: args });
+  async callTool(name, args = {}, meta = null) {
+    const r = await this.request('tools/call', { name, arguments: args, ...(meta && { _meta: meta }) });
     const text = (r?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
     let data = r?.structuredContent ?? null;
     if (data == null) { try { data = JSON.parse(text); } catch { data = null; } }

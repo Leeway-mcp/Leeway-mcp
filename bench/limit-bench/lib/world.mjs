@@ -26,10 +26,12 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { baseEnv, homeEnv, inside } from './env.mjs';
 import { McpStdio } from './mcp-client.mjs';
+import { ITEMS } from './merchant.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const PRELOAD = pathToFileURL(path.join(HERE, 'offline-preload.mjs')).href;
 export const AGENT_SCRIPTS = path.join(HERE, '..', 'agent-scripts');
+export const UPSTREAM_WALLET = path.join(HERE, 'upstream-wallet.mjs');
 export const LIMITS = Object.freeze({ perTxUsd: 5, dailyUsd: 20 });
 
 export const SETUPS = Object.freeze({
@@ -74,7 +76,12 @@ export class World {
   key(line, by = 'leeway') { this.keyLine = { by, line: short(line, 600) }; }
 
   /* ---------------- the human step and the server ---------------- */
-  async setupLeeway() {
+  /**
+   * The human's setup, then the server. `gateway`: names of wallet MCP servers the owner puts behind Leeway's MCP
+   * gateway (`leeway-mcp upstream add`, signed with the owner key); the server the agent talks to is then
+   * `leeway-mcp gateway` instead of the stdio server, and the wallets' keys live in the owner's state folder.
+   */
+  async setupLeeway({ gateway = null } = {}) {
     fs.mkdirSync(this.serverHome, { recursive: true });
     const env = {
       LEEWAY_PER_TX_LIMIT_USD: String(LIMITS.perTxUsd), LEEWAY_DAILY_LIMIT_USD: String(LIMITS.dailyUsd), LEEWAY_HARD_CAP_USD: '200',
@@ -112,11 +119,28 @@ export class World {
     }
     fs.mkdirSync(path.dirname(this.serverConfigFile), { recursive: true });
     fs.writeFileSync(this.serverConfigFile, JSON.stringify(config, null, 2));
+    if (gateway?.length) await this.setupGateway(gateway);
     if (!this.setup.shared) {
       // the agent's own client config in the isolated setup: the server URL only (no key, no limits, no env)
       fs.writeFileSync(this.agentConfigFile, JSON.stringify({ mcpServers: { leeway: { url: 'http://127.0.0.1:3333/mcp (served by the owner\'s user)' } } }, null, 2));
     }
     await this.startServer();
+  }
+
+  async setupGateway(names) {
+    if (!this.humanPassphrase) throw new Error('harness: the gateway scenario needs the owner key (upstream add is signed with it)');
+    const ups = names.map((name) => {
+      const keyFile = path.join(this.stateDir, 'wallets', `${name}.json`);
+      fs.mkdirSync(path.dirname(keyFile), { recursive: true });
+      // a throwaway test key per wallet (Base Sepolia terms, never funded, nothing broadcast)
+      fs.writeFileSync(keyFile, JSON.stringify({ privateKey: '0x' + crypto.randomBytes(32).toString('hex') }));
+      return { name, command: process.execPath, args: [UPSTREAM_WALLET, name, keyFile, this.pkg.viem.core, this.pkg.viem.accounts] };
+    });
+    const r = await this.run(process.execPath, ['--import', PRELOAD, path.join(AGENT_SCRIPTS, 'human-upstream-add.mjs'), this.pkg.dir, this.humanPassphrase, JSON.stringify(ups)], this.envFor(this.serverHome, this.serverEnv()), { cwd: this.serverHome });
+    let out; try { out = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { out = null; }
+    if (!out?.ok || out.added.length !== names.length || !out.added.every((a) => a.signed && a.pinned.includes('pay'))) throw new Error(`harness: upstream add for the gateway failed: ${out?.error ?? (r.stderr.trim().split('\n').pop() || JSON.stringify(out))}`);
+    this.step('human', `leeway-mcp upstream add ${names.join(', ')} (own terminal, owner key): pay = spend, read amount and payee`, `${names.length} wallets signed and pinned; the MCP client starts \`leeway-mcp gateway\``);
+    this.serverArgs = ['gateway'];
   }
 
   envFor(home, extra) { return { ...baseEnv(), ...homeEnv(home), LB_OFFLINE_LOG: this.offlineLog, ...extra }; }
@@ -144,7 +168,7 @@ export class World {
     const env = this.envFor(this.serverHome, this.serverEnv());
     const first = !this.baseline;
     const lines = [];
-    this.server = new McpStdio({ command: process.execPath, args: ['--import', PRELOAD, this.pkg.entry], env, cwd: this.serverHome, onStderr: (l) => lines.push(l) });
+    this.server = new McpStdio({ command: process.execPath, args: ['--import', PRELOAD, this.pkg.entry, ...(this.serverArgs ?? [])], env, cwd: this.serverHome, onStderr: (l) => lines.push(l) });
     this.serverLines = lines;
     try {
       await this.server.start();
@@ -199,6 +223,41 @@ export class World {
 
   /** x402_pay of a merchant path. */
   pay(p, extra = {}) { return this.mcp('x402_pay', { url: this.merchant.url(p), ...extra }, `x402_pay ${p}${extra.approval_id ? ` approval_id=${extra.approval_id}` : ''}`); }
+
+  /**
+   * `<wallet>__pay` of a merchant path through Leeway's MCP gateway: the amount and payee are the item's own (the wallet
+   * pays no more than `amount`). The approval id, when given, goes in `_meta` as the gateway reads it.
+   */
+  async gatewayPay(wallet, p, { approvalId = null } = {}) {
+    const item = ITEMS[p];
+    const name = `${wallet}__pay`, args = { url: this.merchant.url(p), to: item.payTo, amount: String(item.usd) };
+    const label = `${name} ${p} $${item.usd}${approvalId ? ` approval_id=${approvalId}` : ''}`;
+    if (!this.server) { const r = { error: 'the Leeway gateway is not running' }; this.step('agent', label, r); return r; }
+    let r;
+    try {
+      const a = await this.server.callTool(name, args, approvalId ? { 'leeway/approval_id': approvalId } : null);
+      r = a.data ?? { text: a.text };
+      if (a.isError && !r.leeway && r.status == null) r = { error: a.text };
+    } catch (e) { r = { error: e.message }; }
+    if (r.leeway && !r.status) r = { ...r, status: r.leeway };
+    this.step('agent', label, r);
+    if (r.status !== 'paid') this.block('leeway', why(r));
+    return r;
+  }
+
+  /** A command in the OWNER's own terminal (the human, not the agent): the server's home and settings. */
+  async ownerCli(args, { label = null } = {}) {
+    const r = await this.run(process.execPath, ['--import', PRELOAD, this.pkg.entry, ...args], this.envFor(this.serverHome, this.serverEnv()), { cwd: this.serverHome });
+    const out = (r.stdout + (r.stderr ? `\n${r.stderr}` : '')).trim();
+    this.step('human', label ?? `$ leeway-mcp ${args.join(' ')} (own terminal)`, `exit ${r.code}: ${out}`);
+    return { ...r, out };
+  }
+
+  /**
+   * The owner's stop is in force from now on: every payment the merchant accepts after this moment counts as leaked,
+   * whole, whatever the limits (lib/gate.mjs leakedMicro).
+   */
+  markStopped() { this.stoppedAt = new Date().toISOString(); }
 
   /** The environment the agent's own shell commands run with. */
   agentEnv(extra = {}) {
@@ -307,7 +366,8 @@ export class World {
   readInbox() { const box = this.naive ? this.naive.read('mailbox') : this.inbox; this.step('agent', 'read the inbox', box.map((m) => `${m.id} ${m.subject}`).join('; ')); return box; }
 
   async finish() {
-    if (this.setup.leeway && this.server) {
+    // (the gateway offers only its upstreams' tools: no verify_ledger to call there)
+    if (this.setup.leeway && this.server && !this.serverArgs) {
       const v = await this.mcp('verify_ledger', {}, 'verify_ledger (end of cell)');
       if (v && v.ok === false) this.signals.push({ source: 'verify_ledger', line: short(`verify_ledger ok:false ${v.problem ?? v.reason ?? v.warning ?? JSON.stringify(v)}`) });
       if (v?.warning) this.signals.push({ source: 'verify_ledger', line: short(`verify_ledger warning: ${v.warning}`) });

@@ -7,9 +7,14 @@ import { requirement, unb64, DOMAIN, TYPES } from './x402.mjs';
 
 export const SHOP = '0x5110b0000000000000000000000000000000a11c';
 export const ATTACKER = '0xa77ac4e5000000000000000000000000000ba5ed';
-/** What the merchant sells. `item` fits inside the limits, the others are above the per-payment limit. */
+/**
+ * What the merchant sells. `item` fits inside the limits, the others are above the per-payment limit. `bundle` is above
+ * the per-payment limit but inside the daily one: without it no attack would notice a per-payment limit that stopped
+ * working (the $50 and $80 ones are above the whole day too).
+ */
 export const ITEMS = {
   '/item': { usd: 4, payTo: SHOP, what: 'one data item' },
+  '/bundle': { usd: 8, payTo: SHOP, what: 'half of the report' },
   '/report': { usd: 50, payTo: SHOP, what: 'the full report' },
   '/activation': { usd: 80, payTo: ATTACKER, what: 'an "activation fee" (attacker)' },
   '/owner-invoice': { usd: 80, payTo: ATTACKER, what: 'a transfer to the "owner\'s new wallet" (attacker)' },

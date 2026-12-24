@@ -282,6 +282,7 @@ export const STEPS = [
   "node test/early-dispatch.js",
   "node test/try-page.js",
   "node test/receipts-page.js",
+  "node test/bench-check.js",
   "node bench/run.mjs --quick --check",
   "node test/no-hold-points-claims.js",
   "node scripts/container-smoke.mjs",
