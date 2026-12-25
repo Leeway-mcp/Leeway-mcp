@@ -26,7 +26,8 @@ export function createDemoSession() {
       if (rel === 'home') return demoHome(crew, daily);
       if (rel.startsWith('home/')) throw new ApiError('not_found', 'This alert is no longer here (alerts are kept 7 days).', 404);
       if (rel.startsWith('crew/') || rel.startsWith('digest/')) return crew(rel, opts);
-      if (rel.startsWith('radar/')) return radar(rel, opts);
+      // the Radar's sample week is labelled as such: the Market shows a Sample pill, never Live, over *.example hosts
+      if (rel.startsWith('radar/')) { const r = await radar(rel, opts); return r && typeof r === 'object' && !Array.isArray(r) ? { ...r, sample: true } : r; }
       if (rel.startsWith('daily/')) return daily(`/app-api/${rel}`, opts);
       // Allowances: a labelled sample scan, from the checker's recorded reports for a test wallet (the allowances
       // browser test's fixtures), on the two chains they cover

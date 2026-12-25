@@ -22,7 +22,8 @@ const P = await import(pathToFileURL(path.join(dir, 'protocol.js')).href);
 const { createDemo, DEMO_PIN } = await import(pathToFileURL(path.join(dir, 'demo.js')).href);
 const { memoryKeystore, nextSeq, loadRecords } = await import(pathToFileURL(path.join(dir, 'keystore.js')).href);
 const { createRelayLink } = await import(pathToFileURL(path.join(dir, 'link.js')).href);
-const { startParamOf, meta } = await import(pathToFileURL(path.join(dir, 'index.js')).href);
+const { startParamOf, meta, plainEngine, plainSummary, plainOnchain } = await import(pathToFileURL(path.join(dir, 'index.js')).href);
+const { plainLine } = await import(pathToFileURL(path.join(dir, 'livedemo.js')).href);
 
 /* ---------- basics ---------- */
 check('meta: the console screen (CONTRACT.md shape)', meta.id === 'console' && typeof meta.title === 'string' && typeof meta.order === 'number' && Array.isArray(meta.needs));
@@ -352,6 +353,14 @@ const runLink = async (o, ms = 400) => { const l = createRelayLink(o); l.start()
   check('N1: pace() asks sooner (a STOP waiting for its answer), poke() ends the pause', polls2 >= 5, `${polls2} more polls`);
   wl.stop();
 }
+
+/* plain English on the phone (polish wave): raw engine strings only behind Details */
+check('plain: a setting name never shows in engine text, "console approval cap" reads "phone approval cap"', plainEngine('above the console approval cap of $50.00 (LEEWAY_CONSOLE_APPROVE_MAX_USD): approve it in your terminal') === 'above the phone approval cap of $50.00: approve it in your terminal');
+check('plain: "Pay 4 USDC" and "Pay $4 USDC" read "Pay $4 (USDC)"; other tokens untouched', plainSummary('Pay 4 USDC to news.example for /a') === 'Pay $4 (USDC) to news.example for /a' && plainSummary('Pay $4 USDC') === 'Pay $4 (USDC)' && plainSummary('Pay 2 EURC to x') === 'Pay 2 EURC to x');
+check('plain: the x402 pay-to tag reads "Paid on <network> to 0x12…ab"', plainOnchain('x402 exact on base-sepolia, pay-to 0x3c9b1e7d5a00000000000000000000000000aa11') === 'Paid on base-sepolia to 0x3c9b\u2026aa11');
+check('plain: the live timeline has no session ids or tool names', plainLine('Paid news.example (session:S4F867DA2DCAF0B63)') === 'Paid news.example (from your budget session)' && plainLine('x402_pay https://news.example/feed?x=1') === 'API call to news.example' && plainLine('Paid a (approval:ABCDEF0123456789)') === 'Paid a (you approved it)');
+
+check('plain: the offline preview\'s deny-only reason names no setting', !fs.readFileSync(path.join(dir, 'demo.js'), 'utf8').includes('(LEEWAY_'));
 
 console.log(`\nconsole screen: ${passed} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;

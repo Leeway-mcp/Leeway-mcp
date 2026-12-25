@@ -69,8 +69,8 @@ export function createRadarView(env) {
   const stat = (v, k) => h('div.xp-stat', {}, [h('b.xp-stat__v', { text: v }), h('span.xp-stat__k.xp-mono', { text: k })]);
   const fact = (k, v, tone = '') => h('div.xp-fact', {}, [h('span.xp-fact__k.xp-mono', { text: k }), h(`span.xp-fact__v${tone ? `.xp-tone--${tone}` : ''}`, { text: v })]);
   function livePill() {
-    const off = !summary.on, paused = summary.paused;
-    return h(`span.xp-live${paused || off ? '.is-off' : ''}`, {}, [h('i.xp-live__dot', { attrs: { 'aria-hidden': 'true' } }), h('span', { text: off ? 'Off' : paused ? 'Paused' : 'Live' })]);
+    const off = !summary.on, paused = summary.paused, sample = summary.sample === true;
+    return h(`span.xp-live${paused || off || sample ? '.is-off' : ''}`, {}, [h('i.xp-live__dot', { attrs: { 'aria-hidden': 'true' } }), h('span', { text: sample ? 'Sample' : off ? 'Off' : paused ? 'Paused' : 'Live' })]);
   }
 
   /* ---------------- the list ---------------- */

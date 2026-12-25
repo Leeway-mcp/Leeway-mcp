@@ -158,6 +158,7 @@ try {
   c = await card();
   check('a look-alike that sent the linked wallet a zero-value transferFrom: STOP, "Address poisoning", the history named in How Leeway checked', c?.verdict === 'stop' && c.reasons[0] === 'Address poisoning' && await ev(`${SCR}.querySelector('.ck-card').textContent.includes('transfers of your wallet on base (last 7 days)')`), JSON.stringify(c));
   await scrollTo('.ck-out'); await shot('08-stop-poison-dust');
+  check('reason sources in plain words: no file or RPC names under a reason; they sit in the footer under Details', await ev(`(() => { const srcs = [...${SCR}.querySelectorAll('.ck-card .ck-r__src')].map((x) => x.textContent); const det = ${SCR}.querySelector('.ck-card .ck-card__src'); return srcs.length > 0 && srcs.every((t) => !/\\.js\\b|eth_getCode|_[a-z]/.test(t)) && (!det || !det.open); })()`));
 
   await checkInput('not an address');
   check('junk: an inline explanation, no request', await ev(`!!${SCR}.querySelector('.ck-err')`));

@@ -28,7 +28,13 @@ const RESULT_TEXT = {
   cap: 'Above the console approval cap: approve it in your terminal.', team: 'Team approvals are on: vote with your own key in a terminal.',
   kind: 'The console never approves this kind of request.', 'no-owner-key': 'Your Leeway has no owner key: the console cannot approve.', refused: 'Your Leeway refused it.', internal: 'Your Leeway hit an error. Nothing was decided.',
 };
-const KIND_LABEL = { x402: 'x402 payment', tx: 'Transfer', swap: 'Swap', proxy_sign: 'Signature', proxy_mcp: 'MCP tool call', roster: 'Team change', bridge: 'Bridge', approve: 'Allowance' };
+// engine text on the phone without setting names: "(LEEWAY_CONSOLE_APPROVE_MAX_USD)" is for the terminal, not the owner
+export const plainEngine = (t) => String(t ?? '').replace(/\s*\((?:set )?LEEWAY_[A-Z0-9_]+(?:=[^)]*)?\)/g, '').replace(/\bconsole approval cap\b/g, 'phone approval cap');
+// "Pay 4 USDC to ..." / "Pay $4 USDC" read as "Pay $4 (USDC) ..." (dollar stablecoins only); "x402 exact on base, pay-to 0x..."
+// as "Paid on base to 0x12...ab". The raw line stays under Details.
+export const plainSummary = (t) => plainEngine(t).replace(/\bPay \$?(\d+(?:\.\d+)?) (USDC|USDT|DAI|PYUSD|USDG)\b/g, (m, n, sym) => `Pay $${n} (${sym})`);
+export const plainOnchain = (t) => { const m = /^x402 \S+ on ([\w-]+), pay-to (0x[0-9a-fA-F]{6,})/.exec(String(t ?? '')); return m ? `Paid on ${m[1]} to ${m[2].slice(0, 6)}\u2026${m[2].slice(-4)}` : plainEngine(t); };
+const KIND_LABEL = { x402: 'Paid API call', tx: 'Transfer', swap: 'Swap', proxy_sign: 'Signature', proxy_mcp: 'MCP tool call', roster: 'Team change', bridge: 'Bridge', approve: 'Allowance' };
 
 /** The pairing string from Telegram's start_param (initData is the raw signed string; the shell's startParam stops at 64). */
 export function startParamOf(initData) {
@@ -452,7 +458,7 @@ export function mount(root, ctx) {
   const cmdFor = (id) => [...S.cmds.values()].reverse().find((c) => c.id === id && (c.status === 'sending' || c.status === 'sent'));
 
   function approveFlow(a) {
-    if (!a.can_approve || S.state?.console?.mode === 'deny-only') return toast(a.why_not ? shown(a.why_not, 160) : RESULT_TEXT.mode);
+    if (!a.can_approve || S.state?.console?.mode === 'deny-only') return toast(a.why_not ? shown(plainEngine(a.why_not), 160) : RESULT_TEXT.mode);
     if (S.state?.stop) return toast('Spending is stopped. Resume in your terminal first.');
     const sum = h('div.cn-sheet__sum', null,
       h('div.cn-sheet__amt.serif.gold', { text: valueText(a) }),
@@ -801,7 +807,7 @@ export function mount(root, ctx) {
           h('div', null, h('div.cn-appr__amt.serif.gold.num', { text: valueText(a) }),
             h('div.cn-appr__to', { text: a.counterparty ? `to ${shortAddr(shown(a.counterparty, 80))}` : (KIND_LABEL[a.kind] || shown(a.kind, 24)) })),
           ring(a)),
-        h('p.cn-appr__sum', { text: shown(a.summary, 220) }),
+        h('p.cn-appr__sum', { text: shown(plainSummary(a.summary), 220) }),
         h('div.cn-chips', null,
           h('span.cn-chip', { text: KIND_LABEL[a.kind] || shown(a.kind, 24) }),
           a.chain ? h('span.cn-chip', { text: shown(a.chain, 32) }) : null,
@@ -809,7 +815,7 @@ export function mount(root, ctx) {
           risk ? h('span.cn-chip.cn-chip--risk', { text: shown(risk, 48) }) : null),
         a.reasons?.length ? h('p.cn-appr__why', null, h('b', { text: 'Held: ' }), shown(a.reasons[0], 160)) : null,
         c ? h('div.cn-appr__wait', null, h('i.cn-spin'), h('span', { text: c.status === 'sending' ? 'Signing and sending…' : `${c.decision === 'approve' ? 'Approval' : 'Deny'} sent · waiting for your Leeway` })) : null,
-        !a.can_approve ? h('p.cn-appr__note', { text: a.why_not ? `Deny only: ${shown(a.why_not, 140)}` : 'Deny only from the phone' }) : null));
+        !a.can_approve ? h('p.cn-appr__note', { text: a.why_not ? `Deny only: ${shown(plainEngine(a.why_not), 140)}` : 'Deny only from the phone' }) : null));
     card.addEventListener('click', () => { if (card.dataset.swiped) return; go('approval', { id: a.id }); });
     card.addEventListener('keydown', (e) => { if (e.key === 'Enter') go('approval', { id: a.id }); });
     swipeable(card, { haptic, onLeft: () => denyFlow(a), onRight: () => { go('approval', { id: a.id }); } });
@@ -910,6 +916,7 @@ export function mount(root, ctx) {
     const row = (k, v, cls = '') => (v == null || v === '' ? null : h(`div.cn-line${cls}`, null, h('dt', { text: k }), h('dd', null, v)));
     const assets = (xs) => (xs || []).slice(0, 8).map((x) => `${shown(x.amount, 40)} ${shown(x.symbol, 24)} (${usd(x.value_usd)})`).join(', ') + ((xs || []).length > 8 ? `, +${xs.length - 8} more` : '');
     const sessLine = (a.sessions || []).slice(0, 3).map((x) => `${shortId(x.id, 6)}: ${usd(x.left_usd)} of ${usd(x.budget_usd)} left${Number.isFinite(x.payments_left) ? ` (${x.payments_left} payments left)` : ''}, max ${usd(x.per_payment_usd)} per payment, ends ${hhmm(x.expires_at)}`).join('; ');
+    const sessPlain = (a.sessions || []).slice(0, 3).map((x) => `${usd(x.left_usd)} of ${usd(x.budget_usd)} left${Number.isFinite(x.payments_left) ? ` (${x.payments_left} payments left)` : ''}, max ${usd(x.per_payment_usd)} per payment, ends ${hhmm(x.expires_at)}`).join('; ');
     const c = cmdFor(a.id);
     const mode = S.state?.console?.mode;
     const canApprove = a.can_approve && mode !== 'deny-only' && !S.state?.stop;
@@ -924,25 +931,33 @@ export function mount(root, ctx) {
         h('div.cn-hero__amt.serif.gold.num', { text: valueText(a) }),
         a.counterparty ? h('div.cn-hero__to', null, 'to ', h('code', { text: shown(a.counterparty, 100) })) : null,
         h('div.cn-hero__exp', null, ring(a), h('span', { text: `Expires ${hhmm(a.expires_at)}` }))),
-      h('p.cn-summary', { text: shown(a.summary, 400) }),
+      h('p.cn-summary', { text: shown(plainSummary(a.summary), 400) }),
       h('dl.cn-lines', null,
-        row('Agent', a.agent_name || a.agent_id ? `${shown(a.agent_name || a.agent_id, 64)}${a.agent_id ? ` (${shown(a.agent_id, 64)})` : ''}` : a.agent_label ? shown(a.agent_label, 64) : null),
-        row('Kind', KIND_LABEL[a.kind] ? `${KIND_LABEL[a.kind]} (${a.kind})` : shown(a.kind, 32)),
+        row('Agent', a.agent_name || a.agent_id ? shown(a.agent_name || a.agent_id, 64) : a.agent_label ? shown(a.agent_label, 64) : null),
+        row('Kind', KIND_LABEL[a.kind] || shown(a.kind, 32)),
         row('Value', valueText(a)),
         row('Chain', a.chain ? h('code', { text: shown(a.chain, 32) }) : null),
         row('Out', d.out?.length ? assets(d.out) : null),
         row('In', d.in?.length ? assets(d.in) : null),
         row('Allowances', d.approvals?.length ? d.approvals.slice(0, 10).map((x) => shown(x, 160)).join('; ') : null),
-        row('On-chain', d.onchain ? shown(d.onchain, 300) : null),
+        row('On-chain', d.onchain ? shown(plainOnchain(d.onchain), 300) : null),
         row('Arguments', d.arguments ? h('code.cn-args', { text: shown(d.arguments, 600) }) : null),
         row('Risk', d.risk ? shown(d.risk, 250) : null, '.cn-line--risk'),
         row('Warnings', d.warnings?.length ? d.warnings.slice(0, 3).map((x) => shown(x, 160)).join('; ') : null, '.cn-line--risk'),
-        row('Why held', a.reasons?.length ? h('ul', null, a.reasons.slice(0, 10).map((x) => h('li', { text: shown(x, 300) }))) : null),
-        row('Sessions', sessLine ? `Not covered by your ${a.sessions.length > 1 ? 'sessions' : 'session'} for this merchant (see Why): ${sessLine}` : null),
+        row('Why held', a.reasons?.length ? h('ul', null, a.reasons.slice(0, 10).map((x) => h('li', { text: shown(plainEngine(x), 300) }))) : null),
+        row('Sessions', sessPlain ? `Not covered by your ${a.sessions.length > 1 ? 'sessions' : 'session'} for this merchant (see Why held): ${sessPlain}` : null),
         row('Merchant', a.session_host ? h('code', { text: shown(a.session_host, 80) }) : null),
         row('Expires', `${hhmm(a.expires_at)} (${new Date(a.expires_at).toISOString().slice(11, 16)} UTC) · ${left(Date.parse(a.expires_at) - Date.now())} left`)),
+      // the raw values (ids, the engine's kind, session ids) stay one tap away for whoever wants to match them in a terminal
+      h('details.cn-raw', null, h('summary', { text: 'Details' }), h('dl.cn-lines', null,
+        row('Request id', h('code', { text: shown(a.id, 64) })),
+        row('Agent id', a.agent_id ? h('code', { text: shown(a.agent_id, 64) }) : null),
+        row('Kind', h('code', { text: shown(a.kind, 32) })),
+        row('Summary', a.summary && plainSummary(a.summary) !== a.summary ? h('code', { text: shown(a.summary, 400) }) : null),
+        row('On-chain', d.onchain && plainOnchain(d.onchain) !== d.onchain ? h('code', { text: shown(d.onchain, 300) }) : null),
+        row('Sessions', sessLine ? h('code', { text: sessLine }) : null))),
       a.truncated ? h('div.cn-banner.cn-banner--warn', null, icon('ledger'), h('div', null, h('b', { text: 'Details too long for the phone' }), h('p', { text: 'Your Leeway left the details out of this state. Read them in a terminal before you approve.' }))) : null,
-      !a.can_approve && a.why_not ? h('div.cn-banner.cn-banner--info', null, icon('shield'), h('div', null, h('b', { text: 'The phone can only deny this one' }), h('p', { text: shown(a.why_not, 240) }))) : null,
+      !a.can_approve && a.why_not ? h('div.cn-banner.cn-banner--info', null, icon('shield'), h('div', null, h('b', { text: 'The phone can only deny this one' }), h('p', { text: shown(plainEngine(a.why_not), 240) }))) : null,
       S.state?.stop ? h('div.cn-banner.cn-banner--no', null, icon('stop'), h('div', null, h('b', { text: 'Spending is stopped' }), h('p', { text: 'Nothing can be approved until you resume in your terminal. You can still deny.' }))) : null,
       c ? h('div.cn-banner.cn-banner--warn', null, h('i.cn-spin'), h('div', null, h('b', { text: `${c.decision === 'approve' ? 'Approval' : 'Deny'} sent, not confirmed yet` }), h('p', { text: 'It counts only when your Leeway answers. Signed on this phone at ' + hhmm(c.at) + '.' }))) : null,
       h('div.cn-actions', null, hold, deny),

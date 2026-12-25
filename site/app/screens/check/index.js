@@ -45,6 +45,26 @@ const EXAMPLES = [
   { label: 'Payment link', input: 'ethereum:0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913@8453/transfer?address=0x7f367cc41522ce07553e823bf3be79a889debe1b&uint256=1000000' },
 ];
 
+// each reason's source in plain words; the file and function names (sanctions.js sanctionedEntry, eth_getCode) stay in the
+// card's footer under "Details", for whoever wants to read the code
+const SOURCE_PLAIN = [
+  [/^sanctions\.js/, 'Sanctions list'],
+  [/addressSecurity|GoPlus/, 'GoPlus Security'],
+  [/tokenSecurity|scoreToken/, 'Token scan'],
+  [/^onchain\.js TOKENS/, 'Tokens Leeway knows'],
+  [/^eth_getCode$|^data\.js (rpc|CHAINS)/, 'Read from the chain'],
+  [/^lookalike/, 'Look-alike check'],
+  [/^execute\.js/, 'Leeway\u2019s payment rules'],
+  [/^outbound\.js/, 'Leeway\u2019s URL rules'],
+  [/^policy\.js/, 'Leeway\u2019s default limits'],
+  [/^x402_quote$/, 'The site\u2019s 402 answer'],
+];
+export function sourceLabel(src) {
+  const t = String(src ?? '');
+  for (const [re, label] of SOURCE_PLAIN) if (re.test(t)) return label;
+  return /\.js\b|^[a-z]+_[a-zA-Z]/.test(t) ? 'Leeway\u2019s own code' : t;
+}
+
 export function mount(root, ctx) {
   const store = ctx.store;
   const tg = ctx.tg || {};
@@ -208,7 +228,7 @@ export function mount(root, ctx) {
     const li = h(`li.ck-r.ck-r--${x.level}`, {}, h('span.ck-r__ico', { 'aria-hidden': 'true' }, icon(SVG[`lv-${x.level}`] ? `lv-${x.level}` : 'lv-info')), h('div.ck-r__body', {}, h('b.ck-r__t', {}, x.title), h('span.ck-r__d', {}, x.detail),
       Array.isArray(x.pair) && x.pair.length === 2 ? h('div.ck-r__pair', {}, h('code', {}, x.pair[0]), h('span.mono', {}, 'vs'), h('code', {}, x.pair[1])) : null,
       x.engine?.length ? h('details.ck-r__engine', {}, h('summary.mono', {}, 'Leeway\'s words'), h('code', {}, x.engine.join('; '))) : null,
-      h('span.ck-r__src.mono', {}, x.source)));
+      x.source ? h('span.ck-r__src', {}, sourceLabel(x.source)) : null));
     return li;
   }
   function optionsTable(x) {
@@ -226,9 +246,11 @@ export function mount(root, ctx) {
     return `transfers of ${c.wallets === 1 ? 'your wallet' : `your ${c.wallets} wallets`} on ${n === 1 ? c.chains[0] : `${n} chains`} (last ${c.days} days${c.complete ? '' : ', partly'})`;
   }
   function howChecked(r) {
+    const raw = [...new Set((r.reasons || []).map((x) => x.source).filter((v) => v && sourceLabel(v) !== v))];
     const l = r.screening?.lists?.[0];
     const parts = [l ? `${l.list} list dated ${l.date} (${l.count} addresses)` : 'Sanctions list unavailable', r.screening?.malicious ? `malicious-address list dated ${r.screening.malicious.date}` : null, 'GoPlus Security', 'leeway-mcp look-alike rule (4 + 4 hex characters)', cpText(r.counterparties)];
-    return [h('span.mono', {}, 'How Leeway checked'), h('span', {}, `${parts.filter(Boolean).join(' · ')}. Checked ${new Date(r.checkedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}.`)];
+    return [h('span.mono', {}, 'How Leeway checked'), h('span', {}, `${parts.filter(Boolean).join(' · ')}. Checked ${new Date(r.checkedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}.`),
+      raw.length ? h('details.ck-card__src', {}, h('summary', {}, 'Details: where in Leeway\u2019s code'), h('code', {}, raw.join(' \u00b7 '))) : null];
   }
   const isSaved = (a) => saved.some((x) => x.address === a);
   function save(address, btn) {

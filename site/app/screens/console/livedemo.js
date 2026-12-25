@@ -136,6 +136,15 @@ export function demoTerminal({ code, device, sent, error, onSubmit, flow = null,
 }
 
 /** What the agent is doing: the newest lines last. */
+// the demo agent's lines in plain English: "(session:S4F8…)" is "(from your budget session)", "(approval:…)" is
+// "(you approved it)", "x402_pay https://host/path" is "API call to host". Nothing else is changed.
+const BY = { session: 'from your budget session', approval: 'you approved it', grant: 'from a standing grant', mandate: 'from a mandate' };
+export function plainLine(t) {
+  return String(t ?? '')
+    .replace(/\((session|approval|grant|mandate):[A-Za-z0-9_-]+\)/g, (m, k) => `(${BY[k]})`)
+    .replace(/\bx402_pay (https?:\/\/[^\s)]+)/g, (m, u) => { try { return `API call to ${new URL(u).host}`; } catch { return 'API call'; } })
+    .replace(/\s*\((?:set )?LEEWAY_[A-Z0-9_]+(?:=[^)]*)?\)/g, '');
+}
 export function timelineCard({ events, phase }) {
   const list = (events || []).slice(-14);
   return h('section.cn-sec.cn-tl', null,
@@ -144,8 +153,8 @@ export function timelineCard({ events, phase }) {
       h('i.cn-tl__dot', { 'aria-hidden': 'true' }),
       h('div.cn-tl__main', null,
         h('div.cn-tl__top', null, h('span.cn-tl__who', { text: KIND[e.kind] || 'Demo' }), h('span.cn-mute.num', { text: hhmm(new Date(Number(e.at) || Date.now()).toISOString()) })),
-        h('b.cn-tl__t', { text: shown(e.text, 220) }),
-        e.detail ? h('span.cn-tl__d', { text: shown(e.detail, 220) }) : null),
+        h('b.cn-tl__t', { text: shown(plainLine(e.text), 220) }),
+        e.detail ? h('span.cn-tl__d', { text: shown(plainLine(e.detail), 220) }) : null),
       Number.isFinite(Number(e.usd)) && e.usd != null && e.kind === 'leeway' ? h('span.cn-tl__usd.num', { text: usd(e.usd) }) : null)))
       : h('div.cn-empty.cn-empty--small', null, h('i.cn-spin'), h('p', { text: 'The agent starts in a moment.' })));
 }

@@ -483,3 +483,11 @@
 .scr-console .cn-trysheet .cn-btn { width: 100%; }
 .scr-console .cn-try__sample { min-height: 44px; border-color: transparent; background: transparent; color: var(--c-fg2); font-weight: 500; }
 .scr-console .cn-try__err { margin: 6px 0 0; text-align: center; }
+
+/* raw engine values behind "Details" on the request page (polish wave: plain English first) */
+.scr-console .cn-raw { margin-top: 10px; border-top: 1px solid var(--lw-line); padding-top: 8px; }
+.scr-console .cn-raw > summary { cursor: pointer; list-style: none; font: 500 13px/1.4 var(--lw-sans); color: var(--c-fg2); padding: 6px 0; }
+.scr-console .cn-raw > summary::-webkit-details-marker { display: none; }
+.scr-console .cn-raw > summary::after { content: ' +'; color: var(--c-mute, #8c8c99); }
+.scr-console .cn-raw[open] > summary::after { content: ' \2212'; }
+.scr-console .cn-raw code { overflow-wrap: anywhere; font-size: 12px; }

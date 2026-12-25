@@ -152,3 +152,7 @@
 .scr-check .ck-hrow { background: var(--lw-surface-1); }
 .scr-check .chip i { background: var(--mute); }
 .scr-check .ck-chip--static { font: 500 12px/1 var(--lw-sans); letter-spacing: .005em; border-radius: var(--lw-r-xs); background: var(--lw-surface-2); border-color: transparent; }
+
+/* raw source names (file and function) behind "Details" in the card footer */
+.scr-check .ck-card__src > summary { cursor: pointer; color: var(--mute); font-size: 12px; padding: 4px 0; }
+.scr-check .ck-card__src code { display: block; font-size: 11.5px; color: var(--mute-2); overflow-wrap: anywhere; }

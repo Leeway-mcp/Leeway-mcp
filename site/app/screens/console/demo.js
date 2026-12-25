@@ -36,7 +36,7 @@ const LATER = (now) => ({
   value_usd: 120, counterparty: 'mcp.tools.example', reasons: ['$120.00 is above the daily limit left ($37.60)'],
   details: { arguments: '{"credits":120,"plan":"pro"}', warnings: ['spends more than what is left today'], risk: null },
   agent_id: 'ops', agent_name: 'Ops agent', session_host: null, sessions: [],
-  created_at: iso(now), expires_at: iso(now + 15 * MIN), params_hash: 'demo', c: 'demo', can_approve: false, why_not: 'above the console approval cap of $50.00 (LEEWAY_CONSOLE_APPROVE_MAX_USD): approve it in your terminal',
+  created_at: iso(now), expires_at: iso(now + 15 * MIN), params_hash: 'demo', c: 'demo', can_approve: false, why_not: 'above the phone approval cap of $50.00: approve it in your terminal',
 });
 
 /**
