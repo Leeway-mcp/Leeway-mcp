@@ -60,8 +60,10 @@ an untrusted `config.env` can only make the live policy stricter than the card, 
   plain browser outside Telegram.
 - Verdict order: invalid (format, signature, expected key, policy hash, a window longer than 30 days) > not yet valid
   (issued more than 5 minutes in the future) > expired > stale > valid.
+- Any input gets a verdict, never an error: a field that must be a string and is not (an array, an object), or an
+  input nested more than 12 levels deep (a passport is 5), is invalid on format before anything else is read.
 - Test vectors: [specs/vectors/passport-v1.json](specs/vectors/passport-v1.json) (`server/scripts/passport-vectors.mjs`,
-  throwaway keys, 269 vectors including 120 random passports). The verifier is one file with no imports,
+  throwaway keys, 272 vectors including 120 random passports). The verifier is one file with no imports,
   `server/src/passport-core.js`, also served as `site/js/passport-core.js` and copied into the Mini App.
 
 ## Stale: the owner has changed the policy since

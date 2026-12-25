@@ -99,6 +99,15 @@ add('not a passport', 'hello');
 add('a wrong prefix', `lp2_${tok.slice(4)}`);
 add('an oversized token', `lp1_${'A'.repeat(2100)}`);
 add('a token of pretty JSON (not canonical)', C.TOKEN_PREFIX + C.b64urlEncode(C.deflateRawDict(new TextEncoder().encode(JSON.stringify(good, null, 1)))));
+// hands-on review 1.10, F4: an array where a string belongs is a format error (never coerced with String()), and a file
+// nested deeper than a passport can be is refused before its shape is read (the fuzz crash inputs were 5,000 deep)
+{
+  const fileOf = (mut) => { const e = clone(good); mut(e.passport); return JSON.stringify(e); };
+  let deep = 'USDC'; for (let i = 0; i < 40; i++) deep = [deep];
+  add('a file with an array where an asset symbol belongs', fileOf((p) => { p.limits.assets.base = [['USDC']]; }));
+  add('a file with an array as the machine id', fileOf((p) => { p.machine.id = [[p.machine.id]]; }));
+  add('a file nested 40 levels deep', fileOf((p) => { p.limits.assets.base = deep; }));
+}
 add('signed by another owner (valid by itself)', C.encodeToken(sign(await payloadFor(K.other), K.other)));
 
 // randomized: 120 passports by 6 keys, each with one tampered copy

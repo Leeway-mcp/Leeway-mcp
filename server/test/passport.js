@@ -253,6 +253,59 @@ check('an unknown subcommand prints the usage', usage.status === 1 && /usage: le
 const help = cli(['passport', '--help']);
 check('`passport --help` lists issue, show and verify', /passport issue \[--days 7\]/.test(help.stdout + help.stderr) && /verify <file\|link\|token>/.test(help.stdout + help.stderr));
 
+/* ---------------- never throws (hands-on review 1.10, F4) ---------------- */
+// The reviewer's fuzz crash inputs (file form, 5,000 and 9,000 nested arrays in limits.assets / machine.id): a RangeError
+// came out of verifyPassport, which promises an invalid verdict for any input. Kept as regression vectors.
+{
+  const FZ = path.join(root, 'test', 'fixtures', 'passport-fuzz');
+  const files = fs.readdirSync(FZ).filter((f) => /^verify-threw-\d+\.json$/.test(f)).sort();
+  check('F4: the four fuzz crash inputs are here', files.length === 4, files.join(', '));
+  for (const f of files) {
+    const text = fs.readFileSync(path.join(FZ, f), 'utf8');
+    let r = null, threw = null;
+    try { r = await core.verifyPassport(text, { ...node, now: Date.parse('2026-12-25T12:00:00Z') }); } catch (e) { threw = e; }
+    check(`F4: ${f} -> an invalid verdict, no throw (format: nested too deep)`, !threw && r?.verdict === 'invalid' && r.checks.some((c) => c.id === 'format' && c.status === 'fail' && /nested more than \d+ levels/.test(c.detail)), threw ? `${threw.name}: ${threw.message}` : JSON.stringify(r?.checks));
+    let r2 = null, threw2 = null;
+    try { r2 = await core.verifyPassport(JSON.parse(text), { ...node }); } catch (e) { threw2 = e; }
+    check(`F4: ${f} as an object -> invalid, no throw`, !threw2 && r2?.verdict === 'invalid', threw2?.message);
+  }
+  const v = cli(['passport', 'verify', path.join(FZ, files[0]), '--json']);
+  const vj = (() => { try { return JSON.parse(v.stdout); } catch { return null; } })();
+  check('F4: `passport verify <crash file> --json` gives a verdict (invalid, exit 1), not "Maximum call stack size exceeded"', v.status === 1 && vj?.verdict === 'invalid' && !/Maximum call stack/.test(v.stdout + v.stderr), `${v.status} ${v.stderr.slice(0, 200)}`);
+
+  // arrays (and objects) where the format wants a string are shape errors, never coerced with String()
+  const bad = (mut) => { const e = clone(env2); mut(e.passport); return core.payloadProblems(e.passport); };
+  const arrayCases = [
+    ['limits.assets value [["USDC"]]', (p) => { p.limits.assets = { base: [['USDC']] }; }, /limits\.assets/],
+    ['machine.id [["…22 chars…"]]', (p) => { p.machine = { id: [['m1Q2w3E4r5T6y7U8i9O0pA']], sign_pub: `B${'A'.repeat(86)}` }; }, /machine must be/],
+    ['machine.sign_pub [["…87 chars…"]]', (p) => { p.machine = { id: 'm1Q2w3E4r5T6y7U8i9O0pA', sign_pub: [[`B${'A'.repeat(86)}`]] }; }, /machine must be/],
+    ['limits.chains [["base"]]', (p) => { p.limits.chains = [['base']]; }, /limits\.chains/],
+    ['limits.policy_file.sha256 [hex]', (p) => { p.limits.policy_file = { rules: 1, sha256: ['a'.repeat(64)] }; }, /limits\.policy_file/],
+    ['owner.public_key [key]', (p) => { p.owner.public_key = [p.owner.public_key]; }, /owner must be/],
+    ['limits.budgets entry a string', (p) => { p.limits.budgets = ['daily_usd']; }, /limits\.budgets\[0\]/],
+  ];
+  for (const [name, mut, re] of arrayCases) {
+    let probs = null, threw = null;
+    try { probs = bad(mut); } catch (e) { threw = e; }
+    check(`F4: payloadProblems refuses ${name}`, !threw && probs.some((x) => re.test(x)), threw ? threw.message : JSON.stringify(probs));
+  }
+  // depth: a real passport is 5 levels deep; 12 is the cap, checked without recursion
+  const deep = (n) => { let x = 'USDC'; for (let i = 0; i < n; i++) x = [x]; return x; };
+  const dz = clone(env2); dz.passport.limits.assets = { base: deep(20000) };
+  let dr = null, dthrew = null;
+  try { dr = await core.verifyPassport(dz, { ...node }); } catch (e) { dthrew = e; }
+  check('F4: 20,000 nested arrays as an object -> invalid, no throw', !dthrew && dr?.verdict === 'invalid', dthrew?.message);
+  const wide = clone(env2); wide.passport.limits.assets = Object.fromEntries(Array.from({ length: 30000 }, (_, i) => [`c${i}`, 'USDC']));
+  check('F4: 30,000 keys -> invalid, no throw', (await core.verifyPassport(wide, { ...node })).verdict === 'invalid');
+  check('F4: the issued passport (5 levels deep) still verifies', (await core.verifyPassport(env2, { ...node })).verdict === 'valid');
+  // an adapter that throws where nothing catches it: an invalid verdict, not a throw
+  let ar = null, athrew = null;
+  try { ar = await core.verifyPassport(env2, { verifyEd25519: node.verifyEd25519, sha256Hex: async () => { throw new RangeError('boom'); } }); } catch (e) { athrew = e; }
+  check('F4: an exception inside the checks is an invalid verdict (format: could not be checked)', !athrew && ar?.verdict === 'invalid' && /could not be checked \(RangeError\)/.test(ar.checks[0]?.detail ?? ''), athrew?.message ?? JSON.stringify(ar?.checks));
+  check('F4: verifyPassport without its adapters still throws (a programming error, not an input)', await rejects(core.verifyPassport(env2, {}), /needs verifyEd25519 and sha256Hex/));
+  check('F4: base64 decoders refuse a non-string', (() => { try { core.b64decode([['AAAA']]); return false; } catch (e) { return /not canonical base64/.test(e.message); } })() && (() => { try { core.b64urlDecode({}); return false; } catch (e) { return /base64url/.test(e.message); } })());
+}
+
 /* ---------------- settings ---------------- */
 const C = await import('../src/configfile.js');
 const m = { LEEWAY_DAILY_LIMIT_USD: '30' };
