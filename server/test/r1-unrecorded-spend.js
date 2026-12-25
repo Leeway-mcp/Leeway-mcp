@@ -7,9 +7,14 @@
 // all. Their sent reservations keep counting (they never lapse) and become ledger spends after 10 minutes, so the daily
 // limit still holds; before, each lapsed and the agent paid again.
 // Offline: in-process mock merchant (fetchImpl), test/fixtures/chain-stub.mjs for RPC, a throwaway generated agent key,
-// a fake clock (Date.now skew) to let reservations lapse. Every state file in a scratch folder under os.tmpdir().
+// a fake clock (Date.now and new Date() skewed) to let reservations lapse. Every state file in a scratch folder under
+// os.tmpdir().
+// The daily limit is per UTC day and a run moves the fake clock 33 minutes: a run that would cross 00:00 UTC starts its
+// clock just after it instead (startSkew), once per mode, and the crash-* payer and -check processes share that offset
+// (R1_SKEW_MS): a per-process start put the check process's clock behind the payers' reservations, which then did not count.
 // Usage: node test/r1-unrecorded-spend.js          (every mode, one child process each)
 //        node test/r1-unrecorded-spend.js <mode>   (one of MODES)
+//        R1_CLOCK_AT=2026-12-25T23:50:00Z node test/r1-unrecorded-spend.js   (tests only: run as if it were that time)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,12 +23,29 @@ import { fileURLToPath } from 'node:url';
 
 const MODES = ['baseline', 'x402-exact', 'x402-upto', 'x402-body', 'mpp-baseline', 'mpp-body', 'crash-x402', 'crash-mpp'];
 const mode = process.argv[2];
+// fake clock: real time plus a skew, so the 10-minute reservations (CLAIM_MS) can lapse without waiting. Date.now and
+// new Date() both follow it (the ledger stamps entries with either), so every spend of a run is on one fake UTC day.
+const DAY_MS = 86_400_000, RUN_MS = 45 * 60 * 1000; // a run moves the clock 3 x 11 minutes (crash-*: 11), plus margin
+const RealDate = Date, realNow = () => RealDate.now();
+function startSkew() {
+  if (process.env.R1_SKEW_MS) return Number(process.env.R1_SKEW_MS); // a crash-* payer or -check: its parent's offset
+  const at = process.env.R1_CLOCK_AT ? RealDate.parse(process.env.R1_CLOCK_AT) : realNow();
+  if (!Number.isFinite(at)) { console.log(`✕ R1_CLOCK_AT is not a time: ${process.env.R1_CLOCK_AT}`); process.exit(1); }
+  const toMidnight = DAY_MS - (at % DAY_MS);
+  return at - realNow() + (toMidnight < RUN_MS ? toMidnight + 60_000 : 0);
+}
+let skew = startSkew();
+globalThis.Date = class extends RealDate {
+  constructor(...a) { if (a.length) super(...a); else super(realNow() + skew); }
+  static now() { return realNow() + skew; }
+  static [Symbol.hasInstance](x) { return x instanceof RealDate; }
+};
 // crash-*: CRASHES payer processes each send one authorization and die before the merchant answers (no record() at all);
 // then this process checks the sent reservations still count, and that after 11 minutes they are in the ledger
 const CRASHES = 3;
 if (mode?.startsWith('crash-') && !process.env.R1_DIR) {
   const shared = fs.mkdtempSync(path.join(os.tmpdir(), `leeway-r1-spend-${mode}-`));
-  const env = { ...process.env, R1_DIR: shared, R1_KEY: (await import('viem/accounts')).generatePrivateKey() };
+  const env = { ...process.env, R1_DIR: shared, R1_KEY: (await import('viem/accounts')).generatePrivateKey(), R1_SKEW_MS: String(skew) };
   for (let i = 0; i < CRASHES; i++) {
     const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), `${mode}-pay`], { encoding: 'utf8', env: { ...env, R1_CALL: String(i) } });
     if (r.status !== 9) { console.log(`✕ ${mode}: the payer did not stop at the send (exit ${r.status}) ${r.stdout}${r.stderr}`); process.exit(1); }
@@ -36,7 +58,7 @@ if (mode?.startsWith('crash-') && !process.env.R1_DIR) {
 if (!mode) {
   let bad = 0;
   for (const m of MODES) {
-    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), m], { encoding: 'utf8', env: process.env });
+    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), m], { encoding: 'utf8', env: process.env }); // each mode picks its own start
     process.stdout.write(r.stdout); if (r.status !== 0) { bad++; process.stdout.write(r.stderr); }
   }
   console.log(bad ? `\n${bad} mode(s) failed` : '\nr1-unrecorded-spend: every mode records every sent authorization');
@@ -60,9 +82,6 @@ Object.assign(process.env, {
   STUB_ALLOWANCE: '100000000000', STUB_AUTH_USED: '', STUB_AUTH_REVERT: '',
 });
 for (const k of ['LEEWAY_SESSION_MAX_HOURS', 'LEEWAY_SESSION_DAILY_CAP_USD', 'LEEWAY_GRANT_MAX_HOURS', 'LEEWAY_GRANT_MAX_USD', 'LEEWAY_MICRO_DAILY_USD', 'STUB_TOKEN_VERSION', 'LEEWAY_X402_INDEX']) delete process.env[k];
-
-// fake clock: real time plus a skew, so the 10-minute reservations (CLAIM_MS) can lapse without waiting
-const realNow = Date.now; let skew = 0; Date.now = () => realNow() + skew;
 
 await import('./fixtures/chain-stub.mjs');
 const F = await import('./fixtures/x402-schemes.mjs');
