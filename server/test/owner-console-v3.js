@@ -340,8 +340,17 @@ await section('passport', async () => {
   check('passport: an oversized hash is not carried', (await core.refreshPassportState()) === null);
   core.setPassportLoader(async () => ({ other: 1 }));
   check('passport: a module without consolePassportState -> no field', (await core.refreshPassportState()) === null && !('passport' in core.stateBody(dev)));
+  // the 1.10 package has passport.js: the real loader resolves its consolePassportState() and the state carries the hash of
+  // the policy in force, the same one a passport issued now names (passport.currentPolicyHash)
   core.setPassportLoader(null);
-  check('passport: the real loader on a branch without passport.js -> no field', (await core.refreshPassportState()) === null && !('passport' in core.stateBody(dev)));
+  const pp = await import('../src/passport.js');
+  check('passport: passport.js exports consolePassportState (the real loader resolves it)', typeof pp.consolePassportState === 'function');
+  const real = await core.refreshPassportState({ maxAgeMs: 0 });
+  const want = await pp.currentPolicyHash({ agent: null });
+  const realBody = core.stateBody(dev);
+  check('passport: with the real module the state carries passport.policy_hash = the policy hash in force', typeof want === 'string' && want.length > 0 && real?.policy_hash === want && realBody.passport?.policy_hash === want && Object.keys(realBody.passport).length === 1, JSON.stringify(realBody.passport ?? null));
+  const realEnv = core.sealedState(dev);
+  check('passport: the sealed state with the real passport hash stays under the state cap', realEnv && Buffer.byteLength(JSON.stringify(realEnv)) <= wire.STATE_MAX);
 });
 
 /* ---------- p2 section 8 / F6: STOP with the ledger broken BEFORE the enrollment line ---------- */
