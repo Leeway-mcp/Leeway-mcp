@@ -10,7 +10,7 @@ import { describe, short, encodePayload, walletLinks, eip681, explorerBase, MAX_
 // A shield with a keyhole, so the tab is not mistaken for Crew Pass (shield icon).
 const ICON_PATHS = ['M12 3 5 6v5.5c0 4.3 3 7.9 7 9.5 4-1.6 7-5.2 7-9.5V6Z', 'M13.7 10.3a1.7 1.7 0 1 1-3.4 0 1.7 1.7 0 0 1 3.4 0Z', 'M12 12v3.4'];
 // Not a tab (the bar keeps five): Check's "Approvals" segment mounts it, and #/guard (alias) opens it as a screen under Check
-export const meta = { id: 'allowances', title: 'Allowance Guard', icon: 'shield', iconPaths: ICON_PATHS, order: 12, parent: 'check', needs: ['auth'], kicker: 'Allowance Guard' };
+export const meta = { id: 'allowances', title: 'Allowances', icon: 'shield', iconPaths: ICON_PATHS, order: 12, parent: 'check', needs: ['auth'], kicker: 'Allowances' };
 
 const CONCURRENCY = 3;
 const WALLET_PAGE = 'screens/allowances/wallet/index.html';
@@ -22,7 +22,7 @@ export function mount(root, ctx) {
   const saved = ctx.store.get('last', null);
 
   /* ---------- static frame ---------- */
-  const head = header({ kicker: 'Allowance Guard', title: 'Who can spend', accent: 'your tokens?', brand: false, aside: badge('Read-only', 'gold') });
+  const head = header({ kicker: 'Allowances', title: 'Who can spend', accent: 'your tokens?', brand: false, aside: badge('Read-only', 'gold') });
   const trust = h('div.scr-allowances__trust', null, ico('lock'),
     h('p', null, h('b', { text: 'Leeway never signs and never asks for a key. ' }), 'It reads the chain; every revoke is sent by your own wallet, after you check it there.'));
   const input = h('input.scr-allowances__input', { type: 'text', inputmode: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'Paste a wallet address 0x…', 'aria-label': 'Wallet address', maxlength: '120' });
@@ -45,13 +45,19 @@ export function mount(root, ctx) {
   ctx.api('allowances/info', { signal }).then((j) => {
     st.info = j;
     renderLinked();
+    // the local preview's sample (shell/demo.js): labelled, and scanned at once so the screen is never empty there
+    if (j?.sample === true) {
+      body.insertBefore(card({ attrs: { class: 'scr-allowances__sample' } }, h('p', null, h('b', { text: 'Sample scan. ' }), 'Recorded answers from Leeway\u2019s allowance checker for a test wallet, not yours. In Telegram you paste your own address or pick a linked wallet.')), form);
+      start({ wallet: 'sample', label: 'Sample wallet' });
+      return;
+    }
     const sub = parseAddress(ctx.sub);
     if (sub) { input.value = sub; start({ address: sub, label: short(sub) }); }
     else if (saved?.address && parseAddress(saved.address)) { input.value = saved.address; }
   }, (e) => {
     if (e?.code === 'aborted') return;
     st.infoError = e;
-    results.replaceChildren(card({}, empty({ icon: 'warn', tone: 'no', title: 'Allowance Guard is not available right now', body: errText(e), action: button({ text: 'Try again', kind: 'secondary', size: 'm', onClick: () => { results.replaceChildren(); ctx.api('allowances/info', { signal }).then((j) => { st.info = j; renderLinked(); }, (x) => results.replaceChildren(card({}, empty({ icon: 'warn', tone: 'no', title: 'Still not available', body: errText(x) })))); } }) })));
+    results.replaceChildren(card({}, empty({ icon: 'warn', tone: 'no', title: 'Allowances are not available right now', body: errText(e), action: button({ text: 'Try again', kind: 'secondary', size: 'm', onClick: () => { results.replaceChildren(); ctx.api('allowances/info', { signal }).then((j) => { st.info = j; renderLinked(); }, (x) => results.replaceChildren(card({}, empty({ icon: 'warn', tone: 'no', title: 'Still not available', body: errText(x) })))); } }) })));
   });
 
   function renderLinked() {
@@ -125,7 +131,7 @@ export function mount(root, ctx) {
       s.lede ? h('p.scr-allowances__lede', { text: s.lede }) : null,
       h('div.scr-allowances__stats', null,
         stat(s.usdAtRisk != null ? usdStat(s.usdAtRisk, s.usdAtRisk > 0 && (s.revokeNow || s.revoke) ? 'no' : '') : h('span.scr-allowances__na', { text: '—' }), s.usdAtRisk != null ? 'Value at risk (listed tokens)' : 'No USD estimate yet'),
-        stat(h('span.scr-allowances__big', { text: String(s.open) }), 'Open approvals'),
+        stat(h('span.scr-allowances__big', { text: String(s.open) }), 'Open allowances'),
         stat(h('span.scr-allowances__big', { text: String(s.unlimited) }), 'Unlimited')),
       h('div.scr-allowances__pills', null,
         s.revokeNow ? badge(`${s.revokeNow} revoke now`, 'no') : null,
@@ -141,13 +147,13 @@ export function mount(root, ctx) {
     // the list
     if (m.rows.length) {
       const seg = segmented([['all', `All ${m.rows.length}`], ['danger', `Revoke ${s.revokeNow + s.revoke}`], ['review', `Review ${s.review}`]], st.filter, (k) => { st.filter = k; render(); });
-      nodes.push(section('Open approvals', 'Riskiest first'), seg);
+      nodes.push(section('Open allowances', 'Riskiest first'), seg);
       const shown = filterRows(m.rows, st.filter);
       nodes.push(shown.length ? h('div.scr-allowances__rows', null, ...shown.map((r) => rowEl(r))) : card({}, empty({ icon: 'ok', tone: 'ok', title: 'Nothing in this filter' })));
     } else if (s.loading) {
-      nodes.push(section('Open approvals', 'Reading'), h('div.scr-allowances__rows', null, ...[0, 1, 2].map(() => card({}, skeleton({ lines: 2, label: 'Reading approvals' })))));
+      nodes.push(section('Open allowances', 'Reading'), h('div.scr-allowances__rows', null, ...[0, 1, 2].map(() => card({}, skeleton({ lines: 2, label: 'Reading allowances' })))));
     } else if (s.chainsDone) {
-      nodes.push(card({}, empty({ icon: 'ok', tone: 'ok', title: 'No open approvals', body: s.partial.length ? 'Nothing was found on what could be read. Some chains were read in part: see coverage.' : 'No contract or wallet can spend from this address on the chains below.' })));
+      nodes.push(card({}, empty({ icon: 'ok', tone: 'ok', title: 'No open allowances', body: s.partial.length ? 'Nothing was found on what could be read. Some chains were read in part: see coverage.' : 'No contract or wallet can spend from this address on the chains below.' })));
     }
     // coverage, per chain, honest about what was cut
     nodes.push(section('Coverage', `${st.days === 365 ? '1 year' : `${st.days} days`} of history`));
@@ -281,7 +287,7 @@ export function mount(root, ctx) {
   /* ---------- Wallet Watch: alerts on new approvals ---------- */
   function watchCard(owner, chains) {
     const out = card({ attrs: { class: 'scr-allowances__watch' } },
-      h('div.scr-allowances__sheethead', null, ico('bolt'), h('b', { text: 'Alert me about new approvals' })),
+      h('div.scr-allowances__sheethead', null, ico('bolt'), h('b', { text: 'Alert me about new allowances' })),
       h('p.scr-allowances__note', { text: `Wallet Watch messages you in Telegram when this wallet approves a new spender (tokens, NFTs and Permit2) on ${chains.map((c) => c.name).join(' and ')}.` }),
       h('div.scr-allowances__acts.is-row', null, ...chains.map((c) => button({ text: `Watch on ${c.name}`, kind: 'secondary', size: 'm', onClick: async (e) => {
         const b = e.currentTarget; b.busy(true);
@@ -299,7 +305,7 @@ export function mount(root, ctx) {
     return h('div.scr-allowances__intro', null,
       section('What it checks'),
       card({},
-        item('shield', 'Every open approval', 'Token allowances, NFT approvals for all and Permit2, on every chain Leeway reads. Only what is still live on chain counts.'),
+        item('shield', 'Every open allowance', 'Token allowances, NFT approvals for all and Permit2, on every chain Leeway reads. Only what is still live on chain counts.'),
         item('warn', 'Which ones are dangerous', 'Unlimited amounts, plain-wallet spenders, look-alikes of known contracts, flagged and listed addresses, old approvals you forgot.'),
         item('send', 'The exact revoke', 'Built here, read back from its bytes, sent by your own wallet. One tap per chain for all the dangerous ones.')));
   }

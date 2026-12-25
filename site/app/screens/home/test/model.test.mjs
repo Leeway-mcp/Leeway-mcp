@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CONSOLE_SUMMARY_MS, attentionOf, checkRef, dailyNumber, loadHome, readCheckHistory, readConsoleSummary, readDailyRecord, streakNow } from '../feed.js';
-import { ago, cardsOf, focusOf, kindLabel, left, passDeadline, passWord } from '../model.js';
+import { ago, attentionLine, cardsOf, focusOf, homeCards, kindLabel, leadCard, left, passDeadline, passWord } from '../model.js';
 import { meta } from '../index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -108,7 +108,7 @@ const ctxOf = ({ api = API, inTelegram = true, throwCode = null } = {}) => ({ tg
   const local = mem({ 'leeway.daily.v1': JSON.stringify({ v: 1, last: '2027-01-10', streak: 2, longest: 2, best: { '2027-01-10': { points: 40, outUsd: 12.5 } }, played: 2 }) });
   const f = await loadHome(ctxOf(), { data: data(), storage: { local, session: mem() }, now: () => NOW });
   const cards = cardsOf(f, NOW);
-  check('eight cards in order (a paired Leeway, no health facts yet: no setup card): console, alerts, crew, daily, check, approvals, burns, release', cards.map((c) => c.id).join() === 'console,alerts,crew,daily,check,approvals,burns,release', cards.map((c) => c.id).join());
+  check('eight cards in order (a paired Leeway, no health facts yet: no setup card): console, alerts, crew, daily, check, allowances, burns, release', cards.map((c) => c.id).join() === 'console,alerts,crew,daily,check,allowances,burns,release', cards.map((c) => c.id).join());
   {
     // Setup and Health (screens/setup, screens/health): the health score once the Owner Console reported; before that,
     // with nothing paired, the way in to the setup wizard
@@ -122,7 +122,27 @@ const ctxOf = ({ api = API, inTelegram = true, throwCode = null } = {}) => ({ tg
     const sc = cardsOf(so, NOW).find((c) => c.id === 'setup');
     check('setup card: nothing paired (here signed out), "Connect your agent" into #/setup, second', sc && sc.title === 'Connect your agent' && sc.cta.route === '#/setup' && cardsOf(so, NOW)[1].id === 'setup');
   }
-  check('approvals card: into Allowance Guard (#/guard), no figure', (() => { const a = cards.find((c) => c.id === 'approvals'); return a.cta.route === '#/guard' && a.value === null && !a.muted; })());
+  check('allowances card: "Allowances" (never "Approvals"), into #/guard, no figure', (() => { const a = cards.find((c) => c.id === 'allowances'); return a.cta.route === '#/guard' && a.value === null && !a.muted && a.kicker === 'Allowances' && !/approval/i.test(JSON.stringify(a)); })());
+  {
+    // Home's order (polish wave): paired = the Console summary on top, then the rest; Daily once; burns last
+    const H2 = homeCards(f, NOW);
+    check('home order, paired: the Console summary first (above the island), no product card', !H2.lead && H2.top?.id === 'console' && !H2.cards.some((c) => c.id === 'console'));
+    check('home order, paired: Daily Break once, the burns card last', H2.cards.filter((c) => c.id === 'daily').length === 1 && H2.cards[H2.cards.length - 1].id === 'burns', H2.cards.map((c) => c.id).join());
+    const so = await loadHome(ctxOf({ inTelegram: false }), { data: data(), storage: { local: mem(), session: mem() }, now: () => NOW });
+    const H3 = homeCards(so, NOW);
+    check('home order, nothing paired: the product card leads, no Console card, no "Open in Telegram" alerts or pass cards', H3.lead && H3.top === null && !H3.cards.some((c) => ['console', 'alerts', 'crew', 'setup'].includes(c.id)), H3.cards.map((c) => c.id).join());
+    check('home order, nothing paired: check first, Daily once near the end, the burns card last', H3.cards[0].id === 'check' && H3.cards.filter((c) => c.id === 'daily').length === 1 && H3.cards[H3.cards.length - 1].id === 'burns', H3.cards.map((c) => c.id).join());
+    check('attention line: never Daily Break (it is its card), only alerts or the pass', attentionLine({ ...so, attention: 'daily' }, NOW) === null && attentionLine(f, NOW)?.cta.route === '#/home/a/0123456789abcdef');
+    const S = await import('../../console/sample.js');
+    const Lt = leadCard(S.HELD_SAMPLE, S.heldReason(), { inTelegram: true }), Lo = leadCard(S.HELD_SAMPLE, S.heldReason(), { inTelegram: false });
+    check('product card: "An agent asked to pay $12. Leeway held it." with the preview\'s own reason', Lt.title === 'An agent asked to pay $12. Leeway held it.' && Lt.reason === 'Held: $12.00 is above the per-payment limit of $10.00.', `${Lt.title} / ${Lt.reason}`);
+    check('product card: "See it" is the live demo in Telegram, the offline preview outside; "Install in 2 min" is Setup', Lt.primary.route === '#/console/live-demo' && Lo.primary.route === '#/console/demo' && Lt.secondary.text === 'Install in 2 min' && Lt.secondary.route === '#/setup');
+    // the figures are what leeway-mcp's own engine does: a $12 x402 payment under a $10 per-payment limit is held
+    const W = await import('../../../engine/world.js');
+    const w = W.createWorld({ env: { LEEWAY_PER_TX_LIMIT_USD: String(S.HELD_SAMPLE.per_payment_limit_usd), LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_REQUIRE_APPROVAL: 'false' }, now: Date.UTC(2026, 11, 25, 9), seed: 'home-lead', setup: {} });
+    const r = w.pay({ kind: 'x402', to: S.HELD_SAMPLE.counterparty, usd: S.HELD_SAMPLE.value_usd });
+    check('product card: the engine holds that payment for the owner, for the per-payment limit', r.status === 'pending_approval' && r.reasons.some((x) => x === `above per-transaction limit of $${S.HELD_SAMPLE.per_payment_limit_usd}`), JSON.stringify(r).slice(0, 300));
+  }
   const by = Object.fromEntries(cards.map((c) => [c.id, c]));
   check('alerts card: the count and one row per latest alert, each to its alert page', by.alerts.value === '2' && by.alerts.rows.length === 2 && by.alerts.rows[0].route === '#/home/a/0123456789abcdef' && by.alerts.rows[0].title === 'New approval');
   check('crew card: "Counting down" and a countdown to active from the server clock', by.crew.badge.text === 'Counting down' && by.crew.countdown.until === NOW + 5 * H && by.crew.meter.pct === 100);

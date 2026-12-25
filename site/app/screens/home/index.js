@@ -13,10 +13,10 @@
 // the screen root (detail: the HomeFeed), and the latest one from the returned `feed()`.
 import { h, icon, ICON_PATHS } from './dom.js';
 import { loadHome, readCheckHistory, readDailyRecord, dailyNumber, dayKey } from './feed.js';
-import { cardsOf, focusOf, greeting, left, ago, kindLabel, kindTone, VERDICT } from './model.js';
+import { homeCards, attentionLine, leadCard, greeting, left, ago, kindLabel, kindTone, VERDICT } from './model.js';
+import { HELD_SAMPLE, heldReason } from '../console/sample.js';
 import { dayOf, segToHost } from './deeplink.js';
 import { muteButton } from '../../core/sound/ui.js';
-import { demoAgentCard } from './demo-card.js';
 
 export const meta = { id: 'home', title: 'Home', icon: 'sail', iconPaths: ICON_PATHS.lighthouse, order: 0, needs: [], tab: true, kicker: 'Your harbour' };
 const REFRESH_MS = 60_000;
@@ -27,11 +27,12 @@ export function mount(root, ctx) {
   const ac = new AbortController();
   if (ctx?.signal) ctx.signal.addEventListener('abort', () => ac.abort(), { once: true });
   root.classList.add('scr-home');
+  // the island: the map of the app, placed under the product card (or the Console summary) by renderFeed
   const hero = h('div.hm-hero', { attrs: { 'data-island-slot': '' } });
   const body = h('div.hm-body');
   // the sound on/off switch in Home's header (core/sound; settings in More > Sound)
   const mute = ctx?.sound ? muteButton(ctx.sound) : null;
-  const wrap = h('div.hm', {}, [hero, body]);
+  const wrap = h('div.hm', {}, [body]);
   root.replaceChildren(wrap);
   // the island (screens/island, mountHero): loaded after Home's first paint, its 2D sea first and three.js only on
   // capable devices; it reads this feed (feed() and the lw:home-feed event), never the API itself
@@ -117,6 +118,25 @@ export function mount(root, ctx) {
     ]);
     return el;
   }
+  /* the product, for anyone with nothing paired: the offline preview's held request in one card (console/sample.js) */
+  function leadEl() {
+    const L = leadCard(HELD_SAMPLE, heldReason(), { inTelegram: Boolean(tg.inTelegram) });
+    return h('section.hm-lead', { attrs: { 'aria-label': L.kicker }, data: { card: 'lead' } }, [
+      h('div.hm-lead__top', {}, [h('span.hm-card__ico', {}, icon('console')), h('p.hm-card__k', { text: L.kicker }), badge(L.badge)]),
+      h('h2.hm-lead__t', { text: L.title }),
+      h('div.hm-lead__req', {}, [
+        h('span.hm-lead__amt', { text: `$${HELD_SAMPLE.value_usd.toFixed(2)}` }),
+        h('span.hm-lead__to', {}, [h('b', { text: `to ${HELD_SAMPLE.counterparty}` }), h('span', { text: HELD_SAMPLE.agent_name })]),
+        h('span.hm-lead__stamp', { text: 'HELD' }),
+      ]),
+      h('p.hm-lead__why', {}, [h('b', { text: 'Held: ' }), h('span', { text: L.reason.replace(/^Held: /, '') })]),
+      h('p.hm-lead__s', { text: L.sub }),
+      h('div.hm-lead__go', {}, [
+        btn(L.primary.text, () => go(L.primary.route)),
+        btn(L.secondary.text, () => go(L.secondary.route), 'secondary'),
+      ]),
+    ]);
+  }
   function focusEl(x) {
     return h(`section.hm-focus.hm-focus--${x.tone}`, { attrs: { 'aria-label': x.kicker } }, [
       h('p.hm-focus__k.mono', { text: x.kicker }),
@@ -127,20 +147,26 @@ export function mount(root, ctx) {
   }
   function renderFeed() {
     tg.backButton?.(null);
-    if (!feed) { body.replaceChildren(header(), skeleton()); return; }
+    // loading: the island already sits where it stays (under the first card), so nothing jumps when the feed lands
+    if (!feed) { body.replaceChildren(header(), h('div.hm-skel', { attrs: { 'aria-hidden': 'true' } }, [h('i.hm-skel__focus')]), hero, skeleton()); return; }
     const now = Date.now();
-    const cards = cardsOf(feed, now);
-    // the live demo agent card goes right after the console card while nothing of the visitor's own is paired
-    const demo = demoAgentCard(feed); if (demo) cards.splice(1, 0, demo);
-    body.replaceChildren(
+    // the product first (nothing paired) or the Console summary first (paired), then the island, then the rest
+    const { lead, top, cards } = homeCards(feed, now);
+    const focus = attentionLine(feed, now);
+    hero.hidden = false;
+    // (Node.replaceChildren would print a null as text: the optional parts are filtered out)
+    body.replaceChildren(...[
       header(),
-      focusEl(focusOf(feed, now)),
+      lead ? leadEl() : null,
+      top ? h('div.hm-grid.hm-grid--top', {}, [cardEl(top, 0)]) : null,
+      hero,
+      focus ? focusEl(focus) : null,
       h('div.hm-grid', {}, cards.map(cardEl)),
       h('footer.hm-foot', {}, [
         h('p.hm-foot__t', { text: feed.signedIn ? 'Your figures come from the Leeway crew service; burns and the release from leeway.icu\u2019s own files.' : 'Burns and the release come from leeway.icu\u2019s own files. Open the app in Telegram for your alerts, pass and console.' }),
         h('button.hm-refresh', { attrs: { type: 'button', 'aria-label': 'Refresh' }, on: { click: () => refresh(true) } }, [icon('refresh', 'hm-ico hm-ico--s'), h('span.mono', { text: `Updated ${ago(loadedAt, now)}` })]),
       ]),
-    );
+    ].filter(Boolean));
     ctx?.ui?.badge?.(feed.attention === 'console' || feed.attention === 'alerts' ? '\u2022' : '');
   }
 

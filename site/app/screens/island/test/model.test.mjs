@@ -36,7 +36,7 @@ check('console: paired, no summary -> count only, no invented approvals', (() =>
 const cs = con({ pairings: 1, summary: { at: NOW - 60_000, pending: 3, stopped: false, online: true } });
 check('console: summary -> pending, STOP, online, as of', /3 approvals/.test(text(cs)) && /STOP: Off/.test(text(cs)) && /Online/.test(text(cs)) && /1 min ago/.test(text(cs)) && cs.pin === '3');
 const stop = con({ pairings: 1, summary: { at: NOW, pending: 0, stopped: true, online: false } });
-check('console: STOP engaged shows on the pin and the row', stop.pin === 'STOP' && stop.rows.some((r) => r.k === 'STOP' && r.v === 'Engaged' && r.tone === 'no'));
+check('console: STOP engaged shows on the pin and the row', stop.pin === 'Stopped' && stop.rows.some((r) => r.k === 'STOP' && r.v === 'Engaged' && r.tone === 'no'));
 check('console summary: stale (> 10 min) is dropped', parseConsoleSummary(JSON.stringify({ at: NOW - CONSOLE_FRESH_MS - 1, pending: 1 }), NOW) === null);
 check('console summary: only counts and booleans are read', JSON.stringify(parseConsoleSummary(JSON.stringify({ at: NOW, pending: 1, stopped: true, online: true, key: 'x', address: '0xabc' }), NOW)) === JSON.stringify({ at: NOW, pending: 1, stopped: true, online: true }));
 check('console summary: double-encoded (ctx.store of a JSON string) reads too', parseConsoleSummary(JSON.stringify(JSON.stringify({ at: NOW, pending: 2 })), NOW)?.pending === 2);
@@ -55,7 +55,7 @@ check('watch: loading before an answer', windowModel('watch', { inTelegram: true
 
 /* ---------- crew ---------- */
 const crew = (pass, extra = {}) => windowModel('crew', { inTelegram: true, now: NOW, me: { open: true, preview: false, pass, ...extra } });
-check('crew: active', /You're crew/.test(text(crew({ state: 'active', crew: true }))) && crew({ state: 'active' }).pin === 'crew');
+check('crew: active', /You're crew/.test(text(crew({ state: 'active', crew: true }))) && crew({ state: 'active' }).pin === 'Active');
 check('crew: counting down with time left', /Crew in: 4 h 30 min/.test(text(crew({ state: 'pending', activeAt: NOW + 4.5 * H }))));
 check('crew: grace ends in', /Grace ends in: 1 d 2 h/.test(text(crew({ state: 'grace', graceEnds: NOW + 26 * H }))));
 check('crew: granted pass ends in', /Ends in: 3 d 0 h/.test(text(crew({ state: 'none', granted: { until: NOW + 3 * D } }))));
@@ -69,7 +69,7 @@ const hist = [{ input: 'a', verdict: 'stop', title: '0xdead…beef', at: NOW - 5
 check('check history: reads the double-encoded ctx.store value', parseCheckHistory(JSON.stringify(JSON.stringify(hist))).length === 2);
 check('check history: plain JSON array too; junk is dropped', parseCheckHistory(JSON.stringify([...hist, { verdict: 'weird' }, null, 5])).length === 2 && parseCheckHistory('{').length === 0 && parseCheckHistory(null).length === 0);
 const ck = windowModel('check', { inTelegram: false, now: NOW, check: parseCheckHistory(JSON.stringify(hist)) });
-check('check: last verdict, subject, when, count', /Last check: Stop/.test(text(ck)) && /0xdead…beef/.test(text(ck)) && /5 min ago/.test(text(ck)) && /2 checks/.test(text(ck)) && ck.pin === 'Stop' && ck.pinTone === 'no');
+check('check: last verdict, subject, when, count', /Last check: Stop/.test(text(ck)) && /0xdead…beef/.test(text(ck)) && /5 min ago/.test(text(ck)) && /2 checks/.test(text(ck)) && ck.pin === 'Last: stop' && ck.pinTone === 'no');
 check('check: none yet -> Check an address', windowModel('check', { now: NOW, check: [] }).cta.text === 'Check an address');
 
 /* ---------- daily ---------- */
@@ -77,7 +77,7 @@ check('daily number: #1 on 2026-12-24, #8 a week later', dailyNumber('2026-12-24
 const rec = (last, streak) => ({ last, streak, longest: streak, played: streak, best: { [last]: { points: 640 } } });
 check('streak: kept from yesterday, lapsed from before', streakNow(rec('2026-12-23', 3), '2026-12-24') === 3 && streakNow(rec('2026-12-21', 3), '2026-12-24') === 0 && streakNow(null, '2026-12-24') === 0);
 const dy = windowModel('daily', { now: NOW, daily: rec(dayKey(NOW), 5) });
-check('daily: played today -> done, streak, best', /Done for/.test(text(dy)) && /Your streak: 5 days/.test(text(dy)) && /640 points/.test(text(dy)) && dy.pin === '5d');
+check('daily: played today -> done, streak, best', /Done for/.test(text(dy)) && /Your streak: 5 days/.test(text(dy)) && /640 points/.test(text(dy)) && dy.pin === '5-day streak');
 check('daily: not played -> play, streak 0, no pin', (() => { const m = windowModel('daily', { now: NOW, daily: null }); return /Play today/.test(m.cta.text) && /0 days/.test(text(m)) && m.pin === null; })());
 check('daily: scenario title only for today\'s day', /The polite drainer/.test(text(windowModel('daily', { now: NOW, home: { daily: { day: dayKey(NOW), title: 'The polite drainer' } } })))
   && !/The polite drainer/.test(text(windowModel('daily', { now: NOW, home: { daily: { day: '2026-12-01', title: 'The polite drainer' } } }))));

@@ -12,6 +12,7 @@ import { encodeQr, qrPath } from '../policy/qr.js';
 import * as core from './passport-core.js';
 import * as M from './model.js';
 import { adapters as cryptoAdapters } from './crypto.js';
+import { SAMPLE_TOKEN, SAMPLE_AT, SAMPLE_FINGERPRINT } from './sample.js';
 
 export const meta = Object.freeze({ id: 'passport', title: 'Agent Passport', icon: 'passport', order: 45, needs: Object.freeze([]), parent: 'more', kicker: 'Signed by the owner', iconPaths: Object.freeze(['M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z', 'M12 13.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M9 17h6']) });
 
@@ -158,6 +159,9 @@ export function mount(root, ctx = {}) {
     if (!s.mine) {
       frame([head,
         empty({ icon: 'lock', title: 'No passport on this device yet', body: 'The owner issues one in a terminal (leeway-mcp passport issue, with the owner passphrase). Open its link here, or paste it below, then keep it on this device.' }),
+        // who it is for, and what one looks like before you have one (a labelled sample, never kept or pinned)
+        h('p.pp-lede', { text: 'Show it to a merchant, a client or an auditor: it proves which limits the owner signed for this agent, and says what it cannot prove.' }),
+        h('div.pp-actions.is-col', null, button({ text: 'See a sample passport', kind: 'secondary', icon: 'shield', block: true, onClick: () => { haptic('light'); if (!ctx.nav?.('#/passport/sample')) showSample(); } })),
         section('Open a passport'), pasteEl(),
         pinsEl()]);
       return;
@@ -217,10 +221,25 @@ export function mount(root, ctx = {}) {
     if (!a || !alive || !lastToken) return;
     renderVerify(await M.verify(lastToken, { adapters: a, storage: local, session, now: now() }), { quiet: true });
   }
+  // the sample (sample.js): the test vectors' valid token, checked at its own moment with no pins and no console report,
+  // shown with "Sample" on it and without Keep, Share or Pin
+  async function showSample() {
+    const my = ++view;
+    const head = header({ kicker: 'Sample passport', title: 'A sample', accent: 'passport.', back: true });
+    frame([head, h('div.pp-loading', { text: 'Checking the signature\u2026', role: 'status' })]);
+    const a = await getAdapters().catch(() => null);
+    if (!alive || my !== view) return;
+    if (!a) { frame([head, empty({ icon: 'warn', title: 'Cannot check signatures here', body: 'This browser has no Ed25519. Open the link in another browser.', tone: 'no' })]); return; }
+    const r = await M.verify(SAMPLE_TOKEN, { adapters: a, storage: null, session: null, now: Date.parse(SAMPLE_AT) });
+    if (!alive || my !== view) return;
+    renderVerify(r, { sample: true });
+  }
   let lastToken = null;
-  function renderVerify(r, { quiet = false } = {}) {
-    lastToken = r.token;
-    const head = header({ kicker: 'Passport check', title: 'Check a', accent: 'passport.', back: true });
+  function renderVerify(r, { quiet = false, sample = false } = {}) {
+    lastToken = sample ? null : r.token;
+    const head = sample
+      ? header({ kicker: 'Sample passport', title: 'A sample', accent: 'passport.', back: true, aside: badge('Sample', 'mute') })
+      : header({ kicker: 'Passport check', title: 'Check a', accent: 'passport.', back: true });
     const v = M.VERDICTS[r.verdict] || M.VERDICTS.invalid;
     const signedOk = Boolean(r.payload) && r.checks.find((c) => c.id === 'signature')?.status === 'pass';
     // the verdict is heard once (ctx.sound plays its haptic too); without the sound module, the haptic alone
@@ -241,14 +260,15 @@ export function mount(root, ctx = {}) {
       return;
     }
     frame([head, hero,
+      sample ? h('p.pp-note.pp-sample', { text: `Sample: a test passport signed with throwaway keys (Leeway's passport test vectors), checked as of ${SAMPLE_AT.slice(0, 10)}. It belongs to no real agent. Yours comes from \`leeway-mcp passport issue\` on your machine.` }) : null,
       cardEl(r),
-      r.consoleNote ? h('p.pp-note', { text: r.consoleNote }) : null,
-      section('Owner key'), ownerEl(r, recheck),
+      !sample && r.consoleNote ? h('p.pp-note', { text: r.consoleNote }) : null,
+      section('Owner key'), sample ? kv([{ label: 'Fingerprint', value: core.shortFingerprint(SAMPLE_FINGERPRINT) }, { label: 'Pinned', value: 'Not for a sample' }]) : ownerEl(r, recheck),
       section('Checks'), checksEl(r),
       provesEl(),
       section('The limits it signs'), kv(core.limitRows(r.payload.limits)),
       section('The setup it reports'), kv(core.setupRows(r.payload)),
-      ['valid', 'stale'].includes(r.verdict) ? h('div.pp-actions.is-col', null,
+      !sample && ['valid', 'stale'].includes(r.verdict) ? h('div.pp-actions.is-col', null,
         isMine ? h('p.pp-note', { text: 'This is the passport kept on this device.' }) : button({ text: 'Keep it on this device', kind: 'secondary', icon: 'lock', block: true, onClick: () => { if (M.keepMine(local, r, now())) { haptic('success'); toast('Kept: it shows on Home and under More', 'ok'); recheck(); } } }),
         button({ text: 'Copy the link', kind: 'ghost', icon: 'copy', block: true, onClick: () => copy(link, 'Link') })) : null,
       h('p.pp-foot.lw-mono', { text: `${r.payload.id} · issued ${r.payload.issued_at} · expires ${r.payload.expires_at}` })], { animate: !quiet });
@@ -257,7 +277,7 @@ export function mount(root, ctx = {}) {
   let shown = null;
   function route(r) {
     const sub = r?.sub ?? [];
-    if (sub[0] === 'verify') { shown = r?.query?.p ?? ''; showVerify(shown); } else { shown = null; showMine(); }
+    if (sub[0] === 'verify') { shown = r?.query?.p ?? ''; showVerify(shown); } else if (sub[0] === 'sample') { shown = null; showSample(); } else { shown = null; showMine(); }
   }
   // another passport link opened while this view is up: the path is the same, so only the query changed and the
   // shell keeps the screen as it is; read the new token from the address

@@ -207,15 +207,15 @@ try {
   await d.go(`${origin}/app/#/allowances/${eth.owner}`);
   check('deep link #/allowances/<address> scans that wallet', await d.until('document.querySelectorAll(".scr-allowances__row").length === 7', 15000));
   await d.close();
-  // #/guard (the alias) and Check's Approvals segment
+  // #/guard (the alias) and Check's Allowances segment
   const g = await openPage(browser, { width: 390, height: 844, mobile: true, scale: 3, reducedMotion: true, shots, extraScript: fakeTelegram() });
   await g.go(`${origin}/app/#/guard`);
   check('#/guard opens Allowance Guard', await g.until('document.body.dataset.screen === "allowances" && !!document.querySelector(".scr-allowances__input")', 8000));
   await g.ev('location.hash = "#/check"');
   await g.until('document.body.dataset.screen === "check" && !!document.querySelector(".scr-check .ck-seg")', 8000);
-  await g.ev('[...document.querySelectorAll(".scr-check .ck-seg .lw-seg__b")].find((b) => b.dataset.k === "approvals").click()');
-  check('Check: the Approvals segment mounts Guard in place (the payment check hidden)', await g.until('!!document.querySelector(".scr-check .ck-pane--guard:not([hidden]) .scr-allowances__input") && document.querySelector(".scr-check .ck-pane:not(.ck-pane--guard)").hidden', 8000));
-  await g.shot('guard-15-check-approvals');
+  await g.ev('[...document.querySelectorAll(".scr-check .ck-seg .lw-seg__b")].find((b) => b.dataset.k === "allowances").click()');
+  check('Check: the Allowances segment (labelled Allowances, never "Approvals") mounts the scanner in place (the payment check hidden)', await g.until('!!document.querySelector(".scr-check .ck-pane--guard:not([hidden]) .scr-allowances__input") && document.querySelector(".scr-check .ck-pane:not(.ck-pane--guard)").hidden && [...document.querySelectorAll(".scr-check .ck-seg .lw-seg__b")].map((b) => b.textContent).join() === "Payment,Allowances"', 8000));
+  await g.shot('guard-15-check-allowances');
   await g.ev('[...document.querySelectorAll(".scr-check .ck-seg .lw-seg__b")].find((b) => b.dataset.k === "payment").click()');
   check('Check: back to Payment, the check is there again', await g.until('!document.querySelector(".scr-check .ck-pane:not(.ck-pane--guard)").hidden && !!document.querySelector(".scr-check .ck-in__field")', 4000));
   check('#/guard and the segment: no page error', (await pageErrors(g)).length === 0, (await pageErrors(g)).join(' | '));

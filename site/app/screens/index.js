@@ -92,7 +92,7 @@ const kept = (m) => Object.freeze({ ...m, meta: freeze({ ...m.meta, keep: true }
 //  policy  feat/miniapp-policy, under More; its share links are #/policy/p1.<token>
 //  merchants, verify  feat/miniapp-explore, under More, already shell screens; Verify's bundle is large (ledger-tools.js)
 //  insights  feat/miniapp-insights, under More (Tools, first row), already a shell screen
-//  allowances  feat/miniapp-allowances: Allowance Guard, under Check (its Approvals segment); #/guard is its alias
+//  allowances  feat/miniapp-allowances: Allowances (who can spend your tokens), under Check (its Allowances segment); #/guard is its alias
 //  island  feat/miniapp-island: Home's hero (home/index.js mounts it); as a screen only #/island/<lighthouse>, under Home
 //  lab  feat/miniapp-policy-lab, under More, a shell screen; it pulls in the engine bundle; drafts come as #/lab/p1.<token>
 //  passport  feat/miniapp-passport, under More (Tools) and a Home card once one is kept; #/passport/verify?p=lp1_… opens outside Telegram too
@@ -105,7 +105,7 @@ export const LAZY = Object.freeze([
   { meta: freeze({ id: 'crew', title: 'Crew', icon: 'shield', iconPaths: CREW_ICONS.shield, order: 30, needs: ['auth'], tab: true }), load: () => import('./crew/index.js'), adapt: tab({ order: 30, title: 'Crew' }) },
   { meta: freeze({ id: 'policy', title: 'Policy Builder', icon: 'logo', iconPaths: POLICY_ICONS.logo, order: 15, needs: [], parent: 'more', tail: true }), load: () => import('./policy/index.js'), adapt: child({ parent: 'more', tail: true, routeAsHash: true }) },
   { meta: Object.freeze({ id: 'merchants', title: 'x402 Market', icon: 'store', iconPaths: Object.freeze([...EXPLORE_ICONS.store]), order: 30, needs: Object.freeze([]), parent: 'more', kicker: 'Live x402 merchants' }), load: () => import('./merchants/index.js'), adapt: null },
-  { meta: freeze({ id: 'allowances', title: 'Allowance Guard', icon: 'shield', iconPaths: ALLOWANCE_ICONS, order: 12, parent: 'check', needs: ['auth'], kicker: 'Allowance Guard' }), load: () => import('./allowances/index.js'), adapt: null },
+  { meta: freeze({ id: 'allowances', title: 'Allowances', icon: 'shield', iconPaths: ALLOWANCE_ICONS, order: 12, parent: 'check', needs: ['auth'], kicker: 'Allowances' }), load: () => import('./allowances/index.js'), adapt: null },
   { meta: Object.freeze({ id: 'island', title: 'The island', icon: 'sail', order: 5, needs: Object.freeze([]), parent: 'home', kicker: 'Home' }), load: () => import('./island/index.js'), adapt: null },
   { meta: Object.freeze({ id: 'insights', title: 'Insights', icon: 'console', order: 8, needs: Object.freeze([]), parent: 'more', keep: true, kicker: 'Insights', iconPaths: Object.freeze(['M4 20V11', 'M10 20V5', 'M16 20v-6', 'M21 20H3']) }), load: () => import('./insights/index.js'), adapt: null },
   { meta: Object.freeze({ id: 'verify', title: 'Verify', icon: 'seal', iconPaths: Object.freeze([...EXPLORE_ICONS.seal]), order: 40, needs: Object.freeze([]), parent: 'more', kicker: 'Ledger and receipts' }), load: () => import('./verify/index.js'), adapt: null },

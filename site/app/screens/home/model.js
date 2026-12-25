@@ -123,12 +123,15 @@ export function setupCard(f) {
   return { id: 'setup', icon: 'bolt', kicker: 'Setup', title: 'Connect your agent', value: null, sub: 'Pick your client, the chains and the limits: one command protects it. Then check that it worked.', tone: 'gold', rows: [], cta: { text: 'Start setup', route: '#/setup' } };
 }
 
-/** Allowance Guard (screens/allowances, #/guard): a way in, no figures (a scan is the user's own, on demand). */
-export function approvalsCard(f) {
+/**
+ * Allowances (screens/allowances, the Check tab's Allowances segment; #/guard): a way in, no figures (a scan is the
+ * user's own, on demand). "Approvals" is the Console's queue of held payments only.
+ */
+export function allowancesCard(f) {
   return {
-    id: 'approvals', icon: 'shield', kicker: 'Allowance Guard', title: 'Approvals: scan your wallet', value: null,
-    sub: 'Who can still spend your tokens, on 11 chains. Read-only: Leeway never signs; a revoke is sent by your own wallet.',
-    tone: 'gold', muted: !f?.signedIn, rows: [], cta: f?.signedIn ? { text: 'Scan approvals', route: '#/guard' } : { text: 'Open in Telegram', href: 'https://t.me/LeewayProBot/app' },
+    id: 'allowances', icon: 'shield', kicker: 'Allowances', title: 'Who can spend your tokens', value: null,
+    sub: 'Token allowances your wallet gave, on 11 chains. Read-only: Leeway never signs; a revoke is sent by your own wallet.',
+    tone: 'gold', muted: !f?.signedIn, rows: [], cta: f?.signedIn ? { text: 'Scan allowances', route: '#/guard' } : { text: 'Open in Telegram', href: 'https://t.me/LeewayProBot/app' },
   };
 }
 
@@ -174,7 +177,61 @@ export function passportCard(s, now) {
 /** The cards in screen order (the island hero uses the same ids). */
 export function cardsOf(f, now) {
   const passport = f.passport?.state === 'ok' ? passportCard(f.passport, now) : null;
-  return [consoleCard(f.console, now), setupCard(f), passport, alertsCard(f.alerts, now), crewCard(f.crew, f.at), dailyCard(f.daily, now), checkCard(f.check, now), approvalsCard(f), burnsCard(f.burns, now), releaseCard(f.release)].filter(Boolean);
+  return [consoleCard(f.console, now), setupCard(f), passport, alertsCard(f.alerts, now), crewCard(f.crew, f.at), dailyCard(f.daily, now), checkCard(f.check, now), allowancesCard(f), burnsCard(f.burns, now), releaseCard(f.release)].filter(Boolean);
+}
+
+/* -- Home's order (polish wave): the product first --
+   Nothing of your own paired: the product card ("An agent asked to pay $12. Leeway held it."), then the island as the map
+   of the app, then the tools, Daily Break once and the burns last. Paired: the Console summary first (pending, STOP),
+   then the island, then the rest. */
+
+/** True once a Leeway of the visitor's own is paired with the Console (the live demo agent's card goes away then). */
+export function isPaired(f) {
+  const c = f?.console;
+  return Boolean(c && (c.state === 'ok' || c.state === 'empty') && Number(c.paired) > 0);
+}
+
+/**
+ * The product card for anyone with nothing paired: the offline preview's first held request (screens/console/sample.js)
+ * told in one line, with the two ways forward. Inside Telegram "See it" starts the live demo agent; outside, the
+ * offline preview (the live demo needs a Telegram sign-in).
+ */
+export function leadCard(sample, reason, { inTelegram = false } = {}) {
+  const v = Number(sample.value_usd);
+  return {
+    id: 'lead', kicker: 'Owner Console', badge: { text: 'Sample', tone: 'mute' },
+    title: `An agent asked to pay $${Number.isInteger(v) ? v : v.toFixed(2)}. Leeway held it.`,
+    reason: `Held: ${reason}.`,
+    meta: [sample.agent_name, sample.counterparty],
+    sub: 'You approve it from your phone with a PIN, or stop every spend with one hold. Leeway keeps running on your own machine.',
+    primary: { text: 'See it — no install', route: inTelegram ? '#/console/live-demo' : '#/console/demo' },
+    secondary: { text: 'Install in 2 min', route: '#/setup' },
+  };
+}
+
+/**
+ * The feed in Home's order -> { lead: boolean, top: card|null, cards: [card, ...] }. top (paired only) is the Console
+ * summary shown above the island; cards follow the island. Daily Break comes once and the burns come last. Signed out,
+ * the private cards that could only say "Open in Telegram" (alerts, pass) are left out: the footer says it once.
+ */
+export function homeCards(f, now) {
+  const passport = f.passport?.state === 'ok' ? passportCard(f.passport, now) : null;
+  const signedOut = (s) => s?.state === 'signed-out';
+  const alerts = signedOut(f.alerts) ? null : alertsCard(f.alerts, now);
+  const crew = signedOut(f.crew) ? null : crewCard(f.crew, f.at);
+  const tail = [releaseCard(f.release), dailyCard(f.daily, now), burnsCard(f.burns, now)];
+  if (isPaired(f)) {
+    return { lead: false, top: consoleCard(f.console, now), cards: [setupCard(f), passport, alerts, checkCard(f.check, now), allowancesCard(f), crew, ...tail].filter(Boolean) };
+  }
+  return { lead: true, top: null, cards: [checkCard(f.check, now), allowancesCard(f), passport, alerts, crew, ...tail].filter(Boolean) };
+}
+
+/**
+ * Home's one attention line, only when something needs the visitor (alerts, the pass). The Console's own needs are in
+ * its summary card, and today's Daily Break is its card further down (it is not news), so neither repeats here.
+ */
+export function attentionLine(f, now) {
+  return f.attention === 'alerts' || f.attention === 'crew' ? focusOf(f, now) : null;
 }
 
 /** The focus card on top: what needs the user now (feed.attention), else a calm line. */

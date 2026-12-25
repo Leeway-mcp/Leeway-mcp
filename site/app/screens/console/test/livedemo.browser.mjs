@@ -135,11 +135,12 @@ try {
   // ---- Home: the card while nothing is paired ---------------------------------------------------------------------
   const home = await openPage();
   await home.go(`${origin}/app/screens/home/dev/dev.html?s=new`);
-  check('Home: the "Try with a demo agent" card is there (nothing paired), labelled Demo, to #/console/live-demo', await home.until('(() => { const c = document.querySelector("[data-card=\\"demo-agent\\"]"); return c && c.textContent.includes("Try with a demo agent") && c.querySelector(".hm-badge")?.textContent === "Demo"; })()'));
-  await home.ev('document.querySelector("[data-card=\\"demo-agent\\"]").scrollIntoView({ block: "center" })');
-  await home.shot('01-home-demo-card');
+  check('Home: the product card leads (nothing paired): "An agent asked to pay $12. Leeway held it."', await home.until('(() => { const c = document.querySelector(".hm-lead"); return c && c.textContent.includes("An agent asked to pay $12. Leeway held it.") && c.textContent.includes("Sample"); })()'));
+  await home.shot('01-home-lead');
+  await home.ev('[...document.querySelectorAll(".hm-lead button")].find((b) => b.textContent.includes("See it")).click()');
+  check('Home: "See it \u2014 no install" opens the live demo inside Telegram (#/console/live-demo)', await home.until('location.hash === "#/console/live-demo"', 3000), await home.ev('location.hash'));
   await home.go(`${origin}/app/screens/home/dev/dev.html?s=full`);
-  check('Home: no demo card once a Leeway of your own is paired', await home.until('document.querySelector(".hm-card") && !document.querySelector("[data-card=\\"demo-agent\\"]")'));
+  check('Home: no product card once a Leeway of your own is paired; the Console summary comes first', await home.until('document.querySelector(".hm-card") && !document.querySelector(".hm-lead") && document.querySelector(".hm-card")?.dataset.card === "console"'));
   await health(home, 'Home');
   await home.close();
 

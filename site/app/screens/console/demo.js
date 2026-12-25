@@ -5,6 +5,8 @@
 // Every name and figure below is sample data for the demo (example.* hosts), not a real merchant or a statistic.
 import { newKeys, seal, machineOpen, machineCheckDecision, machineCheckStop, openFromMachine, makeCommit, openNonce, makeReveal, makeConfirm, terminalCode, confirmTag, pairTranscript, newPinSecret, fingerprintOf, randomB64u, PAIR_PV } from './protocol.js';
 
+import { HELD_SAMPLE as H, heldReason, heldSummary } from './sample.js';
+
 export const DEMO_PIN = '246810';
 const MIN = 60_000;
 const iso = (t) => new Date(t).toISOString();
@@ -12,10 +14,11 @@ const iso = (t) => new Date(t).toISOString();
 function samples(now) {
   return [
     {
-      id: 'D3M0A1B2C3D4E5F6', kind: 'x402', chain: 'base', summary: 'Pay 12.00 USDC to data.example for "export: 90 days of orders (CSV)"',
-      value_usd: 12, counterparty: 'data.example', reasons: ['$12.00 is above the per-payment limit of $10.00'],
-      details: { out: [{ amount: '12.00', symbol: 'USDC', value_usd: 12 }], warnings: [], risk: null },
-      agent_id: 'research', agent_name: 'Research agent', session_host: 'data.example',
+      // sample.js: the same request Home's product card describes
+      id: H.id, kind: H.kind, chain: H.chain, summary: heldSummary(),
+      value_usd: H.value_usd, counterparty: H.counterparty, reasons: [heldReason()],
+      details: { out: [{ amount: H.amount, symbol: H.symbol, value_usd: H.value_usd }], warnings: [], risk: null },
+      agent_id: H.agent_id, agent_name: H.agent_name, session_host: H.counterparty,
       sessions: [{ id: 'S-demo-1', left_usd: 1.6, budget_usd: 5, payments_left: 4, per_payment_usd: 0.5, expires_at: iso(now + 95 * MIN) }],
       created_at: iso(now - 2 * MIN), expires_at: iso(now + 11 * MIN), params_hash: 'demo', c: 'demo', can_approve: true, why_not: null,
     },

@@ -140,7 +140,7 @@ export function watchOf(d) {
 
 /* ---------------- windows ---------------- */
 // the Check lighthouse's second way in: Allowance Guard (#/guard, screens/allowances), who can still spend your tokens
-const GUARD = Object.freeze({ text: 'Scan approvals', nav: 'guard' });
+const GUARD = Object.freeze({ text: 'Scan allowances', nav: 'guard' });
 const gate = (lh) => ({
   state: 'gate', title: 'Open in', accent: 'Telegram.',
   line: `${lh.name} reads your own Leeway account. Open the Leeway app in Telegram to see it here.`,
@@ -182,7 +182,7 @@ export function windowModel(id, d = {}) {
         ...base, state: 'live', title: pend > 0 ? 'Approvals' : 'Your agents,', accent: pend > 0 ? 'waiting.' : 'on a leash.',
         line: s ? (s.stopped ? 'STOP is engaged: your agents cannot spend until you resume from the terminal.' : 'Approve, deny or stop from here. Your keys stay on your machine.') : 'Open the Console for live approvals and the STOP switch.',
         rows, note: s ? `From your Console, ${ago(s.at, now)}` : null, cta: { text: pend > 0 ? 'Review approvals' : 'Open the Console', nav: 'console' },
-        pin: pend > 0 ? String(pend) : s?.stopped ? 'STOP' : null, pinTone: pend > 0 ? 'hold' : s?.stopped ? 'no' : '',
+        pin: pend > 0 ? String(pend) : s?.stopped ? 'Stopped' : null, pinTone: pend > 0 ? 'hold' : s?.stopped ? 'no' : '',
       };
     }
     case 'watch': {
@@ -208,10 +208,10 @@ export function windowModel(id, d = {}) {
       if (c.preview) return { ...base, state: 'empty', title: 'Launching', accent: 'soon.', line: 'Crew Pass opens to everyone shortly.', rows: [], cta, pin: null };
       const until = num(c.granted?.until);
       if (until && !(c.state === 'active' || c.state === 'grace')) {
-        return { ...base, state: 'live', title: 'You\'re', accent: 'crew.', line: 'A granted pass: crew perks are on.', rows: [{ k: 'Pass', v: 'Granted', tone: 'ok' }, { k: 'Ends in', v: left(until - now) }], cta, pin: 'crew', pinTone: 'ok', clockTo: until };
+        return { ...base, state: 'live', title: 'You\'re', accent: 'crew.', line: 'A granted pass: crew perks are on.', rows: [{ k: 'Pass', v: 'Granted', tone: 'ok' }, { k: 'Ends in', v: left(until - now) }], cta, pin: 'Active', pinTone: 'ok', clockTo: until };
       }
       switch (c.state) {
-        case 'active': return { ...base, state: 'live', title: 'You\'re', accent: 'crew.', line: 'Every crew perk is on: more Wallet Watch, hosted agent alerts, agent profiles.', rows: [{ k: 'Pass', v: 'Active', tone: 'ok' }], cta, pin: 'crew', pinTone: 'ok' };
+        case 'active': return { ...base, state: 'live', title: 'You\'re', accent: 'crew.', line: 'Every crew perk is on: more Wallet Watch, hosted agent alerts, agent profiles.', rows: [{ k: 'Pass', v: 'Active', tone: 'ok' }], cta, pin: 'Active', pinTone: 'ok' };
         case 'grace': return { ...base, state: 'live', title: 'Perks', accent: 'still on.', line: 'Grace period: perks stay on until it ends.', rows: [{ k: 'Pass', v: 'Grace period', tone: 'hold' }, ...(c.graceEnds ? [{ k: 'Grace ends in', v: left(c.graceEnds - now) }] : [])], cta, pin: c.graceEnds ? shortLeft(c.graceEnds - now) : null, pinTone: 'hold', clockTo: c.graceEnds };
         case 'pending':
         case 'paused':
@@ -229,7 +229,7 @@ export function windowModel(id, d = {}) {
       if (last.title) rows.push({ k: 'Subject', v: last.title, mono: true });
       if (last.at) rows.push({ k: 'When', v: ago(last.at, now) });
       if (hist.length > 1) rows.push({ k: 'This session', v: plural(hist.length, 'check') });
-      return { ...base, state: 'live', title: 'Last word:', accent: `${v.word}.`, line: 'From this session on this device.', rows, cta: { text: 'Check an address', nav: 'check' }, alt: GUARD, pin: v.word, pinTone: v.tone };
+      return { ...base, state: 'live', title: 'Last word:', accent: `${v.word}.`, line: 'From this session on this device.', rows, cta: { text: 'Check an address', nav: 'check' }, alt: GUARD, pin: `Last: ${v.word === 'OK' ? 'OK' : v.word.toLowerCase()}`, pinTone: v.tone };
     }
     case 'daily': {
       const today = dayKey(now);
@@ -248,7 +248,7 @@ export function windowModel(id, d = {}) {
       return {
         ...base, state: 'live', title: played ? 'Done for' : 'Today\'s', accent: played ? 'today.' : 'break.',
         line: played ? 'Come back tomorrow to keep the streak. You can replay today for a better score.' : 'One scenario a day against leeway-mcp\'s real policy engine, running on this phone.',
-        rows, cta: { text: played ? 'Replay today' : 'Play today\'s Break', nav: 'daily' }, pin: streak > 0 ? `${streak}d` : null, pinTone: 'gold',
+        rows, cta: { text: played ? 'Replay today' : 'Play today\'s Break', nav: 'daily' }, pin: streak > 0 ? `${streak}-day streak` : null, pinTone: 'gold',
       };
     }
     case 'ledger': {

@@ -28,6 +28,15 @@ export function createDemoSession() {
       if (rel.startsWith('crew/') || rel.startsWith('digest/')) return crew(rel, opts);
       if (rel.startsWith('radar/')) return radar(rel, opts);
       if (rel.startsWith('daily/')) return daily(`/app-api/${rel}`, opts);
+      // Allowances: a labelled sample scan, from the checker's recorded reports for a test wallet (the allowances
+      // browser test's fixtures), on the two chains they cover
+      if (rel === 'allowances/info') return { ok: true, v: 1, sample: true, neverSigns: true, chains: [{ key: 'ethereum', name: 'Ethereum', id: 1, explorer: 'https://etherscan.io', watch: false }, { key: 'base', name: 'Base', id: 8453, explorer: null, watch: true }], days: [30, 90, 365], defaultDays: 90, linked: [{ ref: 'sample', wallet: 'Sample wallet', kind: 'eoa' }], screening: { on: true, lists: [] } };
+      if (rel === 'allowances/scan') {
+        const chain = opts.body?.chain === 'base' ? 'base' : 'ethereum';
+        const r = await fetch(new URL(`../screens/allowances/test/fixtures/${chain}.json`, import.meta.url)).then((x) => x.json());
+        await new Promise((ok) => setTimeout(ok, chain === 'ethereum' ? 500 : 250));
+        return { ...r, wallet: 'Sample wallet', own: false, cached: false, sample: true };
+      }
       if (rel === 'check') {
         const a = DEMO_ANSWERS[String(opts.body?.input ?? '').trim()];
         if (!a) throw new ApiError('demo', 'The demo answers the example inputs only: tap one of the "Try" chips.', 422);

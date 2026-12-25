@@ -193,7 +193,12 @@ try {
   const homeHtml = fs.readFileSync(path.join(siteDir, 'index.html'), 'utf8');
   const ver = /<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*latest release/i.exec(homeHtml)?.[1];
   check('browser: the release card shows the homepage badge\'s version', ver && await p.ev(txt('[data-card="release"] .hm-num')) === `v${ver}`, ver);
-  check('browser: console, alerts and crew say "Open in Telegram", with no figures', await p.ev(`['console','alerts','crew'].every((id) => { const c = document.querySelector('.scr-home [data-card="' + id + '"]'); return c && c.classList.contains('is-muted') && /Open in Telegram/.test(c.textContent) && !c.querySelector('.hm-num'); })`));
+  check('browser: the product leads: "An agent asked to pay $12. Leeway held it." above the island, with See it and Install', await p.ev(`(() => { const l = document.querySelector('.scr-home .hm-lead'), hero = document.querySelector('.scr-home .hm-hero'); const b = l ? [...l.querySelectorAll('button')].map((x) => x.textContent) : []; return !!l && /An agent asked to pay \\$12\\. Leeway held it\\./.test(l.textContent) && /above the per-payment limit of \\$10\\.00/.test(l.textContent) && b[0] === 'See it \u2014 no install' && b[1] === 'Install in 2 min' && hero && l.getBoundingClientRect().top < hero.getBoundingClientRect().top; })()`));
+  check('browser: no Console, alerts or pass card that could only say "Open in Telegram"; Daily once; the burns card last', await p.ev(`(() => { const ids = [...document.querySelectorAll('.scr-home .hm-grid [data-card]')].map((c) => c.dataset.card); return !ids.some((x) => ['console', 'alerts', 'crew'].includes(x)) && ids.filter((x) => x === 'daily').length === 1 && ids[ids.length - 1] === 'burns'; })()`), await p.ev(`[...document.querySelectorAll('.scr-home .hm-grid [data-card]')].map((c) => c.dataset.card).join()`));
+  await p.ev(click('.hm-lead .hm-btn--primary'));
+  check('browser: "See it" outside Telegram opens the offline preview (#/console/demo)', await p.until('location.hash === "#/console/demo"', 4000), await p.ev('location.hash'));
+  await p.open();
+  await p.until(feedReady);
   check('browser: Daily Break card with today\'s number', /Daily Break #\d+/.test(await p.ev(txt('[data-card="daily"] .hm-card__k'))));
   await clean(p, 'browser');
   await p.shot('01-browser-public');
@@ -221,7 +226,7 @@ try {
   const islandEvent = await p.ev(`new Promise((r) => { const root = document.querySelector('.scr-home'); root.addEventListener('lw:home-feed', (e) => r(e.detail && e.detail.v === 1 && e.detail.alerts.count === 4), { once: true }); root.querySelector('.hm-refresh').click(); setTimeout(() => r(false), 4000); })`);
   check('island hook: refresh dispatches lw:home-feed on the screen root with the feed (v 1)', islandEvent);
   // the island (screens/island mountHero) is Home's hero: mounted into the slot, fed by this feed, no list of its own
-  check('island hero: the sea is mounted in the .hm-hero slot, above the cards, without its own lighthouse list', await p.until(`!!${q('.hm-hero[data-island-slot] .isl-hero')} && ${q('.hm-hero')}.getBoundingClientRect().height > 300 && !${q('.hm-hero .isl-list')} && ${q('.hm-hero')}.getBoundingClientRect().top < ${q('.hm-card')}.getBoundingClientRect().top`, 6000));
+  check('island hero: the sea is mounted in the .hm-hero slot, under the Console summary (paired) and above the other cards, without its own lighthouse list', await p.until(`!!${q('.hm-hero[data-island-slot] .isl-hero')} && ${q('.hm-hero')}.getBoundingClientRect().height > 300 && !${q('.hm-hero .isl-list')} && ${q('.hm-grid--top [data-card="console"]')}.getBoundingClientRect().top < ${q('.hm-hero')}.getBoundingClientRect().top && ${q('.hm-hero')}.getBoundingClientRect().top < ${q('.hm-grid:not(.hm-grid--top) .hm-card')}.getBoundingClientRect().top`, 6000));
   check('island hero: its windows read this feed (4 alerts this week), with no API call of its own', await p.until(`${q('.hm-hero')}.__island?.data?.home?.watch?.alerts7d === 4`, 4000));
 
   // a row opens its alert page; Back (in-page) returns home
@@ -264,9 +269,9 @@ try {
 
   /* 4. other states */
   for (const [s, name, test] of [
-    ['stop', '08-stop-queued', `/STOP is on its way/.test(${txt('.hm-focus__t')}) && /STOP sent/.test(${txt('[data-card="console"] .hm-badge')})`],
+    ['stop', '08-stop-queued', `/STOP is on its way/.test(${txt('.hm-grid--top [data-card="console"] .hm-card__s')}) && /STOP sent/.test(${txt('.hm-grid--top [data-card="console"] .hm-badge')})`],
     ['grace', '09-pass-grace', `/grace/i.test(${txt('.hm-focus__t')}) && /Grace/.test(${txt('[data-card="crew"] .hm-badge')})`],
-    ['new', '10-new-member', `/Pair your Leeway/.test(${txt('[data-card="console"] .hm-card__t')}) && /Watch a wallet/.test(${txt('[data-card="alerts"] .hm-card__t')}) && /Not linked/.test(${txt('[data-card="crew"] .hm-badge')})`],
+    ['new', '10-new-member', `!!${q('.hm-lead')} && !${q('[data-card="console"]')} && /Watch a wallet/.test(${txt('[data-card="alerts"] .hm-card__t')}) && /Not linked/.test(${txt('[data-card="crew"] .hm-badge')})`],
     ['down', '11-api-down', `/Try again/.test(${txt('[data-card="alerts"]')}) && /Try again/.test(${txt('[data-card="crew"]')}) && !!${q('[data-card="burns"] .hm-num')}`],
   ]) {
     scenario = s;

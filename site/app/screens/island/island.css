@@ -177,3 +177,8 @@
 .scr-island .isl-pin:active { transform: scale(.97); transition: transform 120ms var(--lw-ease-out); }
 .scr-island .isl-win { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lw-surface-1); border-radius: var(--lw-r-l) var(--lw-r-l) 0 0; }
 .scr-island .isl-btn--gold { background: var(--lw-gold-btn); box-shadow: none; }
+/* one chip style on the labels (polish wave): sentence case, the sans face, the same size for every badge ("3", "Stopped",
+   "Last: stop", "v1.9.0", "2-day streak"), so no label shouts in mono capitals next to a quiet one */
+.scr-island .isl-pin__t, .scr-island .isl-pin__b { font-family: var(--lw-sans); text-transform: none; letter-spacing: .005em; }
+.scr-island .isl-pin__b { font-size: 11px; font-weight: 600; line-height: 1; padding: 3px 6px; border-radius: var(--lw-r-xs, 6px); font-variant-numeric: tabular-nums; }
+

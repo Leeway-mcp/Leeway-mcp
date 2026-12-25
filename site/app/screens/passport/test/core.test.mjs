@@ -121,5 +121,17 @@ const css = fs.readFileSync(path.join(dir, 'passport.css'), 'utf8').replace(/\/\
 const sels = [...css.matchAll(/(^|[{}])\s*([^{}@]+)\{/g)].map((m) => m[2].trim()).filter(Boolean);
 check('passport.css: every rule is scoped under .scr-passport', sels.every((s) => s.split(',').every((x) => x.trim().startsWith('.scr-passport'))), sels.filter((s) => !s.startsWith('.scr-passport')).slice(0, 3).join(' | '));
 
+// the empty state's sample (sample.js) is the vectors' valid token, and it checks out as valid at its own moment
+{
+  const S = await import(pathToFileURL(path.join(dir, 'sample.js')).href);
+  const V = JSON.parse(fs.readFileSync(path.join(here, 'vectors.json'), 'utf8')).vectors[0];
+  check('sample passport: the test vectors\' "valid token", its moment and fingerprint', V.name === 'valid token' && S.SAMPLE_TOKEN === V.input && S.SAMPLE_AT === V.now && S.SAMPLE_FINGERPRINT === V.expect.fingerprint);
+  const a = C.adapters ? await C.adapters() : null;
+  if (a) {
+    const r = await core.verifyPassport(S.SAMPLE_TOKEN, { now: Date.parse(S.SAMPLE_AT), verifyEd25519: a.verifyEd25519, sha256Hex: a.sha256Hex, pinned: [], machine: null, expectKey: null });
+    check('sample passport: valid at SAMPLE_AT (signature, policy hash and time pass)', r.verdict === 'valid' && r.checks.find((c) => c.id === 'signature')?.status === 'pass', r.verdict);
+  }
+}
+
 console.log(`\npassport screen: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

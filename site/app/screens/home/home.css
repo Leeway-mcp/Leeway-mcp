@@ -177,3 +177,26 @@
 .scr-home .hm-btn { border-radius: var(--lw-r-m); }
 .scr-home .hm-btn--primary { background: var(--lw-gold-btn); box-shadow: none; }
 .scr-home .hm-skel i { border-radius: var(--lw-r-l); }
+
+/* ── the product card (polish wave): what Leeway does, in the first viewport, for anyone with nothing paired ──
+   one gold hairline card (the one Leeway panel on this screen); the request reads like a ledger row with its stamp */
+.scr-home .hm-lead { position: relative; margin: 0 0 16px; padding: 18px 18px 16px; border-radius: var(--lw-r-l, 14px); background: var(--lw-surface-1, #0e0e14); border: 1px solid var(--hm-line-gold); }
+.scr-home .hm-lead__top { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.scr-home .hm-lead__top .hm-card__k { flex: 1; margin: 0; }
+.scr-home .hm-lead__t { margin: 0 0 14px; font: 600 22px/1.2 var(--hm-sans); letter-spacing: -.02em; color: var(--hm-fg); text-wrap: balance; }
+.scr-home .hm-lead__req { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px 12px; padding: 12px 12px 12px 14px; border-radius: var(--lw-r-m, 10px); background: var(--lw-surface-2, #15151d); box-shadow: inset 2px 0 0 var(--hm-hold); }
+.scr-home .hm-lead__amt { font: 600 22px/1 var(--hm-sans); letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--hm-fg); }
+.scr-home .hm-lead__to { min-width: 0; display: grid; gap: 2px; font-size: 12.5px; color: var(--hm-mute); }
+.scr-home .hm-lead__to b, .scr-home .hm-lead__to span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scr-home .hm-lead__to b { font-weight: 500; font-size: 13.5px; color: var(--hm-fg2); }
+.scr-home .hm-lead__stamp { padding: 4px 7px; border-radius: var(--lw-r-xs, 6px); border: 1.5px solid var(--hm-hold); color: var(--hm-hold); font: 700 11px/1 var(--hm-sans); letter-spacing: .08em; transform: rotate(-4deg); }
+.scr-home .hm-lead__why { margin: 12px 0 0; font-size: 14px; line-height: 1.45; color: var(--hm-fg2); }
+.scr-home .hm-lead__why b { color: var(--hm-hold); font-weight: 600; }
+.scr-home .hm-lead__s { margin: 8px 0 16px; font-size: 13px; line-height: 1.45; color: var(--hm-mute); }
+.scr-home .hm-lead__go { display: grid; gap: 8px; }
+.scr-home .hm-lead__go .hm-btn { width: 100%; min-height: 50px; }
+.scr-home .hm-lead__go .hm-btn--primary { background: var(--lw-gold-btn, var(--hm-grad)); box-shadow: none; }
+.scr-home .hm-grid--top { margin-bottom: 16px; }
+/* the island under the first card: the map of the app, full bleed as before */
+.scr-home .hm-body > .hm-hero { margin: 0 calc(var(--hm-pad) * -1) 16px; }
+.scr-home .hm-badge--mute { color: var(--hm-mute); background: rgba(255, 255, 255, .04); }

@@ -79,13 +79,14 @@ export function mount(root, ctx) {
     go, examples);
   const out = h('section.ck-out', { 'aria-live': 'polite' });
   const hist = h('section.ck-hist');
-  // two segments: Payment (this check) and Approvals (Allowance Guard, screens/allowances, loaded on first open; it is
-  // also its own screen at #/guard). The segment shown is kept for this session.
+  // two segments: Payment (this check) and Allowances (who can spend your tokens: screens/allowances, loaded on first
+  // open; it is also its own screen at #/guard). "Approvals" is only the Console's queue of held payments. The segment
+  // shown is kept for this session (an older session's 'approvals' value opens Allowances).
   const payPane = h('div.ck-pane', {}, form, out, hist);
   const guardPane = h('div.ck-pane.ck-pane--guard.scr-allowances', { hidden: true });
   let guard = null, guardP = null;
   const showSeg = (k, user = false) => {
-    const approvals = k === 'approvals';
+    const approvals = k === 'allowances';
     payPane.hidden = approvals; guardPane.hidden = !approvals;
     write('seg', k);
     if (user) { try { sound.play('tab'); } catch { /* sound is optional */ } }
@@ -98,16 +99,16 @@ export function mount(root, ctx) {
       });
     }
   };
-  const firstSeg = read('seg', 'payment') === 'approvals' ? 'approvals' : 'payment';
+  const firstSeg = ['allowances', 'approvals'].includes(read('seg', 'payment')) ? 'allowances' : 'payment';
   // the design system's segmented control (ds .lw-seg classes), built here: ds/ui.js pulls ui/fx.js, which needs a window
   const seg = h('div.lw-seg.ck-seg', { role: 'tablist', 'aria-label': 'What to check' });
   const segSet = (k) => { for (const b of seg.children) { const on = b.dataset.k === k; b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1; } };
-  for (const [k, label] of [['payment', 'Payment'], ['approvals', 'Approvals']]) {
+  for (const [k, label] of [['payment', 'Payment'], ['allowances', 'Allowances']]) {
     seg.append(h('button.lw-seg__b', { type: 'button', role: 'tab', 'data-k': k, on: { click: () => { if (seg.querySelector('[aria-selected="true"]')?.dataset.k !== k) { segSet(k); showSeg(k, true); } } } }, label));
   }
   segSet(firstSeg);
   root.append(seg, payPane, guardPane);
-  if (firstSeg === 'approvals') showSeg('approvals');
+  if (firstSeg === 'allowances') showSeg('allowances');
 
   function onInput() {
     const k = hintOf(input.value);
