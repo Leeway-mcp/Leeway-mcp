@@ -31,9 +31,10 @@ function samples(now) {
     },
   ];
 }
-const LATER = (now) => ({
+// the daily limit left in its reason is the preview's own number at the moment it arrives (50 minus what was spent)
+const LATER = (now, leftUsd = 37.6) => ({
   id: 'D3M09A8B7C6D5E4F', kind: 'proxy_mcp', chain: 'base', summary: 'Tool call "buy_credits" on mcp.tools.example: 120 credits',
-  value_usd: 120, counterparty: 'mcp.tools.example', reasons: ['$120.00 is above the daily limit left ($37.60)'],
+  value_usd: 120, counterparty: 'mcp.tools.example', reasons: [`$120.00 is above the daily limit left ($${Math.max(0, leftUsd).toFixed(2)})`],
   details: { arguments: '{"credits":120,"plan":"pro"}', warnings: ['spends more than what is left today'], risk: null },
   agent_id: 'ops', agent_name: 'Ops agent', session_host: null, sessions: [],
   created_at: iso(now), expires_at: iso(now + 15 * MIN), params_hash: 'demo', c: 'demo', can_approve: false, why_not: 'above the phone approval cap of $50.00: approve it in your terminal',
@@ -139,7 +140,7 @@ export async function createDemo({ onEnv, onStatus, onRefused, label = 'This pho
       onStatus?.({ relay: 'ok', online: true, stateAt: now() });
       setTimeout(() => { if (!stopped) pushState(); }, 350);
       // a third request arrives a little later, so the inbox moves on its own
-      timer = setTimeout(async () => { if (stopped || st.later) return; st.later = true; st.pending.push(LATER(now())); await pushState(); onStatus?.({ relay: 'ok', online: true, stateAt: now(), arrived: true }); }, 9000);
+      timer = setTimeout(async () => { if (stopped || st.later) return; st.later = true; st.pending.push(LATER(now(), 50 - st.spent)); await pushState(); onStatus?.({ relay: 'ok', online: true, stateAt: now(), arrived: true }); }, 9000);
     },
     stop() { stopped = true; clearTimeout(timer); },
     poke() {},

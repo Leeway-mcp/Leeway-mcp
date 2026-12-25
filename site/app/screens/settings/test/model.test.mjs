@@ -60,6 +60,9 @@ check('toggled: a disabled switch does not move', toggled(un) === un && toggled(
 /* preview */
 const pv = previewLines({ ok: true, label: '18–25 Dec 2026', quiet: false, lines: PREVIEW_LINES });
 check('preview: every line kept, label, not quiet', pv && pv.lines.length === PREVIEW_LINES.length && pv.label === '18–25 Dec 2026' && !pv.quiet && pv.lines[0].icon === '🛡' && pv.lines[0].label === 'Wallet Watch');
+const g = pv.lines.find((l) => l.k === 'guard');
+check('preview: the bot\'s "Allowance Guard / new approval" line reads in the app\'s words (Allowances / new allowance)', g.label === 'Allowances' && /1 new allowance on/.test(g.text) && !/approval/.test(g.text));
+check('preview: the plural reads "new allowances"', previewLines({ ok: true, lines: [{ k: 'guard', icon: '🔏', label: 'Allowance Guard', text: '2 new approvals on 2 wallets' }] }).lines[0].text === '2 new allowances on 2 wallets');
 const evil = previewLines({ ok: true, label: 'x\u2028y', lines: [
   { k: 'watch', icon: '<img src=x onerror=alert(1)>', label: 'Wallet\nWatch', text: 'a'.repeat(500) },
   { k: 'evil', icon: '🔥', label: 'Nope', text: 'nope' },

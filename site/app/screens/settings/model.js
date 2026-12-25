@@ -114,10 +114,13 @@ export function toggled(state) {
 const ICON = /^[\p{Extended_Pictographic}\u200d\ufe0f]{1,8}$/u;
 const KEYS = new Set(['watch', 'guard', 'radar', 'pass', 'daily', 'burns']);
 /** GET /digest/preview → the lines to show (at most 8), every field cleaned; null when the answer is not a preview. */
+// the app calls token allowances "Allowances" (Check > Allowances); the bot's line still says "Allowance Guard" and
+// "approval", so the preview here uses the app's words for the same thing
+const appWords = (l) => (l.k === 'guard' ? { ...l, label: l.label === 'Allowance Guard' ? 'Allowances' : l.label, text: l.text.replace(/\bnew approvals?\b/g, (m) => (m.endsWith('s') ? 'new allowances' : 'new allowance')) } : l);
 export function previewLines(preview) {
   if (!preview || preview.ok !== true || !Array.isArray(preview.lines)) return null;
   const lines = preview.lines.slice(0, 8).filter((l) => l && typeof l === 'object' && KEYS.has(l.k)).map((l) => ({
     k: l.k, icon: typeof l.icon === 'string' && ICON.test(l.icon) ? l.icon : '•', label: clean(l.label, 40), text: clean(l.text, 220),
-  })).filter((l) => l.label && l.text);
+  })).filter((l) => l.label && l.text).map(appWords);
   return { label: clean(preview.label, 40), quiet: preview.quiet === true, lines };
 }

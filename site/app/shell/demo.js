@@ -25,6 +25,9 @@ export function createDemoSession() {
     return async (rel, opts) => {
       if (rel === 'home') return demoHome(crew, daily);
       if (rel.startsWith('home/')) throw new ApiError('not_found', 'This alert is no longer here (alerts are kept 7 days).', 404);
+      // the weekly preview's sample lines agree with the rest of the demo: the burn count is the real ledger's (the Burns
+      // screen reads the same file), and the pass is the active one the Crew tab shows (an active pass has no end date)
+      if (rel === 'digest/preview') return demoPreview(await crew(rel, opts));
       if (rel.startsWith('crew/') || rel.startsWith('digest/')) return crew(rel, opts);
       // the Radar's sample week is labelled as such: the Market shows a Sample pill, never Live, over *.example hosts
       if (rel.startsWith('radar/')) { const r = await radar(rel, opts); return r && typeof r === 'object' && !Array.isArray(r) ? { ...r, sample: true } : r; }
@@ -94,4 +97,17 @@ export function demoScreens(screens) {
 export function demoTag(doc = globalThis.document) {
   const t = doc.createElement('p'); t.className = 'lw-demo-tag'; t.textContent = 'Demo · sample data, local preview';
   doc.body.append(t);
+}
+
+async function demoPreview(p) {
+  if (!p || !Array.isArray(p.lines)) return p;
+  let burns = null;
+  try { const { getBurns } = await import('../core/data.js'); burns = await getBurns(); } catch { burns = null; }
+  const week = burns?.list ? burns.list.filter((b) => Date.now() - Date.parse(b.at) < 7 * 86_400_000).length : 0;
+  const lines = p.lines.map((l) => {
+    if (l.k === 'burns' && Number.isInteger(burns?.count)) return { ...l, text: `${week} ${week === 1 ? 'burn' : 'burns'} this week \u00b7 ${burns.count} ${burns.count === 1 ? 'burn' : 'burns'} in total` };
+    if (l.k === 'pass') return { ...l, text: 'active \u00b7 every crew perk is on' };
+    return l;
+  }).filter((l) => l.k !== 'burns' || Number.isInteger(burns?.count));
+  return { ...p, lines };
 }
