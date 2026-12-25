@@ -273,6 +273,9 @@ From a timed fresh-user walkthrough on Windows and Linux (WSL): install, `setup`
 
 #### Other fixes and internals
 
+- The denylist checks more of a transaction's receivers: every address the simulation traces receiving value, and the recipient of a known bridge call. Test: `test/denylist-receivers.js`
+- Revoking an allowance (`approve(spender, 0)`) is no longer refused because the spender is on the denylist: a spender counts as a party of a transaction only when it is granted something. Test: `test/denylist-receivers.js`
+- `leeway-mcp ledger anchor --send` applies the owner state: it runs with the anchored execution switch and limits in force, as a server does, not with the settings of the terminal it runs in, and sends nothing when the owner state cannot be verified. Test: `test/anchor-owner-state.js`
 - `test/lookalike.js` pays its unrelated pay-to through another seller (`other.pay.stub`): the same seller at a new pay-to now asks the owner. The chain stub answers for subdomains of `pay.stub`
 - `test/redteam-ae.js` (known-owner-intended): the genuine pay-to after a look-alike paid once is no longer a look-alike for the look-alike rule, as before, and is held by the x402 pay-to check, worded both ways round
 - `extension/lib/onchain.js` is synced again from `server/src/onchain.js` (the on-chain counterparties change had not been copied)
