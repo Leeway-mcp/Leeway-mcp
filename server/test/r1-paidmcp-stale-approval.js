@@ -9,6 +9,10 @@
 //   C. the normal flow is unchanged: park, approve, retry pays once and moves the pins
 //   D. a policy payment of another tool on the same server between the ask and the retry (same pay-to) leaves the
 //      approval usable
+//   E. under an idempotency key (as tools.js runs x402_mcp_pay): the refusal says to use a new key; the same key returns
+//      the request it parked earlier; a new key gets a fresh request for the owner, whose approval pays
+//   F. an approval asked in the 1.9.x parameter shape (no pins bound): refused, and the note says it came from an older
+//      version (and the stale note of A/B does not)
 process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -38,7 +42,9 @@ const stubFetch = globalThis.fetch;
 globalThis.fetch = (input, init) => (/^http:\/\/(127\.0\.0\.1|localhost):/.test(typeof input === 'string' ? input : input?.url ?? String(input)) ? realFetch(input, init) : stubFetch(input, init));
 
 const { startPaidMcpServer } = await import('./fixtures/paid-mcp-server.mjs');
-const { payMcpTool, pinsForTest, challengeFromResult } = await import('../src/paidmcp.js');
+const { payMcpTool, pinsForTest, challengeFromResult, resourceUrlOf } = await import('../src/paidmcp.js');
+const { payX402 } = await import('../src/execute.js');
+const { withIdempotency, toolScope, withoutKeys } = await import('../src/idempotency.js');
 const { contextFor } = await import('../src/tools.js');
 const { decide } = await import('../src/approvals.js');
 
@@ -59,6 +65,18 @@ async function scenario(state) {
   opened.push({ srv, client });
   const accepts = async (tool = 'weather') => challengeFromResult(await client.callTool({ name: tool, arguments: {} })).paymentRequired.accepts;
   const pay = async (approvalId, acc, tool = 'weather') => payMcpTool(ctx, { serverUrl: srv.url, tool, args: {}, accepts: acc ?? (await accepts(tool)), approvalId });
+  // as tools.js runs x402_mcp_pay: under the idempotency key, bound to every argument but approval_id and the key
+  const payKeyed = async (key, approvalId, acc, tool = 'weather') => {
+    const args = { server_url: srv.url, tool, arguments: {}, accepts: acc ?? (await accepts(tool)), idempotency_key: key, ...(approvalId && { approval_id: approvalId }) };
+    return withIdempotency({ key, scope: toolScope(null), tool: 'x402_mcp_pay', params: withoutKeys(args), approvalId: approvalId ?? null, agentId: null }, () => payMcpTool(ctx, { serverUrl: srv.url, tool, args: {}, accepts: args.accepts, approvalId }));
+  };
+  // a request in the 1.9.x shape: payX402 on the same resource URL with the hold and via mcp, without the pins binding
+  const payOldShape = async (tool = 'weather') => {
+    const pr = challengeFromResult(await client.callTool({ name: tool, arguments: {} })).paymentRequired;
+    const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64');
+    const fetchImpl = async (_u, init = {}) => (init.headers?.['PAYMENT-SIGNATURE'] ? new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }) : new Response('{}', { status: 402, headers: { 'PAYMENT-REQUIRED': b64({ ...pr, x402Version: 2 }), 'content-type': 'application/json' } }));
+    return { pr, r: await payX402({ ...ctx, x402Hold: () => ['paid MCP price raised (1.9.x request shape)'], x402Via: 'mcp' }, { url: resourceUrlOf(srv.url, tool), protocol: 'x402', fetchImpl }) };
+  };
   const host = new URL(srv.url).host;
   const pins = () => {
     const p = pinsForTest();
@@ -66,7 +84,7 @@ async function scenario(state) {
     const price = Object.entries(p.price ?? {}).filter(([k]) => k.includes(`|${host}|weather|`)).map(([, v]) => v.amount);
     return { payTo, price };
   };
-  return { srv, accepts, pay, pins };
+  return { srv, accepts, pay, payKeyed, payOldShape, pins };
 }
 
 /* ---------- A: the reported order ---------- */
@@ -117,6 +135,7 @@ console.log('— B: stale approval whose reasons are a subset of today\'s');
   const stale = await pay(x.approval_id, xAccepts);
   check('B3 the stale approval is not used: nothing signed', stale.status !== 'authorized' && !stale.result, `${stale.status}: ${why(stale).slice(0, 200)}`);
   check('B4 the refusal says the pins changed since the approval was asked, and what to do', /pinned/.test(String(stale.note)) && /without approval_id/.test(String(stale.note)) && /Nothing was signed/.test(String(stale.note)), String(stale.note).slice(0, 300));
+  check('B4b the note is neutral (the pay-to or price pins changed since it was asked; no claim that the owner approved what moved them, no older version) and asks for a new idempotency_key', /the pay-to or price pins \(or the terms\) changed since this approval was asked/.test(String(stale.note)) && /with a new idempotency_key/.test(String(stale.note)) && !/owner approved|approved by the owner/i.test(String(stale.note)) && !/older leeway-mcp version/.test(String(stale.note)), String(stale.note).slice(0, 300));
   check('B5 the pins stay at A / 40000', JSON.stringify(pins()) === JSON.stringify({ payTo: [A], price: ['40000'] }), JSON.stringify(pins()));
   const fresh = await pay();
   check('B6 the same terms without an approval park (a new request for the owner)', fresh.status === 'pending_approval' && /pay-to switch/.test(why(fresh)), why(fresh));
@@ -159,6 +178,54 @@ console.log('— D: a policy payment of another tool between the ask and the ret
   state.amount = '20000';
   const ok = await pay(p.approval_id);
   check('D3 the approval is still usable: the pins it was asked against did not change', ok.status === 'authorized' && JSON.stringify(pins()) === JSON.stringify({ payTo: [A], price: ['20000'] }), `${ok.status} ${why(ok).slice(0, 200)} ${JSON.stringify(pins())}`);
+}
+
+/* ---------- E: under an idempotency key ---------- */
+console.log('— E: a stale approval under its idempotency key');
+{
+  const state = { amount: '10000', payTo: A };
+  const { accepts, pay, payKeyed, pins } = await scenario(state);
+  await pay(); // pins A / 10000
+  state.amount = '20000';
+  const acc1 = await accepts();
+  const k1 = await payKeyed('e-k1', null, acc1);
+  check('E1 a raised price parks under key e-k1', k1.status === 'pending_approval', why(k1));
+  approve(k1.approval_id);
+  state.amount = '30000'; state.payTo = B;
+  const k2 = await payKeyed('e-k2');
+  approve(k2.approval_id);
+  const k2paid = await payKeyed('e-k2', k2.approval_id);
+  check('E2 a newer approval pays under e-k2 and moves the pins to B / 30000', k2paid.status === 'authorized' && JSON.stringify(pins()) === JSON.stringify({ payTo: [B], price: ['30000'] }), `${k2paid.status} ${JSON.stringify(pins())}`);
+  state.amount = '20000'; state.payTo = A;
+  const stale = await payKeyed('e-k1', k1.approval_id, acc1);
+  check('E3 the stale approval under e-k1 is refused, nothing signed, and the note asks for a new idempotency_key', stale.status === 'blocked' && !stale.result && /with a new idempotency_key/.test(String(stale.note)), `${stale.status} ${String(stale.note).slice(0, 160)}`);
+  const sameKey = await payKeyed('e-k1', null, acc1);
+  check('E4 the same key without approval_id returns the request parked earlier (why the note asks for a new key)', sameKey.status === 'pending_approval' && String(sameKey.approval_id).toUpperCase() === String(k1.approval_id).toUpperCase() && sameKey.idempotency?.state === 'replayed', `${sameKey.status} ${sameKey.approval_id}`);
+  const fresh = await payKeyed('e-k3', null, acc1);
+  check('E5 a new key gets a fresh request for the owner (a new approval id, today\'s reason: pay-to switch), not the stuck replay', fresh.status === 'pending_approval' && String(fresh.approval_id).toUpperCase() !== String(k1.approval_id).toUpperCase() && /pay-to switch/.test(why(fresh)) && !fresh.idempotency, `${fresh.status} ${fresh.approval_id} ${why(fresh).slice(0, 100)}`);
+  approve(fresh.approval_id);
+  const freshPaid = await payKeyed('e-k3', fresh.approval_id, acc1);
+  check('E6 its approval pays under the new key and moves the pins to A / 20000', freshPaid.status === 'authorized' && JSON.stringify(pins()) === JSON.stringify({ payTo: [A], price: ['20000'] }), `${freshPaid.status} ${JSON.stringify(pins())}`);
+}
+
+/* ---------- F: an approval asked in the 1.9.x parameter shape ---------- */
+console.log('— F: an approval from an older version (no pins bound)');
+{
+  const state = { amount: '10000', payTo: A };
+  const { pay, payOldShape, pins } = await scenario(state);
+  await pay(); // pins A / 10000
+  state.amount = '20000';
+  const { pr, r: old } = await payOldShape();
+  check('F1 the 1.9.x-shaped request parks', old.status === 'pending_approval', `${old.status} ${why(old).slice(0, 100)}`);
+  approve(old.approval_id);
+  const used = await pay(old.approval_id, pr.accepts);
+  check('F2 presented to x402_mcp_pay: refused, nothing signed, pins unchanged', used.status === 'blocked' && !used.result && /different parameters/.test(why(used)) && JSON.stringify(pins()) === JSON.stringify({ payTo: [A], price: ['10000'] }), `${used.status} ${JSON.stringify(pins())}`);
+  check('F3 the note says the approval came from an older leeway-mcp version, not that the pins changed, and what to do', /asked under an older leeway-mcp version \(1\.9\.x or earlier\)/.test(String(used.note)) && !/pins \(or the terms\) changed/.test(String(used.note)) && /without approval_id and with a new idempotency_key/.test(String(used.note)) && /Nothing was signed/.test(String(used.note)) && !/owner approved/i.test(String(used.note)), String(used.note).slice(0, 300));
+  check('F4 the internal marker does not reach the agent', !('x402BindOlder' in used), Object.keys(used).join(','));
+  const fresh = await pay(undefined, pr.accepts);
+  approve(fresh.approval_id);
+  const ok = await pay(fresh.approval_id, pr.accepts);
+  check('F5 the next call parks the current terms and its approval pays', fresh.status === 'pending_approval' && ok.status === 'authorized' && JSON.stringify(pins()) === JSON.stringify({ payTo: [A], price: ['20000'] }), `${fresh.status} ${ok.status} ${JSON.stringify(pins())}`);
 }
 
 for (const { srv, client } of opened) { await client.close().catch(() => {}); await srv.close?.().catch(() => {}); }

@@ -10,7 +10,7 @@ import { signerFor, assertSignerReady, payerFor } from './signers/index.js';
 import { ownerKeyConfigured, unkeyedOwnerActions, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
 import { findTokenized, equityGuard } from './equities.js';
 import { onProbation } from './probation.js';
-import { createApproval, consume, checkApproval, approvalDrift } from './approvals.js';
+import { createApproval, consume, checkApproval, approvalDrift, getApprovalRecord, hashParams } from './approvals.js';
 import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
 import { decisionLinksEnabled } from './decisions.js';
@@ -1550,7 +1550,12 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     // a POST is not covered by an intent or portable mandate in this preview: a mandate names no method or body
     intent: f || (ol && upto) || gw || held?.length || rq.post ? null : { action: 'x402', chain, host: x402Host, asset: lc(option.asset), scheme: option.scheme, valueUsd: usd, reputationUnavailable, via: ctx.x402Via === 'mcp' ? 'mcp' : 'http' },
   });
-  if (!g.ok) return { ...g.out, ...view };
+  if (!g.ok) {
+    // paid MCP: an approval refused as granted for different parameters whose hash is the one of these parameters without
+    // the pins binding was asked before approvals were bound to the pins (leeway-mcp 1.9.x or older): paidmcp.js says so
+    const older = Boolean(bound) && Boolean(approvalId) && /was granted for different parameters/.test(String(g.out?.reason ?? '')) && getApprovalRecord(approvalId)?.paramsHash === hashParams(params);
+    return { ...g.out, ...view, ...(older && { x402BindOlder: true }) };
+  }
   let pull = null;
   if (funded) {
     // plan again right before pulling: the allowance may have changed since the gate

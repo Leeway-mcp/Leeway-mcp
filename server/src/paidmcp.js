@@ -302,7 +302,12 @@ const NOT_SENT = 'Nothing was signed';
 // the current terms again. An unreadable pins file binds as such.
 const pinsBound = (seenPins) => (seenPins ? { payTo: seenPins.payTo ? lc(seenPins.payTo.payTo) : null, price: seenPins.price ? String(seenPins.price.amount) : null } : 'unreadable');
 const STALE_APPROVAL = /was granted for different parameters/;
-const STALE_NOTE = 'An x402_mcp_pay approval is also bound to the pay-to and price Leeway had pinned for this server and tool when it was asked; when another payment the owner approved has moved those pins since, the approval no longer applies. Call x402_mcp_pay again without approval_id: the owner decides the current terms';
+// what to do next: a new idempotency_key, since the same key returns the call it parked earlier (idempotency.js keeps a
+// refused approved retry resumable), with this approval id again
+const NEXT_CALL = 'Call x402_mcp_pay again without approval_id and with a new idempotency_key (the same key returns the request parked earlier): the owner decides the current terms';
+const STALE_NOTE = `This approval no longer applies: an x402_mcp_pay approval is bound to the terms and to the pay-to and price Leeway had pinned for this server and tool when it was asked, and the pay-to or price pins (or the terms) changed since this approval was asked. ${NEXT_CALL}`;
+// an approval asked before approvals were bound to the pins (execute.js x402BindOlder: its hash is the unbound one)
+const OLDER_NOTE = `This approval was asked under an older leeway-mcp version (1.9.x or earlier), before an x402_mcp_pay approval was bound to the pay-to and price Leeway had pinned for this server and tool, so it is not used. ${NEXT_CALL}`;
 
 /**
  * x402_mcp_pay: a signed x402 PaymentPayload for one paid MCP tool call, or why not. Leeway asks `serverUrl` for the
@@ -376,7 +381,7 @@ export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, max
     const x402Bind = () => ({ paidMcpPins: pinsBound(seenPins) });
     // unattended mode: a hold only the pins raised is refused as the server's own doing (x402_mcp_refused), see payX402
     const x402HoldRefuse = (why) => refuse(`${why}. ${NOT_SENT}`);
-    const r = await payX402({ ...ctx, x402Hold, x402Bind, x402HoldRefuse, x402Via: 'mcp' }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl });
+    const { x402BindOlder, ...r } = await payX402({ ...ctx, x402Hold, x402Bind, x402HoldRefuse, x402Via: 'mcp' }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl });
 
     if (r.status === 'paid' && captured) {
       if (signed && typeof signed.atomic === 'bigint' && signed.chain && seenPins) pinAfterPayment({ scope, serverUrl, tool, signed, seen: seenPins });
@@ -390,7 +395,7 @@ export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, max
       };
     }
     if (r.status === 'pending_approval') return { ...r, server: host, tool, next: `${r.next ?? ''} Call x402_mcp_pay again with the same arguments, the same idempotency_key and approval_id.`.trim() };
-    if (approvalId && r.status === 'blocked' && STALE_APPROVAL.test(String(r.reason ?? ''))) return { ...r, server: host, tool, note: `${r.note ? `${r.note} ` : ''}${STALE_NOTE}. ${NOT_SENT}` };
+    if (approvalId && r.status === 'blocked' && STALE_APPROVAL.test(String(r.reason ?? ''))) return { ...r, server: host, tool, note: `${r.note ? `${r.note} ` : ''}${x402BindOlder ? OLDER_NOTE : STALE_NOTE}. ${NOT_SENT}` };
     return { ...r, server: host, tool };
   });
 }
