@@ -289,6 +289,8 @@ export const STEPS = [
   "node test/r1-swap-regate.js",
   "node test/paid-mcp.js",
   "node ../packages/x402-guard/test/guard.test.mjs",
+  "node ../packages/x402-guard/test/hardening.test.mjs",
+  "node ../packages/x402-guard/test/concurrency.test.mjs",
   "node test/mpp-e2e/run.mjs",
   "node test/image-claims.js",
   "node test/pypi-claims.js",

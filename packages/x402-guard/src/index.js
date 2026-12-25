@@ -114,7 +114,7 @@ export async function connect({ mode, url, token, env = {}, connectLeeway, stder
   try { tools = (await leeway.listTools()).map((t) => t.name); } catch { tools = []; }
   if (!tools.includes(TOOL)) {
     await leeway.close?.().catch(() => {});
-    throw new Error(`leeway-x402: this Leeway server does not offer ${TOOL} (leeway-mcp 1.10+ with LEEWAY_X402_CLIENT=preview in the server's environment; the owner sets it).${m === 'remote' ? '' : ' Local mode sets it for the child: check the leeway-mcp version.'}`);
+    throw new Error(`leeway-x402: this Leeway server does not offer ${TOOL} (leeway-mcp 1.11+ with LEEWAY_X402_CLIENT=preview in the server's environment; the owner sets it).${m === 'remote' ? '' : ' Local mode sets it for the child: check the leeway-mcp version.'}`);
   }
   const isolation = m === 'remote'
     ? 'remote: Leeway runs outside this process and signs on its side; this process holds no wallet key. It is a boundary only if that server runs as another OS user, in a container or on another machine (docs/ISOLATION.md)'

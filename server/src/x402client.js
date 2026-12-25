@@ -90,7 +90,7 @@ export async function authorizeX402(ctx, { url, method = 'GET', accepts, maxUsd,
   const real = fetchImpl ?? ctx.x402Fetch ?? merchantFetch;
   const host = new URL(url).host;
 
-  let captured = null, mismatch = null;
+  let captured = null, mismatch = null, unseen = 0;
   // payX402's first request is Leeway's own probe (the caller's method, no body, no caller headers); the merchant's
   // challenge is narrowed to the options the caller saw too. Its paid request is captured, never sent.
   const synthetic = async (u, init = {}) => {
@@ -106,6 +106,7 @@ export async function authorizeX402(ctx, { url, method = 'GET', accepts, maxUsd,
     const pr = await readPaymentRequired(res);
     if (!pr) return new Response('{}', { status: 402, headers: { 'content-type': 'application/json' } });
     const both = (Array.isArray(pr.accepts) ? pr.accepts : []).filter((o) => o && typeof o === 'object' && theirs.has(optionKey(o)));
+    unseen = (Array.isArray(pr.accepts) ? pr.accepts.length : 0) - both.length;
     if (!both.length) {
       const shown = (pr.accepts ?? []).slice(0, 3).map((o) => `${String(o?.scheme).slice(0, 20)}/${String(o?.network).slice(0, 30)} ${String(o?.amount ?? o?.maxAmountRequired).slice(0, 40)} to ${String(o?.payTo).slice(0, 42)}`).join('; ');
       mismatch = `the payment options ${host} gave Leeway (${shown || 'none'}) are not the ones the client saw: the price or the pay-to changed between the two answers, or something between the client and the merchant altered them. Leeway pays only an option both answers name. ${NOT_SENT}`;
@@ -117,8 +118,11 @@ export async function authorizeX402(ctx, { url, method = 'GET', accepts, maxUsd,
       : new Response(JSON.stringify(challenge), { status: 402, headers: { 'content-type': 'application/json' } });
   };
 
-  const r = await payX402({ ...ctx, x402Via: 'sdk' }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl: synthetic, ...(m === 'POST' && { clientRequest: clientPostRequest() }) });
+  let r = await payX402({ ...ctx, x402Via: 'sdk' }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl: synthetic, ...(m === 'POST' && { clientRequest: clientPostRequest() }) });
   if (mismatch) return { status: 'blocked', reason: mismatch, merchant: host };
+  // refused on the options both answers share, while the merchant told Leeway of others the client did not see (one of
+  // them may be the one the client meant to pay, its price or pay-to changed or altered on the way): say so
+  if (r.status === 'blocked' && unseen > 0) r = { ...r, reason: `${r.reason}. ${unseen} option(s) in ${host}'s answer to Leeway are not in what the client saw (a price or pay-to changed between the two answers, or something altered them on the way): those are never paid` };
   if (r.status === 'paid' && captured) {
     const payload = unb64(captured.value);
     const validBefore = payload?.payload?.authorization?.validBefore ?? payload?.payload?.permit2Authorization?.deadline ?? null;

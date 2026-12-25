@@ -19,7 +19,7 @@
     "README.md"
   ],
   "scripts": {
-    "test": "node test/guard.test.mjs"
+    "test": "node test/guard.test.mjs && node test/hardening.test.mjs && node test/concurrency.test.mjs"
   },
   "keywords": [
     "x402",
@@ -40,7 +40,7 @@
     "node": ">=18.17"
   },
   "peerDependencies": {
-    "leeway-mcp": ">=1.10.0",
+    "leeway-mcp": ">=1.11.0",
     "@x402/fetch": ">=2.35.0 <3",
     "@x402/axios": ">=2.35.0 <3"
   },

@@ -1,7 +1,12 @@
 # Leeway for the x402 client SDKs (`@x402/fetch`, `@x402/axios`): design
 
-Status: preview prototype on `rt/1.10-x402-hook`. Server side behind `LEEWAY_X402_CLIENT=preview` (off by default: the
-tool list is unchanged). Client side: `packages/x402-guard` (working name `leeway-x402`, not published).
+Status: preview, planned for 1.11 ("Pay from code", branch `feat/1.11-pay-from-code`, from the prototype on
+`rt/1.10-x402-hook`). Server side behind `LEEWAY_X402_CLIENT=preview` (off by default: the tool list is byte-identical
+to 1.10's). Client side: `packages/x402-guard` (working name `leeway-x402`, not published). User guide:
+[PAY-FROM-CODE.md](../PAY-FROM-CODE.md).
+
+1.11 changes over the prototype: a POST follows the 1.10 x402 POST rules (§4.5), and a refusal says when the merchant
+told Leeway of options the client did not see.
 
 ## 1. Problem
 
@@ -80,6 +85,15 @@ Input: `url`, `method` (GET or POST), `accepts` (the 402's options the client sa
 4. **Idempotency.** The existing store: the same key and arguments return the recorded outcome, including `result`
    (the same header, the same EIP-3009 nonce); the same key with other arguments is refused; a parked call resumes with
    the same key and the approval id.
+5. **POST (1.11, on the 1.10 x402 POST rules, x402-post.js).** Leeway's probe of a POST is itself a request with an
+   effect, so it goes only to a host listed in `LEEWAY_X402_POST_HOSTS` (an unlisted host: refused before anything is
+   sent, an `outbound_refused` entry with guard `post_host`), and never while spending is stopped. The policy action
+   carries `httpMethod: POST` (a policy file's `http_method` condition applies), and no intent mandate covers it. The
+   body stays with the client and is never bound: payX402 takes a `clientRequest` (`clientPostRequest()`, only from
+   this module, never from a tool's arguments) whose approval parameters are `{ method: 'POST', body: 'client' }` (so
+   never the hash of an `x402_pay` POST, which binds the SHA-256 of the body it sends), whose ledger fields are
+   `httpMethod: POST` without a digest, and whose card says the body was not seen by Leeway. `LEEWAY_X402_POST` is not
+   needed: it only adds the POST arguments to `x402_quote` and `x402_pay`.
 
 Shared budget: the hook and MCP agents that use the same Leeway (the same remote server, or the same state files in
 local mode) draw on one daily limit, micro-allowance, micro daily cap, sessions and per-agent budget. With an agent

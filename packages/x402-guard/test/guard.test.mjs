@@ -65,8 +65,9 @@ const { authorizeX402 } = await import(srcUrl('x402client.js'));
 const { hashParams } = await import(srcUrl('approvals.js'));
 const { connectLeeway, SIGNING_TOOLS } = await import(srcUrl('adapters/index.js'));
 const G = await import(pathToFileURL(path.join(HERE, '..', 'src', 'index.js')).href);
-const fetchSdk = await import('./standins/x402-fetch.mjs');
-const axiosSdk = await import('./standins/x402-axios.mjs');
+// the local stand-ins, or the real SDK when X402_GUARD_SDK_DIR names a folder the owner allowed it in (fixtures/sdk.mjs)
+const { loadSdks, spySdk } = await import('./fixtures/sdk.mjs');
+const { fetchSdk, axiosSdk } = await loadSdks();
 const { startMerchant, OTHER_PAY_TO } = await import('./fixtures/merchant.mjs');
 
 let failed = 0, passed = 0;
@@ -76,9 +77,7 @@ const spends = (d = A_DIR) => readLines(d).filter((e) => typeof e.valueUsd === '
 const approvalsOf = (d = A_DIR) => { try { return JSON.parse(fs.readFileSync(path.join(d, 'approvals.json'), 'utf8')).items ?? []; } catch { return []; } };
 const text = (r) => JSON.parse(r.content[0].text);
 // the SDK module as the app passes it, with a probe: every x402Client the guard builds, and whether it ever signed
-const instances = [];
-const spyX402 = (mod) => ({ ...mod, x402Client: class extends mod.x402Client { constructor(...a) { super(...a); instances.push(this); } } });
-const sdkSigned = () => instances.reduce((n, c) => n + c.created, 0);
+const { spy: spyX402, instances, signed: sdkSigned } = spySdk();
 
 const PAY_TO = '0x2222222222222222222222222222222222222222';
 const m = await startMerchant({ amount: '10000', payTo: PAY_TO });           // $0.01 under the $0.05 micro-allowance

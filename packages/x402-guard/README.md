@@ -6,7 +6,7 @@ No MCP client needed: your code keeps calling `fetch` or axios, and every paymen
 [Leeway](https://github.com/Leeway-mcp/Leeway-mcp) first.
 
 > Preview. Not published. Written and tested against local stand-ins of `@x402/fetch` 2.35.0, `@x402/axios` 2.35.0 and
-> `@x402/core` 2.35.0 (see [What was verified](#what-was-verified-and-what-was-not)). Needs leeway-mcp 1.10+ with
+> `@x402/core` 2.35.0 (see [What was verified](#what-was-verified-and-what-was-not)). Needs leeway-mcp 1.11+ with
 > `LEEWAY_X402_CLIENT=preview` in the Leeway server's environment.
 
 ## Quickstart
@@ -76,6 +76,13 @@ client and fails with `Failed to create payment payload`. Nothing is paid twice.
 
 The SDK's built-in `spendControls` (a $1 cap per payment by default) do not run on this path, because the hook answers
 before selection. Leeway's limits apply instead. Pass `maxUsd` for a per-request cap of your own.
+
+## POST endpoints
+
+A POST is paid like a GET, under Leeway's x402 POST rules: Leeway's own price check is a POST without your body, so
+the merchant host must be listed in `LEEWAY_X402_POST_HOSTS` in Leeway's environment (unlisted: refused, nothing
+sent). A policy file can match `http_method: POST`. Leeway never sees your body, so the approval and the ledger say
+POST and bind nothing about the body. Details: [docs/PAY-FROM-CODE.md](../../docs/PAY-FROM-CODE.md#post-endpoints).
 
 ## Approvals
 
