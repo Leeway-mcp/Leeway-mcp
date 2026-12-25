@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Leeway Mini App (site/app/) claims, for check-site-claims.mjs (offline):
+// Leeway Mini App (site/app/) claims, its own CI step (offline). It lives outside server/ so that main's server/ tree stays
+// the published leeway-mcp release while the Mini App ships ahead of it; check-site-claims.mjs does not run it.
 //   - the app reads its figures at run time from leeway.icu's own files (core/data.js: /token/burns.json, the single
 //     source of truth for burns; /api/supply.json; the homepage's "latest release") and bundles no copy of the burn
 //     ledger: no burn transaction hash and no burn figure (the current total, percent, a grouped number of a million
@@ -21,8 +22,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BANNED as YIELD_WORDS } from './crew-claims.mjs';
-import { HOME_PATTERNS } from './i18n-claims.mjs';
+import { BANNED as YIELD_WORDS } from '../server/scripts/crew-claims.mjs';
+import { HOME_PATTERNS } from '../server/scripts/i18n-claims.mjs';
 
 export const TG_SDK_HOST = 'telegram.org';
 export const TG_SDK_FILE = 'site/app/core/tg.js';
@@ -244,7 +245,7 @@ export function checkMiniApp({ files, burnsDoc, supplyDoc = null, homeHtml, site
 // ---- CLI ----------------------------------------------------------------------------------------------------------
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   let failed = 0;
   for (const [name, ok, extra] of checkMiniApp(readMiniAppFiles(root))) { console.log(`${ok ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!ok) failed++; }
   process.exitCode = failed ? 1 : 0;

@@ -25,7 +25,7 @@ import * as data from '../../../../server/src/data.js';
 import { TOKENS, scoreToken } from '../../../../server/src/onchain.js';
 import { loadSanctions, screenReasonsDetail, sanctionedEntry } from '../../../../server/src/sanctions.js';
 import { lookalikeIndex, findLookalike, showDiff, normAddress, LOOKALIKE_PREFIX, LOOKALIKE_SUFFIX } from '../../../../server/src/lookalike-core.js';
-import { createCounterpartyIndexer, knownTokensFrom } from '../../../../server/src/counterparty-index.js';
+import { createCounterpartyIndexer, knownTokensFrom } from './vendor/counterparty-index.mjs';
 import { guardedFetch, urlVerdict } from '../../../../server/src/outbound.js';
 import * as X from './x402-core.gen.mjs';
 import { defaultDecision, DEFAULT_LIMITS } from './limits.mjs';

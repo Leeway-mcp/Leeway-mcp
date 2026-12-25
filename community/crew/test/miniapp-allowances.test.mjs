@@ -1,6 +1,7 @@
 // Allowance Guard API test (offline: recorded-format RPC fixtures, no network, FAKE bot token).
 //   - the watchdog copy is what scripts/sync-miniapp-allowances.mjs writes from server/src/allowancewatch.js, and it uses
-//     server/src/logscan.js itself; candidates, price ids, topics and the upto proxy match leeway-mcp's own
+//     server/src/logscan.js itself from 1.10 on (1.9.1 has the scan inside); candidates, price ids, topics and the upto
+//     proxy match leeway-mcp's own
 //   - parity: on the same recorded chain, every ERC-20 / Permit2 row server/src/allowancewatch.js finds is found here,
 //     at the same severity or worse (worse only with a flag this module adds: flagged, look-alike, blocklisted)
 //   - the recorded ethereum wallet: every kind (ERC-20, Permit2, NFT ApprovalForAll), revoked and expired ones hidden,
@@ -65,7 +66,8 @@ const P2ABI = [
   check('allowancewatch.gen.mjs is exactly what sync-miniapp-allowances.mjs writes from server/src/allowancewatch.js', r.status === 0, r.stderr || r.stdout);
   const gen = fs.readFileSync(path.join(ROOT, 'community/crew/lib/miniapp/allowancewatch.gen.mjs'), 'utf8');
   const src = fs.readFileSync(path.join(ROOT, 'server/src/allowancewatch.js'), 'utf8');
-  check('the copy imports the shared scanner from server/src/logscan.js (not a copy of it)', gen.includes("from '../../../../server/src/logscan.js'") && src.includes("from './logscan.js'"));
+  // leeway-mcp 1.9.1 has the log scan inside allowancewatch.js; from 1.10 the copy imports the shared scanner instead
+  check('the copy imports the shared scanner from server/src/logscan.js exactly when the source does (1.10+), else carries the 1.9.1 scan in place', src.includes("from './logscan.js'") ? gen.includes("from '../../../../server/src/logscan.js'") : (!/^import .*logscan/m.test(gen) && gen.includes('export function classifyLogError(') && gen.includes('export async function scanApprovalLogs(')));
   check('below the imports, the copy is byte for byte the source', gen.split('\n').slice(3).filter((l) => !l.startsWith('import ')).join('\n') === src.split('\n').filter((l) => !l.startsWith('import ')).join('\n'));
   const onchain = fs.readFileSync(path.join(ROOT, 'server/src/onchain.js'), 'utf8');
   const tableOf = (name) => { const m = new RegExp(`const ${name} = (\\{[^\\n]*\\});`).exec(onchain); return m ? Function(`return ${m[1]}`)() : null; };

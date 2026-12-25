@@ -6,14 +6,16 @@
 //   - saved or linked addresses silence a plain look-alike finding, never poison dust;
 //   - the scan stays on the chain a check names, covers the probed chains otherwise, at most 3 wallets, and says what it
 //     covered; a node that is down changes the verdict of nothing;
-//   - the server copy of counterparty-index.js and logscan.js on this branch is the one leeway-mcp ships (same bytes).
+//   - the vendored counterparty-index.mjs and logscan.mjs (lib/miniapp/vendor/) are leeway-mcp 1.10's server/src files,
+//     byte for byte below the vendor note and apart from the import paths (git blob ids).
 // Run: node crew/test/miniapp-check-counterparties.test.mjs (from community/; needs community/node_modules).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSanctions } from '../../../server/src/sanctions.js';
 import { createCheckEngine, COUNTERPARTY, PROBE_CHAINS } from '../lib/miniapp/check.mjs';
-import { TRANSFER_TOPIC } from '../../../server/src/counterparty-index.js';
+import { createHash } from 'node:crypto';
+import { TRANSFER_TOPIC } from '../lib/miniapp/vendor/counterparty-index.mjs';
 
 let failed = 0; let passed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${String(extra).slice(0, 500)}` : ''}`); if (cond) passed++; else failed++; };
@@ -61,8 +63,21 @@ const reset = () => { stats.getLogs = 0; stats.chains = new Set(); stats.wallets
 
 // ---- the copy is leeway-mcp's ----------------------------------------------------------------------------------------
 {
-  const shipped = path.join(ROOT, 'server', 'src');
-  for (const f of ['counterparty-index.js', 'logscan.js']) check(`server/src/${f} exists on this branch (Mini App imports it from leeway-mcp's source tree)`, fs.existsSync(path.join(shipped, f)));
+  // main's server/ is the published leeway-mcp 1.9.1, which has neither file: the Mini App carries leeway-mcp 1.10's
+  // copies (release/1.10.0 @ 20a1d52b) until main has 1.10. Undo the vendor note and the import paths, and the bytes
+  // must be the git blob of the 1.10 source.
+  const vendor = path.join(ROOT, 'community', 'crew', 'lib', 'miniapp', 'vendor');
+  const blobOf = (text) => { const b = Buffer.from(text, 'utf8'); return createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex'); };
+  const original = (f) => {
+    const text = fs.readFileSync(path.join(vendor, f), 'utf8').replace(/\r\n/g, '\n');
+    const end = text.indexOf('// (end of the vendor note)\n');
+    return end < 0 ? '' : text.slice(end + '// (end of the vendor note)\n'.length)
+      .replace("from '../../../../../server/src/lookalike-core.js';", "from './lookalike-core.js';")
+      .replace("from './logscan.mjs';", "from './logscan.js';");
+  };
+  const BLOBS = { 'logscan.mjs': '9d94f89a2052ad7ddd424c682646a2268b9012b0', 'counterparty-index.mjs': '939255b16251752fa5441bc3822e281607d03f50' };
+  for (const [f, blob] of Object.entries(BLOBS)) check(`vendor/${f} is leeway-mcp 1.10 server/src/${f.replace('.mjs', '.js')} (blob ${blob.slice(0, 8)}) below the vendor note`, blobOf(original(f)) === blob);
+  check('check.mjs imports the vendored counterparty index, and lookalike-core.js from the shipped server/src', fs.readFileSync(path.join(ROOT, 'community/crew/lib/miniapp/check.mjs'), 'utf8').includes("from './vendor/counterparty-index.mjs'") && fs.readFileSync(path.join(vendor, 'counterparty-index.mjs'), 'utf8').includes("from '../../../../../server/src/lookalike-core.js'"));
   check('COUNTERPARTY caps: at most 3 wallets, 6 s, 16 log requests (7 days of base blocks), 4 s per request, 7 days', COUNTERPARTY.maxWallets === 3 && COUNTERPARTY.deadlineMs === 6000 && COUNTERPARTY.maxRequests === 16 && COUNTERPARTY.timeoutMs === 4000 && COUNTERPARTY.days === 7);
 }
 

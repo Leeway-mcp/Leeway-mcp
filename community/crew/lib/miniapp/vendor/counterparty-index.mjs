@@ -1,3 +1,8 @@
+// VENDORED for the Mini App on leeway-mcp 1.9.1: leeway-mcp 1.10's server/src/counterparty-index.js (git blob 939255b1,
+// release/1.10.0 @ 20a1d52b), byte for byte except this note and the two import paths. main's server/ stays the
+// published 1.9.1 until 1.10.0 is on npm; once main carries 1.10, check.mjs imports server/src/counterparty-index.js
+// again and this folder goes away (community/crew/test/miniapp-check-counterparties.test.mjs checks the bytes).
+// (end of the vendor note)
 // Counterparty index: the addresses a wallet really transacted with recently, read from the chain, and the look-alikes
 // among them (address poisoning). leeway-mcp's payment screening (counterparties.js, LEEWAY_CHAIN_COUNTERPARTIES=on) and
 // the Mini App's "Check before you pay" (community/crew/lib/miniapp/check.mjs) use it.
@@ -20,8 +25,8 @@
 //     address without dust > one with dust); the others are hostile. Equal evidence: both are ambiguous;
 //   - a look-alike: a target that is not a counterparty but shares the characters with an anchor.
 // Pure: no Node or browser APIs; the RPC, the token table and the clock are passed in.
-import { normAddress, lookalikeKey, lookalikeCharsError, LOOKALIKE_PREFIX, LOOKALIKE_SUFFIX } from './lookalike-core.js';
-import { scanLogs } from './logscan.js';
+import { normAddress, lookalikeKey, lookalikeCharsError, LOOKALIKE_PREFIX, LOOKALIKE_SUFFIX } from '../../../../../server/src/lookalike-core.js';
+import { scanLogs } from './logscan.mjs';
 
 export const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 /** EIP-7708: the system address that emits a Transfer log for every native transfer where the EIP is active. */

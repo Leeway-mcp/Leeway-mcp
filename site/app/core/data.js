@@ -12,7 +12,7 @@
 // The app bundles no copy of the ledger and asks no other host for data: when a file cannot be read and there is no
 // copy from this session, the getter answers { source: 'unavailable' } and the screen says so (no stale numbers).
 // The only bundled values are the token's identity (contract, chain), which never change and which
-// server/scripts/miniapp-claims.mjs checks against burns.json and supply.json.
+// scripts/miniapp-claims.mjs checks against burns.json and supply.json.
 //
 // Every result carries `source`: 'live' (just fetched), 'cache' (this session, still fresh), 'stale' (an older copy
 // from this session, used because the fetch failed) or 'unavailable' (nothing to show).

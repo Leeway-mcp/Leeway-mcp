@@ -13,7 +13,7 @@ no bot change, no secrets. It reads only leeway.icu's own files and loads no thi
 |---|---|
 | Logic layer (this document's contract) | `site/app/core/` |
 | UI (pages, styles, assets, wiring) | everything else in `site/app/` |
-| CI check of the app's claims | `server/scripts/miniapp-claims.mjs` (run by `check-site-claims.mjs` and its own CI step) |
+| CI check of the app's claims | `scripts/miniapp-claims.mjs` (its own CI step; outside `server/` so `main`'s `server/` stays the published release) |
 
 ## Architecture
 
@@ -110,7 +110,7 @@ headers; More > App > Sound opens the full settings (moods, volumes, reduced sou
 
 Data flows one way: `core/` never touches the DOM except `tg.js` setting four CSS variables on `<html>`
 (`--lw-inset-*`, below). The UI must render every number it shows from `data.js` or `game.js`, never type one in:
-`check-site-claims` fails on a burn figure or burn transaction hash anywhere in `site/app/`.
+`scripts/miniapp-claims.mjs` (CI) fails on a burn figure or burn transaction hash anywhere in `site/app/`.
 
 ### Telegram's script
 
@@ -271,7 +271,7 @@ Leeway limits what a tricked agent can spend.
 - Every number comes from `site/token/burns.json`, `site/api/supply.json` or `site/app/release.json` at run time. The UI never
   types one, and the app bundles no copy of the ledger (there is nothing to refresh after a burn). A release bumps
   the homepage badge and `site/app/release.json` together; CI (`site-dist --check`) fails when they differ.
-- `check-site-claims.mjs` (item 20, in CI; also its own CI step) fails when:
+- `scripts/miniapp-claims.mjs` (its own CI step) fails when:
   - `core/data.js` does not read `/token/burns.json`, or any file of the app (tests excluded) contains a burn's
     transaction hash or a `fallback.js` (a bundled copy);
   - `TOKEN` in `core/data.js` is not the token, chain and chain id of `burns.json` (and `api/supply.json`);
@@ -317,7 +317,7 @@ Leeway limits what a tricked agent can spend.
 node site/app/core/test/game.test.mjs   # invariants over 1,500 seeded games, lines vs server/src's own answers (and the Limit Bench)
 node site/app/core/test/data.test.mjs   # real burns.json / supply.json / homepage, the claims check, cache/timeout/unavailable
 node site/app/core/test/tg.test.mjs     # fake Telegram 6.0 / 6.5 / 8.0, the script loader, a plain browser
-node server/scripts/miniapp-claims.mjs  # the CI claims rows for site/app/ alone
+node scripts/miniapp-claims.mjs  # the CI claims rows for site/app/ alone
 node site/app/shell/test/router.test.mjs  # odd hashes, registry refusals, icon paths, access gates, CSS scoping
 node site/app/shell/test/ctx.test.mjs     # api paths, sign-in, bearer, one re-auth on session codes, store, t
 node site/app/shell/test/tgx.test.mjs     # the Telegram wrapper over the real core/tg.js, main/back buttons, links

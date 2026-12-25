@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadCore, repoRoot, reporter } from './_load.mjs';
-import { checkMiniApp, readMiniAppFiles, HOME_LATEST } from '../../../../server/scripts/miniapp-claims.mjs';
+import { checkMiniApp, readMiniAppFiles, HOME_LATEST } from '../../../../scripts/miniapp-claims.mjs';
 
 const D = await loadCore('data');
 const { check, done } = reporter('data');

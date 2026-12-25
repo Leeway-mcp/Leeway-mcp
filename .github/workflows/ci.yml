@@ -73,7 +73,7 @@ jobs:
           for f in site/app/screens/*.js site/app/screens/*/*.js; do
             cp "$f" /tmp/screen.mjs && node --check /tmp/screen.mjs || { echo "syntax error in $f"; exit 1; }
           done
-          node server/scripts/miniapp-claims.mjs
+          node scripts/miniapp-claims.mjs
       - name: "Telegram Mini App shell (site/app/shell, ds, screens): syntax, router and registry, ctx and session, Telegram wrapper (offline)"
         run: |
           # ES modules without a package.json: checked as .mjs (Node 18 has no module auto-detection)

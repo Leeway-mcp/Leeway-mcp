@@ -17,7 +17,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { HOME_LATEST } from '../../../../server/scripts/miniapp-claims.mjs';
+import { HOME_LATEST } from '../../../../scripts/miniapp-claims.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const siteDir = path.resolve(here, '../../..');

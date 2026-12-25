@@ -1,3 +1,7 @@
+// VENDORED for the Mini App on leeway-mcp 1.9.1: leeway-mcp 1.10's server/src/logscan.js (git blob 9d94f89a,
+// release/1.10.0 @ 20a1d52b), byte for byte except this note. It has no imports. Goes away with vendor/ once main
+// carries 1.10 (see counterparty-index.mjs).
+// (end of the vendor note)
 // eth_getLogs, newest first, in chunks that adapt to what the RPC accepts: the scanner the allowance watchdog
 // (allowancewatch.js, Approval events) and the counterparty index (counterparty-index.js, Transfer events) share.
 // A range limit the RPC names is used as is; otherwise the chunk halves. Public RPCs often refuse log queries without an
