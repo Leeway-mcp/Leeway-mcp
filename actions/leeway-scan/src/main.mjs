@@ -39,6 +39,7 @@ export const INTEGRITY = Object.freeze({
   '1.5.3': 'sha512-qUpcsE2V0xkg0O4dP27ZamjyRrvuBydgt3PkonR9lvkQWGodYQFBs3tFDYRJvrUofVqDsZcSN8K4m0opTtPW2Q==',
   '1.5.4': 'sha512-btEgmLs4SdscsP0a4dLNsnro1h1QSr5t3/pWbaiYEhfpx+sbLUtCiu3khC11hFLzUYm7wEcUvXkRlJGbE9dTaA==',
   '1.9.0': 'sha512-Uf1dNOcOlC+yzLr6LIKcRjT8lWAkex1dwGfMw05K6GLIU5AGDrViK6vul3Q9rGBiGgxkwEhuhZT83Uz+hviukA==',
+  '1.9.1': 'sha512-d9EQNab5wLdTsca1s2V23HDMs53NaNA4DYvTjOGmIkxWRJ4JBB5Hp5tDEJGd8KCX1lnAdn5NHO78DWQgbwFWJQ==',
 });
 const VERSION_RE = /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
 const INTEGRITY_RE = /^sha512-[A-Za-z0-9+/]{86}==$/;
