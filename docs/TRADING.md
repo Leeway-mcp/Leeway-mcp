@@ -165,8 +165,11 @@ funds you replace it with `--live` in the upstream entry yourself.
 - **Know who instructed the agent.**
 - **Cover an agent that holds the exchange API keys or the wallet key**, or runs its own copy of the exchange MCP server:
   it can bypass the gateway ([WALLET_PRESETS.md](WALLET_PRESETS.md#direct-access-the-gateways-blind-spot)).
-- **Anchor the breaker.** The breaker settings sit in `config.env`, which an agent with a shell may be able to edit. Put
-  `LEEWAY_BREAKER=on` in the MCP client config env too. A stop the breaker already wrote stays until you resume.
+- **Protect the breaker without an owner key.** Since 1.11 the breaker settings are part of the owner state: once a
+  start has recorded them, turning the breaker off or loosening it in `config.env` is held until the owner key confirms
+  it ([BREAKER.md](BREAKER.md#owner-protected-1110)). Without an owner key only the Telegram owner chat confirms it, and
+  anything that can read the bot token can too: set an owner key (`leeway-mcp owner-key init`). A stop the breaker
+  already wrote stays until you resume.
 - **Sign on a mainnet by itself.** A config file can only narrow `LEEWAY_EXECUTION_CHAINS` (`base-sepolia` by default);
   adding Base is the owner's step in the MCP client config env.
 

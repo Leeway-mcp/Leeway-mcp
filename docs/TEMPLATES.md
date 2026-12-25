@@ -140,8 +140,8 @@ per UTC day, a ceiling for all swaps, slippage caps).
 
 Not covered: a stop on realized profit and loss (the breaker counts what is sold, not what a trade made or lost); a
 check of the order size in token units against the agent's stated intent (sizes are bounded in USD); who instructed
-the agent; signing on a mainnet; the breaker sits in `config.env`, which an agent with a shell may edit, so also set
-`LEEWAY_BREAKER=on` in the MCP client config env.
+the agent; signing on a mainnet. The breaker is owner-protected once a start has recorded it: turning it off or
+loosening it is held until the owner key confirms it ([BREAKER.md](BREAKER.md#owner-protected-1110)), so set an owner key.
 
 ### exchange-trading-guard
 
@@ -207,8 +207,9 @@ A template may hold the circuit breaker's settings ([BREAKER.md](BREAKER.md)), w
 `LEEWAY_BREAKER_FAILED_PAYMENTS`); the windows only longer (`LEEWAY_BREAKER_OUTFLOW_MIN`, `LEEWAY_BREAKER_DENIALS_MIN`,
 `LEEWAY_BREAKER_NEW_PAYEES_MIN`, `LEEWAY_BREAKER_FAILED_PAYMENTS_MIN`); and inside the breaker's own ranges. A template
 that would not apply unchanged, or that the breaker would refuse at start, does not validate. `LEEWAY_BREAKER_SIGNALS`
-is not a template setting: unset, every signal counts. The owner state does not anchor the breaker, so `--loosen` never
-applies to it.
+is not a template setting: unset, every signal counts. `--loosen` never applies to the breaker: a looser breaker in
+`config.env` (written by hand, or left by a stricter template you replace) is held by the owner state until the owner
+key confirms it ([BREAKER.md](BREAKER.md#owner-protected-1110)).
 
 ## How `apply` decides
 
