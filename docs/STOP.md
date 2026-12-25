@@ -45,6 +45,21 @@ Leeway process was reading the chat and may deliver an update twice, so:
 
 In a group owner chat, any member can send them, as any member can press the approval buttons there.
 
+### The stop card (1.11.0)
+
+Send `/stopcard` in the Telegram owner chat: the bot answers with one message and one button, **⛔ Stop all spending**.
+Pin it to keep it at hand. A press stops every spend exactly as `/stop` does (a `spend_stop` entry by
+`telegram:stop-card`, every Leeway process on the ledger, revokes still pass), and the chat is told how to lift it.
+
+- Only a press in the owner chat counts, with the checks every approval button passes (the chat the message is in, and
+  the bot and chat the owner state anchored). A press from any other chat is answered "Not authorised" and stops
+  nothing; `/stopcard` from another chat gets no card.
+- A press while spending is stopped writes nothing. The card keeps its button (it is never edited), so the same pinned
+  card stops again after a resume.
+- There is no resume button. Lifting the stop is what it always was ([Who can resume](#who-can-resume)): with an owner
+  key, `leeway-mcp resume` and the passphrase in your own terminal; without one, `/resume` in the chat or the CLI. In a
+  group owner chat any member can press it, as any member can send `/stop` (it only tightens).
+
 ### `stop --status` exit codes
 
 | Exit | Meaning |
@@ -184,6 +199,12 @@ key (no terminal, wrong passphrase, another key, the right one), the Telegram co
 when stale, two wallet upstreams behind a running gateway stopped together, and a ledger cut back to before the stop
 plus an owner-state reset (the copies outside the state folder keep it stopped). `scripts/demo-one-budget.mjs` is the
 filmable version of the gateway part (`test/demo-one-budget.js`).
+
+`server/test/breaker-owner-guard.js` (1.11.0, offline, a Telegram mock with a made-up token) covers the stop card: one
+button, `/stopcard` answered only in the owner chat, a stranger's press ignored, the owner's press stopping once, a
+second press writing nothing, the polling loop answering the press without editing the card, and, after a card stop,
+`/resume`, an unsigned, a Telegram-attested, a piped and a wrong-passphrase resume all refused with an owner key, the
+signed `leeway-mcp resume` lifting it.
 
 `server/test/gateway-presets-stop.js` (offline): the gateway presets' `execute` tools and the stop. An `oak_execute` of
 an action prepared before `leeway-mcp stop` is refused with the stop named and nothing forwarded (no request either),

@@ -2,6 +2,13 @@
 
 ## Server
 
+### Unreleased (1.11.0)
+
+Not on npm yet.
+
+- The circuit breaker settings are part of the owner state: tightening applies at the next start, turning the breaker off or loosening a threshold is held until the owner key confirms it (`leeway-mcp owner-key confirm <id>`; with an owner key, not from Telegram). `doctor` and the Owner Console settings list say whether it is owner-protected; older versions read the new owner state records unchanged and keep the breaker from their own settings ([BREAKER.md](docs/BREAKER.md#owner-protected-1110)).
+- `/stopcard` in the Telegram owner chat sends a card with one "Stop all spending" button: a press from the owner chat stops every spend like `/stop`; lifting the stop still needs the owner key where one is set ([STOP.md](docs/STOP.md#the-stop-card-1110)).
+
 ### Unreleased (1.10.0)
 
 Not on npm yet. New settings are off by default, except the x402 pay-to check (`LEEWAY_X402_PAYTO_CHECK`, `approve`), which holds a look-alike or changed pay-to for the owner. With every preview off, the tool list is the one of 1.9.1 (36 tools by default, 32 with the `payments` profile, 26 with `readonly`; the chain lists of the tools add `hyperevm`, `elysium` and `elysium-testnet`). Two changes can break a script or an old approver: every command now rejects an unknown option (exit 2), and team servers refuse version 1 approver signatures. A rotated ledger needs `ledger join` before going back to 1.9.x. The Owner Console needs the matching Mini App and relay.

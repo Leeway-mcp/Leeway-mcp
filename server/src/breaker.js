@@ -97,6 +97,88 @@ const loaded = loadBreakerConfig();
 configErrors.push(...loaded.errors);
 /** The settings of this process (read once at start, after the config file was applied). */
 export const breakerConfig = loaded.cfg;
+/**
+ * The settings as this process's environment and config file configure them, before the owner state applied anything
+ * (applyBreakerState may make breakerConfig stricter: the anchored breaker). The owner state compares this one.
+ */
+export const breakerConfigured = Object.freeze({ ...loaded.cfg, signals: Object.freeze([...loaded.cfg.signals]) });
+
+/* ---------------- the owner state's part (1.11, ownerstate.js) ---------------- */
+// Since 1.11 the breaker is part of the owner state (docs/BREAKER.md "Owner-protected"): an agent with a shell that edits
+// config.env (or the MCP client config) can tighten it, but turning it off, raising a count or amount, shortening a
+// window or dropping a signal is held until the owner confirms it with the owner key. The owner state holds the breaker
+// as `limits.breaker` only while it is on (off is the default, and the loosest: an owner state anchored by 1.10 or
+// earlier has no such field and reads as off), with every threshold, so the comparison never depends on this version's
+// defaults. `outflowUsd` null: no USD cap (the share of the daily limit decides).
+const LOWER_IS_STRICTER = ['outflowPct', 'outflowUsd', 'denials', 'newPayees', 'failedPayments'];
+const LONGER_IS_STRICTER = ['outflowMin', 'denialsMin', 'newPayeesMin', 'failedPaymentsMin'];
+const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+/** The owner state's form of breaker settings `cfg`: null when the breaker is off, else every threshold and the signals. */
+export function breakerStateOf(cfg = breakerConfigured) {
+  if (!cfg?.enabled) return null;
+  const s = { on: true };
+  for (const k of Object.keys(NUMS)) s[k] = cfg[k] ?? null;
+  s.signals = SIGNALS.filter((x) => (cfg.signals ?? SIGNALS).includes(x));
+  return s;
+}
+/**
+ * Why an anchored breaker value is not one Leeway writes (`limits.breaker` of a record), or null: anything but an object
+ * with on: true, every threshold a number inside the breaker's own range (an integer where the setting is one; the USD
+ * amount may be null), and a non-empty list of known signals. A record with one is never accepted (ownerstate.js
+ * invalidSetting), as for every other anchored setting.
+ */
+export function breakerStateInvalid(b) {
+  if (!isObj(b)) return 'not an object';
+  if (b.on !== true) return 'on is not true';
+  for (const [k, [, , min, max, int]] of Object.entries(NUMS)) {
+    const v = b[k];
+    if (k === 'outflowUsd' && v === null) continue;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max || (int && !Number.isInteger(v))) return k;
+  }
+  if (!Array.isArray(b.signals) || !b.signals.length || !b.signals.every((x) => typeof x === 'string' && SIGNALS.includes(x)) || new Set(b.signals).size !== b.signals.length) return 'signals';
+  for (const k of Object.keys(b)) if (k !== 'on' && k !== 'signals' && !(k in NUMS)) return k;
+  return null;
+}
+const nameOf = (k) => NUMS[k][0];
+const val = (k, v) => (v == null ? 'none' : String(v));
+const cap = (v) => (v == null ? Infinity : v); // the USD amount: none is the loosest
+/**
+ * How breaker `b` (owner state form, or null: off) is looser than `a`, as sentences (empty when the same or stricter in
+ * every part): off after on, a count or amount raised, a window shortened, a signal dropped.
+ */
+export function breakerLooser(a, b) {
+  if (!isObj(a)) return [];
+  if (!isObj(b)) return ['LEEWAY_BREAKER on -> off (the circuit breaker turned off)'];
+  const out = [];
+  for (const k of LOWER_IS_STRICTER) if (cap(b[k]) > cap(a[k])) out.push(`${nameOf(k)} ${val(k, a[k])} -> ${val(k, b[k])}`);
+  for (const k of LONGER_IS_STRICTER) if (b[k] < a[k]) out.push(`${nameOf(k)} ${a[k]} -> ${b[k]}`);
+  const gone = (a.signals ?? []).filter((x) => !(b.signals ?? []).includes(x));
+  if (gone.length) out.push(`LEEWAY_BREAKER_SIGNALS lost ${gone.join(', ')}`);
+  return out;
+}
+/** The stricter of breakers `a` and `b` in every part (owner state form, null: off), or null when both are off. */
+export function breakerStricter(a, b) {
+  if (!isObj(a)) return isObj(b) ? { ...b, signals: [...(b.signals ?? SIGNALS)] } : null;
+  if (!isObj(b)) return { ...a, signals: [...(a.signals ?? SIGNALS)] };
+  const s = { on: true };
+  for (const k of LOWER_IS_STRICTER) { const m = Math.min(cap(a[k]), cap(b[k])); s[k] = Number.isFinite(m) ? m : null; }
+  for (const k of LONGER_IS_STRICTER) s[k] = Math.max(a[k], b[k]);
+  s.signals = SIGNALS.filter((x) => (a.signals ?? []).includes(x) || (b.signals ?? []).includes(x));
+  return s;
+}
+/**
+ * Puts the breaker of the owner state in force (`b`, owner state form, or null) in this process: the stricter of it and
+ * the configured settings (ownerstate.js applyOwnerState passes the state in force, which already is). An anchored value
+ * Leeway never writes turns the breaker on with the configured thresholds (it fails closed).
+ */
+export function applyBreakerState(b) {
+  const cfg = { ...breakerConfigured, signals: [...breakerConfigured.signals] };
+  const s = b == null ? null : breakerStateInvalid(b) ? { ...(breakerStateOf({ ...cfg, enabled: true })) } : b;
+  const eff = breakerStricter(s, breakerStateOf(cfg));
+  if (eff) { cfg.enabled = true; for (const k of Object.keys(NUMS)) cfg[k] = eff[k]; cfg.signals = [...eff.signals]; }
+  Object.assign(breakerConfig, cfg);
+  return breakerConfig;
+}
 
 /* ---------------- the windows (folded by the policy.js ledger cache) ---------------- */
 
