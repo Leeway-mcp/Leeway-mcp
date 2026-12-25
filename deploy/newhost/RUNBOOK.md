@@ -19,7 +19,7 @@ web panel), **[Telegram]**. Placeholders look like `<THIS>`.
 
 | Part | Where | Notes |
 |---|---|---|
-| Caddy (`leeway-web-1`, project `leeway`) | `/opt/leeway/docker-compose.yml`, `/opt/leeway/Caddyfile`, `/opt/leeway/caddy.d/` | The only web server: TLS for `leeway.icu` and `www.leeway.icu` (www redirects to the apex), the site from `/opt/leeway/repo/site`, `/api/crew/*` to the crew service (no access log, 32 KB body, `X-Forwarded-For` overwritten, `X-Leeway-Proxy` secret), `/agent/*` profiles, `/_stats/`, the masked access log. Publishes 80, 443 (TCP+UDP) and `127.0.0.1:8081` (test listener) |
+| Caddy (`leeway-web-1`, project `leeway`) | `/opt/leeway/docker-compose.yml`, `/opt/leeway/Caddyfile`, `/opt/leeway/caddy.d/` | The only web server: TLS for `leeway.icu` and `www.leeway.icu` (www redirects to the apex), the site from `/opt/leeway/site-dist` (`repo/site` without the Mini App's tests and dev pages), `/api/crew/*` to the crew service (no access log, 32 KB body, `X-Forwarded-For` overwritten, `X-Leeway-Proxy` secret), `/agent/*` profiles, `/_stats/`, the masked access log. Publishes 80, 443 (TCP+UDP) and `127.0.0.1:8081` (test listener) |
 | `leeway-agent-files-1`, `leeway-goaccess-1` | same project | as on the shared VPS; since 2026-12-21 goaccess also reads the offline DB-IP lite country + ASN files in `/opt/leeway/geoip` (monthly `/etc/cron.d/leeway-geoip`) and counts visitors per hour. Private traffic panel: [TRAFFIC.md](TRAFFIC.md) |
 | Crew Pass service (`leeway-crew`) | `/opt/leeway/crew/` | `deploy/leeway-crew/docker-compose.yml` unchanged, plus `docker-compose.override.yml` (adds `bot.env`). The API, @LeewayProBot (public commands, `/ca`, buy feed, chat guard, Crew Pass, Wallet Watch, Radar `/alerts`), the only poller of the bot token |
 | Leeway Ops (optional) | `/opt/leeway/ops/` | only with `bootstrap.sh --with-ops` (see "Open points" below) |
@@ -297,30 +297,28 @@ dependencies, Node 18+) copies `site/` into a dist folder without them, and fail
 loads or links one. The wallet hand-off page `app/screens/allowances/wallet/` ships on purpose. CI runs it in check
 mode ("Site dist" step), so a commit that would ship a test or a dev page is never green.
 
-**`leeway-web-1` should serve the dist output, not `repo/site`.** Today `/opt/leeway/docker-compose.yml` (from
-`docker-compose.web.yml`) mounts `./repo/site:/srv:ro`, which serves everything above. Owner steps on the server, not
-done by any agent:
+**`leeway-web-1` serves the dist output, `/opt/leeway/site-dist`, not `repo/site`.** `docker-compose.web.yml` mounts
+`./site-dist:/srv:ro`; `bootstrap.sh` (step 8) builds the folder in the pinned Node image (no network, the repo
+read-only, as the deploy user) before it starts the containers, and `pull-if-green.py` rebuilds it after every deploy
+while the folder holds site-dist's `.site-dist` marker (`.git/leeway-site-dist.sha` names the commit it was built from;
+a failed build is retried on the next run). site-dist only empties a folder it made itself and empties its contents,
+not the folder, so the bind mount stays valid. Exit code 1 means it found a problem and wrote nothing: the previous
+dist keeps being served, and `pull.log` has the lines starting with `✕`. Option B (GitHub Pages) should publish the same
+dist folder.
+
+A host bootstrapped before this change still mounts `./repo/site`. Once `main` with this change has reached
+`/opt/leeway/repo`, run the bootstrap **from the checkout**: `sudo bash /opt/leeway/repo/deploy/newhost/bootstrap.sh`.
+(`/opt/leeway/newhost/bootstrap.sh` is the copy an earlier run left; it installs that copy's own Caddyfile and compose
+file, so it would put the old ones back. Run from the checkout, the bootstrap also refreshes that copy.) It installs the
+compose file, the Caddyfile and `pull-if-green.py`, builds the dist, validates Caddy and recreates `leeway-web-1` (a few
+seconds without the site). Then:
 
 ```sh
-cd /opt/leeway
-# 1. build the dist (as leeway; node on the host, or the same in a throwaway container)
-node repo/scripts/site-dist.mjs --site repo/site --out /opt/leeway/site-dist
-#    without node on the host:
-#    docker run --rm -v /opt/leeway/repo:/repo:ro -v /opt/leeway/site-dist:/out node:22-alpine \
-#      node /repo/scripts/site-dist.mjs --site /repo/site --out /out
-# 2. in docker-compose.yml, service web: replace   - ./repo/site:/srv:ro
-#                                         with      - ./site-dist:/srv:ro
-sudo docker compose up -d web
-# 3. check: the app loads, a test file does not
+grep -n ':/srv:ro' /opt/leeway/docker-compose.yml                                          # ./site-dist:/srv:ro
 curl -s -o /dev/null -w '%{http_code}\n' https://leeway.icu/app/                        # 200
 curl -s -o /dev/null -w '%{http_code}\n' https://leeway.icu/app/core/test/sound.test.mjs # 404
+tail -n 3 /opt/leeway/pull.log                                                             # "dist built <sha>" after the next deploy
 ```
-
-Step 1 must run after every pull: add it to `pull-if-green.py`'s success path (right after the checkout moves), or
-the site stays at the last dist. It only empties a folder it made itself (it leaves a `.site-dist` marker and refuses
-any other non-empty folder), and it empties the folder's contents rather than the folder, so the bind mount stays
-valid. Exit code 1 means it found a problem and wrote nothing: the previous dist keeps being served; the lines
-starting with `✕` say what. Option B (GitHub Pages) should publish the same dist folder.
 
 The local demo (`/app/?demo=1`, loopback hosts only) answers from the screens' test fixtures, so it works from `site/`
 (a local preview), not from the dist; on a deployed host it never runs.
