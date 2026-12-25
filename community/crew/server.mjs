@@ -67,6 +67,7 @@ import { createDailyRoutes } from './lib/miniapp/daily.mjs';
 import { createHomeModule } from './lib/miniapp/home.mjs';
 import { PARAMS as APP, appLinksFromEnv } from './lib/miniapp/links.mjs';
 import { createAllowancesModule } from './lib/miniapp/allowances.mjs';
+import { createDemoRoutes } from './lib/miniapp/demo.mjs';
 import { makeNotifier } from './lib/watch/notifier.mjs';
 import { createCrewDigest } from './lib/digest/index.mjs';
 import { tr } from '../probot/i18n.mjs';
@@ -496,6 +497,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       // x402 Market (the UI name; code and env say radar: lib/miniapp/radar.mjs, CREW_X402_RADAR*)
       radar,
       digest: digest.module,
+      // live demo agent (community/demo-agent on loopback): off without CREW_DEMO_AGENT_URL and CREW_DEMO_AGENT_KEY
+      demo: createDemoRoutes({ url: process.env.CREW_DEMO_AGENT_URL, key: process.env.CREW_DEMO_AGENT_KEY, secret: process.env.CREW_MINIAPP_SESSION_SECRET || '', log: (m) => log(`demo: ${m}`) }),
     } });
   if (!miniapp.auth.enabled) log('Mini App API off: needs CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET (32+ characters)');
   // Owner Console relay: CREW_CONSOLE_RELAY=1. Devices sign in with the Mini App session (the same auth as /app-api/*:

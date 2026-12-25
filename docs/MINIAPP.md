@@ -77,6 +77,11 @@ The Owner Console (screens/console) pairs with the pairing exchange v3: the phon
 terminal's own code goes into the phone, and only then the PIN; the relay forwards `pair-confirm`. Phones paired
 before v3 are asked to pair again. A second pairing link asks "Add another machine?" and never switches silently.
 The machine is named in the console header (name and key fingerprint), on the STOP sheet and on every approval.
+The live demo agent (`#/console/live-demo`, screens/console/livedemo.js; community/demo-agent behind the crew routes
+`/app-api/demo/*`, off without `CREW_DEMO_AGENT_URL` and `CREW_DEMO_AGENT_KEY`) is a real, sandboxed leeway-mcp paired
+to this phone through the real relay: the demo terminal on the pairing screen takes the phone's code and prints the
+demo machine's own code to type back. It is added next to the owner's own pairing, never in place of it, and Home
+shows its card only while nothing is paired. "Offline preview" (`#/console/demo`) is the sample console on this phone.
 
 Sound (`core/sound/`, Web Audio synthesis, no audio files): main.js makes one `createSound({ win, tg })` and hands it to
 the shell (`ctx.sound`; a silent stand-in without one). Tab, back and sheet sounds come from the shell; screens play

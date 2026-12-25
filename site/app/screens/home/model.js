@@ -54,7 +54,7 @@ const failed = (id, icon, kicker, title) => ({ ...off(id, icon, kicker, title, '
 export function consoleCard(s, now) {
   const k = 'Owner Console', t = 'Approvals and STOP';
   if (s.state === 'signed-out') return signedOut('console', 'console', k, t);
-  if (s.state === 'off') return off('console', 'console', k, t, 'The console relay is not switched on yet.', { text: 'See the demo', route: '#/console' });
+  if (s.state === 'off') return off('console', 'console', k, t, 'The console relay is not switched on yet.', { text: 'Open the offline preview', route: '#/console/demo' });
   if (s.state !== 'ok' && s.state !== 'empty') return failed('console', 'console', k, t);
   if (!s.paired) return { id: 'console', icon: 'console', kicker: k, title: 'Pair your Leeway', value: null, sub: 'Approve or refuse your agents\u2019 spends from this phone, and stop every spend with one hold.', tone: 'gold', rows: [], cta: { text: 'Pair a Leeway', route: '#/console' } };
   const badge = s.stopQueued ? { text: 'STOP sent', tone: 'no' } : s.online ? { text: 'Online', tone: 'ok' } : { text: 'Offline', tone: 'mute' };

@@ -315,6 +315,55 @@
 .scr-console .cn-fp { font-size: 12px; letter-spacing: .05em; word-break: break-all; color: var(--c-gold-hi); }
 .scr-console .cn-input--code { text-align: center; font-size: 22px; letter-spacing: .16em; text-transform: uppercase; }
 
+/* ── live demo agent (livedemo.js): DEMO ribbon, demo terminal, timeline, summary ── */
+.scr-console .cn-livedemo { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 14px; font-size: 12.5px; color: var(--c-fg2);
+  background: repeating-linear-gradient(135deg, rgba(231, 185, 79, .12) 0 10px, rgba(231, 185, 79, .04) 10px 20px); border: 1px solid rgba(231, 185, 79, .5); }
+.scr-console .cn-livedemo b { font-family: var(--c-mono); letter-spacing: .22em; font-size: 11px; color: #1a1206; background: var(--c-gold-grad); padding: 3px 7px 3px 9px; border-radius: 6px; }
+.scr-console .cn-livedemo span { flex: 1; line-height: 1.35; }
+.scr-console .cn-demoentry { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding: 14px; border-radius: 20px; border: 1px solid rgba(231, 185, 79, .32);
+  background: radial-gradient(120% 140% at 0% 0%, rgba(231, 185, 79, .14), transparent 60%), var(--c-glass); }
+.scr-console .cn-demoentry p { margin: 0; font-size: 12.5px; line-height: 1.45; }
+.scr-console .cn-btn--live { color: var(--c-gold-hi); border-color: rgba(231, 185, 79, .55); background: rgba(231, 185, 79, .08); }
+.scr-console .cn-term { border-radius: 18px; overflow: hidden; border: 1px solid var(--c-line2); background: #050507; box-shadow: 0 18px 40px -24px rgba(0, 0, 0, .9); }
+.scr-console .cn-term__bar { display: flex; align-items: center; gap: 6px; padding: 9px 12px; border-bottom: 1px solid var(--c-line); background: rgba(255, 255, 255, .03); }
+.scr-console .cn-term__bar i { width: 9px; height: 9px; border-radius: 50%; background: rgba(255, 255, 255, .14); }
+.scr-console .cn-term__bar span { margin-left: 6px; font-size: 11px; color: var(--c-mute); letter-spacing: .04em; }
+.scr-console .cn-term__body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 5px; font-size: 12px; line-height: 1.45; color: #cfd3dc; }
+.scr-console .cn-term__cmd { color: var(--c-gold-hi); }
+.scr-console .cn-term__typed { color: var(--c-ok); }
+.scr-console .cn-term__err { color: var(--c-no); }
+.scr-console .cn-term__mute { color: var(--c-mute); }
+.scr-console .cn-term__row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.scr-console .cn-term__row > span { color: var(--c-gold); }
+.scr-console .cn-term__in { flex: 1; min-width: 0; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--c-line2); background: rgba(255, 255, 255, .04); color: var(--c-fg); font-size: 15px; letter-spacing: .12em; text-transform: uppercase; }
+.scr-console .cn-term__in:focus { outline: none; border-color: rgba(231, 185, 79, .7); }
+.scr-console .cn-term__go { padding: 9px 14px; }
+.scr-console .cn-term__fill { display: block; margin: 0 14px 10px; }
+.scr-console .cn-term .cn-foot { margin: 0; padding: 0 14px 14px; }
+.scr-console .cn-tl__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.scr-console .cn-tl__it { position: relative; display: flex; gap: 12px; padding: 9px 0 9px 4px; animation: cn-tl-in .35s var(--c-out) both; }
+.scr-console .cn-tl__it + .cn-tl__it::before { content: ''; position: absolute; left: 8.5px; top: -9px; height: 18px; width: 1px; background: var(--c-line2); }
+.scr-console .cn-tl__dot { flex: none; width: 10px; height: 10px; margin-top: 4px; border-radius: 50%; background: var(--c-mute); box-shadow: 0 0 0 3px rgba(255, 255, 255, .05); }
+.scr-console .cn-tl__it--ok .cn-tl__dot { background: var(--c-ok); }
+.scr-console .cn-tl__it--gold .cn-tl__dot { background: var(--c-gold); box-shadow: 0 0 0 4px rgba(231, 185, 79, .2); }
+.scr-console .cn-tl__it--no .cn-tl__dot { background: var(--c-no); }
+.scr-console .cn-tl__it--agent .cn-tl__dot { background: transparent; border: 1.5px solid var(--c-fg2); }
+.scr-console .cn-tl__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.scr-console .cn-tl__top { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; }
+.scr-console .cn-tl__who { font-family: var(--c-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--c-mute); }
+.scr-console .cn-tl__it--gold .cn-tl__who { color: var(--c-gold); }
+.scr-console .cn-tl__t { font-size: 13.5px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
+.scr-console .cn-tl__d { font-size: 12px; color: var(--c-mute); line-height: 1.35; overflow-wrap: anywhere; }
+.scr-console .cn-tl__usd { flex: none; font-size: 13px; color: var(--c-fg2); padding-top: 14px; }
+.scr-console .cn-sum { display: flex; flex-direction: column; gap: 12px; border-color: rgba(231, 185, 79, .4); }
+.scr-console .cn-sum__line { font-size: 24px; line-height: 1.15; margin: 0; }
+.scr-console .cn-stat--ok b { color: var(--c-ok); }
+.scr-console .cn-stat--gold b { color: var(--c-gold-hi); }
+.scr-console .cn-stat--no b { color: var(--c-no); }
+@keyframes cn-tl-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .scr-console .cn-tl__it { animation: none; } }
+.scr-console .cn-term__code { font-size: 20px; letter-spacing: .18em; color: var(--c-gold-hi); padding: 4px 0 2px; }
+
 /* ── design pass (DIRECTION.md) ── the console's own palette now reads the system tokens; figures are Instrument Sans
    in tabular figures (never serif); gold marks only what waits for you; STOP stays red, without a glow. */
 .scr-console {
@@ -368,3 +417,22 @@
 .scr-console .cn-btn--gold { box-shadow: none; }
 .scr-console .cn-bigcode { color: var(--c-fg); background: var(--lw-surface-1); border-color: var(--lw-line-2); box-shadow: none; }
 .scr-console .cn-input--code:focus { border-color: var(--lw-line-3); box-shadow: none; }
+/* the live demo agent (livedemo.js) in the design pass: its ribbon is the shell's demo tag (shell.css .lw-demo-tag:
+   amber on a dark amber band, a thin amber top line), here in the page and with its End button; gold stays for what
+   waits for you, so the entry, the terminal and the timeline go neutral */
+.scr-console .cn-livedemo { border: 0; border-radius: var(--lw-r-s); padding: 8px 12px; font: 500 12px/1.35 var(--lw-sans); color: var(--lw-fg-2);
+  background: rgba(20, 16, 8, .92); box-shadow: inset 0 1px 0 rgba(245, 165, 36, .25); }
+.scr-console .cn-livedemo b { font: 600 12px/1 var(--lw-sans); letter-spacing: .005em; color: var(--lw-hold); background: none; padding: 0; border-radius: 0; }
+.scr-console .cn-demoentry { border-radius: var(--lw-r-l); border-color: var(--lw-line); background: var(--lw-surface-1); }
+.scr-console .cn-btn--live { color: var(--c-fg); border-color: var(--lw-line-2); background: var(--lw-surface-2); }
+.scr-console .cn-term { border-radius: var(--lw-r-m); box-shadow: none; }
+.scr-console .cn-term__cmd, .scr-console .cn-term__row > span { color: var(--c-fg2); }
+.scr-console .cn-term__in:focus { border-color: var(--lw-line-3); }
+.scr-console .cn-term__code { color: var(--c-fg); }
+.scr-console .cn-tl__it--gold .cn-tl__dot { background: var(--lw-hold); box-shadow: none; }
+.scr-console .cn-tl__it--gold .cn-tl__who { color: var(--lw-hold); }
+.scr-console .cn-tl__dot { box-shadow: none; }
+.scr-console .cn-tl__who { font: 500 12px/1.2 var(--lw-sans); letter-spacing: .005em; text-transform: none; }
+.scr-console .cn-sum { border-color: var(--lw-line-2); }
+.scr-console .cn-sum__line { font-family: var(--lw-sans); font-style: normal; font-weight: 600; letter-spacing: -.03em; color: var(--c-fg); }
+.scr-console .cn-stat--gold b { color: var(--lw-hold); }

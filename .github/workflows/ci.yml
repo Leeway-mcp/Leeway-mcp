@@ -331,6 +331,9 @@ jobs:
         run: |
           node site/app/screens/console/test/console.test.mjs
           cd community && npm run test:crew-console
+      - name: "Live demo agent tests (offline: supervisor limits and isolation, simulated x402 settlement, network guard, the Mini App routes; end to end with a real leeway-mcp when server/ has Owner Console v2, else skipped)"
+        working-directory: community
+        run: npm run test:demo-agent
       - name: "Mini App Check API tests (offline: screening through the module, linked-wallet counterparty look-alikes and poison dust from fixture Transfer logs, a fetch trap)"
         working-directory: community
         run: |
