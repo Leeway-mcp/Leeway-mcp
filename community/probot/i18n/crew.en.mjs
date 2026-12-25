@@ -317,6 +317,7 @@ export default {
   'w.btnWallet': 'Wallet on explorer',
   'w.btnRevoke': 'Revoke on revoke.cash',
   'app.open': 'Open in app', // the Mini App button under alerts and notices (CREW_MINIAPP_LINKS=1)
+  'app.launch': 'Open Leeway', // the Mini App button under /start in private chats (CREW_MINIAPP_MENU=1)
   'w.br.text': '<b>Leeway Watch · {sev} · New {what}</b> (over the hourly cap, short form): wallet {wallet} on {chain} approved {token} to spender {spender}.{late}',
   'w.br.unlimited': 'unlimited approval',
   'w.br.approval': 'approval',

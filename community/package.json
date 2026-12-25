@@ -26,7 +26,7 @@
     "test:ops": "node ops/test/ops.test.mjs && node ops/test/site-contract.test.mjs",
     "test:site-browser": "node ops/test/site-browser.test.mjs",
     "ops": "node ops/server.mjs",
-    "test:crew": "node crew/test/crew.test.mjs && node crew/test/menu.test.mjs && node crew/test/miniapp.test.mjs && node crew/test/miniapp-home.test.mjs",
+    "test:crew": "node crew/test/crew.test.mjs && node crew/test/menu.test.mjs && node crew/test/miniapp.test.mjs && node crew/test/miniapp-home.test.mjs && node crew/test/miniapp-menu.test.mjs",
     "test:crew-watch": "node crew/test/watch.test.mjs && node crew/test/watch-integration.test.mjs",
     "test:crew-m45": "node crew/test/alerts.test.mjs && node crew/test/profiles.test.mjs && node crew/test/profile-contract.test.mjs",
     "test:crew-allowances": "node crew/scripts/sync-miniapp-allowances.mjs --check && node crew/test/miniapp-allowances.test.mjs",

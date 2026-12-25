@@ -448,6 +448,16 @@ the message and its other buttons do not change. `param` is a Mini App route: `h
 signed-in member's own alerts. `CREW_MINIAPP_BUTTON=web_app` uses an inline `web_app` button on `CREW_MINIAPP_URL`
 instead (private chats only). Tests: `node crew/test/miniapp-home.test.mjs` (part of `npm run test:crew`).
 
+With `CREW_MINIAPP_MENU=1` (off by default; `lib/miniapp/menu.mjs`) the way into the Mini App is always there: at
+start the bot's default chat menu button (the button left of the message field in every private chat) becomes "Open
+Leeway", a `web_app` button on `CREW_MINIAPP_URL` (default `https://leeway.icu/app/`), and `/start` in private chats
+gets an "Open Leeway" button on top (English, Chinese, Korean; also when `/lang` shows `/start` again). Groups get
+nothing new: Telegram allows `web_app` buttons in private chats only. The start reads `getChatMenuButton` first and
+sets nothing when the button is already that one; a failed call is logged and the bot runs on. The URL must be plain
+https on `leeway.icu` (or a subdomain); anything else is refused with a warning and the flag has no effect. Turn it
+on only after the Mini App answers 200 at that URL. Without the flag the menu button stays the commands list.
+Tests: `node crew/test/miniapp-menu.test.mjs` (part of `npm run test:crew`).
+
 ### Your Crew week: the weekly summary in the bot (`lib/digest`, `CREW_DIGEST=1`)
 
 A weekly message for members who turn it on in the Mini App (More › Settings, or the card in Crew › Alerts). Off by

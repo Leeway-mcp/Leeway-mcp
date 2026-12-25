@@ -447,13 +447,26 @@ Only the owner does these. Nothing in this list is done by the merge alone excep
    - Web App URL: `https://leeway.icu/app/`
    - Short name: `app` (3-30 letters, digits, underscores). The direct link is then **https://t.me/LeewayProBot/app**;
      `https://t.me/LeewayProBot/app?startapp=game` opens straight into the game (`tg.startParam === 'game'`).
-4. **Main App and menu button (optional, same URL):**
-   - Main App: `/mybots` → `@LeewayProBot` → Bot Settings → Configure Mini App → Enable Mini App → URL
+4. **The way in from the bot: menu button and /start button (after step 1 answers 200, same URL):**
+   - The crew service sets them itself. In `/opt/leeway/crew/crew.env` (the `env_put` helper, as in the deploy
+     runbook): `CREW_MINIAPP_MENU=1`, `CREW_MINIAPP_LINKS=1`, `CREW_MINIAPP_SHORT_NAME=app`, then
+     `cd /opt/leeway/crew && sudo docker compose up -d`. At start the bot makes its default chat menu button (left of
+     the message field in every private chat) an "Open Leeway" `web_app` button on `https://leeway.icu/app/`
+     (`setChatMenuButton`; nothing is set when it is already that button), and `/start` in private chats gets an
+     "Open Leeway" button. The log line is `menu button set: "Open Leeway" -> https://leeway.icu/app/` (or `already`).
+     `CREW_MINIAPP_LINKS` adds "Open in app" under alerts and notices (`t.me/LeewayProBot/app?startapp=…`), which
+     needs step 3's short name. Without these lines the menu button stays the commands list. Code:
+     `community/crew/lib/miniapp/menu.mjs`.
+   - Manual fallback (if the log says `setChatMenuButton failed`): `/mybots` → `@LeewayProBot` → Bot Settings → Menu
+     Button → URL `https://leeway.icu/app/` → text `Open Leeway` (`/setmenubutton` does the same). The next restart
+     with `CREW_MINIAPP_MENU=1` finds it already set and leaves it alone. To go back to the commands list: unset the
+     flag, then Bot Settings → Menu Button → reset it (the bot never resets it itself).
+   - Main App (optional): `/mybots` → `@LeewayProBot` → Bot Settings → Configure Mini App → Enable Mini App → URL
      `https://leeway.icu/app/`. The bot's profile then shows an "Open App" button, and the bot can appear in Telegram's
      app lists. (The labels can differ a little between Telegram versions.)
-   - Menu button: `/setmenubutton` → `@LeewayProBot` → URL `https://leeway.icu/app/` → button text `Play`. The button
-     next to the message field in the bot chat then opens the app. (Bot Settings → Menu Button does the same.)
-   - Neither changes the bot's code: @LeewayProBot keeps answering commands as before.
+   - Check on a phone: open the @LeewayProBot chat; the button left of the message field reads "Open Leeway" and opens
+     the app (pull the chat list down or reopen the chat if the old Menu button still shows); `/start` shows the
+     "Open Leeway" button on top and it opens the app too.
 5. **Test inside Telegram:**
    - Direct link: open https://t.me/LeewayProBot/app on a phone (iOS and Android if you can) and on Telegram Desktop;
      after step 2, also on web.telegram.org.

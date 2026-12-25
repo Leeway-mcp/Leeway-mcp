@@ -29,6 +29,7 @@
 // (https://leeway.icu: the webhook URL shown to members). Agent profiles (M5): CREW_PROFILES_DIR (the directory served
 // as leeway.icu/agent/ for <slug>.json and badge/<slug>.svg; default <CREW_DATA_DIR>/public/agent), CREW_OWNER_ID
 // (moderation: /queue /approve /reject /takedown).
+// The Mini App menu button and /start button (lib/miniapp/menu.mjs): CREW_MINIAPP_MENU=1 (default off), on CREW_MINIAPP_URL.
 // x402 Radar (lib/miniapp/radar.mjs, /app-api/radar/*): CREW_X402_RADAR=1 (default off), CREW_X402_RADAR_ALERTS=1,
 // CREW_X402_RADAR_EVERY_MIN (30), CREW_X402_RADAR_MAX (200), CREW_X402_RADAR_PER_HOST (5), CREW_X402_RADAR_INDEX; the
 // file <CREW_DATA_DIR>/x402-radar.pause stops probing without a restart.
@@ -66,6 +67,7 @@ import { createCheckModule } from './lib/miniapp/check.mjs';
 import { createDailyRoutes } from './lib/miniapp/daily.mjs';
 import { createHomeModule } from './lib/miniapp/home.mjs';
 import { PARAMS as APP, appLinksFromEnv } from './lib/miniapp/links.mjs';
+import { miniAppMenuFromEnv } from './lib/miniapp/menu.mjs';
 import { createAllowancesModule } from './lib/miniapp/allowances.mjs';
 import { createDemoRoutes } from './lib/miniapp/demo.mjs';
 import { makeNotifier } from './lib/watch/notifier.mjs';
@@ -411,6 +413,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const { links: appLinks, warning: linksWarning } = appLinksFromEnv(process.env, { botUsername: cfg.botUsername, sessionSecret: process.env.CREW_MINIAPP_SESSION_SECRET || '' });
   if (linksWarning) console.warn(`[crew] ${linksWarning}`);
   else if (appLinks.enabled) log(`Mini App links on (${appLinks.mode}): "Open in app" under alerts and notices`);
+  // the way into the Mini App: the chat menu button and a /start button, CREW_MINIAPP_MENU=1 (off by default)
+  const { menu: miniAppMenu, warning: menuWarning } = miniAppMenuFromEnv(process.env);
+  if (menuWarning) console.warn(`[crew] ${menuWarning}`);
   const relayOn = process.env.CREW_CONSOLE_RELAY === '1';
   // x402 Radar (lib/miniapp/radar.mjs): off unless CREW_X402_RADAR=1; unpaid probes of the x402 index endpoints every
   // 30 minutes; Telegram alerts on terms changes with CREW_X402_RADAR_ALERTS=1 (its own notifier on this bot's token)
@@ -463,7 +468,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     } catch (e) { log(`public commands not loaded (${String(e.message).slice(0, 120)}): /start shows /help`); }
     // the hand-over from leeway-probot: its state.json copied to <CREW_DATA_DIR>/probot-state.json (OPS-DEPLOY 2a.7)
     const initialOffset = handoverOffset(path.join(env.dataDir, 'probot-state.json'));
-    bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, alertChatId: env.opsChatId || env.ownerId, log, watch, alerts, billing: alerts ? billing : null, profiles, front, launched, initialOffset, forgetElsewhere: (id) => radar.forgetUser(id) });
+    bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, alertChatId: env.opsChatId || env.ownerId, log, watch, alerts, billing: alerts ? billing : null, profiles, front, launched, initialOffset, miniAppMenu, forgetElsewhere: (id) => radar.forgetUser(id) });
     if (env.ownerId || env.opsChatId) { ownerAlert = (text) => { log(`alarm: ${text}`); bot.notifyOwner(text); }; for (const t of earlyAlarms.splice(0)) bot.notifyOwner(t); }
   } else log('CREW_BOT_TOKEN not set: API only (no bot, no Telegram notices, no Wallet Watch, no agent alerts, no profiles)');
   const { passNotify: notify, profileNotify } = wireAppLinks({ links: appLinks, store, notify: bot ? bot.notify : null });

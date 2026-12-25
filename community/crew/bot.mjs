@@ -139,6 +139,9 @@ export function privacyLines(lang = 'en') {
  * @param {Function} [o.forgetElsewhere] (telegramId) -> true when it held data: /delete also clears what other modules keep
  *                                outside crew.db (the x402 Radar watch list, lib/miniapp/radar.mjs forgetUser)
  * @param {boolean} [o.setMenu] set the command menu at start (crewMenus; default true)
+ * @param {object} [o.miniAppMenu] lib/miniapp/menu.mjs createMiniAppMenu (CREW_MINIAPP_MENU=1): at start the default chat
+ *                                menu button becomes "Open Leeway" (the Mini App), and /start in private chats gets that
+ *                                button too. null or off: neither (the menu button stays the commands list)
  * @param {Function} [o.launched] -> true once Crew Pass is launched (default: front.crewLaunched(), which re-reads
  *                                community/crew/config.json "launched", else cfg.launched). While false, the Crew Pass
  *                                commands answer "coming soon" exactly like the bot-only service, except for the owner
@@ -152,6 +155,7 @@ export function createCrewBot(o) {
   const billing = o.billing || null;
   const profiles = o.profiles || null;
   const front = o.front || null;
+  const appMenu = o.miniAppMenu?.enabled ? o.miniAppMenu : null;
   const launched = typeof o.launched === 'function' ? o.launched : front ? () => front.crewLaunched() === true : () => cfg.launched === true;
   const timing = { ...BOT_TIMING, ...(o.timing || {}) };
   const fetchImpl = o.fetchImpl || globalThis.fetch;
@@ -852,7 +856,11 @@ export function createCrewBot(o) {
     await ack(r.toast, !!r.alert);
     if (!r.out) return r.toast || null;
     const text = typeof r.out === 'string' ? r.out : r.out.text;
-    await replyRetry(chat.id, text, typeof r.out === 'string' ? null : r.out.buttons).catch((e) => log(`reply failed: ${String(e.message).slice(0, 120)}`));
+    let buttons = typeof r.out === 'string' ? null : r.out.buttons;
+    // the language buttons of /lang show /start again, so it keeps its Mini App button (private chats only, as here)
+    const langStart = /^pb:lang:([a-z]{2})$/.exec(cq.data);
+    if (appMenu && langStart) buttons = appMenu.withStartButton(buttons, langStart[1]);
+    await replyRetry(chat.id, text, buttons).catch((e) => log(`reply failed: ${String(e.message).slice(0, 120)}`));
     return text;
   }
 
@@ -908,7 +916,7 @@ export function createCrewBot(o) {
     // A message from a member whose watches were paused by a 403 means the bot is unblocked: resume them.
     const sender = store.getMemberByTg(uid);
     const resumed = !!sender?.botBlockedAt && store.setBotBlocked(sender.id, false);
-    let out;
+    let out; let failed = false;
     const soon = preview(uid);
     try {
       if (soon && cmd === '/help' && front) { const h = front.help(lang); out = billing?.onSale() && alerts ? { ...h, text: `${h.text}\n\n${radarHelp(t)}` } : h; }
@@ -924,14 +932,16 @@ export function createCrewBot(o) {
       else out = unknown(t);
     } catch (e) {
       log(`command ${cmd} failed: ${String(e.message).slice(0, 160)}`);
-      out = t('pb.failedShort');
+      out = t('pb.failedShort'); failed = true;
     }
     // a member's language follows their Telegram app, so notices and alerts that answer no message arrive in it
     // (members only: the record exists already, or the command just made it; privacy: "Your language")
     const member = store.getMemberByTg(uid);
     if (member) store.setMemberLang(member.id, lang);
     let answer = typeof out === 'string' ? out : out.text;
-    const buttons = typeof out === 'string' ? null : out.buttons;
+    let buttons = typeof out === 'string' ? null : out.buttons;
+    // /start (not a "/start burns" deep link): the Mini App button on top, CREW_MINIAPP_MENU=1 (private chats only, as here)
+    if (appMenu && cmd === '/start' && !failed && !(front && front.startPayload(arg))) buttons = appMenu.withStartButton(buttons, lang);
     if (resumed && member) answer = `${t('cw.resumed')}\n\n${answer}`;
     await replyRetry(msg.chat.id, answer, buttons).catch((e) => log(`reply failed: ${String(e.message).slice(0, 120)}`));
     return answer;
@@ -1003,6 +1013,7 @@ export function createCrewBot(o) {
     if (lc(me?.username) !== lc(expected)) throw new Error(`this token belongs to @${me?.username}, not @${expected} (CREW_BOT_USERNAME / config.json): the bot is not started`);
     botName = String(me.username).toLowerCase();
     if (o.setMenu !== false) await setMenus();
+    if (appMenu) await appMenu.ensure(api, log); // the Mini App menu button (CREW_MINIAPP_MENU=1); never throws
     log(`bot @${me.username} polling`);
     frontBot?.startGuard?.({ signal }); // the chat guard's clock (off unless PROBOT_GUARD_CHATS is set)
     let backoff = 1000;
