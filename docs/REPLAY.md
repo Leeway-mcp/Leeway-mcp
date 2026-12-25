@@ -17,6 +17,9 @@ transaction with this configuration? It is not a claim about what the victim ran
 that any configuration would have prevented the loss. Every incident has at least one case where Leeway does **not**
 refuse: a loose configuration, or an approver the attacker (or the tricked model) controls.
 
+For a story with several steps, the owner's channel and the ledger, on synthetic fixtures, see
+`leeway-mcp try --scenario <name>` ([SCENARIOS.md](SCENARIOS.md)).
+
 ## The incidents
 
 Each one is confirmed by its transaction hash and by at least one primary write-up. Amounts are the ones the cited
