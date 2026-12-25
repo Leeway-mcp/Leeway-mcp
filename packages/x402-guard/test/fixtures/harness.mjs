@@ -136,7 +136,7 @@ const TYPES = { TransferWithAuthorization: [{ name: 'from', type: 'address' }, {
 const chainIdOf = (network) => Number(/^eip155:(\d+)$/.exec(String(network))?.[1] ?? NaN);
 
 /**
- * A local x402 v2 merchant on `host` (127.0.0.1 or localhost; it listens on 127.0.0.1).
+ * A local x402 v2 merchant on `host` (127.0.0.1, or localhost: then it listens dual-stack where IPv6 is available).
  *   offer({ path, method, n, req }) -> a PaymentRequired object (x402 v2), or null for 200 free. `n` counts the unpaid
  *     requests to that path (0: the client's, 1: Leeway's own, ...).
  *   state.paid: 'ok' (default) | 'reject402' (answer every payment with a new 402) | 'fail500' (HTTP 500, nonce settled)
@@ -190,7 +190,10 @@ export async function startReplayMerchant({ offer, host = '127.0.0.1', state = {
     if (state.paid === 'fail500') return send(500, { error: 'internal error after settling (test)' });
     return send(200, { ok: true, path: p, method: req.method }, { 'PAYMENT-RESPONSE': b64({ success: true, transaction: tx, network: acc.network, payer: a.from }) });
   });
-  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  // localhost may resolve to ::1 first (Linux CI): listen dual-stack there, else (no IPv6) on 127.0.0.1
+  const listen = (opts) => new Promise((ok, no) => { const err = (e) => { srv.off('listening', yes); no(e); }; const yes = () => { srv.off('error', err); ok(); }; srv.once('error', err); srv.once('listening', yes); srv.listen(opts); });
+  if (host === 'localhost') await listen({ port: 0, host: '::', ipv6Only: false }).catch(() => listen({ port: 0, host: '127.0.0.1' }));
+  else await listen({ port: 0, host: '127.0.0.1' });
   const port = srv.address().port;
   return { url: `http://${host}:${port}`, port, host: `${host}:${port}`, state, log, settlements, close: () => new Promise((ok) => { srv.closeAllConnections?.(); srv.close(() => ok()); }) };
 }
