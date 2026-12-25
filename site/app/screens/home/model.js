@@ -103,6 +103,26 @@ export function checkCard(s, now) {
   return { id: 'check', icon: 'search', kicker: 'Last check', title: s.last.title || 'Your last check', value: null, badge: { text: v.word, tone: v.tone }, sub: `${ago(s.last.at, now)} \u00b7 ${plural(s.count, 'check')} on this device`, tone: v.tone === 'no' ? 'no' : 'gold', rows: [], cta: { text: 'See it', route: s.link.route } };
 }
 
+/**
+ * Setup or Health (screens/setup, screens/health). Once the Owner Console has reported (f.health) the card is the health
+ * score from those facts; before that, while no Leeway is paired, it is the way in to the setup wizard; else nothing.
+ */
+export function setupCard(f) {
+  const hs = f?.health;
+  if (hs?.state === 'ok') {
+    const facts = [hs.machine, hs.stopped ? 'payments stopped' : null, hs.ledgerOk === false ? 'ledger needs a look' : null].filter(Boolean).join(' \u00b7 ');
+    return {
+      id: 'health', icon: 'shield', kicker: 'Health', title: hs.score === null ? 'Health score' : 'health score', value: hs.score === null ? null : String(hs.score), unit: hs.score === null ? '' : 'of 100',
+      sub: `${hs.grade || 'From your Owner Console'}${facts ? ` \u00b7 ${facts}` : ''}. Paste doctor's output to score the rest.`,
+      tone: hs.stopped || hs.ledgerOk === false ? 'hold' : 'gold', rows: [], cta: { text: 'Open the health card', route: '#/health' },
+    };
+  }
+  const c = f?.console;
+  const unpaired = !c || c.state === 'signed-out' || c.state === 'off' || ((c.state === 'ok' || c.state === 'empty') && !c.paired);
+  if (!unpaired) return null;
+  return { id: 'setup', icon: 'bolt', kicker: 'Setup', title: 'Connect your agent', value: null, sub: 'Pick your client, the chains and the limits: one command protects it. Then check that it worked.', tone: 'gold', rows: [], cta: { text: 'Start setup', route: '#/setup' } };
+}
+
 /** Allowance Guard (screens/allowances, #/guard): a way in, no figures (a scan is the user's own, on demand). */
 export function approvalsCard(f) {
   return {
@@ -140,7 +160,7 @@ export function releaseCard(s) {
 
 /** The cards in screen order (the island hero uses the same ids). */
 export function cardsOf(f, now) {
-  return [consoleCard(f.console, now), alertsCard(f.alerts, now), crewCard(f.crew, f.at), dailyCard(f.daily, now), checkCard(f.check, now), approvalsCard(f), burnsCard(f.burns, now), releaseCard(f.release)];
+  return [consoleCard(f.console, now), setupCard(f), alertsCard(f.alerts, now), crewCard(f.crew, f.at), dailyCard(f.daily, now), checkCard(f.check, now), approvalsCard(f), burnsCard(f.burns, now), releaseCard(f.release)].filter(Boolean);
 }
 
 /** The focus card on top: what needs the user now (feed.attention), else a calm line. */

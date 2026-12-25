@@ -108,7 +108,20 @@ const ctxOf = ({ api = API, inTelegram = true, throwCode = null } = {}) => ({ tg
   const local = mem({ 'leeway.daily.v1': JSON.stringify({ v: 1, last: '2027-01-10', streak: 2, longest: 2, best: { '2027-01-10': { points: 40, outUsd: 12.5 } }, played: 2 }) });
   const f = await loadHome(ctxOf(), { data: data(), storage: { local, session: mem() }, now: () => NOW });
   const cards = cardsOf(f, NOW);
-  check('eight cards in order: console, alerts, crew, daily, check, approvals, burns, release', cards.map((c) => c.id).join() === 'console,alerts,crew,daily,check,approvals,burns,release');
+  check('eight cards in order (a paired Leeway, no health facts yet: no setup card): console, alerts, crew, daily, check, approvals, burns, release', cards.map((c) => c.id).join() === 'console,alerts,crew,daily,check,approvals,burns,release', cards.map((c) => c.id).join());
+  {
+    // Setup and Health (screens/setup, screens/health): the health score once the Owner Console reported; before that,
+    // with nothing paired, the way in to the setup wizard
+    const con = { kind: 'state', at: NOW - 60_000, seen: NOW, machine: 'laptop', stop: null, ledger: { ok: true, entries: 12 }, trust: { label: 'pinned', probation: false }, today: { daily_limit_usd: 50, per_tx_limit_usd: 25, spent_usd: 3 } };
+    const fh = await loadHome(ctxOf(), { data: data(), storage: { local: mem(), session: mem({ 'lw:health:console': JSON.stringify(con) }) }, now: () => NOW });
+    const hc = cardsOf(fh, NOW).find((c) => c.id === 'health');
+    check('health card: when the Owner Console reported, a score from those facts, into #/health', fh.health.state === 'ok' && hc && hc.cta.route === '#/health' && /laptop/.test(hc.sub) && cardsOf(fh, NOW)[1].id === 'health' && !cardsOf(fh, NOW).some((c) => c.id === 'setup'), JSON.stringify(hc));
+    const old = await loadHome(ctxOf(), { data: data(), storage: { local: mem(), session: mem({ 'lw:health:console': JSON.stringify({ ...con, at: NOW - 25 * H }) }) }, now: () => NOW });
+    check('health card: facts older than a day are not shown', old.health.state === 'none' && !cardsOf(old, NOW).some((c) => c.id === 'health'));
+    const so = await loadHome(ctxOf({ inTelegram: false }), { data: data(), storage: { local: mem(), session: mem() }, now: () => NOW });
+    const sc = cardsOf(so, NOW).find((c) => c.id === 'setup');
+    check('setup card: nothing paired (here signed out), "Connect your agent" into #/setup, second', sc && sc.title === 'Connect your agent' && sc.cta.route === '#/setup' && cardsOf(so, NOW)[1].id === 'setup');
+  }
   check('approvals card: into Allowance Guard (#/guard), no figure', (() => { const a = cards.find((c) => c.id === 'approvals'); return a.cta.route === '#/guard' && a.value === null && !a.muted; })());
   const by = Object.fromEntries(cards.map((c) => [c.id, c]));
   check('alerts card: the count and one row per latest alert, each to its alert page', by.alerts.value === '2' && by.alerts.rows.length === 2 && by.alerts.rows[0].route === '#/home/a/0123456789abcdef' && by.alerts.rows[0].title === 'New approval');

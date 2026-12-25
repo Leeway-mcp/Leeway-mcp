@@ -17,6 +17,7 @@ const VERDICTS = ['ok', 'careful', 'stop'];
 const ROUTES = {
   console: ['#/console', 'console'], alerts: ['#/crew/alerts', 'crew__alerts'], crew: ['#/crew/pass', 'crew__pass'],
   check: ['#/check', 'check'], daily: ['#/daily', 'daily'], burns: ['#/burns', 'burns'], release: ['#/about', 'about'],
+  health: ['#/health', 'health'], setup: ['#/setup', 'setup'],
 };
 const link = (route, startapp) => ({ route, startapp });
 const linkOf = (id) => link(...ROUTES[id]);
@@ -68,6 +69,21 @@ export function readConsoleSummary(storage, now) {
     if (v && Number.isInteger(v.pending) && v.pending >= 0 && v.pending < 1000 && Number.isFinite(v.at) && now - v.at >= 0 && now - v.at < CONSOLE_SUMMARY_MS) return v.pending;
   } catch { /* nothing published */ }
   return null;
+}
+
+/**
+ * The health facts the Owner Console last handed the Health screen (health/bridge.js: 'lw:health:console', this tab's
+ * sessionStorage, at most a day old), scored by health/score.js on its own (no doctor paste): null when there are none.
+ */
+export const HEALTH_MAX_MS = 24 * 60 * 60_000;
+async function healthSection(storage, now) {
+  let con = null;
+  try { con = JSON.parse(storage?.getItem('lw:health:console') ?? 'null'); } catch { con = null; }
+  if (!con || !Number.isFinite(con.at) || now - con.at > HEALTH_MAX_MS || now - con.at < -60_000) return { state: 'none', link: linkOf('health') };
+  let sc = null;
+  try { const S = await import('../health/score.js'); sc = S.scorecard({ con }); } catch { sc = null; }
+  const machine = typeof con.machine === 'string' ? con.machine.slice(0, 60) : null;
+  return { state: 'ok', link: linkOf('health'), at: con.at, machine, score: sc?.score ?? null, grade: sc?.grade ?? null, checked: sc?.checked ?? 0, total: sc?.total ?? 0, stopped: Boolean(con.stop?.since), ledgerOk: con.ledger ? con.ledger.ok === true : null };
 }
 
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => Object.prototype.hasOwnProperty.call(o, k)).map((k) => [k, o[k]]));
@@ -159,10 +175,11 @@ export async function loadHome(ctx, o = {}) {
   const apiP = signedIn && typeof ctx?.api === 'function'
     ? ctx.api('home', { signal: o.signal }).then((r) => (r && r.ok && r.v === 1 ? r : Promise.reject(new Error('bad answer'))), (e) => Promise.reject(e))
     : Promise.reject(Object.assign(new Error('signed out'), { code: 'no_telegram' }));
-  const [apiR, burnsR, releaseR] = await Promise.allSettled([
+  const [apiR, burnsR, releaseR, healthR] = await Promise.allSettled([
     apiP,
     dataP.then((d) => (d ? d.getBurns() : null)),
     dataP.then((d) => (d ? d.getRelease() : null)),
+    healthSection(local.session, now),
   ]);
   const api = apiR.status === 'fulfilled' ? apiR.value : null;
   const apiErr = apiR.status === 'rejected' ? apiR.reason : null;
@@ -179,6 +196,7 @@ export async function loadHome(ctx, o = {}) {
     daily: dailySection(api, local, now),
     burns: burnsSection(burnsR.status === 'fulfilled' ? burnsR.value : null),
     release: releaseSection(releaseR.status === 'fulfilled' ? releaseR.value : null),
+    health: healthR.status === 'fulfilled' ? healthR.value : { state: 'none', link: linkOf('health') },
   };
   f.attention = attentionOf(f, now);
   return f;

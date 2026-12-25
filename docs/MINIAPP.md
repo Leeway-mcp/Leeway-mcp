@@ -43,13 +43,18 @@ use `startapp=<id>__<sub>` (screens/home/deeplink.js checks them; anything else 
 `<tag>.<payload>` segment (`ctx.route.tail`, e.g. `#/policy/p1.<token>`); the address bar keeps only the path.
 
 The bottom bar has five tabs: **Home, Console, Check, Crew, More**. Home is the first screen. More holds the rest:
-Tools (Insights, Allowances, Policy Builder, Merchants, Verify), Play (Daily Break, Break the Limit), then Burns,
+Tools (Insights, Allowances, Policy Builder, Merchants, Verify, Setup, Health), Play (Daily Break, Break the Limit), then Burns,
 Receipts and About. Check has two segments: Payment (the check before you pay) and Approvals (Allowance Guard,
 screens/allowances: who can still spend your tokens, and the revoke handed to your own wallet; also `#/guard`). Screens
 other than Home's first paint load on first open (`lazyScreen` in screens/index.js). Home's hero is the island
 (screens/island, `mountHero`): six lighthouses with live windows, read from Home's own feed (no request of its own but
 the crew routes when a feed section fails); the 2D sea draws first and three.js loads only on capable devices.
 `#/island/<lighthouse>` (`startapp=island__<lighthouse>`) opens one window, as a screen under Home.
+Setup (`#/setup`, `#/setup/<step>`) walks the five steps of `npx leeway-mcp setup` (client, profile, limits, install,
+verify) and builds the command and the config it writes; step 3 offers the 1.10 agent templates only once the
+homepage names 1.10.0 or later as the latest release. Health (`#/health`) scores a pasted `doctor` output and the
+Owner Console's last state (health/bridge.js, this tab's sessionStorage, a day at most). Home shows "Connect your
+agent" while nothing is paired, and the health score once the Console has reported.
 
 Sound (`core/sound/`, Web Audio synthesis, no audio files): main.js makes one `createSound({ win, tg })` and hands it to
 the shell (`ctx.sound`; a silent stand-in without one). Tab, back and sheet sounds come from the shell; screens play

@@ -1,4 +1,4 @@
-// More: everything that is not a tab. Tools (Insights, Allowances, Policy Builder, Merchants, Verify), Play (Daily Break, Break the Limit),
+// More: everything that is not a tab. Tools (Insights, Allowances, Policy Builder, Merchants, Verify, Setup, Health), Play (Daily Break, Break the Limit),
 // then Burns, Receipts and About; the burn count is read live.
 import { getBurns } from '../../core/data.js';
 import { h, header, section, list, row, badge } from '../../ds/ui.js';
@@ -18,6 +18,8 @@ export function mount(root, ctx) {
     row({ icon: 'shield', title: 'Policy Builder', sub: SUB.policy, nav: '#/policy' }),
     row({ icon: 'spark', title: 'Merchants', sub: SUB.merchants, nav: '#/merchants' }),
     row({ icon: 'check', title: 'Verify', sub: SUB.verify, nav: '#/verify' }),
+    row({ icon: 'spark', title: 'Setup', sub: 'Protect your agent in 2 minutes', nav: '#/setup' }),
+    row({ icon: 'shield', title: 'Health', sub: 'Your doctor output, scored, with the fixes', nav: '#/health' }),
   ];
   const games = [
     row({ icon: 'bolt', title: 'Daily Break', sub: SUB.daily, nav: '#/daily' }),

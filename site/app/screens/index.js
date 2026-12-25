@@ -12,6 +12,8 @@ import * as moreScreen from './more/index.js';
 import * as burnsScreen from './burns/index.js';
 import * as receiptsScreen from './receipts/index.js';
 import * as aboutScreen from './about/index.js';
+import * as setupScreen from './setup/index.js';
+import * as healthScreen from './health/index.js';
 
 /**
  * The Crew Pass screen (feat/miniapp-crew) was written against CONTRACT.md alone: no `tab` in its meta, the
@@ -107,7 +109,7 @@ const lazy = Object.fromEntries(LAZY.map((e) => [e.meta.id, lazyScreen(e.meta, e
 // Break the Limit (the game, ui/play.js) moves from the bar to More > Play; its module keeps its own meta otherwise
 const playChild = Object.freeze({ meta: Object.freeze({ ...playScreen.meta, tab: false, parent: 'more', order: 61, title: 'Break the Limit' }), mount: playScreen.mount });
 
-export const SCREENS = [lazy.home, lazy.console, lazy.check, lazy.crew, moreScreen, lazy.allowances, lazy.island, lazy.insights, lazy.policy, lazy.merchants, lazy.verify, lazy.daily, playChild, burnsScreen, receiptsScreen, aboutScreen];
+export const SCREENS = [lazy.home, lazy.console, lazy.check, lazy.crew, moreScreen, lazy.allowances, lazy.island, lazy.insights, lazy.policy, lazy.merchants, lazy.verify, lazy.daily, setupScreen, healthScreen, playChild, burnsScreen, receiptsScreen, aboutScreen];
 
 // The first screen when a link names none, and old ids that still open something.
 export const DEFAULT_SCREEN = 'home';

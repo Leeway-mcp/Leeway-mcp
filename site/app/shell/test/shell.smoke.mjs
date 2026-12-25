@@ -93,7 +93,7 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
 
   // More and its children: push, back, the tab stays lit
   await p.ev(tap('.lw-tab[data-tab=more]'));
-  check('More lists Burns (with the live count), Receipts, What is Leeway', await p.until(`document.querySelector(".scr-more__v")?.textContent === "${burnsDoc.count} burns"`) && (await p.ev('[...document.querySelectorAll(".scr-more .lw-row__t")].map((e) => e.textContent).filter((t) => ["Burns", "Receipts", "What is Leeway"].includes(t)).join(",")')) === 'Burns,Receipts,What is Leeway');
+  check('More lists Setup, Health, Burns (with the live count), Receipts, What is Leeway', await p.until(`document.querySelector(".scr-more__v")?.textContent === "${burnsDoc.count} burns"`) && (await p.ev('[...document.querySelectorAll(".scr-more .lw-row__t")].map((e) => e.textContent).filter((t) => ["Setup", "Health", "Burns", "Receipts", "What is Leeway"].includes(t)).join(",")')) === 'Setup,Health,Burns,Receipts,What is Leeway');
   await sleep(700); await p.shot('phone-05-more', 300);
   await p.ev(tap('[data-nav="#/receipts"]'));
   check('push: More > Receipts, the More tab stays lit, an in-page back arrow shows', await p.until(`${SCREEN} === "receipts" && ${TAB} === "more"`) && (await p.until('getComputedStyle(document.querySelector(".scr-receipts .lw-head__back")).display !== "none"')));
