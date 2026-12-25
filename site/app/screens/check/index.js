@@ -74,7 +74,35 @@ export function mount(root, ctx) {
     go, examples);
   const out = h('section.ck-out', { 'aria-live': 'polite' });
   const hist = h('section.ck-hist');
-  root.append(form, out, hist);
+  // two segments: Payment (this check) and Approvals (Allowance Guard, screens/allowances, loaded on first open; it is
+  // also its own screen at #/guard). The segment shown is kept for this session.
+  const payPane = h('div.ck-pane', {}, form, out, hist);
+  const guardPane = h('div.ck-pane.ck-pane--guard.scr-allowances', { hidden: true });
+  let guard = null, guardP = null;
+  const showSeg = (k, user = false) => {
+    const approvals = k === 'approvals';
+    payPane.hidden = approvals; guardPane.hidden = !approvals;
+    write('seg', k);
+    if (user) { try { sound.play('tab'); } catch { /* sound is optional */ } }
+    if (approvals && !guardP) {
+      loadCss('screens/allowances/allowances.css');
+      guardP = import('../allowances/index.js').then((m) => { if (alive) guard = m.mount(guardPane, ctx); }, () => {
+        guardPane.textContent = '';
+        guardPane.append(h('p.ck-note', {}, 'Allowance Guard could not load. Check your connection and try again.'));
+        guardP = null;
+      });
+    }
+  };
+  const firstSeg = read('seg', 'payment') === 'approvals' ? 'approvals' : 'payment';
+  // the design system's segmented control (ds .lw-seg classes), built here: ds/ui.js pulls ui/fx.js, which needs a window
+  const seg = h('div.lw-seg.ck-seg', { role: 'tablist', 'aria-label': 'What to check' });
+  const segSet = (k) => { for (const b of seg.children) { const on = b.dataset.k === k; b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1; } };
+  for (const [k, label] of [['payment', 'Payment'], ['approvals', 'Approvals']]) {
+    seg.append(h('button.lw-seg__b', { type: 'button', role: 'tab', 'data-k': k, on: { click: () => { if (seg.querySelector('[aria-selected="true"]')?.dataset.k !== k) { segSet(k); showSeg(k, true); } } } }, label));
+  }
+  segSet(firstSeg);
+  root.append(seg, payPane, guardPane);
+  if (firstSeg === 'approvals') showSeg('approvals');
 
   function onInput() {
     const k = hintOf(input.value);
@@ -232,8 +260,19 @@ export function mount(root, ctx) {
   // a link may hand Check something to look at (#/check?url=…): it fills the field, the user taps Check
   const pre = prefillOf(ctx.route, typeof location !== 'undefined' ? location.hash : '');
   if (pre) { input.value = pre; onInput(); }
-  return { unmount() { alive = false; root.textContent = ''; root.classList.remove('scr-check'); }, run, enter() { input.focus({ preventScroll: true }); } };
+  return {
+    unmount() { alive = false; try { guard?.unmount?.(); } catch { /* gone */ } root.textContent = ''; root.classList.remove('scr-check'); },
+    run,
+    enter() { if (!payPane.hidden) input.focus({ preventScroll: true }); },
+  };
 }
 
+/** A screen's stylesheet, once (the shell loads it for a screen it mounts; Guard here is mounted by Check). */
+function loadCss(href) {
+  try {
+    if ([...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => l.getAttribute('href') === href)) return;
+    const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.append(l);
+  } catch { /* no document */ }
+}
 const fmtAmount = (n) => (n >= 1 ? n.toFixed(2).replace(/\.00$/, '') : String(Number(n.toFixed(6))));
 function svgSail() { return svgOf('0 0 40 40', '<use href="#sail"/>'); }

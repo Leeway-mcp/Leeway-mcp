@@ -5,6 +5,8 @@ import { ICONS as CREW_ICONS } from './crew/dom.js';
 import { ICONS as POLICY_ICONS } from './policy/dom.js';
 import { ICONS as EXPLORE_ICONS } from './merchants/dom.js';
 import { ICON_PATHS as HOME_ICONS } from './home/dom.js';
+// the Guard's shield with a keyhole (screens/allowances/index.js ICON_PATHS; repeated here so it stays lazy)
+const ALLOWANCE_ICONS = Object.freeze(['M12 3 5 6v5.5c0 4.3 3 7.9 7 9.5 4-1.6 7-5.2 7-9.5V6Z', 'M13.7 10.3a1.7 1.7 0 1 1-3.4 0 1.7 1.7 0 0 1 3.4 0Z', 'M12 12v3.4']);
 import * as playScreen from './play/index.js';
 import * as moreScreen from './more/index.js';
 import * as burnsScreen from './burns/index.js';
@@ -85,6 +87,7 @@ const child = (opts) => (m) => asChild(m, opts);
 //  policy  feat/miniapp-policy, under More; its share links are #/policy/p1.<token>
 //  merchants, verify  feat/miniapp-explore, under More, already shell screens; Verify's bundle is large (ledger-tools.js)
 //  insights  feat/miniapp-insights, under More (Tools, first row), already a shell screen
+//  allowances  feat/miniapp-allowances: Allowance Guard, under Check (its Approvals segment); #/guard is its alias
 //  island  feat/miniapp-island: Home's hero (home/index.js mounts it); as a screen only #/island/<lighthouse>, under Home
 export const LAZY = Object.freeze([
   { meta: freeze({ id: 'home', title: 'Home', icon: 'sail', iconPaths: HOME_ICONS.lighthouse, order: 0, needs: [], tab: true, kicker: 'Your harbour' }), load: () => import('./home/index.js'), adapt: null },
@@ -94,6 +97,7 @@ export const LAZY = Object.freeze([
   { meta: freeze({ id: 'crew', title: 'Crew', icon: 'shield', iconPaths: CREW_ICONS.shield, order: 30, needs: ['auth'], tab: true }), load: () => import('./crew/index.js'), adapt: tab({ order: 30, title: 'Crew' }) },
   { meta: freeze({ id: 'policy', title: 'Policy Builder', icon: 'logo', iconPaths: POLICY_ICONS.logo, order: 15, needs: [], parent: 'more', tail: true }), load: () => import('./policy/index.js'), adapt: child({ parent: 'more', tail: true, routeAsHash: true }) },
   { meta: Object.freeze({ id: 'merchants', title: 'Merchants', icon: 'store', iconPaths: Object.freeze([...EXPLORE_ICONS.store]), order: 30, needs: Object.freeze([]), parent: 'more', kicker: 'x402 index' }), load: () => import('./merchants/index.js'), adapt: null },
+  { meta: freeze({ id: 'allowances', title: 'Allowance Guard', icon: 'shield', iconPaths: ALLOWANCE_ICONS, order: 12, parent: 'check', needs: ['auth'], kicker: 'Allowance Guard' }), load: () => import('./allowances/index.js'), adapt: null },
   { meta: Object.freeze({ id: 'island', title: 'The island', icon: 'sail', order: 5, needs: Object.freeze([]), parent: 'home', kicker: 'Home' }), load: () => import('./island/index.js'), adapt: null },
   { meta: Object.freeze({ id: 'insights', title: 'Insights', icon: 'console', order: 8, needs: Object.freeze([]), parent: 'more', keep: true, kicker: 'Insights', iconPaths: Object.freeze(['M4 20V11', 'M10 20V5', 'M16 20v-6', 'M21 20H3']) }), load: () => import('./insights/index.js'), adapt: null },
   { meta: Object.freeze({ id: 'verify', title: 'Verify', icon: 'seal', iconPaths: Object.freeze([...EXPLORE_ICONS.seal]), order: 40, needs: Object.freeze([]), parent: 'more', kicker: 'Ledger and receipts' }), load: () => import('./verify/index.js'), adapt: null },
@@ -103,8 +107,8 @@ const lazy = Object.fromEntries(LAZY.map((e) => [e.meta.id, lazyScreen(e.meta, e
 // Break the Limit (the game, ui/play.js) moves from the bar to More > Play; its module keeps its own meta otherwise
 const playChild = Object.freeze({ meta: Object.freeze({ ...playScreen.meta, tab: false, parent: 'more', order: 61, title: 'Break the Limit' }), mount: playScreen.mount });
 
-export const SCREENS = [lazy.home, lazy.console, lazy.check, lazy.crew, moreScreen, lazy.island, lazy.insights, lazy.policy, lazy.merchants, lazy.verify, lazy.daily, playChild, burnsScreen, receiptsScreen, aboutScreen];
+export const SCREENS = [lazy.home, lazy.console, lazy.check, lazy.crew, moreScreen, lazy.allowances, lazy.island, lazy.insights, lazy.policy, lazy.merchants, lazy.verify, lazy.daily, playChild, burnsScreen, receiptsScreen, aboutScreen];
 
 // The first screen when a link names none, and old ids that still open something.
 export const DEFAULT_SCREEN = 'home';
-export const ALIASES = new Map([['game', 'play']]);
+export const ALIASES = new Map([['game', 'play'], ['guard', 'allowances']]);

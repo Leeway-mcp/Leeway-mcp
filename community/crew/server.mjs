@@ -56,6 +56,7 @@ import { createCheckModule } from './lib/miniapp/check.mjs';
 import { createDailyRoutes } from './lib/miniapp/daily.mjs';
 import { createHomeModule } from './lib/miniapp/home.mjs';
 import { PARAMS as APP, appLinksFromEnv } from './lib/miniapp/links.mjs';
+import { createAllowancesModule } from './lib/miniapp/allowances.mjs';
 import { makeNotifier } from './lib/watch/notifier.mjs';
 import { tr } from '../probot/i18n.mjs';
 import { RELAY_PREFIX as CONSOLE_PREFIX, createConsoleRelay } from './lib/miniapp/console-relay.mjs';
@@ -456,6 +457,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       check: createCheckModule({ walletsFor, log: (m) => log(`check: ${m}`) }),
       daily,
       home: createHomeModule({ store, sessionSecret: process.env.CREW_MINIAPP_SESSION_SECRET || '', console: () => consoleRelay, log: (m) => log(`app-api: ${m}`) }),
+      // Allowance Guard (lib/miniapp/allowances.mjs): approvals scan of a pasted or linked wallet, revoke calls built and checked
+      allowances: createAllowancesModule({ store, cfg, log: (m) => log(`allowances: ${m}`) }),
     } });
   if (!miniapp.auth.enabled) log('Mini App API off: needs CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET (32+ characters)');
   // Owner Console relay: CREW_CONSOLE_RELAY=1. Devices sign in with the Mini App session (the same auth as /app-api/*:

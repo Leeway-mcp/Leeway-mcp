@@ -161,6 +161,8 @@ const memStore = (o = {}) => ({ m: new Map(Object.entries(o)), getItem(k) { retu
   check('data: server errors are recorded per source', 'home' in d.state.err && 'me' in d.state.err && 'alerts' in d.state.err);
   check('data -> windows: crew/watch show no signal', windowModel('crew', d.state).state === 'error' && windowModel('watch', d.state).state === 'error');
 }
+check('check window: a second way in to Allowance Guard (#/guard)', windowModel('check', { inTelegram: true, now: NOW, check: [] }).alt?.nav === 'guard' && windowModel('check', { inTelegram: true, now: NOW, check: [{ verdict: 'ok', title: 'x', at: NOW }] }).alt?.nav === 'guard');
+
 /* ---------- hero mode: the Home feed (screens/home/feed.js, SCHEMA.md layer 2) ---------- */
 {
   const link = { route: '#/x', startapp: 'x' };

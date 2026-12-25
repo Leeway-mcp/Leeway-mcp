@@ -27,6 +27,9 @@
 // approve(token, spender, 0, 0) through send_transaction. Both run Leeway's normal gate (simulation, policy, owner
 // approval when the policy asks); this module never signs. docs/ALLOWANCES.md.
 import { encodeFunctionData, keccak256, toBytes, formatUnits, hexToString } from 'viem';
+import { classifyLogError, scanLogs } from './logscan.js';
+
+export { classifyLogError };
 
 export const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -78,72 +81,16 @@ const addrTopic = (a) => `0x${'0'.repeat(24)}${lc(a).slice(2)}`;
 const topicAddr = (t) => (typeof t === 'string' && /^0x0{24}[0-9a-f]{40}$/i.test(t) ? `0x${lc(t).slice(26)}` : null);
 const msg = (e) => String(e?.message ?? e).replace(/^RPC error: /, '').slice(0, 200);
 
-/** What an RPC error from eth_getLogs means for the scan. */
-export function classifyLogError(e) {
-  const m = msg(e);
-  const limit = /(?:maximum block range|block range (?:limit|is|of)|only|max(?:imum)? (?:range|blocks?)|up to|limited to)\D{0,24}(\d{3,9})/i.exec(m);
-  if (limit && /range|block|span/i.test(m)) return { kind: 'range', limit: Number(limit[1]) };
-  if (/specify an address|add an address|address (?:filter|is required|must)|requires? an? address/i.test(m)) return { kind: 'address_required' };
-  // publicnode answers its archive limit with HTTP 403, and data.js rpc() keeps only the status: a 403 counts as that
-  if (e?.status === 403 || /\b403\b|archive|pruned|missing trie|header not found|not available|history|too old|before.*(?:genesis|start)/i.test(m)) return { kind: 'archive' };
-  if (e?.status === 429 || /\b429\b|rate.?limit|too many requests|capacity|throttl/i.test(m)) return { kind: 'rate_limited' };
-  if (/range|too many|more than|result|limit|exceed|response size|timeout|timed out|aborted/i.test(m)) return { kind: 'range' };
-  return { kind: 'other' };
-}
-
 /**
- * Approval logs of `owner`, newest first, from `latest` back to `fromBlock`. Never throws: what could not be read is in
- * `warnings`, and `oldest` is the oldest block actually covered without a gap reported.
+ * Approval logs of `owner`, newest first, from `latest` back to `fromBlock` (logscan.js scanLogs). Never throws: what
+ * could not be read is in `warnings`, and `oldest` is the oldest block actually covered without a gap reported.
  */
 export async function scanApprovalLogs({ rpc, chain, owner, latest, fromBlock, tokens = [], chunk = 50_000, minChunk = 500, maxRequests = 200, parallel = 4, sleep }) {
   const topics = [[TOPICS.approval, TOPICS.p2Approval, TOPICS.p2Permit], addrTopic(owner)];
-  const filtered = [...new Set([...tokens.map(lc), PERMIT2])];
-  let mode = 'open', size = Math.max(minChunk, chunk), to = latest, requests = 0, retries = 0, oldest = latest + 1, calibrated = false;
-  const logs = [], warnings = [], gaps = [];
-  let stop = null;
-  const query = (from, upto) => rpc(chain, 'eth_getLogs', [{ ...(mode === 'tokens' && { address: filtered }), fromBlock: hex(from), toBlock: hex(upto), topics }])
-    .then((out) => { if (!Array.isArray(out)) throw new Error('eth_getLogs returned no list'); return { out }; }, (e) => ({ e }));
-  while (to >= fromBlock) {
-    if (requests >= maxRequests) { stop = `stopped after ${requests} log requests (the request budget, --max-requests)`; break; }
-    // newest first; once a chunk size worked, the next few ranges are asked in parallel and taken in order up to the
-    // first failure (whatever came back after it is asked again with the adjusted size)
-    const ranges = [];
-    for (let t = to, n = calibrated ? Math.min(parallel, maxRequests - requests) : 1; n > 0 && t >= fromBlock; n--) { const f = Math.max(fromBlock, t - size + 1); ranges.push([f, t]); t = f - 1; }
-    requests += ranges.length;
-    const results = await Promise.all(ranges.map(([f, t]) => query(f, t)));
-    let failed = null;
-    for (let i = 0; i < results.length; i++) {
-      if (results[i].e) { failed = { e: results[i].e, from: ranges[i][0], to: ranges[i][1] }; break; }
-      logs.push(...results[i].out);
-      oldest = ranges[i][0]; to = ranges[i][0] - 1; retries = 0; calibrated = true;
-    }
-    if (!failed) continue;
-    const { e, from } = failed;
-    {
-      const c = classifyLogError(e);
-      if (c.kind === 'address_required' && mode === 'open') {
-        mode = 'tokens';
-        warnings.push(`this RPC refuses log queries without an address: scanned only the ${filtered.length - 1} candidate token(s) and Permit2 (approvals on other tokens are not seen; point LEEWAY_RPC_${chain.toUpperCase().replace(/-/g, '_')} at a node that allows address-less log queries)`);
-        continue;
-      }
-      if (c.kind === 'rate_limited' && retries < 2) { retries++; calibrated = false; await sleep(800 * retries); continue; }
-      if ((c.kind === 'range' || c.kind === 'archive') && to - from + 1 > minChunk) {
-        size = c.limit && c.limit < to - from + 1 ? Math.max(minChunk, c.limit) : Math.max(minChunk, Math.floor((to - from + 1) / 2));
-        calibrated = false; // one at a time again until a range of the new size works
-        continue;
-      }
-      if (c.kind === 'archive') { stop = `the RPC keeps no older logs (${msg(e)})`; break; }
-      if (c.kind === 'rate_limited') { stop = `rate-limited by the RPC (${msg(e)})`; break; }
-      // anything else: skip this range, say so, go on (three in a row: the RPC is not answering, stop)
-      gaps.push({ from, to, error: msg(e) });
-      to = from - 1; retries = 0;
-      if (gaps.length >= 3 && gaps.slice(-3).every((g, i, a) => i === 0 || g.to === a[i - 1].from - 1)) { stop = `the RPC failed three ranges in a row (${msg(e)})`; break; }
-    }
-  }
-  if (stop) warnings.push(`log scan incomplete: ${stop}; covered blocks ${oldest > latest ? 'none' : `${oldest}..${latest}`}`);
-  for (const g of gaps.slice(0, 5)) warnings.push(`log scan skipped blocks ${g.from}..${g.to}: ${g.error}`);
-  if (gaps.length > 5) warnings.push(`log scan skipped ${gaps.length - 5} more range(s)`);
-  return { logs, warnings, requests, mode, oldest: oldest > latest ? null : oldest, complete: !stop && !gaps.length && oldest <= fromBlock };
+  const addresses = [...new Set([...tokens.map(lc), PERMIT2])];
+  const addressRequiredWarning = (f) => `this RPC refuses log queries without an address: scanned only the ${f.length - 1} candidate token(s) and Permit2 (approvals on other tokens are not seen; point LEEWAY_RPC_${chain.toUpperCase().replace(/-/g, '_')} at a node that allows address-less log queries)`;
+  const { gaps, ...r } = await scanLogs({ rpc, chain, latest, fromBlock, topics, addresses, addressRequiredWarning, chunk, minChunk, maxRequests, parallel, ...(sleep && { sleep }) });
+  return { ...r, mode: r.mode === 'addresses' ? 'tokens' : r.mode };
 }
 
 /**

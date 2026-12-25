@@ -167,6 +167,7 @@ export function mount(root, ctx = {}, opts = {}) {
       const cta = h('button.isl-btn.isl-btn--gold', { attrs: { type: 'button' }, on: { click: () => act(m.cta) } }, [m.cta.telegram ? icon('tg') : null, h('span', { text: m.cta.text })]);
       actions.push(cta);
     }
+    if (m.alt) actions.push(h('button.isl-btn.isl-btn--ghost', { attrs: { type: 'button' }, data: { alt: m.alt.nav }, on: { click: () => act(m.alt) } }, [h('span', { text: m.alt.text })]));
     if (m.link) actions.push(h('button.isl-btn.isl-btn--ghost', { attrs: { type: 'button' }, on: { click: () => { haptic('light'); openLink(m.link.href); } } }, [h('span', { text: m.link.text }), icon('ext')]));
     win.replaceChildren(...[
       h('div.isl-win__grab', { attrs: { 'aria-hidden': 'true' } }),

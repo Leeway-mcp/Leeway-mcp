@@ -86,7 +86,8 @@ export function setAmount(el, value, { currency = '$', decimals = 2 } = {}) {
   const n = typeof value === 'number' ? value : Number.NaN;
   if (!Number.isFinite(n)) { el.append(h('span.lw-amt__int', { text: '—' })); el.setAttribute('aria-label', 'unknown'); return el; }
   const [int, dec] = Math.abs(n).toFixed(decimals).split('.');
-  el.append(h('span.lw-amt__cur', { text: `${n < 0 ? '−' : ''}${currency}` }), h('span.lw-amt__int', { text: Number(int).toLocaleString('en-US') }), dec ? h('span.lw-amt__dec', { text: `.${dec}` }) : null);
+  // no cents part (decimals 0): nothing appended for it (Element.append would write a literal "null")
+  el.append(...[h('span.lw-amt__cur', { text: `${n < 0 ? '−' : ''}${currency}` }), h('span.lw-amt__int', { text: Number(int).toLocaleString('en-US') }), dec ? h('span.lw-amt__dec', { text: `.${dec}` }) : null].filter(Boolean));
   el.setAttribute('aria-label', `${n < 0 ? 'minus ' : ''}${currency}${Number(int).toLocaleString('en-US')}${dec ? `.${dec}` : ''}`);
   return el;
 }

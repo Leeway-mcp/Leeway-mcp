@@ -43,7 +43,9 @@ use `startapp=<id>__<sub>` (screens/home/deeplink.js checks them; anything else 
 `<tag>.<payload>` segment (`ctx.route.tail`, e.g. `#/policy/p1.<token>`); the address bar keeps only the path.
 
 The bottom bar has five tabs: **Home, Console, Check, Crew, More**. Home is the first screen. More holds the rest:
-Tools (Policy Builder, Merchants, Verify), Play (Daily Break, Break the Limit), then Burns, Receipts and About. Screens
+Tools (Insights, Allowances, Policy Builder, Merchants, Verify), Play (Daily Break, Break the Limit), then Burns,
+Receipts and About. Check has two segments: Payment (the check before you pay) and Approvals (Allowance Guard,
+screens/allowances: who can still spend your tokens, and the revoke handed to your own wallet; also `#/guard`). Screens
 other than Home's first paint load on first open (`lazyScreen` in screens/index.js). Home's hero is the island
 (screens/island, `mountHero`): six lighthouses with live windows, read from Home's own feed (no request of its own but
 the crew routes when a feed section fails); the 2D sea draws first and three.js loads only on capable devices.

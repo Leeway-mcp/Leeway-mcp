@@ -120,3 +120,7 @@
   .scr-check .ck-card, .scr-check .ck-load__list li { transition: none; animation: none; opacity: 1; transform: none; }
   .scr-check .ck-card.is-in .ck-stamp, .scr-check .ck-load__ring { animation: none; }
 }
+/* Payment / Approvals segments (Approvals mounts Allowance Guard, screens/allowances) */
+.scr-check .ck-seg { margin: 4px 0 14px; }
+.scr-check .ck-pane[hidden] { display: none; }
+.scr-check .ck-note { margin: 16px 2px; color: var(--mute, rgba(244, 241, 234, .55)); font-size: 14px; }

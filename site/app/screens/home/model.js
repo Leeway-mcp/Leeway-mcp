@@ -103,6 +103,15 @@ export function checkCard(s, now) {
   return { id: 'check', icon: 'search', kicker: 'Last check', title: s.last.title || 'Your last check', value: null, badge: { text: v.word, tone: v.tone }, sub: `${ago(s.last.at, now)} \u00b7 ${plural(s.count, 'check')} on this device`, tone: v.tone === 'no' ? 'no' : 'gold', rows: [], cta: { text: 'See it', route: s.link.route } };
 }
 
+/** Allowance Guard (screens/allowances, #/guard): a way in, no figures (a scan is the user's own, on demand). */
+export function approvalsCard(f) {
+  return {
+    id: 'approvals', icon: 'shield', kicker: 'Allowance Guard', title: 'Approvals: scan your wallet', value: null,
+    sub: 'Who can still spend your tokens, on 11 chains. Read-only: Leeway never signs; a revoke is sent by your own wallet.',
+    tone: 'gold', muted: !f?.signedIn, rows: [], cta: f?.signedIn ? { text: 'Scan approvals', route: '#/guard' } : { text: 'Open in Telegram', href: 'https://t.me/LeewayProBot/app' },
+  };
+}
+
 export function dailyCard(s, now) {
   const title = s.scenario?.title || `Daily Break #${s.number}`;
   const played = s.playedToday;
@@ -131,7 +140,7 @@ export function releaseCard(s) {
 
 /** The cards in screen order (the island hero uses the same ids). */
 export function cardsOf(f, now) {
-  return [consoleCard(f.console, now), alertsCard(f.alerts, now), crewCard(f.crew, f.at), dailyCard(f.daily, now), checkCard(f.check, now), burnsCard(f.burns, now), releaseCard(f.release)];
+  return [consoleCard(f.console, now), alertsCard(f.alerts, now), crewCard(f.crew, f.at), dailyCard(f.daily, now), checkCard(f.check, now), approvalsCard(f), burnsCard(f.burns, now), releaseCard(f.release)];
 }
 
 /** The focus card on top: what needs the user now (feed.attention), else a calm line. */

@@ -108,7 +108,8 @@ const ctxOf = ({ api = API, inTelegram = true, throwCode = null } = {}) => ({ tg
   const local = mem({ 'leeway.daily.v1': JSON.stringify({ v: 1, last: '2027-01-10', streak: 2, longest: 2, best: { '2027-01-10': { points: 40, outUsd: 12.5 } }, played: 2 }) });
   const f = await loadHome(ctxOf(), { data: data(), storage: { local, session: mem() }, now: () => NOW });
   const cards = cardsOf(f, NOW);
-  check('seven cards in order: console, alerts, crew, daily, check, burns, release', cards.map((c) => c.id).join() === 'console,alerts,crew,daily,check,burns,release');
+  check('eight cards in order: console, alerts, crew, daily, check, approvals, burns, release', cards.map((c) => c.id).join() === 'console,alerts,crew,daily,check,approvals,burns,release');
+  check('approvals card: into Allowance Guard (#/guard), no figure', (() => { const a = cards.find((c) => c.id === 'approvals'); return a.cta.route === '#/guard' && a.value === null && !a.muted; })());
   const by = Object.fromEntries(cards.map((c) => [c.id, c]));
   check('alerts card: the count and one row per latest alert, each to its alert page', by.alerts.value === '2' && by.alerts.rows.length === 2 && by.alerts.rows[0].route === '#/home/a/0123456789abcdef' && by.alerts.rows[0].title === 'New approval');
   check('crew card: "Counting down" and a countdown to active from the server clock', by.crew.badge.text === 'Counting down' && by.crew.countdown.until === NOW + 5 * H && by.crew.meter.pct === 100);

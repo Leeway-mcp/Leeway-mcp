@@ -126,6 +126,7 @@ check('app: the default screen and every alias target are registered', appReg.ha
   check('app: the lazy screens are the registered ones', S2.LAZY.every((e) => S2.SCREENS.find((x) => x.meta.id === e.meta.id)?.meta === e.meta));
 }
 check('app: the tab bar is Home, Console, Check, Crew, More (five tabs)', appReg.tabs().map((s) => s.meta.id).join(',') === 'home,console,check,crew,more', appReg.tabs().map((s) => s.meta.id).join(','));
+check('app: Allowance Guard is not a tab: under Check, #/guard opens it', appReg.has('allowances') && !appReg.get('allowances').meta.tab && appReg.get('allowances').meta.parent === 'check' && S.ALIASES.get('guard') === 'allowances' && R.parseRoute('#/guard', appReg, S.ALIASES)?.id === 'allowances');
 check('app: the island is Home\'s hero, not a tab: #/island/<lighthouse> opens under Home', appReg.has('island') && !appReg.get('island').meta.tab && appReg.get('island').meta.parent === 'home' && appReg.children('home').map((x) => x.meta.id).join() === 'island');
 check('app: Home is the first screen; #/home is no longer an alias', S.DEFAULT_SCREEN === 'home' && !S.ALIASES.has('home') && S.ALIASES.get('game') === 'play');
 check('app: More holds the tools (Insights, Policy, Merchants, Verify), Play (Daily Break, Break the Limit), Burns, Receipts, About', appReg.children('more').map((s) => s.meta.id).sort().join(',') === 'about,burns,daily,insights,merchants,play,policy,receipts,verify', appReg.children('more').map((s) => s.meta.id).join(','));

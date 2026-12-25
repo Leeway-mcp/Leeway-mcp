@@ -220,6 +220,9 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
   await p.ev('location.hash = "#/crew"'); await sleep(1300); await p.shot('desktop-02-crew', 0);
   await p.ev('location.hash = "#/more"'); await sleep(1300); await p.shot('desktop-03-more', 0);
   check('desktop: no error, no CSP violation', (await pageErrors(p)).length === 0, (await pageErrors(p)).join(' | '));
+  // ds amount(): whole amounts (decimals 0) have no cents part and no stray "null"; the rest keep their cents
+  const amt = await p.ev(`import('/app/ds/ui.js').then((m) => [m.amount(1234.4, { decimals: 0 }).textContent, m.amount(12.5).textContent, m.amount(-3, { decimals: 0 }).textContent, m.amount(NaN).textContent].join('|'))`);
+  check('ds amount: "$1,234" with decimals 0 (no "null"), "$12.50", "−$3", "—"', amt === '$1,234|$12.50|−$3|—', amt);
   if (dist) { await p.close(); } else {
   await p.go(`${origin}/app/dev/styleguide.html`);
   check('styleguide: renders every section', await p.until('document.querySelectorAll(".sg-sec").length >= 11'), String(await p.ev('document.querySelectorAll(".sg-sec").length')));

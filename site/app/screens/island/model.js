@@ -139,6 +139,8 @@ export function watchOf(d) {
 }
 
 /* ---------------- windows ---------------- */
+// the Check lighthouse's second way in: Allowance Guard (#/guard, screens/allowances), who can still spend your tokens
+const GUARD = Object.freeze({ text: 'Scan approvals', nav: 'guard' });
 const gate = (lh) => ({
   state: 'gate', title: 'Open in', accent: 'Telegram.',
   line: `${lh.name} reads your own Leeway account. Open the Leeway app in Telegram to see it here.`,
@@ -221,13 +223,13 @@ export function windowModel(id, d = {}) {
     case 'check': {
       const hist = Array.isArray(d.check) ? d.check : [];
       const last = hist[0];
-      if (!last) return { ...base, state: 'empty', title: 'Check', accent: 'before you pay.', line: 'Paste an address, a payment link or an x402 URL. leeway-mcp\'s own checks answer OK, Careful or Stop.', rows: [], cta: { text: 'Check an address', nav: 'check' }, pin: null };
+      if (!last) return { ...base, state: 'empty', title: 'Check', accent: 'before you pay.', line: 'Paste an address, a payment link or an x402 URL. leeway-mcp\'s own checks answer OK, Careful or Stop.', rows: [], cta: { text: 'Check an address', nav: 'check' }, alt: GUARD, pin: null };
       const v = VERDICT[last.verdict];
       const rows = [{ k: 'Last check', v: v.word, tone: v.tone }];
       if (last.title) rows.push({ k: 'Subject', v: last.title, mono: true });
       if (last.at) rows.push({ k: 'When', v: ago(last.at, now) });
       if (hist.length > 1) rows.push({ k: 'This session', v: plural(hist.length, 'check') });
-      return { ...base, state: 'live', title: 'Last word:', accent: `${v.word}.`, line: 'From this session on this device.', rows, cta: { text: 'Check an address', nav: 'check' }, pin: v.word, pinTone: v.tone };
+      return { ...base, state: 'live', title: 'Last word:', accent: `${v.word}.`, line: 'From this session on this device.', rows, cta: { text: 'Check an address', nav: 'check' }, alt: GUARD, pin: v.word, pinTone: v.tone };
     }
     case 'daily': {
       const today = dayKey(now);

@@ -1,0 +1,374 @@
+{
+ "ok": true,
+ "v": 1,
+ "chain": "ethereum",
+ "chainId": 1,
+ "name": "Ethereum",
+ "explorer": "https://etherscan.io",
+ "owner": "0x5eed00000000000000000000000000000000a11c",
+ "at": "2026-12-25T00:00:00.000Z",
+ "days": 90,
+ "coverage": {
+  "state": "full",
+  "reasons": [],
+  "window": {
+   "days": 90,
+   "fromBlock": 20852000,
+   "toBlock": 21500000,
+   "fromDate": "2026-09-26"
+  },
+  "logFilter": "all",
+  "nft": "scanned",
+  "alwaysRead": 24,
+  "logRequests": 13,
+  "pairsRead": 28
+ },
+ "summary": {
+  "open": 6,
+  "revokeNow": 2,
+  "revoke": 3,
+  "review": 1,
+  "ok": 0,
+  "unlimited": 5,
+  "nft": 1,
+  "usdAtRisk": 7700,
+  "revokedSeen": 1,
+  "permit2Expired": 0
+ },
+ "rows": [
+  {
+   "id": "permit2:0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2:0x61319999999999999999999999999999999937b5",
+   "kind": "permit2",
+   "severity": "critical",
+   "verdict": "revoke_now",
+   "token": {
+    "address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+    "symbol": "WETH",
+    "decimals": 18,
+    "known": true
+   },
+   "spender": {
+    "address": "0x61319999999999999999999999999999999937b5",
+    "label": null,
+    "type": "contract",
+    "lookalikeOf": {
+     "address": "0x6131b5fae19ea4f9d964eac0408e4408b66337b5",
+     "label": "KyberSwap router"
+    },
+    "reputation": {
+     "status": "clean",
+     "flags": []
+    }
+   },
+   "amount": {
+    "raw": "1461501637330902918203684832716283019655932542975",
+    "unlimited": true,
+    "human": "unlimited"
+   },
+   "expiration": "2028-01-29T00:00:00.000Z",
+   "lastApproval": {
+    "block": 21495000,
+    "date": "2026-12-24",
+    "estimated": true
+   },
+   "ageDays": 1,
+   "atRisk": {
+    "priced": true,
+    "usd": 6000,
+    "amount": "2",
+    "balance": "2"
+   },
+   "reasons": [
+    {
+     "code": "lookalike_spender",
+     "severity": "critical",
+     "text": "The spender imitates KyberSwap router (0x6131…37b5): same first and last characters, a different address. A classic phishing trick."
+    },
+    {
+     "code": "unlimited_unknown_spender",
+     "severity": "high",
+     "text": "Unlimited: this contract can move all your WETH at any time, and Leeway does not know it."
+    },
+    {
+     "code": "long_expiry",
+     "severity": "low",
+     "text": "This Permit2 allowance stays valid until 2028-01-29."
+    }
+   ],
+   "revoke": {
+    "chainId": 1,
+    "to": "0x000000000022d473030f116ddee9f6b43ac78ba3",
+    "data": "0x87517c45000000000000000000000000c02aaa39b223fe8d0a0e5c4f27ead9083c756cc200000000000000000000000061319999999999999999999999999999999937b500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "value": "0x0",
+    "call": "Permit2 approve(token, spender, 0, 0)"
+   }
+  },
+  {
+   "id": "erc20:0xdac17f958d2ee523a2206206994597c13d831ec7:0xdead00000000000000000000000000000000beef",
+   "kind": "erc20",
+   "severity": "critical",
+   "verdict": "revoke_now",
+   "token": {
+    "address": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+    "symbol": "USDT",
+    "decimals": 6,
+    "known": true
+   },
+   "spender": {
+    "address": "0xdead00000000000000000000000000000000beef",
+    "label": null,
+    "type": "eoa",
+    "reputation": {
+     "status": "flagged",
+     "flags": [
+      "stealing attack",
+      "phishing activities"
+     ]
+    }
+   },
+   "amount": {
+    "raw": "500000000",
+    "unlimited": false,
+    "human": "500"
+   },
+   "lastApproval": {
+    "block": 21480000,
+    "date": "2026-12-22",
+    "estimated": true
+   },
+   "ageDays": 3,
+   "atRisk": {
+    "priced": true,
+    "usd": 200,
+    "amount": "200",
+    "balance": "200"
+   },
+   "reasons": [
+    {
+     "code": "flagged_spender",
+     "severity": "critical",
+     "text": "GoPlus flags this spender: stealing attack, phishing activities."
+    },
+    {
+     "code": "spender_eoa",
+     "severity": "medium",
+     "text": "Approval to a plain wallet, not a contract. Apps never need this; drainers do."
+    }
+   ],
+   "revoke": {
+    "chainId": 1,
+    "to": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+    "data": "0x095ea7b3000000000000000000000000dead00000000000000000000000000000000beef0000000000000000000000000000000000000000000000000000000000000000",
+    "value": "0x0",
+    "call": "approve(spender, 0)"
+   }
+  },
+  {
+   "id": "erc20:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48:0x7a250d5630b4cf539739df2c5dacb4c659f2488d",
+   "kind": "erc20",
+   "severity": "high",
+   "verdict": "revoke",
+   "token": {
+    "address": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+    "symbol": "USDC",
+    "decimals": 6,
+    "known": true
+   },
+   "spender": {
+    "address": "0x7a250d5630b4cf539739df2c5dacb4c659f2488d",
+    "label": null,
+    "type": "contract",
+    "reputation": {
+     "status": "clean",
+     "flags": []
+    }
+   },
+   "amount": {
+    "raw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+    "unlimited": true,
+    "human": "unlimited"
+   },
+   "lastApproval": {
+    "block": 21300000,
+    "date": "2026-11-27",
+    "estimated": true
+   },
+   "ageDays": 28,
+   "atRisk": {
+    "priced": true,
+    "usd": 1500,
+    "amount": "1500",
+    "balance": "1500"
+   },
+   "reasons": [
+    {
+     "code": "unlimited_unknown_spender",
+     "severity": "high",
+     "text": "Unlimited: this contract can move all your USDC at any time, and Leeway does not know it."
+    }
+   ],
+   "revoke": {
+    "chainId": 1,
+    "to": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+    "data": "0x095ea7b30000000000000000000000007a250d5630b4cf539739df2c5dacb4c659f2488d0000000000000000000000000000000000000000000000000000000000000000",
+    "value": "0x0",
+    "call": "approve(spender, 0)"
+   }
+  },
+  {
+   "id": "erc20:0x1111111111111111111111111111111111111111:0x2222222222222222222222222222222222222222",
+   "kind": "erc20",
+   "severity": "high",
+   "verdict": "revoke",
+   "token": {
+    "address": "0x1111111111111111111111111111111111111111",
+    "symbol": "FREE-AIRDROP",
+    "decimals": 18,
+    "known": false
+   },
+   "spender": {
+    "address": "0x2222222222222222222222222222222222222222",
+    "label": null,
+    "type": "eoa",
+    "reputation": {
+     "status": "clean",
+     "flags": []
+    }
+   },
+   "amount": {
+    "raw": "1000000000000000000000000000000",
+    "unlimited": true,
+    "human": "unlimited"
+   },
+   "lastApproval": {
+    "block": 21499000,
+    "date": "2026-12-24",
+    "estimated": true
+   },
+   "ageDays": 1,
+   "atRisk": {
+    "priced": false,
+    "usd": null,
+    "amount": null
+   },
+   "reasons": [
+    {
+     "code": "spender_eoa",
+     "severity": "high",
+     "text": "Unlimited approval to a plain wallet, not a contract. Apps never need this; drainers do."
+    }
+   ],
+   "revoke": {
+    "chainId": 1,
+    "to": "0x1111111111111111111111111111111111111111",
+    "data": "0x095ea7b300000000000000000000000022222222222222222222222222222222222222220000000000000000000000000000000000000000000000000000000000000000",
+    "value": "0x0",
+    "call": "approve(spender, 0)"
+   }
+  },
+  {
+   "id": "nft:0xbc4ca0eda7647a8ab7c2061c2e118a18a936f13d:0x1e0049783f008a0085193e00003d00cd54003c71",
+   "kind": "nft",
+   "severity": "high",
+   "verdict": "revoke",
+   "token": {
+    "address": "0xbc4ca0eda7647a8ab7c2061c2e118a18a936f13d",
+    "symbol": "BoredApeYachtClub",
+    "decimals": null,
+    "known": false,
+    "collection": true
+   },
+   "spender": {
+    "address": "0x1e0049783f008a0085193e00003d00cd54003c71",
+    "label": null,
+    "type": "contract",
+    "reputation": {
+     "status": "clean",
+     "flags": []
+    }
+   },
+   "amount": {
+    "raw": null,
+    "unlimited": true,
+    "human": "all items"
+   },
+   "lastApproval": {
+    "block": 21470000,
+    "date": "2026-12-20",
+    "estimated": false
+   },
+   "ageDays": 4,
+   "atRisk": {
+    "priced": false,
+    "usd": null,
+    "amount": null
+   },
+   "reasons": [
+    {
+     "code": "unlimited_unknown_spender",
+     "severity": "high",
+     "text": "Unlimited: this contract can move every NFT of the collection at any time, and Leeway does not know it."
+    }
+   ],
+   "revoke": {
+    "chainId": 1,
+    "to": "0xbc4ca0eda7647a8ab7c2061c2e118a18a936f13d",
+    "data": "0xa22cb4650000000000000000000000001e0049783f008a0085193e00003d00cd54003c710000000000000000000000000000000000000000000000000000000000000000",
+    "value": "0x0",
+    "call": "setApprovalForAll(operator, false)"
+   }
+  },
+  {
+   "id": "erc20:0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2:0x000000000022d473030f116ddee9f6b43ac78ba3",
+   "kind": "erc20",
+   "severity": "low",
+   "verdict": "review",
+   "token": {
+    "address": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+    "symbol": "WETH",
+    "decimals": 18,
+    "known": true
+   },
+   "spender": {
+    "address": "0x000000000022d473030f116ddee9f6b43ac78ba3",
+    "label": "Permit2",
+    "type": "contract",
+    "reputation": {
+     "status": "known",
+     "flags": []
+    }
+   },
+   "amount": {
+    "raw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+    "unlimited": true,
+    "human": "unlimited"
+   },
+   "lastApproval": {
+    "block": 21100000,
+    "date": "2026-10-30",
+    "estimated": true
+   },
+   "ageDays": 56,
+   "atRisk": {
+    "priced": true,
+    "usd": 6000,
+    "amount": "2",
+    "balance": "2"
+   },
+   "reasons": [
+    {
+     "code": "unlimited_permit2",
+     "severity": "low",
+     "text": "Unlimited to Permit2: the usual Permit2 setup. What Permit2 lets each app move is listed as its own rows."
+    }
+   ],
+   "revoke": {
+    "chainId": 1,
+    "to": "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+    "data": "0x095ea7b3000000000000000000000000000000000022d473030f116ddee9f6b43ac78ba30000000000000000000000000000000000000000000000000000000000000000",
+    "value": "0x0",
+    "call": "approve(spender, 0)"
+   }
+  }
+ ]
+}
