@@ -372,7 +372,7 @@ export function suggestKey(key) {
 }
 /**
  * The LEEWAY_* names in an environment (an MCP client entry's env block, a shell) that are no setting of KNOWN_KEYS, each
- * with the closest known one: Leeway ignores them, so a typo there (`LEEWAY_PER_TX_LIMT_USD=1`) leaves the default in
+ * with the closest known one: Leeway ignores them, so a typo there (PER_TX_LIMT for the per-transaction limit) leaves the default in
  * force, where config.env refuses the same key (hands-on review 1.10, F9; doctor and `doctor --client` show them).
  * @returns {{key: string, suggest: string|null}[]}
  */
