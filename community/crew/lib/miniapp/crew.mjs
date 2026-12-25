@@ -166,10 +166,12 @@ export function createCrewRoutes(o) {
     return { status: 200, body: { ok: true, removed: Number(id) } };
   }
 
+  let alertsStmt = null; // prepared once per store (every home screen reads it)
+  const alertsQuery = () => alertsStmt || (alertsStmt = store.db.prepare(`SELECT a.id, a.watch_id, a.kind, a.chain, a.tx_hash, a.summary, a.created, w.address FROM alerts a JOIN watches w ON w.id = a.watch_id
+      WHERE w.member_id = ? ORDER BY a.created DESC, a.id DESC LIMIT ?`));
   function alerts(sub) {
     const m = memberOf(sub);
-    const items = !m ? [] : store.db.prepare(`SELECT a.id, a.watch_id, a.kind, a.chain, a.tx_hash, a.summary, a.created, w.address FROM alerts a JOIN watches w ON w.id = a.watch_id
-      WHERE w.member_id = ? ORDER BY a.created DESC, a.id DESC LIMIT ?`).all(m.id, CREW_ROUTE_LIMITS.alertsShown).map((r) => ({
+    const items = !m ? [] : alertsQuery().all(m.id, CREW_ROUTE_LIMITS.alertsShown).map((r) => ({
       id: Number(r.id), watchId: Number(r.watch_id), kind: r.kind, chain: r.chain, chainName: chainName(r.chain), wallet: maskAddr(r.address),
       summary: String(r.summary ?? ''), created: Number(r.created), tx: explorerTx(r.chain, r.tx_hash),
     }));

@@ -15,9 +15,14 @@ import { AuthError, createMiniAppAuth } from './auth.mjs';
 import { createCrewRoutes } from './crew.mjs';
 
 export const APP_API_PREFIX = '/app-api/';
+// The global per-minute caps are a backstop for the whole service, sized from the load test (D:/leeway-review/
+// crew-scale/REPORT.md): a Mini App open is an auth and about six calls, so 1,000 people opening a shared link at once
+// are ~1,000 auths and ~6,000 calls inside a few seconds. Below the old caps (1,200 / 6,000 a minute) such a burst
+// used the whole minute up and everyone after it got 429 until the window slid. CPU is guarded by the in-flight cap
+// of lib/obs/ops.mjs, which answers 429 + Retry-After at once instead. CREW_APP_* in server.mjs override these.
 export const APP_API_LIMITS = Object.freeze({
-  authPerNetworkMinute: 30, authGlobalMinute: 1200,
-  callsPerAccountMinute: 120, callsGlobalMinute: 6000,
+  authPerNetworkMinute: 30, authGlobalMinute: 6000,
+  callsPerAccountMinute: 120, callsGlobalMinute: 60_000,
   maxBody: 8 * 1024,
 });
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'x-robots-tag': 'noindex' };
@@ -58,7 +63,7 @@ export function createMiniAppApi(o) {
   const modules = Object.create(null);
   modules.crew = createCrewRoutes({ store: o.store, cfg: o.cfg, linker: o.linker, launched: o.launched, ownerId: o.ownerId, watch: o.watch, alertsOn: o.alertsOn, publicUrl: o.publicUrl, claims: o.claims, now, log });
   for (const [k, v] of Object.entries(o.modules || {})) if (MODULE_RE.test(k) && v && typeof v.route === 'function') modules[k] = v;
-  const L = APP_API_LIMITS;
+  const L = { ...APP_API_LIMITS, ...(o.limits || {}) };
   const lim = {
     authNet: limiter(L.authPerNetworkMinute, 60_000, now), authAll: limiter(L.authGlobalMinute, 60_000, now),
     callAcct: limiter(L.callsPerAccountMinute, 60_000, now), callAll: limiter(L.callsGlobalMinute, 60_000, now),

@@ -36,6 +36,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { limiter as windowLimiter } from '../../../ops/lib/net.mjs';
+import { cleanStaleTemps, writeFileAtomic } from '../obs/atomic.mjs';
 
 export const RELAY_VERSION = 1;
 export const RELAY_PREFIX = '/app-api/console/';
@@ -49,7 +51,15 @@ export const CONSOLE_LIMITS = Object.freeze({
   outboxItems: 50, outboxTtlMs: 60 * 60_000,
   pairMaxMs: 10 * 60_000, pairsOpen: 2000,
   mailboxesPerUser: 8, mailboxesTotal: 50_000,
-  pollWaitMaxMs: 25_000, pollsGlobal: 96, pollsPerMailbox: 2, pollsPerUser: 4, pollItems: 50,
+  // long-polls waiting at once. Each holds one socket and a timer (a few KiB); above this a poll is answered 429 with
+  // Retry-After (never an empty 200 at once, which both clients would take as "poll again now"). The service's
+  // connection cap (server.mjs CREW_MAX_CONNECTIONS) must stay above this plus the ordinary traffic.
+  pollWaitMaxMs: 25_000, pollsGlobal: 2048, pollsPerMailbox: 2, pollsPerUser: 4, pollItems: 50, pollBusyRetryS: 5,
+  // memory: envelopes and states are kept in memory only, so they have byte budgets. Over the global budget a push or
+  // a state is refused (503 relay_full, Retry-After) except a STOP; one mailbox holds at most boxBytes in its queues,
+  // a mailbox nobody has claimed yet unclaimedBytes (queues and state together).
+  queueBytes: 64 * 1024 * 1024, stateBytes: 128 * 1024 * 1024, boxBytes: 1024 * 1024, unclaimedBytes: 128 * 1024,
+  saveDelayMs: 0, // > 0: writes of console-relay.json are coalesced (server.mjs: 1 s); close() writes what is pending
   machinePerMinute: 600, devicePerMinute: 240, openPerNetworkMinute: 10, claimsPerUserWindow: 6, claimWindowMs: 10 * 60_000,
   onlineMs: 60_000,
 });
@@ -64,20 +74,6 @@ export class RelayError extends Error { constructor(status, code, msg, retryMs =
 const bad = (code, msg) => new RelayError(400, code, msg);
 export const sha256hex = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const hexEqual = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
-
-function windowLimiter(max, windowMs, now) {
-  const m = new Map();
-  return {
-    hit(key) {
-      const t = now(); const xs = (m.get(key) || []).filter((x) => t - x < windowMs); xs.push(t);
-      if (xs.length > max + 1) xs.splice(0, xs.length - max - 1);
-      m.set(key, xs);
-      if (m.size > 50_000) for (const [k, v] of m) if (!v.length || t - v[v.length - 1] >= windowMs) m.delete(k);
-      return xs.length > max;
-    },
-    retryMs(key) { const t = now(); const xs = (m.get(key) || []).filter((x) => t - x < windowMs); return xs.length < max ? 0 : xs[xs.length - max] + windowMs - t; },
-  };
-}
 
 function readRaw(req, max) {
   return new Promise((resolve, reject) => {
@@ -127,7 +123,21 @@ export function createConsoleRelay(o) {
 
   /** mailboxes: mbox -> {mbox, tokenHash, user, createdAt, claimedAt, seen (machine), inbox, outbox, state} */
   const boxes = new Map();
+  const byUser = new Map(); // user -> Set(mbox): pairings and the per-user cap without a scan of every mailbox
   const pairs = new Map(); // pair -> {mbox, exp, claimed}
+  const bytes = { queued: 0, state: 0 };
+  const refused = { busy: 0, full: 0 };
+  const index = (b) => { if (!b.user) return; let s = byUser.get(b.user); if (!s) { s = new Set(); byUser.set(b.user, s); } s.add(b.mbox); };
+  const unindex = (b) => { const s = b.user && byUser.get(b.user); if (s) { s.delete(b.mbox); if (!s.size) byUser.delete(b.user); } };
+  const listBytes = (xs) => { let n = 0; for (const x of xs) n += x.text.length; return n; };
+  /** replaces one queue of a mailbox, keeping the byte counts right */
+  const setList = (b, which, xs) => { if (xs.length === b[which].length) return; const before = listBytes(b[which]); const after = listBytes(xs); b[which] = xs; bytes.queued += after - before; };
+  const boxQueued = (b) => listBytes(b.inbox) + listBytes(b.outbox);
+  function removeBox(b) {
+    if (boxes.get(b.mbox) !== b) return;
+    boxes.delete(b.mbox); unindex(b);
+    bytes.queued -= boxQueued(b); bytes.state -= b.state?.text.length || 0;
+  }
   const waiters = new Map(); // `${side}:${mbox}` -> Set(fn)
   const polls = { global: 0, box: new Map(), user: new Map() };
   const lim = {
@@ -140,7 +150,8 @@ export function createConsoleRelay(o) {
   const nextCursor = () => `${epoch}.${++n}`;
   const cursorNum = (c) => { const m = /^([0-9a-f]{8})\.(\d{1,15})$/.exec(String(c ?? '')); return m && m[1] === epoch ? Number(m[2]) : 0; };
   const newBox = (mbox, tokenHash, extra = {}) => ({ mbox, tokenHash, user: null, createdAt: now(), claimedAt: null, seen: 0, inbox: [], outbox: [], state: null, ...extra });
-  let dirty = false;
+  let dirty = false; let saveTimer = null;
+  if (file) cleanStaleTemps(file);
   load();
 
   function load() {
@@ -152,23 +163,26 @@ export function createConsoleRelay(o) {
     }
     for (const b of Array.isArray(db?.boxes) ? db.boxes : []) {
       if (!ID16.test(b?.mbox) || !HEX64.test(b.tokenHash) || typeof b.user !== 'string') continue; // unclaimed mailboxes are not kept
-      boxes.set(b.mbox, newBox(b.mbox, b.tokenHash, { user: b.user, createdAt: Number(b.createdAt) || now(), claimedAt: Number(b.claimedAt) || null }));
+      const box = newBox(b.mbox, b.tokenHash, { user: b.user, createdAt: Number(b.createdAt) || now(), claimedAt: Number(b.claimedAt) || null });
+      boxes.set(b.mbox, box); index(box);
     }
   }
-  function save() {
+  /** Writes the bindings (atomic: temp file, fsync, rename). With saveDelayMs > 0 the writes of one burst are one. */
+  function save({ now: atOnce = false } = {}) {
     if (!file || !dirty) return;
+    if (L.saveDelayMs > 0 && !atOnce) { if (!saveTimer) { saveTimer = setTimeout(() => { saveTimer = null; save({ now: true }); }, L.saveDelayMs); saveTimer.unref?.(); } return; }
+    if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
     dirty = false;
     const db = { v: 1, boxes: [...boxes.values()].filter((b) => b.user).map((b) => ({ mbox: b.mbox, tokenHash: b.tokenHash, user: b.user, createdAt: b.createdAt, claimedAt: b.claimedAt })) };
-    const tmp = `${file}.${process.pid}.tmp`;
-    try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(tmp, JSON.stringify(db), { mode: 0o600 }); fs.renameSync(tmp, file); } catch (e) { dirty = true; log(`state write failed: ${e.code || 'error'}`); }
+    try { writeFileAtomic(file, JSON.stringify(db), { mode: 0o600 }); } catch (e) { dirty = true; log(`state write failed: ${e.code || 'error'}`); }
   }
 
   // ---- queues and long-poll ---------------------------------------------------------------------------------------
-  const prune = (b, t = now()) => { b.inbox = b.inbox.filter((x) => x.exp > t); b.outbox = b.outbox.filter((x) => x.exp > t); };
+  const prune = (b, t = now()) => { setList(b, 'inbox', b.inbox.filter((x) => x.exp > t)); setList(b, 'outbox', b.outbox.filter((x) => x.exp > t)); };
   const ack = (list, after) => list.filter((x) => x.n > after);
   function wake(key) { const s = waiters.get(key); if (!s) return; waiters.delete(key); for (const f of s) f(); }
   function waitFor(key, ms, req, slots) {
-    if (polls.global >= L.pollsGlobal) return Promise.resolve();
+    if (polls.global >= L.pollsGlobal) { refused.busy++; return Promise.reject(new RelayError(429, 'busy', 'The relay is busy. Trying again in a few seconds.', (L.pollBusyRetryS + Math.floor(Math.random() * L.pollBusyRetryS)) * 1000)); }
     for (const [m, k, max] of slots) if ((m.get(k) || 0) >= max) return Promise.resolve();
     polls.global++; for (const [m, k] of slots) m.set(k, (m.get(k) || 0) + 1);
     return new Promise((resolve) => {
@@ -200,14 +214,22 @@ export function createConsoleRelay(o) {
   function push(b, which, text, { ttl, cap, urgent = false }) {
     prune(b);
     const list = b[which];
-    if (list.length >= cap + (urgent ? L.stopExtra : 0)) throw new RelayError(429, 'mailbox_full', which === 'inbox' ? 'Your Leeway has not picked up its messages yet. Is it running?' : 'The phone has not picked up its messages yet.');
+    const full = new RelayError(429, 'mailbox_full', which === 'inbox' ? 'Your Leeway has not picked up its messages yet. Is it running?' : 'The phone has not picked up its messages yet.');
+    if (list.length >= cap + (urgent ? L.stopExtra : 0)) throw full;
+    if (!urgent) {
+      // byte budgets (a STOP is never refused for them: it is small, and bounded by its few extra places)
+      const mine = boxQueued(b) + text.length + (b.user ? 0 : b.state?.text.length || 0);
+      if (mine > (b.user ? L.boxBytes : L.unclaimedBytes)) throw full;
+      if (bytes.queued + text.length > L.queueBytes) { refused.full++; throw new RelayError(503, 'relay_full', 'The relay is full right now. Try again in a minute.', 30_000); }
+    }
     const cursor = nextCursor();
     list.push({ cursor, n: n, text, exp: now() + ttl, ...(urgent && { urgent: true }) });
+    bytes.queued += text.length;
     wake(`${which}:${b.mbox}`);
     return cursor;
   }
   function dropBox(b, why) {
-    boxes.delete(b.mbox);
+    removeBox(b);
     for (const [p, x] of pairs) if (x.mbox === b.mbox) pairs.delete(p);
     wake(`inbox:${b.mbox}`); wake(`outbox:${b.mbox}`);
     if (b.user) { dirty = true; save(); }
@@ -265,7 +287,7 @@ export function createConsoleRelay(o) {
     if (what === 'inbox' && req.method === 'GET') {
       prune(b);
       const after = cursorNum(url.searchParams.get('after'));
-      b.inbox = ack(b.inbox, after);
+      setList(b, 'inbox', ack(b.inbox, after));
       const ms = waitMs(url);
       if (!b.inbox.length && ms > 0) await waitFor(`inbox:${b.mbox}`, ms, req, [[polls.box, b.mbox, L.pollsPerMailbox]]);
       if (!boxes.has(b.mbox)) throw new RelayError(401, 'unauthorized', 'Unknown mailbox or wrong token.');
@@ -275,7 +297,10 @@ export function createConsoleRelay(o) {
     if (what === 'state' && req.method === 'PUT') {
       const body = only(json(await readRaw(req, L.maxStateBody)), ['env']);
       const text = envelopeText(body.env, KINDS.state, L.maxStateEnv);
-      b.state = { text, at: now() };
+      const delta = text.length - (b.state?.text.length || 0);
+      if (!b.user && text.length + boxQueued(b) > L.unclaimedBytes) throw new RelayError(413, 'too_large', 'A mailbox nobody has claimed yet takes small states only.');
+      if (delta > 0 && bytes.state + delta > L.stateBytes) { refused.full++; throw new RelayError(503, 'relay_full', 'The relay is full right now. Try again in a minute.', 30_000); }
+      b.state = { text, at: now() }; bytes.state += delta;
       wake(`outbox:${b.mbox}`);
       return [200, { ok: true }];
     }
@@ -298,16 +323,16 @@ export function createConsoleRelay(o) {
       const b = p && boxes.get(p.mbox);
       if (!p || !b || p.exp <= now()) throw new RelayError(404, 'pair_unknown', 'This pairing is unknown or expired. Run `leeway-mcp console pair` again.');
       if (p.claimed) throw new RelayError(409, 'pair_claimed', 'This pairing was already used. Run `leeway-mcp console pair` again.');
-      if ([...boxes.values()].filter((x) => x.user === user).length >= L.mailboxesPerUser) throw new RelayError(409, 'too_many', `At most ${L.mailboxesPerUser} pairings per account: forget one first.`);
+      if ((byUser.get(user)?.size || 0) >= L.mailboxesPerUser) throw new RelayError(409, 'too_many', `At most ${L.mailboxesPerUser} pairings per account: forget one first.`);
       const text = envelopeText(body.env, KINDS.claim, L.maxEnv);
       p.claimed = true; pairs.delete(body.pair);
-      b.user = user; b.claimedAt = now(); delete b.pairExp; dirty = true; save();
+      b.user = user; b.claimedAt = now(); delete b.pairExp; index(b); dirty = true; save();
       push(b, 'inbox', text, { ttl: L.inboxTtlMs, cap: L.inboxItems });
       log('pairing claimed');
       return [200, { mbox: b.mbox }];
     }
     if (rest === 'pairings' && req.method === 'GET') {
-      return [200, { items: [...boxes.values()].filter((b) => b.user === user).map((b) => ({ mbox: b.mbox, created_at: b.claimedAt || b.createdAt, last_state_at: b.state?.at ?? null, machine_seen_at: b.seen || null, online: online(b) })) }];
+      return [200, { items: [...(byUser.get(user) || [])].map((x) => boxes.get(x)).filter((b) => b && b.user === user).map((b) => ({ mbox: b.mbox, created_at: b.claimedAt || b.createdAt, last_state_at: b.state?.at ?? null, machine_seen_at: b.seen || null, online: online(b) })) }];
     }
     const m = /^m\/([A-Za-z0-9_-]{22})(?:\/(state|outbox|send))?$/.exec(rest);
     if (!m) throw new RelayError(404, 'not_found', 'Not found.');
@@ -317,7 +342,7 @@ export function createConsoleRelay(o) {
     if (what === 'outbox' && req.method === 'GET') {
       prune(b);
       const after = cursorNum(url.searchParams.get('after'));
-      b.outbox = ack(b.outbox, after);
+      setList(b, 'outbox', ack(b.outbox, after));
       const stateAfter = Number(url.searchParams.get('state_after')) || 0;
       const ms = waitMs(url);
       const fresh = () => b.outbox.length || (b.state && b.state.at > stateAfter);
@@ -363,7 +388,7 @@ export function createConsoleRelay(o) {
       }
       send(out[0], out[1]);
     } catch (e) {
-      if (e instanceof RelayError) send(e.status, { error: e.code, message: e.message }, e.status === 429 ? { 'retry-after': String(Math.max(1, Math.ceil((e.retryMs || 60_000) / 1000))) } : {});
+      if (e instanceof RelayError) send(e.status, { error: e.code, message: e.message }, e.status === 429 || e.retryMs ? { 'retry-after': String(Math.max(1, Math.ceil((e.retryMs || 60_000) / 1000))) } : {});
       else { log(`error ${req.method}: ${String(e?.code || e?.name || 'error').slice(0, 40)}`); send(500, { error: 'internal', message: 'Something went wrong. Please try again.' }); }
     }
     return true;
@@ -371,16 +396,23 @@ export function createConsoleRelay(o) {
 
   function gc() {
     const t = now();
-    for (const [p, x] of pairs) if (x.exp <= t) { pairs.delete(p); const b = boxes.get(x.mbox); if (b && !b.user) boxes.delete(x.mbox); }
-    for (const b of boxes.values()) { prune(b, t); if (!b.user && b.pairExp && b.pairExp <= t) boxes.delete(b.mbox); }
+    for (const [p, x] of pairs) if (x.exp <= t) { pairs.delete(p); const b = boxes.get(x.mbox); if (b && !b.user) removeBox(b); }
+    for (const b of [...boxes.values()]) { prune(b, t); if (!b.user && b.pairExp && b.pairExp <= t) removeBox(b); }
     save();
   }
   const timer = setInterval(gc, 30_000); timer.unref?.();
 
   return {
     handle, epoch, gc,
-    close() { clearInterval(timer); for (const k of [...waiters.keys()]) wake(k); save(); },
-    stats: () => ({ mailboxes: boxes.size, claimed: [...boxes.values()].filter((b) => b.user).length, pairsOpen: pairs.size, queued: [...boxes.values()].reduce((s, b) => s + b.inbox.length + b.outbox.length, 0), polls: polls.global }),
+    close() { clearInterval(timer); for (const k of [...waiters.keys()]) wake(k); save({ now: true }); },
+    /** Answers every waiting long-poll now (shutdown: the clients come back to the next process). */
+    wakeAll() { for (const k of [...waiters.keys()]) wake(k); },
+    /** Counts only: no id, no user, no envelope. */
+    stats: () => {
+      let queued = 0; let claimed = 0;
+      for (const b of boxes.values()) { queued += b.inbox.length + b.outbox.length; if (b.user) claimed++; }
+      return { mailboxes: boxes.size, claimed, users: byUser.size, pairsOpen: pairs.size, queued, queuedBytes: bytes.queued, stateBytes: bytes.state, polls: polls.global, pollsMax: L.pollsGlobal, refusedBusy: refused.busy, refusedFull: refused.full };
+    },
   };
 }
 

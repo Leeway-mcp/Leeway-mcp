@@ -305,6 +305,9 @@ jobs:
       - name: "Mini App Daily Break API tests (offline: the server replays each run through the bundled engine)"
         working-directory: community
         run: node crew/test/daily.test.mjs
+      - name: "Crew service scale tests (offline: rate limiter, crash-safe writes, /healthz and /metrics auth, in-flight cap, relay poll and memory budgets, a 50-user load smoke against server.mjs with a fake Bot API and chain node)"
+        working-directory: community
+        run: npm run test:crew-scale
       - name: "Burn snapshot, burn payment and Radar bot tests (offline: the homepage burn figures, fake Robinhood Chain RPC and Bot API)"
         working-directory: community
         run: |
