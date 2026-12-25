@@ -54,7 +54,7 @@ try {
     await p.ev(tap('.scr-more [data-nav="#/setup"]'));
     check('setup: opens on step 1, Client', await p.until(`${STEP} === "client" && location.hash === "#/setup"`, 6000));
     check('setup: its CSS is loaded and scoped', await p.ev('[...document.styleSheets].some((s) => (s.href || "").endsWith("screens/setup/setup.css")) && getComputedStyle(document.querySelector(".su-rail")).display === "grid"'));
-    check('setup: the rail shows 5 steps, step 1 lit', (await p.ev('[...document.querySelectorAll(".su-rail__b")].map((b) => b.textContent).join("|")')) === '1Client|2Profile|3Limits|4Install|5Verify' && (await p.ev('document.querySelector(".su-rail__b.is-on .su-rail__l").textContent')) === 'Client');
+    check('setup: the rail shows 6 steps (the last pairs the phone), step 1 lit', (await p.ev('[...document.querySelectorAll(".su-rail__b")].map((b) => b.textContent).join("|")')) === '1Client|2Profile|3Limits|4Install|5Verify|6Phone' && (await p.ev('document.querySelector(".su-rail__b.is-on .su-rail__l").textContent')) === 'Client');
     check('setup: the four clients setup writes, nothing else', (await p.ev('[...document.querySelectorAll(".su-tile__n")].map((e) => e.textContent).join()')) === M.CLIENTS.map((c) => c.name).join());
     check('setup: the in-page main button says Next: Profile', await p.until('document.querySelector(".lw-mainbtn__t")?.textContent === "Next: Profile" && !document.querySelector(".lw-mainbtn-host").hidden'));
     await p.ev(tapText('.su-tile__n', 'Cursor'));
@@ -159,7 +159,9 @@ try {
     const plan = await p.ev('[...document.querySelectorAll(".su-plan__i")].map((e) => e.textContent)');
     check('setup: and checked against the plan (payments profile, limits)', plan.length === 2 && /Payments, as you chose/.test(plan[0]), plan.join(' | '));
     await p.ev(scrollTo(500)); await p.shot('11-verify-scored');
-    check('setup: Telegram-less main button now opens the health card', (await p.ev('document.querySelector(".lw-mainbtn__t").textContent')) === 'Open the health card');
+    check('setup: after Verify the main button goes on to the phone step (F10)', (await p.ev('document.querySelector(".lw-mainbtn__t").textContent')) === 'Next: Phone');
+    await pressMain(p);
+    check('setup: on the phone step, the Telegram-less main button opens the health card', await p.until(`${STEP} === "phone" && document.querySelector(".lw-mainbtn__t")?.textContent === "Open the health card"`, 4000));
 
     // Health, reading the same paste
     await pressMain(p);
@@ -184,7 +186,7 @@ try {
 
     // back in Setup: the step is kept for this session
     await p.go(`${origin}/app/#/setup`);
-    check('setup: reopened, it is where you left it', await p.until(`${STEP} === "verify"`, 6000));
+    check('setup: reopened, it is where you left it (the phone step)', await p.until(`${STEP} === "phone"`, 6000));
     await p.go(`${origin}/app/#/setup/limits`);
     check('setup: #/setup/<step> opens that step', await p.until(`${STEP} === "limits"`, 6000));
     check('phone: no request off the page\'s origin', foreign(p).length === 0, foreign(p).join(', '));
@@ -210,9 +212,36 @@ try {
     await pressTg(p, 'MainButton'); await p.until(`${STEP} === "install"`);
     await p.ev(tapText('.su-run .lw-btn', 'Send to my chats'));
     check('telegram: Send opens Telegram\'s share with the command', await p.until(`window.Telegram.WebApp.calls.some((c) => c[0] === "openTelegramLink" && decodeURIComponent(String(c[1])).includes(${q(M.SETUP_CMD)}))`));
+    // review 18ba F10: in Telegram, Telegram approvals are on by default with the chat id from the account
+    await pressTg(p, 'BackButton'); await p.until(`${STEP} === "limits"`);
+    await pressTg(p, 'BackButton'); await p.until(`${STEP} === "profile"`);
+    await p.ev(tapText('.su-choice', 'Payments'));
+    await pressTg(p, 'MainButton');
+    check('F10 telegram: Limits with Telegram approvals on and the chat id from the Telegram account', await p.until(`${STEP} === "limits" && [...document.querySelectorAll(".su-tog")].some((b) => /Telegram approvals/.test(b.textContent) && b.getAttribute("aria-checked") === "true") && document.querySelector("#su-chatId")?.value === "424242424"`, 4000), await p.ev('document.querySelector("#su-chatId")?.value'));
+    await p.shot('40-telegram-limits-approvals-on');
+    await pressTg(p, 'MainButton');
+    check('F10 telegram: Next is not blocked by the chat id', await p.until(`${STEP} === "install"`, 4000));
+    await pressTg(p, 'MainButton'); await p.until(`${STEP} === "verify"`);
+    await pressTg(p, 'MainButton');
+    check('F10 telegram: the last step pairs the phone: the command, "needs leeway-mcp 1.10 or later", "Pair this phone"', await p.until(`${STEP} === "phone" && /leeway-mcp console pair/.test(document.querySelector(".scr-setup").textContent) && /Needs leeway-mcp 1\\.10 or later/.test(document.querySelector(".scr-setup").textContent) && [...document.querySelectorAll(".scr-setup .lw-btn")].some((b) => b.textContent.trim() === "Pair this phone")`, 4000));
+    await p.shot('41-telegram-phone-step');
+    await p.ev(tapText('.scr-setup .lw-btn', 'Pair this phone'));
+    check('F10 telegram: "Pair this phone" opens the Console\'s pairing (#/console/pair, the paste step)', await p.until('location.hash === "#/console/pair" && document.body.dataset.screen === "console" && !!document.querySelector("textarea.cn-input")', 8000), await p.ev('location.hash + " " + document.body.dataset.screen'));
+    await p.shot('42-telegram-console-pair');
     check('telegram: no request off the page\'s origin', foreign(p).length === 0, foreign(p).join(', '));
     const errs = await pageErrors(p);
     check('telegram: no page error', errs.length === 0, errs.join(' | '));
+    await p.close();
+  }
+
+  // F10 outside Telegram: the phone step offers "Open in Telegram to pair" (pairing needs the Telegram session)
+  {
+    const p = await openPage(browser, { width: 390, height: 844, mobile: true, scale: 3, reducedMotion: true, extraScript: HOOKS, shots });
+    await p.go(`${origin}/app/#/setup/phone`);
+    check('F10 browser: the phone step says to open Telegram to pair, not a pair button', await p.until(`${STEP} === "phone" && [...document.querySelectorAll(".scr-setup .lw-btn")].some((b) => b.textContent.trim() === "Open in Telegram to pair") && ![...document.querySelectorAll(".scr-setup .lw-btn")].some((b) => b.textContent.trim() === "Pair this phone")`, 8000));
+    await p.shot('43-browser-phone-step');
+    const errs = await pageErrors(p);
+    check('F10 browser: no page error', errs.length === 0, errs.join(' | '));
     await p.close();
   }
 

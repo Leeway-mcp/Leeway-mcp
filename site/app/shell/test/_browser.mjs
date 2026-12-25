@@ -67,13 +67,13 @@ export const PAGE_HOOKS = `
   window.open = (u) => { window.__opened.push(String(u)); return null; };
 `;
 /** A fake Telegram.WebApp (default 8.0, dark, notch insets) recording every call; no request to telegram.org. */
-export const fakeTelegram = ({ version = '8.0', scheme = 'dark', firstName = 'Ada', initData = 'query_id=x&user=%7B%7D&hash=y', bottom = 34 } = {}) => `
+export const fakeTelegram = ({ version = '8.0', scheme = 'dark', firstName = 'Ada', initData = 'query_id=x&user=%7B%7D&hash=y', bottom = 34, userId = 424242424 } = {}) => `
   (() => {
     const calls = []; const rec = (n) => (...a) => { calls.push([n, ...a]); };
     const button = (p) => { const hs = new Set(); return { hs, setParams: (o) => { calls.push([p + '.setParams', o]); if (o && o.text) b[p].text = o.text; }, show: () => { calls.push([p + '.show']); b[p].visible = true; }, hide: () => { calls.push([p + '.hide']); b[p].visible = false; }, onClick: (h) => hs.add(h), offClick: (h) => hs.delete(h), visible: false, text: '', click: () => hs.forEach((h) => h()) }; };
     const b = { main: button('main'), back: button('back') };
     const cmp = (a, c) => { const x = a.split('.').map(Number), y = c.split('.').map(Number); return (x[0] - y[0]) || ((x[1] || 0) - (y[1] || 0)); };
-    window.Telegram = { WebApp: { calls, version: ${JSON.stringify(version)}, platform: 'ios', colorScheme: ${JSON.stringify(scheme)}, initData: ${JSON.stringify(initData)}, initDataUnsafe: { user: { first_name: ${JSON.stringify(firstName)} }, start_param: '' },
+    window.Telegram = { WebApp: { calls, version: ${JSON.stringify(version)}, platform: 'ios', colorScheme: ${JSON.stringify(scheme)}, initData: ${JSON.stringify(initData)}, initDataUnsafe: { user: { first_name: ${JSON.stringify(firstName)}, id: ${Number(userId) || 0} }, start_param: '' },
       themeParams: { bg_color: '#ffffff', text_color: '#000000', button_color: 'javascript:alert(1)' }, isVersionAtLeast: (v) => cmp(${JSON.stringify(version)}, v) >= 0,
       ready: rec('ready'), expand: rec('expand'), setHeaderColor: rec('setHeaderColor'), setBackgroundColor: rec('setBackgroundColor'), setBottomBarColor: rec('setBottomBarColor'),
       disableVerticalSwipes: rec('disableVerticalSwipes'), openLink: rec('openLink'), openTelegramLink: rec('openTelegramLink'), onEvent: () => {},

@@ -195,7 +195,7 @@ const F = await import(pathToFileURL(path.join(here, '..', 'flow.js')).href);
   const owned = F.STEP_FIELDS.flat();
   const keys = [...fs.readFileSync(path.join(here, '..', 'model.js'), 'utf8').matchAll(/\bp\.([a-zA-Z]+) = /g)].map((m) => m[1]);
   check('flow: every field problems() can name belongs to a step, so Next can show it', keys.length > 10 && keys.every((k) => owned.includes(k)), keys.filter((k) => !owned.includes(k)).join(', '));
-  check('flow: five steps, client to verify', F.STEPS.map((x) => x.id).join(',') === 'client,profile,limits,install,verify' && F.STEP_FIELDS.length === F.STEPS.length);
+  check('flow: six steps, client to verify, then the phone (review 18ba F10)', F.STEPS.map((x) => x.id).join(',') === 'client,profile,limits,install,verify,phone' && F.STEP_FIELDS.length === F.STEPS.length);
   const r = F.restore({ client: 'evil', profile: 'root', platform: 'beos', network: 'moon', chains: ['base', '<img src=x>', 'base', 'ethereum'], daily: '7', telegram: 'yes', session: true, extra: 1, merchants: 'x'.repeat(5000) });
   check('flow: restore keeps known values only, as their own types', r.client === 'claude-desktop' && r.profile === 'readonly' && r.platform === M.defaults().platform && r.network === 'testnet' && same(r.chains, ['base', 'ethereum']) && r.daily === '7' && r.telegram === false && r.session === true && !('extra' in r) && r.merchants.length === 2000);
   check('flow: restore of nothing is the defaults', same(F.restore(null), M.defaults()) && same(F.restore('x'), M.defaults()));

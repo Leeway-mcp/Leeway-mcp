@@ -19,6 +19,7 @@ import { readConsoleState, EVENT } from '../health/bridge.js';
 import { scoreRing, itemCard, cmdLine, statusBadge, svg as svgEl } from '../health/view.js';
 
 import { meta } from './index.js';
+import { NEEDS_CONSOLE } from '../../core/versions.js';
 
 export { meta };
 
@@ -57,7 +58,10 @@ export function mount(root, ctx) {
   const store = ctx.store;
   const sget = (k, f) => { try { return store?.get?.(k, f) ?? f; } catch { return f; } };
   const sset = (k, v) => { try { store?.set?.(k, v); } catch { /* memory only */ } };
-  const c = restore(sget('c', null), { ...M.defaults(), platform: guessPlatform() });
+  // review 18ba F10: inside Telegram, Telegram approvals are on by default, the chat id offered from the Telegram account
+  // (in a private chat with your bot the chat id is your user id); outside Telegram both stay as before
+  const tgId = ctx.tg?.inTelegram && Number.isSafeInteger(ctx.tg?.user?.id) ? String(ctx.tg.user.id) : '';
+  const c = restore(sget('c', null), { ...M.defaults(), platform: guessPlatform(), ...(ctx.tg?.inTelegram ? { telegram: true, chatId: tgId } : {}) });
   const fromSub = (s) => STEPS.findIndex((x) => x.id === s);
   let step = fromSub(ctx.route?.sub?.[0]);
   if (step < 0) step = Math.max(0, Math.min(STEPS.length - 1, Number(sget('step', 0)) || 0));
@@ -235,7 +239,7 @@ export function mount(root, ctx) {
     if (M.canSpend(c)) {
       const tg = card({ attrs: { class: 'su-opt' } }, toggle('telegram', 'Telegram approvals', 'Approve or deny a held spend from your phone.', redo));
       if (c.telegram) {
-        tg.append(field('chatId', 'Your chat id', { mode: 'numeric', placeholder: '123456789', hint: 'Send /start to your bot, then open api.telegram.org/bot<token>/getUpdates in your browser: "chat":{"id":…}.' }),
+        tg.append(field('chatId', 'Your chat id', { mode: 'numeric', placeholder: '123456789', hint: tgId && String(c.chatId).trim() === tgId ? 'Filled in from your Telegram account: in a private chat with your bot, the chat id is your user id. Send /start to your bot once.' : 'Send /start to your bot, then open api.telegram.org/bot<token>/getUpdates in your browser: "chat":{"id":…}.' }),
           note('The bot token is typed only in your terminal, hidden, and setup never writes it to a file. Add LEEWAY_TELEGRAM_BOT_TOKEN to the client env yourself before the client first starts Leeway.'));
       }
       const se = card({ attrs: { class: 'su-opt' } }, toggle('session', 'Approve once', 'A budget session: paid API calls to the hosts you name pass without asking, up to its budget.', redo));
@@ -346,7 +350,27 @@ export function mount(root, ctx) {
     return out;
   }
 
-  const BUILD = [stepClient, stepProfile, stepLimits, stepInstall, stepVerify];
+  // ── 6 Phone (review 18ba F10) ──
+  const PAIR_LINK = 'https://t.me/LeewayProBot/app?startapp=console__pair';
+  function stepPhone() {
+    const inTg = Boolean(ctx.tg?.inTelegram);
+    const out = [
+      h('p.lw-lede', { text: 'Make this phone the Owner Console of your Leeway: approve or deny a held spend with your PIN, and stop every spend with one hold, wherever you are.' }),
+      card({ attrs: { class: 'su-run' } }, h('p.su-k', { text: 'On your machine' }),
+        h('p.lw-card__b', { text: 'Run this in a terminal. It prints a link and a QR code for this phone.' }), cmdLine('leeway-mcp console pair', { copy }),
+        h('details.su-more', null, h('summary', { text: 'Details: the console is off until you turn it on' }),
+          h('p.lw-card__b', { text: 'Leeway keeps the Owner Console off unless the environment it runs in turns it on, for the pair command and for the server:' }),
+          cmdLine('LEEWAY_CONSOLE=preview leeway-mcp console pair', { copy }))),
+      note(`${NEEDS_CONSOLE} on your machine. Older releases have no console pair command.`),
+      inTg
+        ? button({ text: 'Pair this phone', icon: 'console', block: true, nav: '#/console/pair' })
+        : button({ text: 'Open in Telegram to pair', kind: 'secondary', icon: 'console', block: true, onClick: () => { const ok = ctx.tg?.openTelegramLink?.(PAIR_LINK); if (!ok) { try { window.open(PAIR_LINK, '_blank', 'noopener,noreferrer'); } catch { /* blocked */ } } } }),
+      inTg ? null : h('p.su-foot', { text: 'The Owner Console runs in the Leeway app inside Telegram: pairing needs your Telegram session.' }),
+    ];
+    return out.filter(Boolean);
+  }
+
+  const BUILD = [stepClient, stepProfile, stepLimits, stepInstall, stepVerify, stepPhone];
 
   function renderRail() {
     rail.replaceChildren(...STEPS.map((s, i) => {
@@ -362,7 +386,8 @@ export function mount(root, ctx) {
   const later = (fn) => () => { const t = Date.now(); if (t - lastMove < 250) return; lastMove = t; setTimeout(fn, 0); };
   function setButtons() {
     const nxt = STEPS[step + 1], at = step;
-    ctx.tg.mainButton(nxt ? { text: `Next: ${nxt.label}`, onClick: later(() => next(at + 1)) } : { text: 'Open the health card', onClick: later(() => ctx.nav('#/health')) });
+    // the last step (Phone): in Telegram the main button pairs the phone; outside it the health card stays one tap away
+    ctx.tg.mainButton(nxt ? { text: `Next: ${nxt.label}`, onClick: later(() => next(at + 1)) } : ctx.tg?.inTelegram ? { text: 'Pair this phone', onClick: later(() => ctx.nav('#/console/pair')) } : { text: 'Open the health card', onClick: later(() => ctx.nav('#/health')) });
     ctx.tg.backButton(at > 0 ? later(() => go(at - 1)) : null);
   }
   function render({ keepScroll = false, dir = 0 } = {}) {

@@ -10,7 +10,7 @@
 .scr-setup.is-later .lw-head .lw-title { font-size: 24px; line-height: 1.15; }
 
 /* the step rail */
-.scr-setup .su-rail { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin: var(--lw-s4) 0 var(--lw-s5); padding: 0; list-style: none; }
+.scr-setup .su-rail { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin: var(--lw-s4) 0 var(--lw-s5); padding: 0; list-style: none; }
 .scr-setup .su-rail__i { min-width: 0; }
 .scr-setup .su-rail__b { position: relative; display: grid; justify-items: center; gap: 6px; width: 100%; min-height: var(--lw-tap); padding: 4px 0 0; border: 0; background: none; color: var(--lw-mute-2); font: inherit; cursor: pointer; }
 .scr-setup .su-rail__b::before { content: ""; position: absolute; top: 18px; left: calc(50% + 18px); right: calc(-50% + 12px); height: 2px; border-radius: 2px; background: var(--lw-line-2); }
@@ -199,3 +199,6 @@
 .scr-setup .su-key__why { font: 600 19px/1.3 var(--lw-sans); letter-spacing: -.01em; color: var(--lw-fg); }
 .scr-setup .su-score__g { font: 600 22px/1.15 var(--lw-sans); letter-spacing: -.01em; color: var(--lw-fg); }
 .scr-setup .hl-item__dot[data-s] { box-shadow: none; }
+.scr-setup .su-more { margin-top: 8px; }
+.scr-setup .su-more > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-size: 13px; color: var(--lw-mute); }
+.scr-setup .su-more .lw-card__b { margin: 0 0 8px; }

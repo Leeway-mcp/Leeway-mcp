@@ -137,6 +137,8 @@ export function mount(root, ctx) {
     // F1: a pairing link while this phone has a console never switches it: the owner is asked first, and the console
     // keeps running meanwhile (N3)
     if (fromLink) return active ? offerAnother(fromLink, active) : beginPair(fromLink);
+    // #/console/pair (Setup's last step, review 18ba F10): straight to the pairing, inside Telegram and with no console yet
+    if (!active && sub[0] === 'pair' && tg.inTelegram) return beginPair('');
     if (!active) { S.mode = old.length ? 'repair' : 'welcome'; render(); }
   }
 
@@ -1335,7 +1337,7 @@ export function mount(root, ctx) {
       try { tg.backButton?.(null); tg.mainButton?.({ show: false }); } catch { /* */ }
       root.replaceChildren(); root.classList.remove('scr-console');
     },
-    onRoute(route) { if (route?.sub?.[0] === 'demo' && S.mode !== 'demo') startDemo(); else if (route?.sub?.[0] === DEMO_ROUTE && !S.rec?.demo && !S.pair?.live && S.ks && S.mode !== 'adddemo') boot(); },
+    onRoute(route) { if (route?.sub?.[0] === 'pair' && tg.inTelegram && ['welcome', 'repair'].includes(S.mode)) beginPair(''); else if (route?.sub?.[0] === 'demo' && S.mode !== 'demo') startDemo(); else if (route?.sub?.[0] === DEMO_ROUTE && !S.rec?.demo && !S.pair?.live && S.ks && S.mode !== 'adddemo') boot(); },
     show() { S.link?.poke(); for (const w of S.others.values()) w.link?.poke(); render(); },
     // the lit Console tab tapped again (shell onTab, review 18ba F3): from a request, Budgets, Ledger, History or This
     // phone back to the console's home; a pairing in progress is not cancelled by it (its own Cancel and Back do that)

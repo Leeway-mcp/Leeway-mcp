@@ -36,6 +36,8 @@ export function createTg({ bridge, win = null, fallback: fb = null }) {
     // core/tg.js decides the greeting name (review F5: letters, digits, space and . ' - up to 24, else none)
     firstName: typeof bridge.firstName === 'string' ? bridge.firstName : '',
     username: sanitizeUsername(u?.username),
+    // display-only and unverified, like the rest: Setup offers it as the chat id (a private chat's id is the user's id)
+    id: Number.isSafeInteger(u?.id) && u.id > 0 ? u.id : null,
     languageCode: typeof u?.language_code === 'string' && /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/.test(u.language_code) ? u.language_code : '',
   }) : null;
   let readyDone = false;

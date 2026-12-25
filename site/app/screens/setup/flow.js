@@ -7,9 +7,11 @@ export const STEPS = Object.freeze([
   { id: 'limits', label: 'Limits', title: 'How much, without you?' },
   { id: 'install', label: 'Install', title: 'One command, in your terminal.' },
   { id: 'verify', label: 'Verify', title: 'Check that it worked.' },
+  // review 18ba F10: the wizard ends on the phone: pair it as the Owner Console
+  { id: 'phone', label: 'Phone', title: 'Then pair this phone.' },
 ].map(Object.freeze));
 // the fields each step owns: Next is refused while one of them has a problem
-export const STEP_FIELDS = [['client'], ['profile', 'chains'], ['daily', 'perTx', 'hard', 'chatId', 'merchants', 'budget', 'perPayment', 'maxPayments', 'hours'], ['pubkey'], []];
+export const STEP_FIELDS = [['client'], ['profile', 'chains'], ['daily', 'perTx', 'hard', 'chatId', 'merchants', 'budget', 'perPayment', 'maxPayments', 'hours'], ['pubkey'], [], []];
 
 /** Stored choices, checked field by field against the defaults (a stale or edited store cannot inject anything). */
 export function restore(v, base = M.defaults()) {

@@ -70,6 +70,7 @@ check('startParamOf: the link form of a route, or null', startParamOf('home', ['
 }
 
 check('an Owner Console v2 pairing (lc2_ + 196) -> console, marked as a pairing', JSON.stringify(parseStart('lc2_' + 'A'.repeat(196))) === JSON.stringify({ id: 'console', sub: [], pairing: true }) && parseStart('lc2_' + 'A'.repeat(195)) === null);
+check('console__pair opens the pairing (#/console/pair, Setup\'s last step); console__live-demo the live demo; console__pair__x the Console', J(parseStart('console__pair')) === J({ id: 'console', sub: ['pair'] }) && J(parseStart('console__live-demo')) === J({ id: 'console', sub: ['live-demo'] }) && J(parseStart('console__pair__x')) === J({ id: 'console', sub: [] }));
 check('older links still open: console__approvals -> Console, game -> Break the Limit (#/play)', J(parseStart('console__approvals')) === J({ id: 'console', sub: [] }) && J(parseStart('game')) === J({ id: 'play', sub: [] }) && parseStart('game__x') === null);
 check('the More tools open by startapp (policy, merchants, verify)', ['policy', 'merchants', 'verify'].every((id) => J(parseStart(id)) === J({ id, sub: [] })));
 check('startapp=insights (the owner digest\'s "Open in app") opens #/insights', J(parseStart('insights')) === J({ id: 'insights', sub: [] }) && resolveStart({ startParam: 'insights' }).path === '#/insights' && parseStart('insights__x') === null);

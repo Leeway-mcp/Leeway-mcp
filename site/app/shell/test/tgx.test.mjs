@@ -49,6 +49,7 @@ const make = (W) => { const win = { Telegram: W ? { WebApp: W } : undefined, doc
   const tg = X.createTg({ bridge, win });
   check('telegram: inTelegram, raw initData kept for the server', tg.inTelegram === true && tg.initData === 'query_id=1&hash=ab');
   check('telegram: user is display-only and plain (first name, username, language)', tg.user.firstName === 'Ada' && tg.user.username === 'ada_l' && tg.user.languageCode === 'en' && Object.isFrozen(tg.user));
+  check('telegram: user id only when it is a positive safe integer (Setup offers it as the chat id; review 18ba F10)', tg.user.id === null && X.createTg(make(fakeW({ first_name: 'Ada', id: 4242 }))).user.id === 4242 && X.createTg(make(fakeW({ first_name: 'Ada', id: -1 }))).user.id === null && X.createTg(make(fakeW({ first_name: 'Ada', id: '7' }))).user.id === null);
   check('telegram: theme keeps only #rrggbb values, lower-cased', tg.theme.scheme === 'light' && tg.theme.params.bg_color === '#ffffff' && !('button_color' in tg.theme.params) && !('link_color' in tg.theme.params));
   check('telegram: startParam passes through core/tg.js\'s check', tg.startParam === 'crew');
   W.calls.length = 0;
