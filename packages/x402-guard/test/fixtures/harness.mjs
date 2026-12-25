@@ -142,7 +142,12 @@ const chainIdOf = (network) => Number(/^eip155:(\d+)$/.exec(String(network))?.[1
  *   state.paid: 'ok' (default) | 'reject402' (answer every payment with a new 402) | 'fail500' (HTTP 500, nonce settled)
  * `log`: every request { method, path, paid, ok, reason, accepted }; `settlements`: { from, to, value, nonce, network, asset }.
  */
-export async function startReplayMerchant({ offer, host = '127.0.0.1', state = {} }) {
+/** Add `host` (host:port) to LEEWAY_X402_POST_HOSTS of this process (the in-process Leeway reads it at call time). */
+export function allowHost(host) {
+  const list = String(process.env.LEEWAY_X402_POST_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean);
+  if (!list.includes(host)) process.env.LEEWAY_X402_POST_HOSTS = [...list, host].join(',');
+}
+export async function startReplayMerchant({ offer, host = '127.0.0.1', state = {}, listed = true }) {
   const used = new Set();
   const settlements = [];
   const log = [];
@@ -195,5 +200,7 @@ export async function startReplayMerchant({ offer, host = '127.0.0.1', state = {
   if (host === 'localhost') await listen({ port: 0, host: '::', ipv6Only: false }).catch(() => listen({ port: 0, host: '127.0.0.1' }));
   else await listen({ port: 0, host: '127.0.0.1' });
   const port = srv.address().port;
+  // every payment from code goes only to a host the owner listed (red team 1.11 RT-1): listed by default in this process
+  if (listed) allowHost(`${host}:${port}`);
   return { url: `http://${host}:${port}`, port, host: `${host}:${port}`, state, log, settlements, close: () => new Promise((ok) => { srv.closeAllConnections?.(); srv.close(() => ok()); }) };
 }

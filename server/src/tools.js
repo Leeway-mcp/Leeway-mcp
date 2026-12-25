@@ -4,7 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { z } from 'zod';
 import * as data from './data.js';
-import { evaluate, report, verifyLedger, verifyLedgerFull, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, activePolicyFile, normCounterparty, agentBudget, recipientRuleActive } from './policy.js';
+import { recordEvent, evaluate, report, verifyLedger, verifyLedgerFull, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, activePolicyFile, normCounterparty, agentBudget, recipientRuleActive } from './policy.js';
 import { ACTIONS, methodSelector } from './policyfile.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan, unsupported } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
@@ -33,8 +33,8 @@ import { mppOn } from './mpp.js';
 import { x402PostOn, POST_BODY_MAX_BYTES, POST_CONTENT_TYPES } from './x402-post.js';
 
 import { paidMcpOn, payMcpTool } from './paidmcp.js';
-import { x402ClientOn, authorizeX402, X402_CLIENT_METHODS } from './x402client.js';
-import { withIdempotency, toolScope, withoutKeys, KEY_RE, KEY_RULE } from './idempotency.js';
+import { x402ClientOn, authorizeX402, reportClientOutcome, X402_CLIENT_METHODS } from './x402client.js';
+import { withIdempotency, toolScope, withoutKeys, KEY_RE, KEY_RULE, flagRecordOnce } from './idempotency.js';
 import { MAX_HEX_DATA } from './hex.js';
 import { traceTool } from './otel.js';
 import { ownerKeyConfigured, unkeyedOwnerActions, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
@@ -779,6 +779,17 @@ function registerExecutionTools(server, ctx, mine = {}) {
       },
       annotations: WRITE,
     }, safe((args) => idempotent(mine, 'x402_authorize', args, () => authorizeX402(ctx, { url: args.url, method: args.method ?? 'GET', accepts: args.accepts, maxUsd: args.max_usd, approvalId: args.approval_id }))));
+    // the merchant's answer to the request the client sent with that header (red team 1.11 RT-6): a failure is counted
+    // like an x402_pay payment whose merchant failed (circuit breaker, spend radar); it never refunds or loosens anything
+    server.registerTool('x402_authorize_outcome', {
+      title: 'Report how the merchant answered a paid request from your own HTTP client (preview)',
+      description: 'Preview (LEEWAY_X402_CLIENT=preview). After your client sent the request with a header x402_authorize handed out, report the merchant\'s HTTP status under the same idempotency_key (0: no answer). A status that is not 2xx is recorded once as a failed paid request, which the circuit breaker (failed_payments) and spend radar count. The spend stays recorded: the merchant can still settle the header until it expires. Nothing is signed, refunded or released.',
+      inputSchema: {
+        idempotency_key: z.string().regex(KEY_RE, KEY_RULE).describe('The idempotency_key of the x402_authorize call that handed out the header'),
+        http_status: z.number().int().min(0).max(599).describe('The HTTP status the merchant answered the paid request with (0: no answer, the connection failed)'),
+      },
+      annotations: WRITE,
+    }, safe((args) => reportClientOutcome(ctx, { idempotencyKey: args.idempotency_key, httpStatus: args.http_status, scope: toolScope(mine.agent ?? null), flagRecordOnce, recordEvent })));
   }
 
   server.registerTool('list_allowances', {

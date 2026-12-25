@@ -8,27 +8,37 @@
 // (when Leeway runs isolated, see docs/ISOLATION.md).
 //
 // Every payment goes through payX402, the gate of x402_pay (schemes, splits, the pinned USDC / USDG domain read from the
-// chain, pay-to reputation, look-alikes, recipient screening, policy file, budget sessions, intent mandates,
-// approvals, ledger, reservations). It builds the same action, the same approval parameters (so the same approval
-// hash) and the same ledger entry as x402_pay for the same URL and option; the entry carries `via: "sdk"`.
+// chain, pay-to reputation, look-alikes, recipient screening, policy file, budget sessions, approvals, ledger,
+// reservations). The action and the ledger entry carry `via: "sdk"`, and the approval parameters do too: an x402_pay
+// approval is never used here, or the other way round (red team 1.11 RT-4).
 //
-// Two rules are specific to this path:
+// The rules specific to this path (red team 1.11, D:/leeway-review/pay-from-code/REDTEAM.md):
 //
-//   1. Provenance: the requirements are never taken from the caller alone. Leeway requests the URL itself (the same
-//      method, no body, no caller headers, through the outbound guard, redirects refused) and pays only an option that
-//      is in BOTH the merchant's answer to Leeway and the `accepts` the caller saw. Policy, sessions and the
-//      counterparty are decided on the URL's host, exactly as x402_pay decides on the URL it fetched. So an agent
-//      cannot hand Leeway a 402 it wrote itself (its own pay-to under a merchant the owner gave a budget session).
+//   1. Provenance: the requirements are never taken from the caller alone. Leeway requests the URL itself (the declared
+//      method, no body, no caller headers, through the outbound guard, redirects refused) and pays the option x402_pay
+//      would pay from the merchant's answer (the first payable one, in the merchant's order). The caller's `accepts`
+//      must name that same option: it can confirm Leeway's choice, never pick another one (RT-3). Policy, sessions and
+//      the counterparty are decided on the URL's host, as x402_pay decides on the URL it fetched. So an agent cannot
+//      hand Leeway a 402 it wrote itself, nor choose the dearer of two options.
 //   2. Leeway does not send the paid request: it returns the signed header (PAYMENT-SIGNATURE for v2, X-PAYMENT for
 //      v1) and the client sends it. The spend is recorded when the header is returned (the merchant can settle it
-//      until it expires, whatever it answers), like x402_mcp_pay.
+//      until it expires, whatever it answers), like x402_mcp_pay. x402_authorize_outcome lets the client report a
+//      merchant answer that was not 2xx, so the circuit breaker and spend radar see the failure (RT-6).
+//   3. The method is only the caller's statement (RT-1): Leeway never sees the request the header is sent with. So the
+//      merchant host must be listed in LEEWAY_X402_POST_HOSTS for every payment from code, the policy file's
+//      http_method reads it as either method (a POST rule matches every payment from code; `via: sdk` names them), no
+//      intent mandate covers it, and a declared POST always asks the owner (RT-5) unless an `allow` rule names
+//      `via: sdk`, `http_method: POST` and the merchant.
 //
 // Nothing here signs: payX402 does, after the gate. The synthetic fetch below hands payX402 the challenge Leeway read
 // and captures the signed header instead of sending it anywhere.
-import { payX402, readPaymentRequired, redirectProblem } from './execute.js';
-import { clientPostRequest } from './x402-post.js';
+import { payX402, readPaymentRequired, redirectProblem, x402Action } from './execute.js';
+import { clientPostRequest, CLIENT_BODY_TEXT } from './x402-post.js';
 import { merchantFetch } from './outbound.js';
-import { configErrors } from './config.js';
+import { configErrors, normCounterparty } from './config.js';
+import { cleanText } from './mpp.js';
+import { sdkPostAllowedByPolicy } from './policy.js';
+import { approvalWaiting } from './approvals.js';
 
 const env = process.env;
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -90,9 +100,9 @@ export async function authorizeX402(ctx, { url, method = 'GET', accepts, maxUsd,
   const real = fetchImpl ?? ctx.x402Fetch ?? merchantFetch;
   const host = new URL(url).host;
 
-  let captured = null, mismatch = null, unseen = 0;
-  // payX402's first request is Leeway's own probe (the caller's method, no body, no caller headers); the merchant's
-  // challenge is narrowed to the options the caller saw too. Its paid request is captured, never sent.
+  let captured = null, mismatch = null;
+  // payX402's first request is Leeway's own probe (the declared method, no body, no caller headers); the merchant's
+  // answer goes to payX402 whole, so it picks the option x402_pay would (RT-3). Its paid request is captured, never sent.
   const synthetic = async (u, init = {}) => {
     const h = init.headers ?? {};
     const sig = h['PAYMENT-SIGNATURE'] ? ['PAYMENT-SIGNATURE', h['PAYMENT-SIGNATURE']] : h['X-PAYMENT'] ? ['X-PAYMENT', h['X-PAYMENT']] : null;
@@ -105,24 +115,33 @@ export async function authorizeX402(ctx, { url, method = 'GET', accepts, maxUsd,
     if (res.status !== 402 || redirectProblem(u, res)) return res;
     const pr = await readPaymentRequired(res);
     if (!pr) return new Response('{}', { status: 402, headers: { 'content-type': 'application/json' } });
-    const both = (Array.isArray(pr.accepts) ? pr.accepts : []).filter((o) => o && typeof o === 'object' && theirs.has(optionKey(o)));
-    unseen = (Array.isArray(pr.accepts) ? pr.accepts.length : 0) - both.length;
-    if (!both.length) {
-      const shown = (pr.accepts ?? []).slice(0, 3).map((o) => `${String(o?.scheme).slice(0, 20)}/${String(o?.network).slice(0, 30)} ${String(o?.amount ?? o?.maxAmountRequired).slice(0, 40)} to ${String(o?.payTo).slice(0, 42)}`).join('; ');
+    const offered = (Array.isArray(pr.accepts) ? pr.accepts : []).filter((o) => o && typeof o === 'object');
+    if (!offered.some((o) => theirs.has(optionKey(o)))) {
+      // every merchant field is merchant-written text: cleaned (no control, format or line separator characters) and cut
+      // (red team 1.11 RT-10), quoted so it reads as data
+      const t = (v, n) => JSON.stringify(cleanText(typeof v === 'string' ? v : JSON.stringify(v ?? null) ?? '', n));
+      const shown = offered.slice(0, 3).map((o) => `${t(o.scheme, 20)}/${t(o.network, 30)} ${t(o.amount ?? o.maxAmountRequired, 40)} to ${t(o.payTo, 42)}`).join('; ');
       mismatch = `the payment options ${host} gave Leeway (${shown || 'none'}) are not the ones the client saw: the price or the pay-to changed between the two answers, or something between the client and the merchant altered them. Leeway pays only an option both answers name. ${NOT_SENT}`;
       return new Response('{}', { status: 402, headers: { 'content-type': 'application/json' } });
     }
-    const challenge = { ...pr, accepts: both };
+    const challenge = { ...pr, accepts: offered };
     return pr.x402Version === 2
       ? new Response('{}', { status: 402, headers: { 'PAYMENT-REQUIRED': b64(challenge), 'content-type': 'application/json' } })
       : new Response(JSON.stringify(challenge), { status: 402, headers: { 'content-type': 'application/json' } });
   };
+  // RT-3: the option payX402 picked from the merchant's answer must be one the client saw
+  const x402OptionRefusal = (option) => (theirs.has(optionKey(option)) ? null : `Leeway pays the option x402_pay would pay: the first payable one in ${host}'s answer (${cleanText(String(option?.scheme ?? ''), 20)} ${cleanText(String(option?.amount ?? option?.maxAmountRequired ?? ''), 40)} to ${cleanText(String(option?.payTo ?? ''), 42)}), and the client did not list it in accepts. The client's list can only confirm that option, never choose another one. ${NOT_SENT}`);
+  // RT-5: a declared POST from the agent's own client never goes without the owner (the body is the agent's, Leeway never
+  // sees it), unless the policy file has an allow rule that names via sdk, http_method POST and this merchant
+  const x402Hold = m !== 'POST' ? null : ({ option, usd }) => {
+    const rule = sdkPostAllowedByPolicy({ action: x402Action(option, clientPostRequest(), 'sdk'), merchant: normCounterparty(host), valueUsd: usd, agent: ctx.agent?.id ?? null });
+    return rule ? [] : [`POST from your app's own HTTP client: ${CLIENT_BODY_TEXT}. It needs the owner unless a policy file allow rule names via sdk, http_method POST and this merchant`];
+  };
 
-  let r = await payX402({ ...ctx, x402Via: 'sdk' }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl: synthetic, ...(m === 'POST' && { clientRequest: clientPostRequest() }) });
+  let r = await payX402({ ...ctx, x402Via: 'sdk', x402OptionRefusal, ...(x402Hold && { x402Hold }) }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl: synthetic, ...(m === 'POST' && { clientRequest: clientPostRequest() }) });
   if (mismatch) return { status: 'blocked', reason: mismatch, merchant: host };
-  // refused on the options both answers share, while the merchant told Leeway of others the client did not see (one of
-  // them may be the one the client meant to pay, its price or pay-to changed or altered on the way): say so
-  if (r.status === 'blocked' && unseen > 0) r = { ...r, reason: `${r.reason}. ${unseen} option(s) in ${host}'s answer to Leeway are not in what the client saw (a price or pay-to changed between the two answers, or something altered them on the way): those are never paid` };
+  // an approval id presented before the owner decided: said in a field of its own, never only in a reason (RT-10)
+  if (r.status === 'blocked' && approvalId && approvalWaiting(approvalId)) r = { ...r, approval_pending: { approval_id: String(approvalId).toUpperCase() } };
   if (r.status === 'paid' && captured) {
     const payload = unb64(captured.value);
     const validBefore = payload?.payload?.authorization?.validBefore ?? payload?.payload?.permit2Authorization?.deadline ?? null;
@@ -131,7 +150,7 @@ export async function authorizeX402(ctx, { url, method = 'GET', accepts, maxUsd,
       status: 'authorized', ...rest, merchant: host, method: m,
       ...(validBefore && { valid_until: new Date(Number(validBefore) * 1000).toISOString() }),
       result: { header: captured.header, value: captured.value, payload, ...(captured.passport && { extra_headers: { 'X-Leeway-Passport': captured.passport } }) },
-      note: `Send the request again with the header result.header: result.value. Recorded as spent now: ${host} can settle it until it expires, whatever it answers. Retry a lost answer with the same idempotency_key to get the same header back, never a second payment.`,
+      note: `Send the request again with the header result.header: result.value. Recorded as spent now: ${host} can settle it until it expires, whatever it answers. Retry a lost answer with the same idempotency_key to get the same header back (kept only until it expires), never a second payment. If ${host} does not answer 2xx to the request with this header, report it with x402_authorize_outcome (the same idempotency_key and its HTTP status).`,
     };
   }
   // payX402 reported a payment but no header was captured: never "paid" without a header the caller can send
@@ -139,4 +158,26 @@ export async function authorizeX402(ctx, { url, method = 'GET', accepts, maxUsd,
   if (r.status === 'free') return { status: 'free', merchant: host, method: m, http_status: r.http_status, note: `${host} did not ask Leeway to pay (HTTP ${r.http_status} to Leeway's own ${m} request without a body). ${NOT_SENT}` };
   if (r.status === 'pending_approval') return { ...r, merchant: host, method: m, next: `${r.next ?? ''} After the owner approves, call x402_authorize again with the same arguments, the same idempotency_key and approval_id.`.trim() };
   return { ...r, merchant: host, method: m };
+}
+
+/**
+ * x402_authorize_outcome (red team 1.11 RT-6): the agent's own client reports how the merchant answered the request it
+ * sent with a header x402_authorize handed out under `idempotency_key`. Not 2xx (0: no answer) adds an
+ * x402_client_failed entry to the ledger, once per key: the circuit breaker's failed_payments signal and spend radar
+ * count it like an x402_pay spend whose merchant failed. The spend itself stays recorded (the merchant can still settle
+ * the header until it expires). A report can only add a failure: it never refunds, releases or loosens anything.
+ */
+export function reportClientOutcome(ctx, { idempotencyKey, httpStatus, scope, flagRecordOnce, recordEvent }) {
+  if (!x402ClientOn()) return { status: 'blocked', reason: X402_CLIENT_DISABLED };
+  const ok = httpStatus >= 200 && httpStatus <= 299;
+  if (ok) return { status: 'ok', recorded: false, note: 'A 2xx answer: nothing to record (the spend was recorded when the header was handed out).' };
+  const r = flagRecordOnce(scope, idempotencyKey, 'x402_authorize', 'merchant_failed', { http_status: httpStatus, at: new Date().toISOString() });
+  if (r.missing) return { status: 'blocked', reason: `no finished x402_authorize call with idempotency_key "${String(idempotencyKey).slice(0, 128)}" for this agent${r.corrupt ? ' (its record cannot be read)' : ''}: nothing was recorded` };
+  if (r.already) return { status: 'ok', recorded: false, note: 'The merchant failure for this key was already recorded.' };
+  const o = r.rec?.outcome ?? {};
+  if (o.status !== 'authorized') return { status: 'blocked', reason: `the x402_authorize call with this idempotency_key handed out no payment header (status ${String(o.status ?? 'unknown').slice(0, 32)}): nothing was recorded` };
+  let merchant = '';
+  try { merchant = normCounterparty(String(o.merchant ?? '')) ?? ''; } catch { merchant = ''; }
+  recordEvent('x402_client_failed', { tool: 'x402', via: 'sdk', ...(merchant && { counterparty: merchant }), ...(Number.isFinite(Number(o.amount_usd)) && { usd: Number(o.amount_usd) }), httpStatus, reason: httpStatus === 0 ? 'no answer from the merchant to the paid request' : `merchant answered HTTP ${httpStatus} to the paid request`, ...(ctx.agent?.id && { agentId: ctx.agent.id }) });
+  return { status: 'recorded', recorded: true, merchant: o.merchant ?? null, http_status: httpStatus, note: 'Recorded as a failed paid request (circuit breaker failed_payments, spend radar). The spend stays recorded: the merchant can still settle the header until it expires.' };
 }

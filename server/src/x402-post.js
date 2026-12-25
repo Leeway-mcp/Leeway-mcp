@@ -42,6 +42,27 @@ export function postHostOwnerText(url) {
   try { host = new URL(String(url)).host.toLowerCase(); } catch { /* none */ }
   return `an x402 POST to ${host || 'a host'} was refused before it was sent: the host is not in LEEWAY_X402_POST_HOSTS${postHosts().length ? '' : ' (none is listed)'}`;
 }
+/**
+ * x402_authorize (1.11 "Pay from code", red team RT-1): why a payment for the agent's own HTTP client to `url` is refused
+ * before anything is requested, or null. Leeway never sees the request that client sends with the header (its method,
+ * its body): the method is only the caller's statement, and a header asked for "GET" pays a POST just as well. So every
+ * payment from code follows the POST host rule, whatever method it declares.
+ */
+export function sdkHostRefusal(url, env = process.env) {
+  let host;
+  try { host = new URL(String(url)).host.toLowerCase(); } catch { return null; } // an invalid URL is refused by urlRefusal first
+  const list = postHosts(env);
+  const why = 'x402_authorize pays only merchant hosts the owner lists in LEEWAY_X402_POST_HOSTS: Leeway does not see the request your app sends with the header, so its method is only the caller\'s statement and every payment from code follows the x402 POST rules';
+  if (!list.length) return `${why}, and none is listed. Nothing was requested`;
+  if (!list.includes(host)) return `${host} is not listed in LEEWAY_X402_POST_HOSTS (${why}). Nothing was requested`;
+  return null;
+}
+/** The ledger's reason for a refused payment from code (outbound_refused, guard post_host): the host only. */
+export function sdkHostOwnerText(url) {
+  let host = '';
+  try { host = new URL(String(url)).host.toLowerCase(); } catch { /* none */ }
+  return `an x402 payment for the agent's own HTTP client to ${host || 'a host'} was refused before anything was requested: the host is not in LEEWAY_X402_POST_HOSTS${postHosts().length ? '' : ' (none is listed)'}`;
+}
 /** The largest request body x402_pay sends (bytes, after serialisation). */
 export const POST_BODY_MAX_BYTES = 64 * 1024;
 /** The content types a POST body may have (sent as written here). Multipart and everything else are refused. */

@@ -30,6 +30,12 @@
 // content or simulation details; a JSON-RPC result is kept whole up to RESULT_MAX_CHARS, else only as its digest (a
 // replay then answers "outcome retained only as a hash", never a success with altered data).
 //
+// A signed payment header x402_authorize handed out (outcome `result` with a `valid_until`, 1.11 "Pay from code") is kept
+// only while the merchant can still settle it (red team 1.11 RT-7): HEADER_GRACE_MS after its valid_until (minutes, as
+// Leeway signs x402 authorizations for at most 300 s) it is taken out of the record and its .bak, and the record stays
+// as a tombstone for the usual 24 hours: the same key replays "authorized, header expired", never a second payment.
+// The deadlines are listed in the meta file and swept on the next store operation and by a timer in the process that
+// wrote them; a replay or lookup past the deadline never returns the header, even before the sweep.
 // Lifetime: a `running` record is never purged by time. A finished record goes 24 hours after it finished; one that
 // names a transaction, keeps a firewall answer or recorded an error (outcome unknown) stays 7 days; a parked one stays
 // until its approval is settled (used, denied, expired, gone). The clock is not trusted alone: a step backwards, or a
@@ -59,6 +65,8 @@ export const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 export const KEY_RULE = 'an idempotency key is 1 to 128 characters: letters, digits, "_", ".", ":" or "-"';
 /** How long a finished record answers for its call (longer with a transaction hash, open-ended while running or parked). */
 export const KEY_TTL_MS = 24 * 3600_000;
+/** How long after its valid_until a handed-out payment header stays in its record (x402_authorize, red team 1.11 RT-7). */
+export const HEADER_GRACE_MS = 60_000;
 export const TX_TTL_MS = 7 * 24 * 3600_000;
 export const MAX_RECORDS = 5000;
 export const MAX_PER_SCOPE = 1000;
@@ -229,7 +237,7 @@ const stable = (v) => { try { return JSON.stringify(v, (_k, x) => (typeof x === 
 export function compactOutcome(result) {
   if (result == null || typeof result !== 'object' || Array.isArray(result)) return { value: typeof result === 'string' ? cut(result, 200) : result ?? null, result_sha256: sha(stable(result)) };
   const o = { result_sha256: sha(stable(result)) };
-  for (const k of ['status', 'tx_hash', 'hash', 'user_op_hash', 'onchain_status', 'approval_id', 'approved_by', 'approval_used', 'broadcast', 'http_status', 'protocol', 'scheme', 'network', 'amount_usd', 'charged_usd', 'value_usd', 'expires_at', 'step', 'jsonrpc', 'id', 'method', 'intent', 'challenge_id', 'settlement', 'pay_to', 'valid_until']) if (result[k] !== undefined && (typeof result[k] !== 'object' || result[k] === null)) o[k] = typeof result[k] === 'string' ? cut(result[k], 200) : result[k];
+  for (const k of ['status', 'tx_hash', 'hash', 'user_op_hash', 'onchain_status', 'approval_id', 'approved_by', 'approval_used', 'broadcast', 'http_status', 'protocol', 'scheme', 'network', 'amount_usd', 'charged_usd', 'value_usd', 'expires_at', 'step', 'jsonrpc', 'id', 'method', 'intent', 'challenge_id', 'settlement', 'pay_to', 'valid_until', 'merchant']) if (result[k] !== undefined && (typeof result[k] !== 'object' || result[k] === null)) o[k] = typeof result[k] === 'string' ? cut(result[k], 200) : result[k];
   for (const k of ['reason', 'note', 'next']) if (typeof result[k] === 'string') o[k] = cut(result[k], 500);
   if (Array.isArray(result.reasons)) o.reasons = result.reasons.slice(0, 5).map((r) => cut(r, 200));
   if (result.receipt && typeof result.receipt === 'object') o.receipt = { ...(result.receipt.success !== undefined && { success: result.receipt.success }), ...(result.receipt.transaction && { transaction: cut(result.receipt.transaction, 200) }), ...(result.receipt.network && { network: cut(result.receipt.network, 80) }), ...(typeof result.receipt.reference === 'string' && { reference: cut(result.receipt.reference, 200) }), ...(typeof result.receipt.status === 'string' && { status: cut(result.receipt.status, 32) }), ...(typeof result.receipt.challenge_id === 'string' && { challenge_id: cut(result.receipt.challenge_id, 80) }) };
@@ -306,7 +314,9 @@ export async function withIdempotency({ key, scope, tool, params, approvalId = n
   }
   // decide under the lock: new key (mark running), replay, resume, or refusal
   const decision = locked(() => {
-    const { rec: r, corrupt, error } = readRecord(file);
+    try { sweepHeaders(now); } catch { /* best effort: a replay below never returns an expired header anyway */ }
+    const { rec: r0, corrupt, error } = readRecord(file);
+    const r = shownRecord(r0, now);
     if (corrupt) return { refused: 'store_unreadable', r: null, reason: `the idempotency record for key "${key}" cannot be read (${error}): refused, nothing was run. The outcome of an earlier call may be unknown: check spending_report, list_approvals or the explorer; the owner can restore the record from its .bak or move it away (doctor shows the file)` };
     const mark = (previous = null) => {
       if (!r) { const full = admit(scope, now); if (full) return { refused: 'store_full', r: null, reason: fullReason(full) }; }
@@ -349,13 +359,22 @@ export async function withIdempotency({ key, scope, tool, params, approvalId = n
     // approved): the key stays the parked call, so the next call with the approval id can still run it
     if (r.previous && o.resumable) return { ...r.previous, attemptAt: done, lastAttempt: compactOutcome(result), ...(Object.keys(flags).length && { flags: { ...(r.previous.flags ?? {}), ...flags } }) };
     const { previous: _p, error: _e, ...rest } = r;
-    return { ...rest, state: 'done', finishedAt: done, op: operationClock(), outcome: compactOutcome(result), approvalId: o.parked ? o.approvalId : undefined, ...(Object.keys(flags).length && { flags }) };
+    const outcome = compactOutcome(result);
+    const redactAt = headerDeadline(outcome);
+    return { ...rest, state: 'done', finishedAt: done, op: operationClock(), outcome, approvalId: o.parked ? o.approvalId : undefined, ...(redactAt && { redactAt: new Date(redactAt).toISOString() }), ...(Object.keys(flags).length && { flags }) };
+  };
+  // a record that holds a payment header: its deadline goes into the meta list (under the lock) and a timer sweeps it
+  const noteDeadline = (rec) => {
+    const at = Date.parse(rec?.redactAt);
+    if (!Number.isFinite(at)) return;
+    noteRedaction(file, at);
+    scheduleSweep(at);
   };
   const ctx = {
     commit(result) {
       if (committed || commitFailed) return;
       try {
-        locked(() => writeRecord(file, finalize(current(), result, new Date().toISOString())));
+        locked(() => { const rec = finalize(current(), result, new Date().toISOString()); writeRecord(file, rec); noteDeadline(rec); });
         committed = true;
       } catch (e) {
         // the outcome is out but not recorded (red team T N5): the key stays running, so it is refused as outcome
@@ -409,11 +428,91 @@ export async function withIdempotency({ key, scope, tool, params, approvalId = n
     throw thrown;
   }
   try {
-    locked(() => writeRecord(file, finalize(current(), result, done)));
+    locked(() => { const rec = finalize(current(), result, done); writeRecord(file, rec); noteDeadline(rec); });
   } catch (e) {
     return onCommitFailed(result, { key, state: 'commit_failed', reason: completionFailed(e) });
   }
   return result;
+}
+
+/* ---------------- payment headers: kept only while they can settle (red team 1.11 RT-7) ---------------- */
+/** When a compact outcome's payment header may go (ms), or null when it holds none. */
+function headerDeadline(outcome) {
+  if (!outcome || typeof outcome.result !== 'object' || outcome.result === null || typeof outcome.result.value !== 'string') return null;
+  const until = Date.parse(outcome.valid_until);
+  // a header without a readable valid_until: the shortest window Leeway signs (it never signs one for longer than 300 s
+  // except Circle Gateway, which always states its valid_until)
+  return (Number.isFinite(until) ? until : (Date.parse(outcome.at ?? '') || Date.now()) + 300_000) + HEADER_GRACE_MS;
+}
+export const HEADER_EXPIRED_NOTE = 'The payment header expired and is no longer kept (Leeway keeps it only while the merchant can settle it). The payment stays recorded as spent: nothing was signed again. Use a new idempotency key for a new payment.';
+/** The outcome without its payment header, once its deadline passed. */
+function withoutHeader(outcome) {
+  if (!outcome || typeof outcome !== 'object' || outcome.result === undefined) return outcome;
+  const { result: _r, ...rest } = outcome;
+  return { ...rest, header_expired: true, note: HEADER_EXPIRED_NOTE };
+}
+/** A record as it may be shown: its header taken out when its deadline has passed. */
+const shownRecord = (rec, now = Date.now()) => (rec && rec.redactAt && now >= Date.parse(rec.redactAt) ? { ...rec, outcome: withoutHeader(rec.outcome) } : rec);
+const REDACT_MAX = 10_000;
+/** Under the lock: remember that `file` holds a header until `at`. Best effort, like the rest of the meta file. */
+function noteRedaction(file, at) {
+  const meta = readMeta();
+  const list = (Array.isArray(meta.redact) ? meta.redact : []).filter((x) => x && typeof x.f === 'string' && x.f !== path.basename(file));
+  list.push({ f: path.basename(file), at });
+  writeMeta({ ...meta, redact: list.slice(-REDACT_MAX) });
+}
+/** Under the lock: take the header out of every record whose deadline passed (and of its .bak); returns how many. */
+function sweepHeaders(now = Date.now()) {
+  const meta = readMetaOrNull();
+  const list = Array.isArray(meta?.redact) ? meta.redact : [];
+  if (!list.some((x) => x && Number(x.at) <= now)) return 0;
+  let n = 0;
+  const keep = [];
+  for (const x of list) {
+    if (!x || typeof x.f !== 'string' || !RECORD_NAME.test(x.f)) continue;
+    if (Number(x.at) > now) { keep.push(x); continue; }
+    const f = path.join(idempotencyDir, x.f);
+    const { rec } = readRecord(f);
+    if (rec && rec.redactAt) {
+      const { redactAt: _a, ...rest } = rec;
+      const clean = { ...rest, outcome: withoutHeader(rec.outcome), headerExpiredAt: new Date(now).toISOString() };
+      try { writeRecord(f, clean); writeRecord(f, clean); n++; } catch { keep.push(x); continue; } // twice: the .bak holds the clean copy too
+    }
+  }
+  writeMeta({ ...meta, redact: keep });
+  return n;
+}
+let sweepTimer = null, sweepAt = Infinity;
+function scheduleSweep(at) {
+  if (at >= sweepAt && sweepTimer) return;
+  if (sweepTimer) clearTimeout(sweepTimer);
+  sweepAt = at;
+  sweepTimer = setTimeout(() => {
+    sweepTimer = null; sweepAt = Infinity;
+    try { locked(() => sweepHeaders(Date.now())); } catch { /* the next store operation sweeps */ }
+    const next = (readMetaOrNull()?.redact ?? []).map((x) => Number(x?.at)).filter(Number.isFinite).sort((a, b) => a - b)[0];
+    if (next) scheduleSweep(next);
+  }, Math.max(0, Math.min(at - Date.now() + 50, 2 ** 31 - 1)));
+  sweepTimer.unref?.();
+}
+/** For tests: sweep the header deadlines at `now`, under the lock. */
+export const sweepHeadersForTest = (now = Date.now()) => locked(() => sweepHeaders(now));
+
+/**
+ * x402_authorize_outcome (red team 1.11 RT-6): marks a finished record once with `flag` (under the lock). Returns
+ * { rec } with the record as it was (header taken out when expired), { already: true } when the flag was set before,
+ * or { missing: true } when no finished record exists for the key.
+ */
+export function flagRecordOnce(scope, key, tool, flag, detail = true) {
+  if (typeof key !== 'string' || !KEY_RE.test(key)) return { missing: true };
+  const file = fileOf(scope, key);
+  return locked(() => {
+    const { rec, corrupt } = readRecord(file);
+    if (corrupt || !rec || rec.state !== 'done' || rec.tool !== String(tool)) return { missing: true, ...(corrupt && { corrupt: true }) };
+    if (rec.flags?.[flag]) return { already: true, rec: shownRecord(rec) };
+    writeRecord(file, { ...rec, flags: { ...(rec.flags ?? {}), [flag]: detail } });
+    return { rec: shownRecord(rec) };
+  });
 }
 
 /**
@@ -562,7 +661,7 @@ export function idempotencyRecord(scope, key) { const { rec, corrupt, error } = 
 export function idempotencyLookup(scope, key) {
   if (typeof key !== 'string' || !KEY_RE.test(key)) return null;
   // under the lock: never between the tmp and the rename of a first write
-  const r = locked(() => idempotencyRecord(scope, key));
+  const r = shownRecord(locked(() => idempotencyRecord(scope, key)));
   if (!r) return null;
   if (r.corrupt) return { key, state: 'store_unreadable' };
   return { key, state: r.state, started_at: r.startedAt, ...(r.finishedAt && { finished_at: r.finishedAt }), ...(r.approvalId && { approval_id: r.approvalId }), ...(r.outcome && { outcome: r.outcome }), ...(r.error && { error: r.error }), ...(r.flags && { flags: Object.keys(r.flags) }) };

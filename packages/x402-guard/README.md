@@ -53,13 +53,18 @@ const res = await api.get('https://api.example.com/paid-endpoint');
 
 1. Your request gets `402 Payment Required`. The SDK runs its `onPaymentRequired` hooks before it selects or signs
    anything (`x402HTTPClient.onPaymentRequired`, `@x402/core` 2.35.0).
-2. The hook sends the URL, the method and the 402's `accepts` to Leeway's `x402_authorize` tool.
-3. Leeway requests the URL itself (the same method, no body, none of your headers) and pays only an option that is in
-   both its own answer and the one your client saw. So a 402 that did not come from the merchant is refused.
-4. Leeway runs the same gate as its own `x402_pay`: pinned USDC or USDG, schemes `exact` and `upto`, pay-to
-   reputation and look-alikes, recipient screening, policy file, budget sessions, intent mandates, approvals, the
-   ledger. The policy action, the approval hash and the ledger row are the ones `x402_pay` builds for the same URL and
-   option (the row also says `via: "sdk"`). Budgets are shared with your MCP agents when they use the same Leeway.
+2. The hook sends the URL, the method your code states and the 402's `accepts` to Leeway's `x402_authorize` tool.
+   Leeway does not see your request, so the method is only your code's statement: every payment from code follows
+   the x402 POST rules (the merchant host must be in `LEEWAY_X402_POST_HOSTS`), and a policy rule on `http_method`
+   matches it whichever method the rule names.
+3. Leeway requests the URL itself (the same method, no body, none of your headers) and picks the option `x402_pay`
+   would pick (the merchant's order, the first it can pay). Your client's `accepts` can only confirm that option:
+   otherwise the payment is refused. So a 402 that did not come from the merchant is refused.
+4. Leeway runs the same checks as its own `x402_pay`: pinned USDC or USDG, schemes `exact` and `upto`, pay-to
+   reputation and look-alikes, recipient screening, policy file, budget sessions, approvals, the ledger (the row says
+   `via: "sdk"`; a policy file can match it with `via`). Its approvals are its own: an `x402_pay` approval never
+   releases a header, and the card says the header is for your app's HTTP client. Budgets are shared with your MCP
+   agents when they use the same Leeway.
 5. The outcome:
 
 | Leeway decides | What your code sees |
@@ -74,15 +79,21 @@ The SDK's own signer is never used: the guard gives the SDK an `x402Client` with
 before-creation hook that aborts. If a merchant answers Leeway's header with another 402, the SDK falls back to that
 client and fails with `Failed to create payment payload`. Nothing is paid twice.
 
+When the merchant answers the paid request with anything but 2xx (or not at all), the guard tells Leeway
+(`x402_authorize_outcome`, also `guard.reportOutcome()`): the payment is recorded as failed in the ledger, and the
+circuit breaker and the spend radar count it. Leeway keeps a signed header only until it expires (plus 60 seconds);
+the same key afterwards is refused with "header expired".
+
 The SDK's built-in `spendControls` (a $1 cap per payment by default) do not run on this path, because the hook answers
 before selection. Leeway's limits apply instead. Pass `maxUsd` for a per-request cap of your own.
 
 ## POST endpoints
 
-A POST is paid like a GET, under Leeway's x402 POST rules: Leeway's own price check is a POST without your body, so
-the merchant host must be listed in `LEEWAY_X402_POST_HOSTS` in Leeway's environment (unlisted: refused, nothing
-sent). A policy file can match `http_method: POST`. Leeway never sees your body, so the approval and the ledger say
-POST and bind nothing about the body. Details: [docs/PAY-FROM-CODE.md](../../docs/PAY-FROM-CODE.md#post-endpoints).
+Leeway's own price check of a POST is a POST without your body, and the merchant host must be listed in
+`LEEWAY_X402_POST_HOSTS` in Leeway's environment (unlisted: refused, nothing sent). A POST from code always asks the
+owner, unless a policy file `allow` rule names `via: sdk`, `http_method: POST` and the merchant. Leeway never sees your
+body, so the approval and the ledger say POST and bind nothing about the body. Details:
+[docs/PAY-FROM-CODE.md](../../docs/PAY-FROM-CODE.md#post-endpoints).
 
 ## Approvals
 
@@ -114,16 +125,21 @@ nonce), never a second payment. Use one key per intended purchase.
 - `withLeewayAxios(instance, options)` → the instance with Leeway as payer, `instance.leeway`.
 - `connect({ mode, url, token, env })` → `{ leeway, mode, isolation, close }`.
 - `createX402Guard({ leeway, maxUsd, waitForApprovalMs, pollMs, onApprovalRequired, timeoutMs })` →
-  `{ authorize, hook, run }`. `guard.hook` plugs into an `x402HTTPClient` you build yourself
+  `{ authorize, hook, run, current, reportOutcome }`. `guard.hook` plugs into an `x402HTTPClient` you build yourself
   (`http.onPaymentRequired(guard.hook)`). Only do that with an `x402Client` that has **no** scheme registered, or a
-  merchant that answers Leeway's header with a 402 makes the SDK fall back to your own signer.
+  merchant that answers Leeway's header with a 402 makes the SDK fall back to your own signer. The bare hook refuses a
+  payment whose method it does not know: call it inside `guard.run({ method }, fn)`.
 - Errors: `LeewayX402Error` and its subclasses above, each with `status`, `reason`, `outcome`, `idempotencyKey`.
 
 Options of `withLeeway` / `withLeewayAxios`: the `connect` options, or `leeway` (an existing connection), or `guard`;
 the guard options; `x402` (the SDK module; imported if omitted).
 
-axios: the SDK's hook sees only the URL, so the guard notes each request's method and keys by URL and pairs a 402 with
-the oldest note for its URL. For an exact pairing under concurrency, wrap a call:
+Remote mode: give the package the hook token (`LEEWAY_X402_CLIENT_TOKEN` on the server), which reaches only
+`x402_authorize`, `x402_authorize_outcome` and `approval_status`, not the agent token.
+
+axios: the SDK's hook sees only the URL, so the guard notes each request's method and keys by URL, drops the note when
+the request finishes, and pairs a 402 with the one pending note for its URL. When several requests to one URL are in
+flight at once, the 402 is refused rather than guessed. For concurrency, wrap each call:
 `api.leeway.run({ method: 'POST', idempotencyKey }, () => api.post(url, body))`.
 
 ## What was verified and what was not

@@ -761,6 +761,18 @@ function proofProblem(a, hash, usd = undefined) {
   return null;
 }
 
+/**
+ * Whether approval `id` is still waiting for the owner's decision (status pending: not decided, or in team mode its quorum
+ * not met yet). For x402_authorize's structured `approval_pending` field (red team 1.11 RT-10): a client reads that field,
+ * never a reason text, which can carry merchant-written words.
+ */
+export function approvalWaiting(id) {
+  try {
+    const { a, error } = only(read().items, id);
+    return Boolean(!error && a && a.kind !== 'roster' && refresh({ ...a }).status === 'pending');
+  } catch { return false; }
+}
+
 /** Whether an approval could be used for exactly these params by this agent, without using it. Null if it could, else why not. */
 export function checkApproval(id, params, agentId = null) {
   const { a, error } = only(read().items, id);

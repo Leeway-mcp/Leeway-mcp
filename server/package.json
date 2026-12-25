@@ -144,7 +144,7 @@
     "test:circle-e2e-arc": "node test/circle-e2e-arc.js",
     "e2e:arc-testnet": "node scripts/e2e-arc-testnet.mjs",
     "test:paid-mcp": "node test/paid-mcp.js",
-    "test:x402-guard": "node ../packages/x402-guard/test/guard.test.mjs && node ../packages/x402-guard/test/hardening.test.mjs && node ../packages/x402-guard/test/concurrency.test.mjs",
+    "test:x402-guard": "node ../packages/x402-guard/test/guard.test.mjs && node ../packages/x402-guard/test/hardening.test.mjs && node ../packages/x402-guard/test/concurrency.test.mjs && node ../packages/x402-guard/test/rt/redteam.test.mjs",
     "test:mpp-e2e": "node test/mpp-e2e/run.mjs",
     "test:mpp-e2e-anvil": "node test/mpp-e2e/run.mjs --anvil",
     "test:image-claims": "node test/image-claims.js",

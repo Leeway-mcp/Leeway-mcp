@@ -74,21 +74,38 @@ Input: `url`, `method` (GET or POST), `accepts` (the 402's options the client sa
 2. **The gate is `payX402`.** The probe and the paid request go through a synthetic fetch: the first answers with the
    merchant's challenge narrowed to the shared options, the second captures the signed header instead of sending it.
    So everything `x402_pay` checks runs unchanged, in the same order, and builds the same objects: the policy action
-   (`x402Action`), the approval parameters `{ kind: 'x402', url, payTo, asset, amount, network[, scheme, facilitator] }`
-   (the same approval hash), the reservation, the ledger meta. The one addition is `via: "sdk"` on the ledger row
-   (`policy.js` keeps `via` for x402 rows: `mcp` or `sdk`), so the owner can tell a payment from code from an MCP one.
-   Intent mandates see it as an `http` x402 payment, like `x402_pay`.
+   (`x402Action`, with `via: "sdk"`), the reservation, the ledger meta. The approval parameters
+   `{ kind: 'x402', url, payTo, asset, amount, network[, scheme, facilitator], via: 'sdk' }` are their own hash domain
+   (red team 1.11 RT-4): an `x402_pay` approval never releases a header and an `x402_authorize` approval never pays
+   through `x402_pay`; the card says "the header for your app's HTTP client". The ledger row carries `via: "sdk"`
+   (`policy.js` keeps `via` for x402 rows: `mcp` or `sdk`) and the method the caller declared. No intent mandate
+   covers a payment from code.
+   **Option selection (RT-3):** payX402 selects as for `x402_pay` (the merchant's order, the first payable option);
+   the client's `accepts` can only confirm that option (`ctx.x402OptionRefusal`), otherwise the call is refused.
+   **The method is the caller's statement (RT-1):** for `via: sdk` the policy engine's `http_method` value is both GET
+   and POST (every `http_method` rule matches), the policy file has a `via` condition (`http`, `mcp`, `sdk`), every
+   payment from code goes through `sdkHostRefusal` (`LEEWAY_X402_POST_HOSTS`), and the bare package hook refuses a
+   request whose method it does not know.
 3. **Leeway does not send the paid request.** It returns `result: { header, value, payload }`, `PAYMENT-SIGNATURE` for
    v2, `X-PAYMENT` for v1. The spend is recorded when the header is returned (the merchant can settle it until it
    expires, whatever it answers), as with `x402_mcp_pay`. A merchant that rejects the header leaves a recorded spend that
-   never settled: conservative, the same trade-off as paid MCP.
+   may never settle: conservative, the same trade-off as paid MCP. The package reports a non-2xx answer (or none)
+   with `x402_authorize_outcome` (RT-6): the record is flagged once and an `x402_client_failed` ledger entry (HTTP
+   status, merchant, amount) feeds the breaker's `failed_payments` signal and the radar's `failedPayments`. A report
+   can only add a failure.
 4. **Idempotency.** The existing store: the same key and arguments return the recorded outcome, including `result`
    (the same header, the same EIP-3009 nonce); the same key with other arguments is refused; a parked call resumes with
-   the same key and the approval id.
+   the same key and the approval id; an approval id presented before the owner decided comes back as
+   `approval_pending: { approval_id }` (a structured field, never parsed from text, RT-10). The header stays at rest
+   only until `valid_until` plus `HEADER_GRACE_MS` (60 s, RT-7): then the record and its `.bak` lose `result`, and the
+   same key answers "authorized, header expired" (a tombstone, never a second payment).
 5. **POST (1.11, on the 1.10 x402 POST rules, x402-post.js).** Leeway's probe of a POST is itself a request with an
    effect, so it goes only to a host listed in `LEEWAY_X402_POST_HOSTS` (an unlisted host: refused before anything is
    sent, an `outbound_refused` entry with guard `post_host`), and never while spending is stopped. The policy action
-   carries `httpMethod: POST` (a policy file's `http_method` condition applies), and no intent mandate covers it. The
+   carries `httpMethod: POST` (a policy file's `http_method` condition applies), and no intent mandate covers it. A
+   declared POST is never allowed without the owner (`ctx.x402Hold`: no micro-allowance, grant, session or intent,
+   RT-5) unless a policy file `allow` rule names `via: sdk`, `http_method: POST` and a `merchant` list that matches
+   (`sdkPostAllowedByPolicy`). The
    body stays with the client and is never bound: payX402 takes a `clientRequest` (`clientPostRequest()`, only from
    this module, never from a tool's arguments) whose approval parameters are `{ method: 'POST', body: 'client' }` (so
    never the hash of an `x402_pay` POST, which binds the SHA-256 of the body it sends), whose ledger fields are
@@ -107,9 +124,15 @@ tested in this prototype.
   with `x402.wrapFetchWithPayment`. Per request (`init.leeway`): idempotency key, approval id. The method and keys
   reach the hook through `AsyncLocalStorage`.
 - `withLeewayAxios(instance, { x402, ... })`: the same with `wrapAxiosWithPayment`. The axios hook sees only the URL,
-  so a request interceptor notes method and keys per URL (oldest first, 120 s, 64 per URL); `api.leeway.run()` gives
-  an exact pairing.
-- `createX402Guard({ leeway, maxUsd, waitForApprovalMs, pollMs, onApprovalRequired })`: `authorize()`, `hook`, `run()`.
+  so a request interceptor notes method and keys per URL (120 s, 64 per URL) and a response interceptor drops the note
+  when the request finishes (kept on a first 402). The hook pairs a 402 only with the one pending note for its URL and
+  refuses when there are none or several (RT-2); `api.leeway.run()` gives an exact pairing.
+- `createX402Guard({ leeway, maxUsd, waitForApprovalMs, pollMs, onApprovalRequired })`: `authorize()`, `hook`, `run()`,
+  `current()`, `reportOutcome()`. The bare `hook` refuses a request whose method is unknown.
+- Remote mode uses the hook token `LEEWAY_X402_CLIENT_TOKEN` (RT-9): a request with it sees only `x402_authorize`,
+  `x402_authorize_outcome` and `approval_status`. Every `/mcp` request, whatever its token, is checked for `Origin`
+  (refused unless in `LEEWAY_HTTP_ALLOWED_ORIGINS`) and, on a loopback bind, for a `Host` that names this machine
+  (`LEEWAY_HTTP_ALLOWED_HOSTS` replaces the list), server/src/httpguard.js.
 - Outcomes: header (allow); `LeewayApprovalRequired` (parked, `approvalId`; optional wait, then the approved retry under
   the same key); `LeewayPaymentDenied`; `LeewayUnavailable` (fail closed); `LeewayOutcomeUnknown` (Leeway may have
   signed: retry with the same key).
@@ -122,11 +145,12 @@ tested in this prototype.
 |---|---|
 | Leeway down / unreachable | `LeewayUnavailable`; the SDK call rejects; nothing paid |
 | Leeway's answer lost (timeout) | `LeewayOutcomeUnknown`; Leeway may have recorded a spend, but no header left; the same key returns it |
-| Merchant answers Leeway's header with 402 | SDK falls back to the empty `x402Client`: "Failed to create payment payload"; one recorded spend (the header left) |
+| Merchant answers Leeway's header with 402 | SDK falls back to the empty `x402Client`: "Failed to create payment payload"; one recorded spend (the header left), reported as `x402_client_failed` |
 | Merchant changes price or pay-to between the client's request and Leeway's | refused ("not the ones the client saw"), nothing signed |
 | Merchant needs the client's own headers (auth) to show the price | Leeway's probe does not carry them: it sees another answer and refuses, or reports `free`. Known limit |
 | Merchant answers 402 only with a request body | Leeway's probe has no body: refused. Known limit |
-| Same URL, concurrent axios requests with different methods | possible mispairing of method; use `api.leeway.run()` |
+| Same URL, concurrent axios requests | the 402 is refused (several notes pending); use `api.leeway.run()` |
+| Merchant shows Leeway's probe another price than the app's request (it can tell the two clients apart, RT-8) | no option in both answers: refused. Documented in PAY-FROM-CODE.md |
 
 ## 6. Not in this prototype
 

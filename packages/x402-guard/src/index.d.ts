@@ -56,6 +56,7 @@ export class LeewayUnavailable extends LeewayX402Error {}
 export class LeewayOutcomeUnknown extends LeewayX402Error {}
 
 export const TOOL: 'x402_authorize';
+export const OUTCOME_TOOL: 'x402_authorize_outcome';
 export const DEFAULT_TIMEOUT_MS: number;
 export const DEFAULT_POLL_MS: number;
 export const AXIOS_CONTEXT_MS: number;
@@ -106,10 +107,14 @@ export interface Authorized {
 }
 export interface X402Guard {
   authorize(o: { url: string; method?: string; paymentRequired: PaymentRequired; idempotencyKey?: string; approvalId?: string | null }): Promise<Authorized>;
-  /** For x402HTTPClient.onPaymentRequired (@x402/core 2.35.0). Never returns nothing: it throws instead. */
+  /** For x402HTTPClient.onPaymentRequired (@x402/core 2.35.0). Never returns nothing: it throws instead. Outside run() (no method known) it refuses. */
   hook(ctx: PaymentRequiredContext): Promise<{ headers: Record<string, string> }>;
-  /** Run fn with a per-request context for the hook. */
+  /** Run fn with a per-request context for the hook. `method` is required for the hook to pay. */
   run<T>(ctx: RequestContext, fn: () => T): T;
+  /** The context of the request running now (inside run), or null. */
+  current(): (RequestContext & { paid: { idempotencyKey: string } | null }) | null;
+  /** Report the merchant's HTTP status for a header this guard obtained (0: no answer). Not 2xx is recorded once by Leeway. Never throws. */
+  reportOutcome(o: { idempotencyKey: string; httpStatus: number }): Promise<Record<string, unknown> | null>;
   leeway: LeewayClient;
 }
 export function createX402Guard(o: GuardOptions): X402Guard;

@@ -28,6 +28,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 
 export const TOOL = 'x402_authorize';
+/** The tool that records a merchant answer that was not 2xx (leeway-mcp 1.11, red team RT-6). */
+export const OUTCOME_TOOL = 'x402_authorize_outcome';
 export const DEFAULT_TIMEOUT_MS = 300_000;
 export const DEFAULT_POLL_MS = 2000;
 /** The x402 SDK versions this package was written and tested against (with local stand-ins, see the README). */
@@ -37,8 +39,6 @@ const ctxStore = new AsyncLocalStorage();
 const newKey = () => `lx402-${randomUUID()}`;
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
 const APPROVAL_RE = /^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/;
-// Leeway's answer when an approval id is presented before the owner decided: still waiting
-const STILL_PENDING = /\bapproval ([0-9A-Fa-f]{6}|[0-9A-Fa-f]{16}) (is pending|does not have its quorum)/;
 // idempotency states under which the first call may have run (leeway-mcp idempotency.js): never "nothing was signed"
 const UNKNOWN_STATES = new Set(['in_flight', 'unknown', 'conflict', 'store_unreadable', 'store_full', 'commit_failed']);
 const UNKNOWN_ERROR = /recorded outcome, replayed|idempotency store|could not be recorded|outcome unknown/;
@@ -178,6 +178,7 @@ export function createX402Guard({ leeway, maxUsd = null, waitForApprovalMs = 0, 
         if (UNKNOWN_ERROR.test(o.text)) throw new LeewayOutcomeUnknown(`leeway-x402: ${cut(o.text.replace(/^Error:\s*/, ''))}. Leeway may have signed: retry with the same idempotencyKey`, meta);
         throw new LeewayPaymentDenied(`leeway-x402: Leeway refused the call: ${cut(o.text.replace(/^Error:\s*/, ''))}`, meta);
       }
+      if (o.status === 'authorized' && o.header_expired === true) throw new LeewayPaymentDenied('leeway-x402: Leeway handed out the header for this idempotencyKey earlier and it has expired (it is kept only while the merchant can settle it). The payment stays recorded as spent; nothing was signed again. Use a new idempotencyKey for a new payment', { ...meta, outcome: o, status: 'expired' });
       if (o.status === 'authorized') {
         const h = o.result?.header, v = o.result?.value;
         // the opt-in Agent Passport header (LEEWAY_PASSPORT_HEADER=on on the Leeway server) is the only extra header passed on
@@ -187,9 +188,11 @@ export function createX402Guard({ leeway, maxUsd = null, waitForApprovalMs = 0, 
         throw new LeewayOutcomeUnknown('leeway-x402: Leeway reported a payment but returned no header this package can send. Retry with the same idempotencyKey', { ...meta, outcome: o });
       }
       if (o.commit_failed === true || UNKNOWN_STATES.has(o.idempotency?.state)) throw new LeewayOutcomeUnknown(`leeway-x402: outcome unknown (${cut(o.reason ?? o.status)}). Leeway may have signed: check spending_report, then retry with the same idempotencyKey or a new one`, { ...meta, outcome: o });
-      const early = o.status === 'blocked' ? STILL_PENDING.exec(String(o.reason ?? '')) : null;
-      if ((o.status === 'pending_approval' && APPROVAL_RE.test(String(o.approval_id ?? ''))) || early) {
-        const id = String(early ? early[1] : o.approval_id).toUpperCase();
+      // an approval id presented before the owner decided: Leeway says so in a field of its own (approval_pending), never
+      // read from a reason text, which can carry merchant-written words (red team 1.11 RT-10)
+      const waitingId = o.status === 'blocked' && approval && APPROVAL_RE.test(String(o.approval_pending?.approval_id ?? '')) && String(o.approval_pending.approval_id).toUpperCase() === String(approval).toUpperCase() ? String(approval).toUpperCase() : null;
+      if ((o.status === 'pending_approval' && APPROVAL_RE.test(String(o.approval_id ?? ''))) || waitingId) {
+        const id = String(waitingId ?? o.approval_id).toUpperCase();
         const parked = new LeewayApprovalRequired(`leeway-x402: Leeway parked this payment for the owner (approval ${id}): ${cut((o.reasons ?? []).join('; ') || o.reason || 'needs owner approval', 300)}. Nothing was signed. The owner approves in Leeway (Telegram, a decision link or \`npx leeway-mcp approve ${id}\`, as configured); then repeat the request with the same idempotencyKey and this approvalId`, { ...meta, outcome: o, approvalId: id });
         if (!waited && typeof onApprovalRequired === 'function') { try { onApprovalRequired(parked); } catch { /* the caller's display */ } }
         if (waited || waitForApprovalMs <= 0) throw parked;
@@ -216,21 +219,36 @@ export function createX402Guard({ leeway, maxUsd = null, waitForApprovalMs = 0, 
   }
 
   /**
+   * Tell Leeway how the merchant answered the request sent with a header this guard obtained (x402_authorize_outcome):
+   * a status that is not 2xx (0: no answer) is recorded once as a failed paid request, which Leeway's circuit breaker
+   * and spend radar count (red team 1.11 RT-6). Best effort: never throws, never changes what the caller gets.
+   */
+  async function reportOutcome({ idempotencyKey, httpStatus }) {
+    const st = Number.isInteger(httpStatus) && httpStatus >= 0 && httpStatus <= 599 ? httpStatus : 0;
+    if (st >= 200 && st <= 299) return null;
+    try { return answerOf(await leeway.callTool(OUTCOME_TOOL, { idempotency_key: String(idempotencyKey), http_status: st }, { timeoutMs: 30_000 })); } catch { return null; }
+  }
+
+  /**
    * The @x402/core onPaymentRequired hook (x402HTTPClient.onPaymentRequired). Inside withLeeway / withLeewayAxios /
-   * guard.run it uses that request's method, idempotency key and approval id; bare, a fresh key per 402 and GET
-   * unless `method` was recorded (the SDK calls the hook once per request).
+   * guard.run it uses that request's method, idempotency key and approval id. Bare (no such context), the method of the
+   * request is unknown and the payment is refused (red team 1.11 RT-1): never assumed to be a GET.
    */
   async function hook({ paymentRequired, requestUrl }) {
-    const c = ctxStore.getStore();
-    const rec = c ?? {};
-    const r = await authorize({ url: requestUrl, method: rec.method ?? 'GET', paymentRequired, idempotencyKey: rec.idempotencyKey ?? newKey(), approvalId: rec.approvalId ?? null });
+    const rec = ctxStore.getStore();
+    if (!rec?.method) throw new LeewayPaymentDenied('leeway-x402: the HTTP method of this request is unknown (the hook runs outside withLeeway, withLeewayAxios or guard.run({ method }, fn)), so Leeway was not asked: a payment is never assumed to be for a GET. Nothing was signed', { url: requestUrl, outcome: null });
+    const r = await authorize({ url: requestUrl, method: rec.method, paymentRequired, idempotencyKey: rec.idempotencyKey ?? newKey(), approvalId: rec.approvalId ?? null });
+    // the context remembers which key handed out a header, so the caller can report the merchant's answer
+    rec.paid = { idempotencyKey: r.idempotencyKey };
     return { headers: r.headers };
   }
 
   /** Run `fn` with a per-request context: { method, idempotencyKey, approvalId } for the hook. */
-  const run = (opts, fn) => ctxStore.run({ method: opts?.method ? String(opts.method).toUpperCase() : undefined, idempotencyKey: opts?.idempotencyKey ?? newKey(), approvalId: opts?.approvalId ?? null }, fn);
+  const run = (opts, fn) => ctxStore.run({ method: opts?.method ? String(opts.method).toUpperCase() : undefined, idempotencyKey: opts?.idempotencyKey ?? newKey(), approvalId: opts?.approvalId ?? null, paid: null }, fn);
+  /** The context of the request running now (inside run), or null. */
+  const current = () => ctxStore.getStore() ?? null;
 
-  return { authorize, hook, run, leeway };
+  return { authorize, hook, run, current, reportOutcome, leeway };
 }
 
 /**
@@ -269,12 +287,33 @@ export async function withLeeway(fetchImpl = globalThis.fetch, opts = {}) {
   const x402 = await sdk(opts.x402, '@x402/fetch');
   if (typeof x402.wrapFetchWithPayment !== 'function') throw new Error('leeway-x402: the x402 module has no wrapFetchWithPayment (pass @x402/fetch)');
   const { guard, conn } = await guardOf(opts);
-  const inner = x402.wrapFetchWithPayment(fetchImpl, leewayHttpClient(x402, guard));
+  // the status of the paid request (the one that carries the header Leeway handed out), for x402_authorize_outcome
+  const paidHeader = (input, init) => {
+    const hs = [init?.headers, typeof Request !== 'undefined' && input instanceof Request ? input.headers : null].filter(Boolean);
+    return hs.some((h) => (typeof h.get === 'function' ? h.get('PAYMENT-SIGNATURE') || h.get('X-PAYMENT') : h['PAYMENT-SIGNATURE'] || h['X-PAYMENT']));
+  };
+  const tracked = async (input, init) => {
+    const c = guard.current();
+    const res = await fetchImpl(input, init);
+    if (c?.paid && paidHeader(input, init)) c.paidStatus = res.status;
+    return res;
+  };
+  const inner = x402.wrapFetchWithPayment(tracked, leewayHttpClient(x402, guard));
   const pay = (input, init) => {
     const { leeway: per, ...rest } = init ?? {};
     // the method without building a Request (that would use up a Request body the SDK reads next)
     const method = rest.method ?? (typeof Request !== 'undefined' && input instanceof Request ? input.method : 'GET');
-    return guard.run({ method, idempotencyKey: per?.idempotencyKey, approvalId: per?.approvalId }, () => inner(input, init ? rest : undefined));
+    return guard.run({ method, idempotencyKey: per?.idempotencyKey, approvalId: per?.approvalId }, async () => {
+      const c = guard.current();
+      let res;
+      try { res = await inner(input, init ? rest : undefined); } catch (e) {
+        // the header was handed out and the paid request got no answer: a failed paid request for Leeway's breaker
+        if (c?.paid && !(e instanceof LeewayX402Error)) await guard.reportOutcome({ idempotencyKey: c.paid.idempotencyKey, httpStatus: c.paidStatus ?? 0 });
+        throw e;
+      }
+      if (c?.paid && !(res.status >= 200 && res.status <= 299)) await guard.reportOutcome({ idempotencyKey: c.paid.idempotencyKey, httpStatus: res.status });
+      return res;
+    });
   };
   pay.guard = guard;
   pay.mode = conn?.mode ?? null;
@@ -289,34 +328,66 @@ const normUrl = (u) => { try { return new URL(String(u)).href; } catch { return 
 
 /**
  * @x402/axios with Leeway as the payer: withLeewayAxios(axios.create(), { x402: await import('@x402/axios'), url, token }).
- * Per request: api.get(url, { leeway: { idempotencyKey, approvalId } }). For an exact pairing of a request with its 402
- * under concurrency, wrap the call: api.leeway.run({ method, idempotencyKey }, () => api.post(url)).
+ * Per request: api.get(url, { leeway: { idempotencyKey, approvalId } }).
+ *
+ * The SDK's hook sees only the URL (red team 1.11 RT-2): a request interceptor notes each request (its method and keys)
+ * under its URL, and a response interceptor drops the note as soon as that request finished without a 402 (a success,
+ * another error, no answer). On a 402 the hook takes the one note pending for its URL; when there is none, or several
+ * (two requests to one URL in flight at once), it refuses instead of guessing which request it pays for. Concurrent
+ * requests to one URL: wrap each in api.leeway.run({ method, idempotencyKey }, () => api.post(url)).
  */
 export async function withLeewayAxios(instance, opts = {}) {
   const x402 = await sdk(opts.x402, '@x402/axios');
   if (typeof x402.wrapAxiosWithPayment !== 'function') throw new Error('leeway-x402: the x402 module has no wrapAxiosWithPayment (pass @x402/axios)');
   const { guard, conn } = await guardOf(opts);
-  // the SDK's hook sees only the URL: a request interceptor notes each request's method and keys by URL, and the hook
-  // takes the oldest note for its URL (an explicit guard.run context wins)
-  const notes = new Map();
+  const notes = new Map(); // normalised URL -> Map(note id -> note)
+  const byId = new Map(); // note id -> note (also after the hook took it: the paid answer is reported under its key)
+  const NOTE = '__leewayNote';
+  const drop = (id) => { const n = byId.get(id); if (!n) return n; byId.delete(id); const l = notes.get(n.url); if (l) { l.delete(id); if (!l.size) notes.delete(n.url); } return n; };
+  const has = (config, h) => Boolean(config?.headers && (typeof config.headers.get === 'function' ? config.headers.get(h) : config.headers[h]));
+  // registered before wrapAxiosWithPayment, so it sees every answer first, the 402 included
   instance.interceptors.request.use((config) => {
-    const url = normUrl(typeof instance.getUri === 'function' ? instance.getUri(config) : config.url);
     const now = Date.now();
-    for (const [k, list] of notes) { const kept = list.filter((n) => now - n.at < AXIOS_CONTEXT_MS); if (kept.length) notes.set(k, kept); else notes.delete(k); }
-    const has = (h) => Boolean(config.headers && (typeof config.headers.get === 'function' ? config.headers.get(h) : config.headers[h]));
-    if (!config.__is402Retry && !has('PAYMENT-SIGNATURE') && !has('X-PAYMENT')) {
-      const list = notes.get(url) ?? [];
-      list.push({ at: now, method: String(config.method ?? 'get').toUpperCase(), idempotencyKey: config.leeway?.idempotencyKey, approvalId: config.leeway?.approvalId ?? null });
-      notes.set(url, list.slice(-64));
-    }
+    for (const [id, n] of byId) if (now - n.at >= AXIOS_CONTEXT_MS) drop(id);
+    // inside api.leeway.run the context names the request; the SDK's own retries carry the payment header
+    if (guard.current() || config.__is402Retry || has(config, 'PAYMENT-SIGNATURE') || has(config, 'X-PAYMENT') || config[NOTE]) return config;
+    const url = normUrl(typeof instance.getUri === 'function' ? instance.getUri(config) : config.url);
+    const id = randomUUID();
+    const n = { id, url, at: now, method: String(config.method ?? 'get').toUpperCase(), idempotencyKey: config.leeway?.idempotencyKey, approvalId: config.leeway?.approvalId ?? null, taken: false, paidKey: null };
+    byId.set(id, n);
+    if (!notes.has(url)) notes.set(url, new Map());
+    notes.get(url).set(id, n);
+    config[NOTE] = id;
     return config;
   });
+  const finished = async (config, status) => {
+    const id = config?.[NOTE];
+    if (!id) {
+      // inside api.leeway.run: the context knows the key that handed out the header; its paid answer is reported once
+      const c = guard.current();
+      if (c?.paid && !c.reported && (has(config, 'PAYMENT-SIGNATURE') || has(config, 'X-PAYMENT'))) { c.reported = true; if (!(status >= 200 && status <= 299)) await guard.reportOutcome({ idempotencyKey: c.paid.idempotencyKey, httpStatus: status ?? 0 }); }
+      return;
+    }
+    const n = byId.get(id);
+    if (!n) return;
+    // a 402 to the first request is the SDK's to handle (the hook takes the note); anything else ends the request
+    if (status === 402 && !n.taken && !has(config, 'PAYMENT-SIGNATURE') && !has(config, 'X-PAYMENT')) return;
+    drop(id);
+    if (n.paidKey && !(status >= 200 && status <= 299)) await guard.reportOutcome({ idempotencyKey: n.paidKey, httpStatus: status ?? 0 });
+  };
+  instance.interceptors.response.use(async (response) => { await finished(response?.config, response?.status); return response; }, async (error) => { await finished(error?.config, error?.response?.status ?? 0); throw error; });
   const hook = async (ctx) => {
-    if (ctxStore.getStore()) return guard.hook(ctx);
-    const list = notes.get(normUrl(ctx.requestUrl));
-    const n = list?.shift();
-    if (list && !list.length) notes.delete(normUrl(ctx.requestUrl));
-    return guard.run({ method: n?.method ?? 'GET', idempotencyKey: n?.idempotencyKey, approvalId: n?.approvalId }, () => guard.hook(ctx));
+    if (guard.current()) return guard.hook(ctx);
+    const url = normUrl(ctx.requestUrl);
+    const pending = [...(notes.get(url)?.values() ?? [])].filter((n) => !n.taken);
+    if (pending.length !== 1) throw new LeewayPaymentDenied(pending.length ? `leeway-x402: ${pending.length} axios requests to ${url} are in flight at once, and the 402 does not say which one it answers: refused, nothing was signed. Wrap each one in api.leeway.run({ method, idempotencyKey }, () => api.request(...))` : `leeway-x402: no request to ${url} is waiting for its 402 (the answer came from another URL, or the request was made outside this axios instance): refused, nothing was signed`, { url, outcome: null });
+    const n = pending[0];
+    n.taken = true;
+    return guard.run({ method: n.method, idempotencyKey: n.idempotencyKey, approvalId: n.approvalId }, async () => {
+      const out = await guard.hook(ctx);
+      n.paidKey = guard.current()?.paid?.idempotencyKey ?? null;
+      return out;
+    });
   };
   const wrapped = x402.wrapAxiosWithPayment(instance, leewayHttpClient(x402, { ...guard, hook }));
   wrapped.leeway = { guard, run: guard.run, mode: conn?.mode ?? null, isolation: conn?.isolation ?? null, close: () => conn?.close() };

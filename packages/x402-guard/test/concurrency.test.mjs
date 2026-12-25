@@ -5,10 +5,18 @@
 //   axios GET and POST to one URL at once with api.leeway.run(): each probe uses its own method
 //   the micro daily cap, many at once     in-process (MCP) and a local-mode child (another process, the same state
 //                                         files) together: never more paid than the cap leaves; the rest are parked
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { setup, startReplayMerchant, usdcOption, SERVER_ENTRY, PRELOAD } from './fixtures/harness.mjs';
 
 const CAP = 0.12;
-const T = await setup({ name: 'x402-concurrency', env: { LEEWAY_MICRO_DAILY_USD: String(CAP), LEEWAY_EXECUTION_CHAINS: 'base-sepolia' } }); // testnet only: a local-mode child refuses LEEWAY_UNKEYED_OWNER with a mainnet enabled
+// a POST from code goes without the owner only under an allow rule naming via sdk, http_method POST and the merchant
+// (red team 1.11 RT-5): the owner's explicit opt-in for this test merchant
+const policyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-x402-concurrency-policy-'));
+const POLICY_FILE = path.join(policyDir, 'leeway.policy.json');
+fs.writeFileSync(POLICY_FILE, JSON.stringify({ version: 2, description: 'concurrency', rules: [{ name: 'sdk-post-ok', when: { action: 'x402', via: ['sdk'], http_method: ['POST'], merchant: ['127.0.0.1'] }, effect: 'allow' }] }));
+const T = await setup({ name: 'x402-concurrency', env: { LEEWAY_MICRO_DAILY_USD: String(CAP), LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_POLICY_FILE: POLICY_FILE } }); // testnet only: a local-mode child refuses LEEWAY_UNKEYED_OWNER with a mainnet enabled
 const { check, spends, text, G, fetchSdk, axiosSdk, adapters } = T;
 
 const PAY_TO = '0x2222222222222222222222222222222222222222';
@@ -54,13 +62,18 @@ try {
   const url = `${m.url}/v2/axios-both`;
   const n0 = m.log.length, st2 = m.settlements.length;
   const both = await settle([api.leeway.run({ method: 'POST', idempotencyKey: 'ax-post' }, () => api.post(url, { q: 1 })), api.leeway.run({ method: 'GET', idempotencyKey: 'ax-get' }, () => api.get(url))]);
-  check('both paid', both.every((r) => r.status === 'fulfilled' && r.value.status === 200) && m.settlements.length === st2 + 2, JSON.stringify(both.map((r) => r.status === 'fulfilled' ? r.value.status : r.reason?.message)));
+  check('both paid (the POST under the policy file\'s via sdk + POST allow rule)', both.every((r) => r.status === 'fulfilled' && r.value.status === 200) && m.settlements.length === st2 + 2, JSON.stringify(both.map((r) => r.status === 'fulfilled' ? r.value.status : r.reason?.message)));
   const ax = leeway.calls.filter((c) => c.name === 'x402_authorize').slice(-2);
   check('Leeway was asked with each request\'s own method and key', ax.some((c) => c.args.method === 'POST' && c.args.idempotency_key === 'ax-post') && ax.some((c) => c.args.method === 'GET' && c.args.idempotency_key === 'ax-get'), JSON.stringify(ax.map((c) => c.args)));
   const unpaid = m.log.slice(n0).filter((x) => !x.paid).map((x) => x.method).sort();
   check('the merchant saw 2 unpaid POSTs (client, Leeway) and 2 unpaid GETs', JSON.stringify(unpaid) === JSON.stringify(['GET', 'GET', 'POST', 'POST']), JSON.stringify(unpaid));
   const axRows = spends().slice(-2);
   check('ledger: one POST row (httpMethod POST, no digest) and one GET row, both via sdk', axRows.every((e) => e.via === 'sdk') && axRows.filter((e) => e.httpMethod === 'POST' && !('bodyDigest' in e)).length === 1, JSON.stringify(axRows.map((e) => [e.httpMethod ?? 'GET', e.via])));
+
+  // without api.leeway.run the 402 does not say which of two requests to one URL it answers (red team 1.11 RT-2)
+  const url2 = `${m.url}/v2/axios-two`, st2b = m.settlements.length, c2 = leeway.calls.length;
+  const two = await settle([api.get(url2, { leeway: { idempotencyKey: 'ax-two-a' } }), api.get(url2, { leeway: { idempotencyKey: 'ax-two-b' } })]);
+  check('two axios requests to one URL at once, no api.leeway.run: neither is guessed, both refused, nothing signed', two.every((r) => r.status === 'rejected' && r.reason instanceof G.LeewayPaymentDenied && /in flight at once/.test(r.reason.message)) && m.settlements.length === st2b && !leeway.calls.slice(c2).some((c) => c.name === 'x402_authorize'), JSON.stringify(two.map((r) => r.status === 'fulfilled' ? r.value.status : r.reason?.message)));
 
   /* ---------- the micro daily cap under concurrency, two processes ---------- */
   console.log(`— the micro daily cap ($${CAP}), 8 in-process + 4 from a local-mode child, all at once`);
@@ -91,5 +104,6 @@ try {
   await local.close().catch(() => {});
   await leeway.close().catch(() => {});
   await m.close();
+  fs.rmSync(policyDir, { recursive: true, force: true });
 }
 T.done();

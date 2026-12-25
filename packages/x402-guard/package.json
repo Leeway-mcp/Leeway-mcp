@@ -19,7 +19,7 @@
     "README.md"
   ],
   "scripts": {
-    "test": "node test/guard.test.mjs && node test/hardening.test.mjs && node test/concurrency.test.mjs"
+    "test": "node test/guard.test.mjs && node test/hardening.test.mjs && node test/concurrency.test.mjs && node test/rt/redteam.test.mjs"
   },
   "keywords": [
     "x402",

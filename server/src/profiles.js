@@ -51,7 +51,7 @@ export const ONCHAIN_LIMIT_TOOLS = [...ONCHAIN_LIMIT_READ_TOOLS, ...ONCHAIN_LIMI
 /** Paid MCP tools (paidmcp.js), only with LEEWAY_PAID_MCP=preview: signs an x402 payment, so only where the agent may pay. */
 export const PAID_MCP_TOOLS = ['x402_mcp_pay'];
 /** x402 payments for the agent's own HTTP client (x402client.js), only with LEEWAY_X402_CLIENT=preview: signs an x402 payment, so only where the agent may pay. */
-export const X402_CLIENT_TOOLS = ['x402_authorize'];
+export const X402_CLIENT_TOOLS = ['x402_authorize', 'x402_authorize_outcome'];
 /**
  * Portable owner-signed mandates (mandates.js), only with LEEWAY_MANDATES=preview: `list_mandates` only reads (the owner
  * issues and revokes mandates in a terminal, with the owner key), so it is in every profile while the flag is on.

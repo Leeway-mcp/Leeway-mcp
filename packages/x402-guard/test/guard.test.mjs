@@ -81,6 +81,9 @@ const { spy: spyX402, instances, signed: sdkSigned } = spySdk();
 
 const PAY_TO = '0x2222222222222222222222222222222222222222';
 const m = await startMerchant({ amount: '10000', payTo: PAY_TO });           // $0.01 under the $0.05 micro-allowance
+// every payment from code goes only to a host the owner lists (red team 1.11 RT-1: the method is the caller's statement)
+const LISTED = `127.0.0.1:${m.port},localhost:${m.port}`;
+process.env.LEEWAY_X402_POST_HOSTS = LISTED;
 const settled = () => m.settlements.length;
 const paidHits = () => m.log.filter((x) => x.paid).length;
 
@@ -131,24 +134,33 @@ try {
   const viaMcp = text(await leeway.callTool('x402_pay', { url: `${m.url}/v2/mcp-row` }));
   const mcpRow = spends().at(-1);
   // rosterCutover marks the first entry a version writes to a ledger (policy.js), whichever tool wrote it
-  const keys = (e) => Object.keys(e).filter((k) => k !== 'via' && k !== 'rosterCutover').sort().join();
+  const keys = (e) => Object.keys(e).filter((k) => k !== 'via' && k !== 'declaredMethod' && k !== 'rosterCutover').sort().join();
   check('x402_pay pays the same merchant over MCP', viaMcp.status === 'paid', JSON.stringify(viaMcp).slice(0, 300));
-  check('ledger rows identical in shape: the hook\'s x402 row has the same fields as x402_pay\'s (plus via: "sdk")', keys(row) === keys(mcpRow) && !('via' in mcpRow), `${keys(row)} | ${keys(mcpRow)}`);
+  check('ledger rows identical in shape: the hook\'s x402 row has the same fields as x402_pay\'s (plus via: "sdk" and the declared method)', keys(row) === keys(mcpRow) && !('via' in mcpRow) && row.declaredMethod === 'GET', `${keys(row)} | ${keys(mcpRow)}`);
 
   const r1b = await pay(`${m.url}/v1/item`);
   check('x402 v1 (JSON body, X-PAYMENT): paid through Leeway', r1b.status === 200 && m.log.at(-1).version === 1 && m.log.at(-1).ok === true, JSON.stringify(m.log.at(-1)));
 
-  // 1.10 x402 POST rules on this path: a POST probe goes only to a host the owner listed (LEEWAY_X402_POST_HOSTS)
+  // 1.10 x402 POST rules on this path, for every payment from code (red team 1.11 RT-1): only to a listed host
+  delete process.env.LEEWAY_X402_POST_HOSTS;
   const postLog0 = m.log.length;
-  let pu = null;
+  let pu = null, gu = null;
   try { await pay(`${m.url}/post-only`, { method: 'POST', body: JSON.stringify({ q: 0 }), headers: { 'content-type': 'application/json' } }); } catch (e) { pu = e; }
-  check('POST to a host not in LEEWAY_X402_POST_HOSTS: refused, Leeway sent nothing (the merchant saw only the client\'s POST)', pu instanceof G.LeewayPaymentDenied && /LEEWAY_X402_POST_HOSTS/.test(pu.message) && m.log.length === postLog0 + 1, pu?.message);
-  check('...and the refusal is in the ledger (outbound_refused, guard post_host)', readLines(A_DIR).some((e) => e.kind === 'outbound_refused' && e.guard === 'post_host'));
-  process.env.LEEWAY_X402_POST_HOSTS = `127.0.0.1:${m.port}`;
-  const r1c = await pay(`${m.url}/post-only`, { method: 'POST', body: JSON.stringify({ q: 1 }), headers: { 'content-type': 'application/json' } });
-  check('POST: Leeway repeats the POST (without the body) to read the price, and the paid POST goes through', r1c.status === 200 && m.log.filter((x) => x.path === '/post-only').every((x) => x.method === 'POST'), JSON.stringify(m.log.filter((x) => x.path === '/post-only')));
+  try { await pay(`${m.url}/v2/weather`); } catch (e) { gu = e; }
+  check('a host not in LEEWAY_X402_POST_HOSTS: a POST and a GET from code are both refused, Leeway sent nothing (the merchant saw only the client\'s requests)', pu instanceof G.LeewayPaymentDenied && /LEEWAY_X402_POST_HOSTS/.test(pu.message) && gu instanceof G.LeewayPaymentDenied && /caller's statement/.test(gu.message) && m.log.length === postLog0 + 2, `${pu?.message} | ${gu?.message}`);
+  check('...and the refusals are in the ledger (outbound_refused, guard post_host)', readLines(A_DIR).filter((e) => e.kind === 'outbound_refused' && e.guard === 'post_host').length >= 2);
+  process.env.LEEWAY_X402_POST_HOSTS = LISTED;
+  // RT-5: a declared POST from code never goes without the owner (Leeway never sees its body)
+  const payP = await G.withLeeway(globalThis.fetch, { x402: fetchSdk, leeway });
+  let pp = null;
+  try { await payP(`${m.url}/post-only`, { method: 'POST', body: JSON.stringify({ q: 1 }), headers: { 'content-type': 'application/json' }, leeway: { idempotencyKey: 'post-1' } }); } catch (e) { pp = e; }
+  const postCard = approvalsOf().find((a) => a.id === pp?.approvalId);
+  check('POST from code inside the micro-allowance: parked for the owner, the card says the body is your app\'s (red team 1.11 RT-5)', pp instanceof G.LeewayApprovalRequired && /not seen by Leeway/.test(postCard?.summary ?? '') && /your app's HTTP client/.test(postCard?.summary ?? ''), `${pp?.message} | ${postCard?.summary}`);
+  decide(pp.approvalId, 'approve', 'test-owner');
+  const r1c = await payP(`${m.url}/post-only`, { method: 'POST', body: JSON.stringify({ q: 1 }), headers: { 'content-type': 'application/json' }, leeway: { idempotencyKey: 'post-1', approvalId: pp.approvalId } });
+  check('POST: Leeway repeats the POST (without the body) to read the price, and the approved paid POST goes through', r1c.status === 200 && m.log.filter((x) => x.path === '/post-only').every((x) => x.method === 'POST'), JSON.stringify(m.log.filter((x) => x.path === '/post-only')));
   const postRow = spends().at(-1);
-  check('the POST row: httpMethod POST, via sdk, no body digest (Leeway never saw the body)', postRow.httpMethod === 'POST' && postRow.via === 'sdk' && !('bodyDigest' in postRow), JSON.stringify(postRow));
+  check('the POST row: httpMethod POST, via sdk, declared POST, no body digest (Leeway never saw the body)', postRow.httpMethod === 'POST' && postRow.via === 'sdk' && postRow.declaredMethod === 'POST' && !('bodyDigest' in postRow), JSON.stringify(postRow));
 
   const callsBefore = leeway.calls.length;
   const rf = await pay(`${m.url}/free`);
@@ -190,6 +202,8 @@ try {
   m.state.rejectAll = false;
   check('the merchant rejects Leeway\'s header (402 again): the SDK falls back to its own x402Client, which cannot sign', /Failed to create payment payload/.test(fe?.message ?? '') && sdkSigned() === 0 && settled() === st0, fe?.message);
   check('...and Leeway recorded that one header as spent (it left Leeway; the merchant could still settle it)', spends().length === sp0 + 1);
+  const failedRow = readLines(A_DIR).filter((e) => e.kind === 'x402_client_failed').at(-1);
+  check('...and the hook reported the merchant\'s 402 (x402_authorize_outcome): an x402_client_failed entry for the breaker and radar (red team 1.11 RT-6)', failedRow?.httpStatus === 402 && failedRow.counterparty === '127.0.0.1' && failedRow.via === 'sdk' && failedRow.usd === 0.01, JSON.stringify(failedRow));
   const down = G.createX402Guard({ leeway: { callTool: async () => { throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), { code: 'ECONNREFUSED' }); } } });
   let ue = null;
   try { await down.authorize({ url: `${m.url}/v2/weather`, paymentRequired: real }); } catch (e) { ue = e; }
@@ -210,11 +224,11 @@ try {
   check('onApprovalRequired saw the id once (to show it)', seen.length === 1 && seen[0] === he?.approvalId);
   const ap = approvalsOf().find((a) => a.id === he?.approvalId);
   check('the approval is Leeway\'s own x402 approval (kind x402, the merchant host, $0.20)', ap?.kind === 'x402' && ap.counterparty === '127.0.0.1' && ap.valueUsd === 0.2 && ap.status === 'pending', JSON.stringify(ap));
-  const want = hashParams({ kind: 'x402', url: `${m.url}/v2/report`, payTo: PAY_TO, asset: '0x036cbd53842c5426634e7929541ec2318f3dcf7e', amount: '200000', network: 'base-sepolia' });
-  check('the approval hash is the one x402_pay builds for the same URL and option', ap?.paramsHash === want);
+  const base = { kind: 'x402', url: `${m.url}/v2/report`, payTo: PAY_TO, asset: '0x036cbd53842c5426634e7929541ec2318f3dcf7e', amount: '200000', network: 'base-sepolia' };
+  check('the approval hash has its own domain (x402_pay\'s parameters plus via "sdk", red team 1.11 RT-4), and the card says the header goes to your app', ap?.paramsHash === hashParams({ ...base, via: 'sdk' }) && /your app's HTTP client/.test(ap?.summary ?? ''), ap?.summary);
   const viaPay = text(await leeway.callTool('x402_pay', { url: `${m.url}/v2/report` }));
   const ap2 = approvalsOf().find((a) => a.id === viaPay.approval_id);
-  check('...and x402_pay parks the same payment under the same hash', viaPay.status === 'pending_approval' && ap2?.paramsHash === ap?.paramsHash, JSON.stringify(viaPay).slice(0, 200));
+  check('...and x402_pay parks the same payment under its own hash (an approval never crosses between the two)', viaPay.status === 'pending_approval' && ap2?.paramsHash === hashParams(base) && ap2.paramsHash !== ap?.paramsHash, JSON.stringify(viaPay).slice(0, 200));
   let early = null;
   try { await payH(`${m.url}/v2/report`, { leeway: { idempotencyKey: 'report-1', approvalId: he.approvalId } }); } catch (e) { early = e; }
   check('the approval id before the owner decided: still parked, nothing paid', early instanceof G.LeewayApprovalRequired && paidHits() === ph0, early?.message);
@@ -262,8 +276,12 @@ try {
   const sa = settled();
   const ax1 = await api.get(`${m.url}/v2/axios`);
   check('@x402/axios: paid through Leeway', ax1.status === 200 && ax1.data.ok === true && settled() === sa + 1 && sdkSigned() === 0);
-  const ax2 = await api.post(`${m.url}/post-only`, { q: 2 });
-  check('@x402/axios POST: the method reaches Leeway (POST probe)', ax2.status === 200 && settled() === sa + 2);
+  let axp = null;
+  try { await api.post(`${m.url}/post-only`, { q: 2 }, { leeway: { idempotencyKey: 'axios-post-1' } }); } catch (e) { axp = e; }
+  check('@x402/axios POST: the method reaches Leeway, and a POST from code is parked for the owner', axp instanceof G.LeewayApprovalRequired && axp.outcome?.method === 'POST', axp?.message);
+  decide(axp.approvalId, 'approve', 'test-owner');
+  const ax2 = await api.post(`${m.url}/post-only`, { q: 2 }, { leeway: { idempotencyKey: 'axios-post-1', approvalId: axp.approvalId } });
+  check('@x402/axios POST: approved, paid through Leeway (POST probe)', ax2.status === 200 && settled() === sa + 2);
   let ad = null;
   try { await api.get(`${m.url.replace('127.0.0.1', 'localhost')}/v2/axios`); } catch (e) { ad = e; }
   check('@x402/axios deny: LeewayPaymentDenied propagates out of the interceptor', ad instanceof G.LeewayPaymentDenied, ad?.message);
@@ -287,7 +305,7 @@ try {
   console.log('— remote mode (leeway-mcp http)');
   const port = await new Promise((ok) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
   const TOKEN = 'x402-guard-test-token-0123456789';
-  const remoteEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))), ...stateEnv(B_DIR), LEEWAY_HTTP_TOKEN: TOKEN, LEEWAY_MICRO_DAILY_USD: '0.03' };
+  const remoteEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))), ...stateEnv(B_DIR), LEEWAY_HTTP_TOKEN: TOKEN, LEEWAY_MICRO_DAILY_USD: '0.03', LEEWAY_X402_POST_HOSTS: LISTED };
   const child = spawn(process.execPath, ['--import', PRELOAD, SERVER_ENTRY, 'http', '--port', String(port)], { env: remoteEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   let childErr = '';
   child.stderr.setEncoding('utf8').on('data', (d) => { childErr += d; });

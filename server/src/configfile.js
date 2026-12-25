@@ -238,6 +238,10 @@ Object.assign(ENV_ONLY, {
   LEEWAY_PROXY_CLIENT_TOKENS: 'firewall tokens authenticate clients: set them in the environment',
   LEEWAY_PROXY_HOST: 'the firewall bind address decides who can reach it: set it in the environment',
   LEEWAY_PROXY_ALLOWED_ORIGINS: 'allowed browser origins open the firewall to web pages: set them in the environment',
+  // `leeway-mcp http` (httpguard.js, red team 1.11 RT-9): the hook token authenticates the app; the lists widen who may call
+  LEEWAY_X402_CLIENT_TOKEN: 'the leeway-x402 hook token authenticates the app: set it in the environment',
+  LEEWAY_HTTP_ALLOWED_ORIGINS: 'allowed browser origins open the MCP endpoint to web pages: set them in the environment',
+  LEEWAY_HTTP_ALLOWED_HOSTS: 'the Host names the MCP endpoint answers decide who can reach it: set them in the environment',
 });
 // Approval channels beyond Telegram and decision links (notify.js, decisions.js, outbound.js): environment only, even
 // in a trusted file. Each one either says where approval requests and their decision links are delivered (a changed
@@ -291,7 +295,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_APPROVAL_WEBHOOK', 'LEEWAY_APPROVAL_WEBHOOK_SECRET', 'LEEWAY_BUNDLER_URL', 'LEEWAY_CONFIG', 'LEEWAY_CONTRACT_ALLOWLIST',
   'LEEWAY_COUNTERPARTY_LIMITS', 'LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_DENYLIST', 'LEEWAY_EQ_FEED_MAX_AGE_S', 'LEEWAY_EQ_MARKET_HOURS_ONLY',
   'LEEWAY_EQ_MAX_POSITION_USD', 'LEEWAY_EQ_MAX_TRADE_USD', 'LEEWAY_EQ_PARITY_BAND_PCT', 'LEEWAY_EXECUTION', 'LEEWAY_EXECUTION_CHAINS',
-  'LEEWAY_GRANTS', 'LEEWAY_GRANT_MAX_HOURS', 'LEEWAY_GRANT_MAX_USD', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_HTTP_HOST', 'LEEWAY_HTTP_TOKEN', 'LEEWAY_IDEMPOTENCY',
+  'LEEWAY_GRANTS', 'LEEWAY_GRANT_MAX_HOURS', 'LEEWAY_GRANT_MAX_USD', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_HTTP_HOST', 'LEEWAY_HTTP_TOKEN', 'LEEWAY_HTTP_ALLOWED_ORIGINS', 'LEEWAY_HTTP_ALLOWED_HOSTS', 'LEEWAY_X402_CLIENT_TOKEN', 'LEEWAY_IDEMPOTENCY',
   'LEEWAY_INTENTS', 'LEEWAY_INTENT_DAILY_CAP_USD', 'LEEWAY_INTENT_MAX_HOURS', 'LEEWAY_INTENT_MAX_USD', 'LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG',
   'LEEWAY_LEDGER_ROTATE_MB', 'LEEWAY_LEDGER_VERIFY_THREADS',
   'LEEWAY_MAX_MICRO_PER_HOUR', 'LEEWAY_MAX_TX_PER_HOUR', 'LEEWAY_MICRO_ALLOWANCE_USD', 'LEEWAY_MICRO_DAILY_USD', 'LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_OWNER_KEY_FILE',

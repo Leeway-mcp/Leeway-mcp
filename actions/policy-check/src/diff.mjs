@@ -15,7 +15,7 @@
 // covering. `policy test` and `policy replay` show the effect on real actions.
 
 export const RANK = { allow: 0, needs_approval: 1, deny: 2 };
-export const LIST_KEYS = ['action', 'chain', 'asset', 'counterparty', 'merchant', 'agent', 'contract', 'method', 'protocol', 'http_method'];
+export const LIST_KEYS = ['action', 'chain', 'asset', 'counterparty', 'merchant', 'agent', 'contract', 'method', 'protocol', 'http_method', 'via'];
 const HOST_KEYS = new Set(['counterparty', 'merchant']);
 const AMOUNTS = [['per_tx_usd', 'per-transaction'], ['daily_usd', 'daily'], ['weekly_usd', 'weekly'], ['monthly_usd', 'monthly']];
 const KIND_ORDER = { loosen: 0, review: 1, tighten: 2, info: 3 };

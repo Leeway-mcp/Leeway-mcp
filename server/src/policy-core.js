@@ -38,6 +38,7 @@ const APPLIES = {
   x402_index: ['x402'],
   protocol: ['x402'],
   http_method: ['x402'], // GET or POST (x402 POST preview, 1.10): an x402 action without one is a GET
+  via: ['x402'], // who sends the paid request: Leeway itself (http), a paid MCP call (mcp) or the agent's own client (sdk)
   merchant: ['x402'], // the x402 / MPP merchant host
   recipient: ['transfer', 'contract_call', 'x402'], // new or known to the owner (computed at decision time, never stored)
 };
@@ -167,7 +168,7 @@ const ADDR_RE = /^0x[0-9a-f]{40}$/;
 const SYMBOL_RE = /^[a-z0-9][a-z0-9.$_-]{0,23}$/;
 const TOP_KEYS = ['version', 'description', 'rules'];
 const RULE_KEYS = ['name', 'description', 'when', 'effect', 'budget'];
-const WHEN_KEYS = ['chain', 'action', 'asset', 'counterparty', 'merchant', 'agent', 'contract', 'method', 'usd', 'utc_hours', 'hours', 'tz', 'days', 'slippage_bps', 'x402_index', 'protocol', 'recipient', 'http_method'];
+const WHEN_KEYS = ['chain', 'action', 'asset', 'counterparty', 'merchant', 'agent', 'contract', 'method', 'usd', 'utc_hours', 'hours', 'tz', 'days', 'slippage_bps', 'x402_index', 'protocol', 'recipient', 'http_method', 'via'];
 // the recipient condition: whether the counterparty (and every recipient the agent named) is known to the owner
 export const RECIPIENT_STATES = ['new', 'known'];
 // the wire protocol of an x402-type payment: x402, or mpp (MPP preview, LEEWAY_MPP). A rule can say "no MPP yet"
@@ -177,12 +178,17 @@ export const PROTOCOLS = ['x402', 'mpp'];
 // x402 payment before 1.10, and every MPP charge). Not "method": that condition is the contract method (a selector), and
 // an existing `method: { not_in: [...] }` rule must keep not applying to x402 payments
 export const HTTP_METHODS = ['GET', 'POST'];
+// who sends the paid request of an x402 payment (1.11): "http" (Leeway sends it, x402_pay), "mcp" (a paid MCP tool call,
+// x402_mcp_pay) or "sdk" (the agent's own HTTP client sends it with the header Leeway signed, x402_authorize). For "sdk"
+// the HTTP method is only the caller's statement (Leeway never sees the request it pays): its http_method is GET or POST,
+// so a rule that names either method matches it, and a POST rule matches every payment from code
+export const VIAS = ['http', 'mcp', 'sdk'];
 const BUDGET_KEYS = ['per_tx_usd', 'daily_usd', 'weekly_usd', 'monthly_usd', 'window', 'per', 'tz', 'over'];
 // keys a version 1 file cannot use (they did not exist then): refused with the reason, never ignored
-const V2_WHEN = ['merchant', 'agent', 'hours', 'tz', 'recipient', 'http_method'];
+const V2_WHEN = ['merchant', 'agent', 'hours', 'tz', 'recipient', 'http_method', 'via'];
 const V2_BUDGET = ['weekly_usd', 'monthly_usd', 'window', 'per', 'tz'];
 // conditions that take a list, and with version 2 { "in": [...], "not_in": [...] }
-export const LIST_CONDITIONS = ['chain', 'action', 'asset', 'counterparty', 'merchant', 'agent', 'contract', 'method', 'protocol', 'http_method'];
+export const LIST_CONDITIONS = ['chain', 'action', 'asset', 'counterparty', 'merchant', 'agent', 'contract', 'method', 'protocol', 'http_method', 'via'];
 export const BUDGET_WINDOWS = ['calendar', 'rolling'];
 export const BUDGET_PER = ['counterparty', 'agent'];
 const MAX_LIST = 100;
@@ -571,6 +577,7 @@ export function describeRule(r) {
   list('method');
   list('protocol');
   list('http_method', 'http method');
+  list('via');
   if (w.usd) parts.push(`usd ${w.usd.min ?? 0}..${w.usd.max ?? '∞'}`);
   if (w.slippage_bps) parts.push(`slippage ${w.slippage_bps.min ?? 0}..${w.slippage_bps.max ?? '∞'} bps`);
   if (w.utc_hours) parts.push(`${String(w.utc_hours.from).padStart(2, '0')}:00-${String(w.utc_hours.to).padStart(2, '0')}:00 UTC`);
@@ -586,7 +593,7 @@ export function describeRule(r) {
 }
 
 /* ---------------- policy test fixtures ---------------- */
-const INPUT_KEYS = ['action', 'chain', 'counterparty', 'parties', 'agent', 'value_usd', 'at', 'asset', 'contract', 'method', 'slippage_bps', 'x402_index', 'protocol', 'recipient', 'http_method'];
+const INPUT_KEYS = ['action', 'chain', 'counterparty', 'parties', 'agent', 'value_usd', 'at', 'asset', 'contract', 'method', 'slippage_bps', 'x402_index', 'protocol', 'recipient', 'http_method', 'via'];
 const CASE_KEYS = ['name', 'description', 'input', 'base', 'history', 'expect'];
 
 /**
@@ -722,6 +729,7 @@ export function createPolicyCore({ chains, lateChains = {}, canonCounterparty, c
       if (w.slippage_bps != null) when.slippage_bps = rangeOf(w.slippage_bps, `${W}.slippage_bps`, errors, { int: true, max: 10000 });
       L('protocol', (x, bad) => (PROTOCOLS.includes(x.toLowerCase()) ? x.toLowerCase() : bad(`unknown protocol (known: ${PROTOCOLS.join(', ')})`)));
       if (v2) L('http_method', (x, bad) => (HTTP_METHODS.includes(x.toUpperCase()) ? x.toUpperCase() : bad(`unknown HTTP method (known: ${HTTP_METHODS.join(', ')}; x402 payments only)`)));
+      if (v2) L('via', (x, bad) => (VIAS.includes(x.toLowerCase()) ? x.toLowerCase() : bad(`unknown via (known: ${VIAS.join(', ')}; x402 payments only: http = Leeway sends the paid request, mcp = a paid MCP tool call, sdk = your own HTTP client)`)));
       if (w.days != null) when.days = listOf(w.days, `${W}.days`, errors, (x, bad) => (DAYS.includes(x.toLowerCase().slice(0, 3)) && /^(sun|mon|tue|wed|thu|fri|sat)[a-z]*$/.test(x.toLowerCase()) ? x.toLowerCase().slice(0, 3) : bad(`expected a day name (${DAYS.join(', ')})`)));
       if (when.days) when.days.sort((a, b) => DAYS.indexOf(a) - DAYS.indexOf(b));
       if (w.x402_index != null) when.x402_index = indexCondition(w.x402_index, `${W}.x402_index`, errors);
@@ -824,6 +832,8 @@ export function createPolicyCore({ chains, lateChains = {}, canonCounterparty, c
     if (PROTOCOLS.includes(lc(a.protocol ?? ''))) out.protocol = lc(a.protocol);
     // an x402 POST (1.10 preview) says so; a GET adds nothing, so a GET action (and its ledger entry) is as in 1.9.0
     if (out.type === 'x402' && a.httpMethod === 'POST') out.httpMethod = 'POST';
+    // who sends the paid request (1.11): a paid MCP call or the agent's own client say so; Leeway's own (http) adds nothing
+    if (out.type === 'x402' && (a.via === 'sdk' || a.via === 'mcp')) out.via = a.via;
     // everyone else who receives value (x402 pay-to, token recipients behind a contract, allowance spenders), canonical
     // like the counterparty: recorded in the ledger action and in claims so that a counterparty budget counts the spends
     // where that counterparty was a party, not only the main counterparty (entries without parties count as before)
@@ -849,7 +859,10 @@ export function createPolicyCore({ chains, lateChains = {}, canonCounterparty, c
     ['slippage_bps', (i) => i.slippageBps, (w, v) => inRange(w.slippage_bps, v)],
     ['protocol', (i) => one(i.protocol), (w, v) => listTest(w.protocol, v)],
     // an x402 action is a POST only when it says so (normAction); otherwise a GET. Unknown for an action of unknown type
-    ['http_method', (i) => (i.type === 'x402' ? [i.httpMethod === 'POST' ? 'POST' : 'GET'] : null), (w, v) => listTest(w.http_method, v)],
+    // from the agent's own client (via sdk) the method is only what the caller declared: either method, so a rule naming
+    // GET or POST matches it (red team 1.11 RT-1: a POST declared as GET must not pass a POST rule)
+    ['http_method', (i) => (i.type === 'x402' ? (i.via === 'sdk' ? [...HTTP_METHODS] : [i.httpMethod === 'POST' ? 'POST' : 'GET']) : null), (w, v) => listTest(w.http_method, v)],
+    ['via', (i) => (i.type === 'x402' ? [VIAS.includes(i.via) ? i.via : 'http'] : null), (w, v) => listTest(w.via, v)],
     // computed by the policy engine for the decision (policy.js recipientKnown); unknown in ledger history and replay
     ['recipient', (i) => one(RECIPIENT_STATES.includes(i.recipient) ? i.recipient : null), (w, v) => v[0] === w.recipient],
     ['utc_hours', (i) => i.at, (w, t) => { const h = new Date(t).getUTCHours(), { from, to } = w.utc_hours; return from < to ? h >= from && h < to : h >= from || h < to; }],
@@ -1041,6 +1054,8 @@ export function createPolicyCore({ chains, lateChains = {}, canonCounterparty, c
     if (!a.type) { if (/^x402 /.test(memo)) a.type = 'x402'; else if (/^swap /.test(memo)) a.type = 'swap'; }
     // an x402 POST spend names its method in the entry (policy.js cleanMeta) even when its action does not
     if (a.type === 'x402' && e.httpMethod === 'POST') a.httpMethod = 'POST';
+    // a paid MCP call or a payment for the agent's own client names it in the entry (cleanMeta `via`)
+    if (a.type === 'x402' && !a.via && (e.via === 'sdk' || e.via === 'mcp')) a.via = e.via;
     if (!a.chain) { const m = / on ([a-z0-9-]+)(?:[:\s]|$)/.exec(memo); if (m && Object.hasOwn(CHAINS, m[1])) a.chain = m[1]; }
     const agent = multiAgent ? normAgentId(e.agentId) : SINGLE_AGENT;
     return { ...a, counterparty: e.counterparty || '', valueUsd: Number(e.valueUsd) || 0, at: Date.parse(e.at), ...(agent && { agent }) };
@@ -1071,7 +1086,9 @@ export function createPolicyCore({ chains, lateChains = {}, canonCounterparty, c
     if (i.protocol != null && (i.action !== 'x402' || !PROTOCOLS.includes(i.protocol))) throw new Error(`${where}: input.protocol must be one of ${PROTOCOLS.join(', ')}, for action x402 only`);
     // http_method: GET or POST, for action x402 only; left out, an x402 payment is a GET (as the engine reads one)
     if (i.http_method != null && (i.action !== 'x402' || !HTTP_METHODS.includes(i.http_method))) throw new Error(`${where}: input.http_method must be one of ${HTTP_METHODS.join(', ')}, for action x402 only`);
-    const act = normAction({ type: i.action, chain: i.chain, assets: i.asset, contract: i.contract, method, slippageBps: i.slippage_bps, protocol: i.protocol, ...(i.http_method === 'POST' && { httpMethod: 'POST' }), ...(i.x402_index != null && { x402Index: { status: 'ok', ...i.x402_index } }) });
+    // via: http, mcp or sdk, for action x402 only; left out, Leeway sends the paid request (http)
+    if (i.via != null && (i.action !== 'x402' || !VIAS.includes(i.via))) throw new Error(`${where}: input.via must be one of ${VIAS.join(', ')}, for action x402 only`);
+    const act = normAction({ type: i.action, chain: i.chain, assets: i.asset, contract: i.contract, method, slippageBps: i.slippage_bps, protocol: i.protocol, ...(i.http_method === 'POST' && { httpMethod: 'POST' }), ...(i.via != null && { via: i.via }), ...(i.x402_index != null && { x402Index: { status: 'ok', ...i.x402_index } }) });
     if (i.chain != null && !act.chain) throw new Error(`${where}: input.chain "${i.chain}" is not a known chain`);
     const parties = (Array.isArray(i.parties) ? i.parties : i.parties != null ? [i.parties] : []).map((p) => canonCounterparty(p)).filter(Boolean);
     // agent: the acting agent (a registered id in multi-agent mode, or "_single"); left out, it is unknown

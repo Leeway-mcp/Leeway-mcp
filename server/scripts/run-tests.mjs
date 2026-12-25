@@ -291,6 +291,7 @@ export const STEPS = [
   "node ../packages/x402-guard/test/guard.test.mjs",
   "node ../packages/x402-guard/test/hardening.test.mjs",
   "node ../packages/x402-guard/test/concurrency.test.mjs",
+  "node ../packages/x402-guard/test/rt/redteam.test.mjs",
   "node test/mpp-e2e/run.mjs",
   "node test/image-claims.js",
   "node test/pypi-claims.js",

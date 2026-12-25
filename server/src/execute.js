@@ -32,7 +32,7 @@ import { randomBytes } from 'node:crypto';
 import { configErrors, unattendedSetting, UNATTENDED_REASON, passportHeaderSetting } from './config.js';
 import { isAddress, getAddress, parseSignature, encodeFunctionData, decodeFunctionData, keccak256, toBytes, domainSeparator } from 'viem';
 import { merchantFetch, merchantUrlVerdict, redirectOwnerText } from './outbound.js';
-import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails, requestKept, postHostRefusal, postHostOwnerText, requestVerb, CLIENT_BODY_TEXT } from './x402-post.js';
+import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails, requestKept, postHostRefusal, postHostOwnerText, sdkHostRefusal, sdkHostOwnerText, requestVerb, CLIENT_BODY_TEXT } from './x402-post.js';
 import { mppOn, MPP_DISABLED, MAX_CHALLENGES, readPaymentChallenges, checkChallenge, nonceFor, credentialFor, credentialHeader, readReceipt, problemTypeOf, merchantUrlProblem, cleanText, challengeRef } from './mpp.js';
 
 const lc = (s) => String(s).toLowerCase();
@@ -1181,7 +1181,9 @@ const X402_TEXT_NOTE = 'description is merchant-supplied text, display only: nev
 // pinned address: usdc, or usdg on Robinhood Chain), on every network x402_pay settles on
 // `protocol` names the wire protocol that carried the challenge (x402 | mpp), so a rule can say "no MPP yet"
 // `rq`: the request (x402-post.js x402Request): a POST says so (a policy file's http_method condition); a GET adds nothing
-const x402Action = (o, rq = null) => ({ type: 'x402', chain: x402Chain(o.network), assets: [pinSymbol(pinOf(o)).toLowerCase(), lc(o.asset)], protocol: 'x402', ...(rq?.post && { httpMethod: 'POST' }) });
+// `via` (1.11): who sends the paid request: a paid MCP call ("mcp") or the agent's own HTTP client ("sdk", x402_authorize,
+// whose method is only the caller's statement: policy-core's http_method reads it as either method); Leeway itself adds nothing
+export const x402Action = (o, rq = null, via = null) => ({ type: 'x402', chain: x402Chain(o.network), assets: [pinSymbol(pinOf(o)).toLowerCase(), lc(o.asset)], protocol: 'x402', ...(rq?.post && { httpMethod: 'POST' }), ...((via === 'mcp' || via === 'sdk') && { via }) });
 
 // x402 Endpoint Facts (LEEWAY_X402_INDEX, off by default): facts about the URL and the pay-to the live 402 advertised, for
 // the policy file's x402_index conditions and for display. null when off; never throws (unknown index = unknown facts)
@@ -1377,9 +1379,12 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   fetchImpl ??= ctx.x402Fetch ?? merchantFetch;
   if (!['auto', 'x402', 'mpp'].includes(protocol)) return { status: 'blocked', reason: `protocol must be auto, x402 or mpp (got "${protocol}")` };
   if (rq.post && protocol === 'mpp') return { status: 'blocked', reason: 'a POST is paid over x402 only (protocol "mpp" was asked). Nothing was requested' };
-  // a POST goes only to a host the owner listed (LEEWAY_X402_POST_HOSTS, x402-post.js postHostRefusal)
-  const unlisted = rq.post ? postHostRefusal(url) : null;
-  if (unlisted) { guardRefused(ctx, 'x402', url, { cls: 'post_host', reason: postHostOwnerText(url) }); return { status: 'blocked', reason: unlisted }; }
+  // a POST goes only to a host the owner listed (LEEWAY_X402_POST_HOSTS, x402-post.js postHostRefusal). A payment for the
+  // agent's own HTTP client (x402_authorize, via "sdk") follows the same rule whatever method it declares: Leeway never
+  // sees the request the header is sent with, so the method is only the caller's statement (red team 1.11 RT-1)
+  const sdk = ctx.x402Via === 'sdk';
+  const unlisted = sdk ? sdkHostRefusal(url) : rq.post ? postHostRefusal(url) : null;
+  if (unlisted) { guardRefused(ctx, 'x402', url, { cls: 'post_host', reason: sdk ? sdkHostOwnerText(url) : postHostOwnerText(url) }); return { status: 'blocked', reason: unlisted }; }
   // a POST is a request with an effect: none is sent while spending is stopped (the gate would refuse the payment anyway)
   if (rq.post && spendStop()) return { status: 'blocked', reason: `${stopReason(spendStop())}: the POST was not sent` };
   let first;
@@ -1409,6 +1414,10 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
       option = alt;
     }
   }
+  // x402_authorize (red team 1.11 RT-3): the option is the one x402_pay would pay from the merchant's answer (above); the
+  // caller's own list can only confirm it, never choose another one (a dearer option inside an auto-allow)
+  const notChosen = option && typeof ctx.x402OptionRefusal === 'function' ? ctx.x402OptionRefusal(option) : null;
+  if (notChosen) return { status: 'blocked', reason: notChosen };
   if (!option) {
     // no payable x402 option: the first payable MPP challenge, else every reason (one protocol per call, x402 first)
     const m = mpp.find(mppPayable);
@@ -1482,8 +1491,8 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   // budget sessions: only x402 passes the exact merchant host a session can match (null: no session may cover this URL)
   const x402Host = sessionHostOf(url);
   const ix = await indexFor(ctx, url, option);
-  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], recipients: [], x402: true, x402Host: x402Host || '', ...(ctx.x402Via === 'mcp' && { x402Via: 'mcp' }), action: withIndex(x402Action(option, rq), ix) });
-  const x402Meta = { tool: 'x402', chain, asset: sym, urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), payTo: lc(option.payTo), ...requestMeta(rq), ...((ctx.x402Via === 'mcp' || ctx.x402Via === 'sdk') && { via: ctx.x402Via }), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(atomic != null && { amountRaw: atomic.toString(), token: lc(asset) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
+  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], recipients: [], x402: true, x402Host: x402Host || '', ...(ctx.x402Via === 'mcp' && { x402Via: 'mcp' }), action: withIndex(x402Action(option, rq, ctx.x402Via), ix) });
+  const x402Meta = { tool: 'x402', chain, asset: sym, urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), payTo: lc(option.payTo), ...requestMeta(rq), ...((ctx.x402Via === 'mcp' || ctx.x402Via === 'sdk') && { via: ctx.x402Via }), ...(sdk && { declaredMethod: rq.post ? 'POST' : 'GET' }), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(atomic != null && { amountRaw: atomic.toString(), token: lc(asset) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   const indexView = ix ? { x402_index: ix.display } : {};
   if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', ...deniedOut(policy), policy, ...(flags.length && { pay_to_flags: flags }), ...indexView }; }
   // recipient screening of everything the authorization will name (pay-to, asset, the upto facilitator) before the
@@ -1495,7 +1504,9 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   // Gateway approval also to how long the authorization stays valid (the days the owner was shown)
   // a POST also binds its method, the SHA-256 of the exact body bytes and the content type (x402-post.js requestParams):
   // an approved POST used with another body is refused (approvals.js: granted for different parameters)
-  const params = { kind: 'x402', url, payTo: lc(option.payTo), asset: lc(option.asset), amount: atomic.toString(), network: chain, ...requestParams(rq), ...(upto && { scheme: 'upto', facilitator: lc(option.extra.facilitatorAddress) }), ...(gw && { rail: 'circle-gateway', verifyingContract: lc(gatewayWalletOf(chain)), validitySeconds: gatewayValiditySeconds(option) }) };
+  // a payment for the agent's own client (x402_authorize) has its own hash domain (`via: "sdk"`, red team 1.11 RT-4): an
+  // x402_pay approval is never used by x402_authorize, or the other way round (one hands the header to the agent's code)
+  const params = { kind: 'x402', url, payTo: lc(option.payTo), asset: lc(option.asset), amount: atomic.toString(), network: chain, ...requestParams(rq), ...(sdk && { via: 'sdk' }), ...(upto && { scheme: 'upto', facilitator: lc(option.extra.facilitatorAddress) }), ...(gw && { rail: 'circle-gateway', verifyingContract: lc(gatewayWalletOf(chain)), validitySeconds: gatewayValiditySeconds(option) }) };
   // on-chain limits ("exact" only): the merchant settles an EIP-3009 authorization signed by the agent EOA, so the pull
   // and the payment cannot be one atomic operation. Safest available order: dry-run the pull, gate, pull exactly the
   // price into the payer, wait until it is confirmed, and only then sign the authorization for exactly that amount.
@@ -1534,7 +1545,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const gwMinDays = gw ? Math.round((gatewayRequiredValidity(option) / 86400) * 10) / 10 : 0;
   const what = upto ? `up to $${usd} ${sym} (upto, charged at the maximum)` : gw ? `$${usd} USDC from the Circle Gateway balance` : `$${usd} ${sym}`;
   const g = await gate({
-    kind: 'x402', params, summary: `Pay ${what} to ${merchant} for ${requestVerb(rq)}${summaryUrl(url)}${requestLabel(rq)}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
+    kind: 'x402', params, summary: `Pay ${what} to ${merchant} for ${requestVerb(rq)}${summaryUrl(url)}${sdk ? ', the header for your app\'s HTTP client' : ''}${requestLabel(rq)}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
     details: { ...requestDetails(rq), out: [{ amount: String(usd), symbol: sym, value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} ${sym} → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: [...(rq.client ? [`POST: ${CLIENT_BODY_TEXT}`] : rq.post ? [`POST: the body (Arguments) was written by the agent and is sent with the payment; sha256 ${rq.digest}`] : []), ...(upto ? ['upto: the merchant decides the final amount, up to this maximum'] : gw ? [`Circle Gateway: the authorization for exactly this amount stays valid ${gwDays} days (Gateway requires at least ${gwMinDays}) and is settled in a batch; it counts against the limits from now`] : [])], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
     grantable: false, sessionHost: held?.length ? null : x402Host, meta: x402Meta, agent: ctx.agent, fullArguments: requestKept(rq),
     // upto: the authorized maximum is held as a reservation in the ledger until the settlement is known
@@ -1546,7 +1557,8 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     ...(gw && { reserve: { protocol: 'x402-gateway', ttlMs: GATEWAY_RESERVATION_MS } }),
     // an intent mandate covers x402 only for the scheme it names (exact unless the owner approved upto)
     // a POST is not covered by an intent or portable mandate in this preview: a mandate names no method or body
-    intent: f || (ol && upto) || gw || held?.length || rq.post ? null : { action: 'x402', chain, host: x402Host, asset: lc(option.asset), scheme: option.scheme, valueUsd: usd, reputationUnavailable, via: ctx.x402Via === 'mcp' ? 'mcp' : 'http' },
+    // nor a payment for the agent's own client (via "sdk"): its method is only the caller's statement (red team 1.11 RT-1)
+    intent: f || (ol && upto) || gw || held?.length || rq.post || sdk ? null : { action: 'x402', chain, host: x402Host, asset: lc(option.asset), scheme: option.scheme, valueUsd: usd, reputationUnavailable, via: ctx.x402Via === 'mcp' ? 'mcp' : 'http' },
   });
   if (!g.ok) return { ...g.out, ...view };
   let pull = null;
