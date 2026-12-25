@@ -341,6 +341,6 @@ You started from a template instead of a blank file, ran its own cases, changed 
 ## Next
 
 - Every condition, budget and time zone rule: [POLICY.md](../POLICY.md). Why the file can only restrict: [POLICY.md](../POLICY.md#why-the-file-can-only-restrict).
-- The ten templates, what each leaves to the environment, and how to merge two: [`examples/policies/templates/README.md`](../../examples/policies/templates/README.md).
+- The eleven templates, what each leaves to the environment, and how to merge two: [`examples/policies/templates/README.md`](../../examples/policies/templates/README.md).
 - Put a policy in front of a wallet you already have: [Leeway Firewall in 5 minutes](firewall.md).
 - All tutorials: [index](README.md).

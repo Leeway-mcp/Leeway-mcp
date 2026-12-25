@@ -20,6 +20,15 @@ It limits the blast radius of a bad or hijacked trading agent: it does not prote
 
 **Not covered** (docs/TRADING.md, "What the pack does not do"): a stop on realized profit and loss; a USD value for exchange orders (they wait for the owner and count at no value against the daily limit); a token-unit size check against the agent's stated intent; who instructed the agent.
 
+#### Incident scenarios ([docs/SCENARIOS.md](docs/SCENARIOS.md))
+
+**Added**
+- **`leeway-mcp try --scenario <name> [--json] [--keep]` and `try --scenario list`**: a public, documented AI-agent money incident replayed offline on synthetic fixtures, with the isolation of `leeway-mcp try` (a throwaway state folder with its own owner key; your `~/.leeway-mcp` is never read). Four scenarios: `freysa`, `otp-self-raise`, `x402-overcharge` and `aixbt-dashboard`. A run prints the cited facts with their sources (each marked primary or secondary), what is synthetic, the settings, every attempt with the outcome and the Leeway rule that decided it, the owner's decisions, the hash-chained ledger rows the run wrote, and what the run does not show. `--json` prints the same transcript
+- Tests: `test/try-scenario.js`
+
+**Changed**
+- `leeway-mcp replay freysa` and [docs/REPLAY.md](docs/REPLAY.md) quote Freysa's system prompt from the game's README, name its two tools from the game's code, and describe the winning message as The Block reported it
+
 #### Pay from code: Leeway for `@x402/fetch` and `@x402/axios` (preview, `LEEWAY_X402_CLIENT=preview`, off by default)
 
 **Added**
