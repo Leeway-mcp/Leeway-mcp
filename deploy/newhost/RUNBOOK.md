@@ -325,6 +325,41 @@ starting with `✕` say what. Option B (GitHub Pages) should publish the same di
 The local demo (`/app/?demo=1`, loopback hosts only) answers from the screens' test fixtures, so it works from `site/`
 (a local preview), not from the dist; on a deployed host it never runs.
 
+### The Mini App API (`/app-api/*`) and the crew service limits
+
+`deploy/newhost/Caddyfile` has an `@appapi` handle that forwards `/app-api/*` to `leeway-crew:8791` (the same proxy
+secret, no access log, 300 KB bodies, 60 s for the console long-polls, `keepalive 4s` under Node's 5 s). The live
+`/opt/leeway/Caddyfile` predates it: install it as docs/MINIAPP.md "Launch steps" step 2 says (validate, copy in
+place, reload). `/healthz` and `/metrics` of the crew service are never routed.
+
+Proposed, not applied (the owner decides; numbers from the crew scale load test): in the `leeway-crew` service of
+`deploy/leeway-crew/docker-compose.yml`
+
+```yaml
+    stop_signal: SIGTERM
+    stop_grace_period: 20s          # the service drains for 8 s, then writes its state files and the database
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }   # CREW_MAX_CONNECTIONS 4096 + SQLite + RPC sockets
+    cpus: 1.0                       # 0.5 holds the measured load; 1.0 is headroom for launch bursts
+    memswap_limit: 512m             # mem_limit 512m and pids_limit 64 stay
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8791/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+```
+
+on the host `net.core.somaxconn = 4096` and `net.ipv4.tcp_max_syn_backlog = 4096` (`/etc/sysctl.d/60-leeway-crew.conf`,
+then `sysctl --system`), and in `crew.env` a `CREW_METRICS_TOKEN` (`openssl rand -hex 24`) to read `/metrics` from
+the host with `docker exec leeway-crew wget -qO- --header "Authorization: Bearer …" http://127.0.0.1:8791/metrics`.
+The other knobs (`CREW_MAX_INFLIGHT` 512, `CREW_MAX_CONNECTIONS` 4096, `CREW_CONSOLE_POLLS` 2048,
+`CREW_APP_AUTH_GLOBAL_MINUTE` 6000, `CREW_APP_CALLS_GLOBAL_MINUTE` 60000, `CREW_LOG_FORMAT=json`) default to the
+measured values.
+
 ## Open points
 
 - **Leeway Ops**: the documents do not say whether it ever ran on the shared VPS. The site works without it (analytics

@@ -341,6 +341,13 @@ Only the owner does these. Nothing in this list is done by the merge alone excep
    `Content-Security-Policy: frame-ancestors 'self' https://web.telegram.org` instead.
    (`deploy/leeway-web/Caddyfile` belongs to the dead shared host: nothing to install there.)
 
+   **The same file routes the Mini App API.** Until it is installed, the live Caddy forwards only `/api/crew/*` to the
+   crew service: `/app-api/*` (sign-in, Home, Daily Break, Check, Allowance Guard, x402 Market, the Owner Console relay)
+   falls through to the static site and the app cannot sign in. The `@appapi` handle forwards `/app-api/*` to
+   `leeway-crew:8791` with the same `X-Leeway-Proxy` secret as `@crewapi`, no access log, a 300 KB body cap and a 60 s
+   header timeout for the long-polls. After the reload: `curl -s -o /dev/null -w '%{http_code}\n' -X POST
+   https://leeway.icu/app-api/auth` answers 4xx from the service (not 404/405 from the static server).
+
    The live file is `/opt/leeway/Caddyfile`. It is installed by `deploy/newhost/bootstrap.sh`, not by the cron pull of
    main. It is bind-mounted into `leeway-web-1` **as a single file**, so overwrite it in place with `cp` (same inode).
    `install`, `mv`, `sed -i` and most editors replace the inode, and the container keeps reading the old file: the

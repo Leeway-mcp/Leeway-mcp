@@ -60,6 +60,32 @@
 			transport http {
 				dial_timeout 5s
 				response_header_timeout 20s
+				keepalive 4s
+			}
+		}
+	}
+
+	# Leeway Mini App API and the Owner Console relay (community/crew/lib/miniapp: sign-in, home, Daily Break, Check,
+	# Allowance Guard, x402 Market, the console long-polls). Same origin as /app/. Same proxy proof as @crewapi: the
+	# service believes X-Forwarded-For only with the X-Leeway-Proxy secret (community/ops/lib/net.mjs makeClientIp).
+	# log_skip: the Mini App API is not written to access logs either. Never cache it: every answer is per user.
+	# response_header_timeout 60s: console long-polls wait up to 25 s and an allowance scan up to 45 s.
+	# keepalive 4s: below Node's keepAliveTimeout (5 s), so Caddy never reuses a socket Node has just closed.
+	# /healthz and /metrics of the crew service stay unrouted on purpose.
+	@appapi path /app-api/*
+	handle @appapi {
+		log_skip
+		request_body {
+			max_size 300KB
+		}
+		reverse_proxy leeway-crew:8791 {
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Leeway-Proxy "{$CREW_PROXY_SECRET}"
+			transport http {
+				dial_timeout 5s
+				response_header_timeout 60s
+				keepalive 4s
+				keepalive_idle_conns 512
 			}
 		}
 	}

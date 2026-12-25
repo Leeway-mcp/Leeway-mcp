@@ -33,6 +33,8 @@
     "test:crew-browser": "node crew/test/join-browser.test.mjs",
     "test:crew-profile-browser": "node crew/test/profile-browser.test.mjs",
     "test:crew-console": "node crew/test/console-relay.test.mjs && node crew/test/console-e2e.test.mjs",
+    "test:crew-scale": "node crew/test/scale.test.mjs && node crew/test/load/run.mjs --levels 50 --duration 10 --label ci --assert-max-error 0",
+    "crew:load": "node crew/test/load/run.mjs",
     "crew": "node crew/server.mjs",
     "test:probot": "node probot/test/probot.test.mjs && node probot/test/buys.test.mjs && node probot/test/chatguard.test.mjs && node probot/test/i18n.test.mjs",
     "test:bot-i18n": "node probot/test/i18n.test.mjs",
