@@ -68,8 +68,8 @@ sessions do not. Revoking a team grant is owner-only (`revoke-grant`) and leaves
 - **Request signatures (version 2).** Every `/team/grants` request is signed over method, path, the host the CLI
   connected to, the SHA-256 of the body, a one-time nonce and the time (`Authorization: Leeway-Approver-2`). The
   server checks the host against its `Host` header (a reverse proxy must pass it through), remembers every nonce for
-  the replay window and refuses it a second time. The team approval routes (roster, approvals, intents) still accept
-  the version 1 header (method, path, time) that older CLIs send.
+  the replay window and refuses it a second time. Since 1.10 the team approval routes (roster, approvals, intents)
+  take version 2 only too: the version 1 header (method, path, time) of CLIs before 1.0.2 is refused on every route.
 - **Unchanged.** A team grant is an ordinary grant once stored: it only turns `needs_approval` into `allow`, never a
   deny; it never covers tokenized-stock buys or token allowances, never waives a velocity limit or unknown reputation;
   spends under it go through the same claim / record path and the idempotency keys of the signing tools (a replayed key

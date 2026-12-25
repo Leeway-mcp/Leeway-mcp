@@ -178,30 +178,46 @@ try {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const SRV = `http://127.0.0.1:${server.address().port}`;
   check('the client refuses plain http off this machine and URLs with credentials', /must be https/.test(H.serverUrlError('http://leeway.example.com')) && /credentials/.test(H.serverUrlError('https://u:p@leeway.example.com')) && H.serverUrlError('https://leeway.example.com') === null && H.serverUrlError(SRV) === null);
-  const raw = (method, p, headers = {}, payload) => realFetch(`${SRV}${p}`, { method, headers: { ...headers, ...(payload && { 'Content-Type': 'application/json' }) }, ...(payload && { body: JSON.stringify(payload) }) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+  // an Authorization given as a function is called with the exact body sent (a version 2 header binds its sha256)
+  const raw = (method, p, headers = {}, payload) => { const bodyText = payload ? JSON.stringify(payload) : ''; const h = typeof headers.Authorization === 'function' ? { ...headers, Authorization: headers.Authorization(bodyText) } : headers; return realFetch(`${SRV}${p}`, { method, headers: { ...h, ...(payload && { 'Content-Type': 'application/json' }) }, ...(payload && { body: bodyText }) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) })); };
+  // a version 2 header for this server (the CLI's): method, path, host, body sha256, a fresh nonce and the time
+  const sign2 = (signer, method, p, now = Date.now()) => (bodyText) => H.signAuthV2(signer, { method, path: p, host: new URL(SRV).host, body: bodyText, now });
   check('no signature: 401', (await raw('GET', '/team/approvals')).status === 401);
   {
-    // version 1 headers (deprecated in 1.9.1, refused from 1.10; Round 1 report 69): still accepted, one warning per approver and hour
+    // version 1 headers (deprecated in 1.9.1; Round 1 report 69, hands-on review 1.9.1 F5): refused from 1.10 on every route,
+    // with LEEWAY_TEAM_HOST set or not, nothing done; one stderr line per approver id and hour names the id the header claims
     const said = [], write = process.stderr.write;
     process.stderr.write = (chunk, ...rest) => { if (/version 1 header/.test(String(chunk))) { said.push(String(chunk)); return true; } return write.call(process.stderr, chunk, ...rest); };
-    let a1, a2;
+    const v1 = (method, p, payload) => raw(method, p, { Authorization: H.signAuth(signed('alice'), method, p) }, payload);
+    const pendingBefore = readItems().filter((x) => x.status === 'pending').length;
+    let r1, r2, r3, r4, r5, r6, r7;
     try {
-      a1 = await raw('GET', '/team/approvals', { Authorization: H.signAuth(signed('alice'), 'GET', '/team/approvals') });
-      a2 = await raw('GET', '/team/approvals', { Authorization: H.signAuth(signed('alice'), 'GET', '/team/approvals') });
+      r1 = await v1('GET', '/team/approvals');
+      r2 = await v1('GET', '/team/approvals');
+      r3 = await v1('GET', '/team/roster');
+      r4 = await v1('GET', '/team/intents');
+      r5 = await v1('POST', '/team/roster', { change: { op: 'add', id: 'zed', publicKey: spki(keypair()), name: 'Zed' } });
+      process.env.LEEWAY_TEAM_HOST = new URL(SRV).host;
+      try { r6 = await v1('GET', '/team/approvals'); r7 = await raw('GET', '/team/approvals', { Authorization: sign2(signed('alice'), 'GET', '/team/approvals') }); } finally { delete process.env.LEEWAY_TEAM_HOST; }
     } finally { process.stderr.write = write; }
-    check('a version 1 header is still accepted, and the server warns once an hour per approver that it is deprecated and refused from 1.10', a1.status === 200 && a2.status === 200 && said.length === 1 && /approver alice .*deprecated and refused from 1\.10/.test(said[0]), `${a1.status} ${a2.status} ${JSON.stringify(said)}`);
+    const all = [r1, r2, r3, r4, r5, r6];
+    check('1.10: a version 1 header is refused (401) on the approval, roster and intent routes, GET and POST', all.every((r) => r.status === 401), all.map((r) => r.status).join(' '));
+    check('1.10: the refusal says version 1 is refused from 1.10 and asks for a version 2 signature', all.every((r) => /version 1 approver signatures are refused from leeway-mcp 1\.10/.test(r.json?.error) && /version 2/.test(r.json?.error)), r1.json?.error);
+    check('1.10: refused with LEEWAY_TEAM_HOST set too (F5), while a version 2 header for that host is accepted', r6.status === 401 && r7.status === 200, `${r6.status} ${r7.status}`);
+    check('1.10: a refused version 1 roster change proposes nothing', readItems().filter((x) => x.status === 'pending').length === pendingBefore && !readItems().some((x) => x.kind === 'roster' && JSON.stringify(x).includes('zed')));
+    check('1.10: the server logs the refusal once an hour per approver id, naming it as not verified', said.length === 1 && /refused a team request with a version 1 header that names approver alice \(not verified\)/.test(said[0]), JSON.stringify(said));
     // doctor: the deprecation row, and the team host row (Round 1 reports 69 and 59)
     const { doctor } = await import('../src/console.js');
     const rows = async (extra) => { const keep = { ...process.env }; Object.assign(process.env, extra); const o = []; try { await doctor({ out: (...l) => o.push(l.join(' ')) }); } finally { for (const k of Object.keys(extra)) { if (k in keep) process.env[k] = keep[k]; else delete process.env[k]; } } return o.join('\n'); };
     const d1 = await rows({ LEEWAY_HTTP_HOST: '0.0.0.0' }), d2 = await rows({ LEEWAY_HTTP_HOST: '0.0.0.0', LEEWAY_TEAM_HOST: 'team.example.com' }), d3 = await rows({});
-    check('doctor: version 1 approver signatures are shown as deprecated, refused from 1.10', /! approver signatures\s+version 1 request signatures are still accepted .*refused from 1\.10/.test(d1), d1.split('\n').filter((l) => /approver sig/.test(l)).join(' | '));
+    check('doctor: approver signatures are version 2 only (version 1 refused, 1.10)', /✓ approver signatures\s+version 2 only: a request signed with a version 1 header is refused on every team route/.test(d1), d1.split('\n').filter((l) => /approver sig/.test(l)).join(' | '));
     check('doctor: LEEWAY_TEAM_HOST unset on a non-loopback listener is a warning; set, a ✓ row; unset on loopback, no row', /! team host\s+LEEWAY_TEAM_HOST is unset and the HTTP listener is 0\.0\.0\.0/.test(d1) && /✓ team host\s+team\.example\.com \(LEEWAY_TEAM_HOST\)/.test(d2) && !/team host/.test(d3), [d1, d2, d3].map((d) => d.split('\n').filter((l) => /team host/.test(l)).join(' | ')).join(' || '));
   }
   check('a bearer token is not an approver: 401', (await raw('GET', '/team/approvals', { Authorization: 'Bearer o-token' })).status === 401);
-  check('a signature by a key that is not in the roster: 401', (await raw('GET', '/team/approvals', { Authorization: H.signAuth({ id: 'alice', key: K.mallory.privateKey }, 'GET', '/team/approvals') })).status === 401);
-  check('a signature over another path or method: 401', (await raw('GET', '/team/approvals', { Authorization: H.signAuth(signed('alice'), 'GET', '/team/roster') })).status === 401 && (await raw('GET', '/team/approvals', { Authorization: H.signAuth(signed('alice'), 'POST', '/team/approvals') })).status === 401);
-  check('a stale signature (5 minutes old): 401', (await raw('GET', '/team/approvals', { Authorization: H.signAuth(signed('alice'), 'GET', '/team/approvals', Date.now() - 5 * 60_000) })).status === 401);
-  check('a removed approver (carol) is refused', (await raw('GET', '/team/approvals', { Authorization: H.signAuth(signed('carol'), 'GET', '/team/approvals') })).status === 401);
+  check('a signature by a key that is not in the roster: 401', (await raw('GET', '/team/approvals', { Authorization: sign2({ id: 'alice', key: K.mallory.privateKey }, 'GET', '/team/approvals') })).status === 401);
+  check('a signature over another path or method: 401', (await raw('GET', '/team/approvals', { Authorization: sign2(signed('alice'), 'GET', '/team/roster') })).status === 401 && (await raw('GET', '/team/approvals', { Authorization: sign2(signed('alice'), 'POST', '/team/approvals') })).status === 401);
+  check('a stale signature (5 minutes old): 401', (await raw('GET', '/team/approvals', { Authorization: sign2(signed('alice'), 'GET', '/team/approvals', Date.now() - 5 * 60_000) })).status === 401);
+  check('a removed approver (carol) is refused', (await raw('GET', '/team/approvals', { Authorization: sign2(signed('carol'), 'GET', '/team/approvals') })).status === 401);
   const ro = await H.remoteRoster(SRV, signed('alice'));
   check('GET /team/roster: version, hash, quorum, approvers with fingerprints and no public keys', ro.version === 4 && ro.hash === roster().hash && ro.anchored && ro.approvers.length === 4 && ro.approvers.every((a) => a.fingerprint && !('publicKey' in a)));
   const hq = ask(150, { agentId: 'treasury' });
@@ -210,23 +226,23 @@ try {
   let shown = null;
   const rv1 = await H.remoteVote(SRV, signed('alice'), 'approvals', hq.a.id, 'approve', { show: (r) => { shown = r; } });
   check('remote vote: the client shows the request, signs over its ref with the local key, the server counts it', shown?.id === hq.a.id && rv1.status === 'pending' && rv1.quorum.approved_by.join() === 'alice' && lines().some((e) => e.kind === 'approval_vote' && e.target === hq.a.id && e.approver === 'alice' && e.via === 'key' && typeof e.sig === 'string'));
-  check('remote vote: a replay of the same signed vote is 409 and logged', (await raw('POST', `/team/approvals/${hq.a.id}/vote`, { Authorization: H.signAuth(signed('alice'), 'POST', `/team/approvals/${hq.a.id}/vote`) }, { approver: 'alice', decision: 'approve', sig: readItems().find((x) => x.id === hq.a.id).votes[0].sig })).status === 409 && refused(hq.a.id).some((e) => e.reason === 'replayed vote' && e.by === 'http:alice'));
-  check('remote vote: the body cannot name another approver than the one who signed the request', (await raw('POST', `/team/approvals/${hq.a.id}/vote`, { Authorization: H.signAuth(signed('bob'), 'POST', `/team/approvals/${hq.a.id}/vote`) }, { approver: 'alice', decision: 'approve', sig: 'A'.repeat(86) + '==' })).json?.error.includes('signed by bob'));
-  check('remote vote: a signature over another request is refused (409, bad signature logged)', (await raw('POST', `/team/approvals/${hq.a.id}/vote`, { Authorization: H.signAuth(signed('bob'), 'POST', `/team/approvals/${hq.a.id}/vote`) }, { approver: 'bob', decision: 'approve', sig: T.signVote(K.bob.privateKey, { ...A.voteRef(other.a.id), decision: 'approve', approver: 'bob' }) })).status === 409 && refused(hq.a.id).some((e) => e.reason === 'bad signature' && e.approver === 'bob'));
+  check('remote vote: a replay of the same signed vote is 409 and logged', (await raw('POST', `/team/approvals/${hq.a.id}/vote`, { Authorization: sign2(signed('alice'), 'POST', `/team/approvals/${hq.a.id}/vote`) }, { approver: 'alice', decision: 'approve', sig: readItems().find((x) => x.id === hq.a.id).votes[0].sig })).status === 409 && refused(hq.a.id).some((e) => e.reason === 'replayed vote' && e.by === 'http:alice'));
+  check('remote vote: the body cannot name another approver than the one who signed the request', (await raw('POST', `/team/approvals/${hq.a.id}/vote`, { Authorization: sign2(signed('bob'), 'POST', `/team/approvals/${hq.a.id}/vote`) }, { approver: 'alice', decision: 'approve', sig: 'A'.repeat(86) + '==' })).json?.error.includes('signed by bob'));
+  check('remote vote: a signature over another request is refused (409, bad signature logged)', (await raw('POST', `/team/approvals/${hq.a.id}/vote`, { Authorization: sign2(signed('bob'), 'POST', `/team/approvals/${hq.a.id}/vote`) }, { approver: 'bob', decision: 'approve', sig: T.signVote(K.bob.privateKey, { ...A.voteRef(other.a.id), decision: 'approve', approver: 'bob' }) })).status === 409 && refused(hq.a.id).some((e) => e.reason === 'bad signature' && e.approver === 'bob'));
   const rv2 = await H.remoteVote(SRV, signed('bob'), 'approvals', hq.a.id, 'approve');
   check('remote votes meet the quorum: $150 from treasury (over:100=3@treasurer) needs a third treasurer', rv2.status === 'pending' && /1 for over:100/.test(rv2.quorum.progress), rv2.quorum.progress);
   const rv3 = await H.remoteVote(SRV, signed('dave'), 'approvals', hq.a.id, 'approve');
   check('… approved with three key-signed remote votes', rv3.status === 'approved' && rv3.quorum.approved_by.length === 3);
   check('cross-agent: the remotely approved request is usable by the agent that asked only', /another agent/.test(A.consume(hq.a.id, hq.p, 'ops') ?? '') && A.consume(hq.a.id, hq.p, 'treasury') === null);
   check('a vote after the decision over HTTP is refused and logged', (await rejects(() => H.remoteVote(SRV, signed('alice'), 'approvals', hq.a.id, 'deny'), /already approved/)) && refused(hq.a.id).some((e) => e.reason === 'request already approved'));
-  check('unknown request: 404', (await raw('GET', '/team/approvals/0000000000000000', { Authorization: H.signAuth(signed('alice'), 'GET', '/team/approvals/0000000000000000') })).status === 404);
+  check('unknown request: 404', (await raw('GET', '/team/approvals/0000000000000000', { Authorization: sign2(signed('alice'), 'GET', '/team/approvals/0000000000000000') })).status === 404);
   // a roster change proposed and voted from the approvers' machines
   const rp2 = await H.remotePropose(SRV, signed('alice'), { op: 'add', id: 'erin', publicKey: spki(keypair()), name: 'Erin' }, 120);
   check('POST /team/roster proposes a roster change (kind roster, needs 3 by key, ttl honoured)', rp2.kind === 'roster' && rp2.quorum.required === 3 && Date.parse(rp2.expires_at) - Date.now() < 125 * 60_000);
   for (const w of ['alice', 'bob']) await H.remoteVote(SRV, signed(w), 'approvals', rp2.id, 'approve');
   const rp2done = await H.remoteVote(SRV, signed('dave'), 'approvals', rp2.id, 'approve');
   check('three remote key votes apply the roster change: v5 with erin', rp2done.status === 'approved' && roster().version === 5 && roster().approvers.some((a) => a.id === 'erin') && P.ledgerRoster().version === 5);
-  check('a roster change over HTTP without a valid change is 409', (await raw('POST', '/team/roster', { Authorization: H.signAuth(signed('alice'), 'POST', '/team/roster') }, { change: { op: 'remove', id: 'nobody' } })).status === 409);
+  check('a roster change over HTTP without a valid change is 409', (await raw('POST', '/team/roster', { Authorization: sign2(signed('alice'), 'POST', '/team/roster') }, { change: { op: 'remove', id: 'nobody' } })).status === 409);
   // intent mandates over HTTP
   const mi = proposeIntent({ action: 'x402', chain: 'base-sepolia', counterparties: ['api.example.com'], max_total_usd: 10, max_per_tx_usd: 2, hours: 1, max_transactions: 5, purpose: 'team data', agent: 'ops' });
   const mv1 = await H.remoteVote(SRV, signed('alice'), 'intents', mi.id, 'approve');
@@ -341,7 +357,7 @@ try {
   check('Q-4: an hour later the same approver may propose again', (await H.proposeRoster({ op: 'add', id: 'x5', publicKey: tKey() }, { by: 'cli:erin', now: Date.now() + 3600_001 })).kind === 'roster');
   for (let i = 0; A.pendingRosterChanges() < 10; i++) await H.proposeRoster({ op: 'add', id: `y${i}`, publicKey: tKey() }, { by: `cli:fill${i}` });
   check('Q-4: with 10 roster changes pending, another proposal (by anyone) is refused until they are decided or expire', A.pendingRosterChanges() === 10 && await rejects(() => H.proposeRoster({ op: 'add', id: 'z', publicKey: tKey() }, { by: 'cli:dave' }), /10 roster changes are already pending/));
-  check('Q-4: the HTTP route reports the refusal as 409', (await raw('POST', '/team/roster', { Authorization: H.signAuth(signed('dave'), 'POST', '/team/roster') }, { change: { op: 'add', id: 'z', publicKey: tKey() } })).status === 409);
+  check('Q-4: the HTTP route reports the refusal as 409', (await raw('POST', '/team/roster', { Authorization: sign2(signed('dave'), 'POST', '/team/roster') }, { change: { op: 'add', id: 'z', publicKey: tKey() } })).status === 409);
 
   /* ---------- 9. rewind: a roster file next to an empty ledger ---------- */
   const child = `const P = await import(process.argv[1]); console.log(JSON.stringify(P.ledgerRewind()));`;

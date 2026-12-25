@@ -57,8 +57,9 @@ const spkiOf = (key) => crypto.createPublicKey(key).export({ format: 'der', type
 const hostOf = (req) => String(req.headers?.host ?? '').trim().toLowerCase();
 
 /**
- * The version 1 Authorization header (method, path and time only). Accepted only on the team approval routes that
- * accepted it before 1.0.2; this CLI sends version 2 (signAuthV2).
+ * The version 1 Authorization header (method, path and time only), which binds no host, body or nonce. Refused on every
+ * team route from 1.10 (deprecated in 1.9.1; Round 1 report 69); this CLI sends version 2 only (signAuthV2). Kept for the
+ * tests that show the refusal.
  */
 export function signAuth({ id, key }, method, path, now = Date.now()) {
   const sig = crypto.sign(null, Buffer.from(canonical(authPayload({ approver: id, method, path, ts: now }))), key).toString('base64');
@@ -98,39 +99,44 @@ export function teamHostSetting(e = process.env) {
   try { const u = new URL(`https://${raw}`); if (u.host === raw.toLowerCase() && u.pathname === '/' && !u.search && !u.hash && !u.username && !u.password) host = u.host; } catch { host = null; }
   return host ? { host } : { host: null, error: `LEEWAY_TEAM_HOST must be the host approvers use, written as host or host:port (for example team.example.com or team.example.com:8443), not "${raw.replace(/[^\x21-\x7e]/g, '?').slice(0, 80)}"` };
 }
-// version 1 headers (deprecated in 1.9.1, refused from 1.10): one warning per approver and hour on stderr
+// version 1 headers (deprecated in 1.9.1, refused from 1.10 on every route, whatever LEEWAY_TEAM_HOST says): one line per
+// approver id and hour on stderr, so the operator sees who still runs an old CLI. The id is the one the header names, not
+// verified (a version 1 signature is not checked at all): the line says so
 const V1_WARN_MS = 3600_000;
 const v1Warned = new Map();
-function warnV1(id, now) {
+export const V1_REFUSED = 'version 1 approver signatures are refused from leeway-mcp 1.10 (they bind no host, body or nonce): this server needs a version 2 approver signature (Authorization: Leeway-Approver-2 <id>:<ts>:<nonce>:<sig>). Update leeway-mcp on your machine (1.0.2 or later signs version 2)';
+function noteV1(id, now) {
+  if (v1Warned.size > 1000) v1Warned.clear();
   if (now - (v1Warned.get(id) ?? -Infinity) < V1_WARN_MS) return;
   v1Warned.set(id, now);
-  try { process.stderr.write(`leeway-mcp: approver ${id} signed a team request with a version 1 header. Version 1 is deprecated and refused from 1.10: update leeway-mcp on that approver's machine (1.0.2 or later signs version 2)\n`); } catch { /* no stderr */ }
+  try { process.stderr.write(`leeway-mcp: refused a team request with a version 1 header that names approver ${id} (not verified). Version 1 is refused from 1.10: update leeway-mcp on that approver's machine (1.0.2 or later signs version 2)\n`); } catch { /* no stderr */ }
 }
 /**
  * The active approver a request authenticates as ({ok, approver, version, nonce} or {ok: false, error}). `body`: the raw
- * request body (version 2 binds its sha256). `legacy`: whether this route still accepts version 1 headers.
+ * request body (version 2 binds its sha256). Version 2 only: a version 1 header is refused on every route (1.10).
  */
-export function checkAuth(req, path, now = Date.now(), { body = Buffer.alloc(0), legacy = true } = {}) {
+export function checkAuth(req, path, now = Date.now(), { body = Buffer.alloc(0) } = {}) {
   const h = String(req.headers?.authorization || '');
   const m2 = /^Leeway-Approver-2\s+([a-z0-9][a-z0-9_-]{0,31}):(\d{1,16}):([0-9a-f]{32}):([A-Za-z0-9+/]{86}==)$/.exec(h);
   const m1 = m2 ? null : /^Leeway-Approver\s+([a-z0-9][a-z0-9_-]{0,31}):(\d{1,16}):([A-Za-z0-9+/]{86}==)$/.exec(h);
-  if (!m2 && !(m1 && legacy)) return { ok: false, error: m1 ? 'this route needs a version 2 approver signature (Authorization: Leeway-Approver-2 <id>:<ts>:<nonce>:<sig>): update leeway-mcp on your machine' : 'approver signature required (Authorization: Leeway-Approver-2 <id>:<ts>:<nonce>:<sig>)' };
-  const id = (m2 ?? m1)[1], ts = (m2 ?? m1)[2];
+  if (m1) { noteV1(m1[1], now); return { ok: false, error: V1_REFUSED, v1: true }; }
+  if (!m2) return { ok: false, error: 'approver signature required (Authorization: Leeway-Approver-2 <id>:<ts>:<nonce>:<sig>)' };
+  const id = m2[1], ts = m2[2];
   if (Math.abs(now - Number(ts)) > AUTH_SKEW_MS) return { ok: false, error: 'the request signature is too old or too far ahead: check the clocks' };
-  if (m2) {
+  {
     const th = teamHostSetting();
     if (th.error) return { ok: false, error: `${th.error}: this team server refuses version 2 approver requests until it is fixed` };
     if (th.host && hostOf(req) !== th.host) return { ok: false, error: `the request names host ${hostOf(req).replace(/[^\x21-\x7e]/g, '?').slice(0, 100) || '(none)'}, but this team server is ${th.host} (LEEWAY_TEAM_HOST): refused. Use ${th.host} as the server, and let a reverse proxy pass the Host header through` };
   }
   const ap = getApprover(id);
   if (!ap) return { ok: false, error: notApproverMessage(id) };
-  const payload = m2 ? authPayloadV2({ approver: id, method: req.method, path, host: hostOf(req), body: sha256hex(body), nonce: m2[3], ts }) : authPayload({ approver: id, method: req.method, path, ts });
+  const payload = authPayloadV2({ approver: id, method: req.method, path, host: hostOf(req), body: sha256hex(body), nonce: m2[3], ts });
   let good = false;
-  try { good = crypto.verify(null, Buffer.from(canonical(payload)), ap.key, Buffer.from(m2 ? m2[4] : m1[3], 'base64')); } catch { good = false; }
-  if (!good) return { ok: false, error: `the request signature does not verify for this approver${m2 ? ' (signed for another server, path or body?)' : ''}` };
-  if (m2) { const why = nonceProblem(m2[3], Number(ts), now); if (why) return { ok: false, error: why }; }
-  else warnV1(id, now);
-  return { ok: true, approver: ap, version: m2 ? 2 : 1, nonce: m2?.[3] ?? null };
+  try { good = crypto.verify(null, Buffer.from(canonical(payload)), ap.key, Buffer.from(m2[4], 'base64')); } catch { good = false; }
+  if (!good) return { ok: false, error: 'the request signature does not verify for this approver (signed for another server, path or body?)' };
+  const why = nonceProblem(m2[3], Number(ts), now);
+  if (why) return { ok: false, error: why };
+  return { ok: true, approver: ap, version: 2, nonce: m2[3] };
 }
 /** The request body as bytes (at most 1 MB). */
 function rawBody(req) {
@@ -261,8 +267,8 @@ export async function handleTeamHttp(req, res, url, { send }) {
   let raw;
   try { raw = await rawBody(req); } catch (e) { send(res, 413, { error: e.message }); return true; }
   const grantsRoute = path === '/team/grants' || path.startsWith('/team/grants/');
-  // version 1 headers stay valid where they were before 1.0.2; the grant routes (preview on) need version 2
-  const auth = checkAuth(req, url.pathname, Date.now(), { body: raw, legacy: !(grantsRoute && teamGrantsEnabled()) });
+  // version 2 headers only, on every route (version 1 is refused from 1.10)
+  const auth = checkAuth(req, url.pathname, Date.now(), { body: raw });
   if (!auth.ok) { send(res, 401, { error: auth.error }); return true; }
   const me = auth.approver;
   const body = async () => { if (!raw.length) return undefined; return JSON.parse(raw.toString('utf8')); };

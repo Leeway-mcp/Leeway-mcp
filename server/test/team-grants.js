@@ -152,7 +152,8 @@ try {
     const pending0 = G.listTeamGrantProposals({ pendingOnly: true }).length;
     const v1Post = await authedV1('alice', 'POST', '/team/grants', { subject: 'grant', terms: grantTerms({ counterparty: 'evil.example' }) });
     check('L1: a version 1 header (method, path, time only) is refused on the grant routes; nothing proposed', v1Post.status === 401 && /version 2/.test(v1Post.json?.error) && G.listTeamGrantProposals({ pendingOnly: true }).length === pending0, JSON.stringify(v1Post));
-    check('L1: version 1 headers still work on the team approval routes that accepted them (roster, approvals)', (await authedV1('alice', 'GET', '/team/roster')).status === 200 && (await authedV1('alice', 'GET', '/team/approvals')).status === 200);
+    // 1.10: version 1 is refused on the team approval routes too (deprecated in 1.9.1; Round 1 report 69)
+    check('L1 (1.10): version 1 headers are refused on the team approval routes too (roster, approvals)', (await authedV1('alice', 'GET', '/team/roster')).status === 401 && (await authedV1('alice', 'GET', '/team/approvals')).status === 401);
     const hdr = H.signAuthV2(signed('alice'), { method: 'GET', path: '/team/grants', host: HOST });
     const first = await raw('GET', '/team/grants', { Authorization: hdr }), again = await raw('GET', '/team/grants', { Authorization: hdr });
     check('L1: a version 2 header is accepted once; the same header again is a replayed nonce (401)', first.status === 200 && again.status === 401 && /replayed nonce/.test(again.json?.error), `${first.status} ${again.status} ${again.json?.error}`);
