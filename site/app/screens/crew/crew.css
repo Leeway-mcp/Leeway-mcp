@@ -14,8 +14,11 @@
   --c-glass: linear-gradient(180deg, rgba(255, 255, 255, .055), rgba(255, 255, 255, .018));
   --c-r: 22px;
   font-family: var(--c-sans); color: var(--c-fg); font-size: 15px; line-height: 1.45;
-  display: block; position: relative; min-height: 100%;
+  display: block; min-height: 100%;
 }
+/* standalone (test/dev.html) the root is the positioned box; in the app it is the shell's .screen, which stays the
+   absolute, scrolling container (a position here made Crew grow past the viewport instead of scrolling) */
+.scr-crew:not(.screen) { position: relative; }
 .scr-crew *, .scr-crew *::before, .scr-crew *::after { box-sizing: border-box; }
 .scr-crew :where(h1, h2, p, ol, ul) { margin: 0; padding: 0; }
 .scr-crew :where(ul, ol) { list-style: none; }

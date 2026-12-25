@@ -11,7 +11,7 @@
   --c-serif: var(--serif, "Instrument Serif", ui-serif, Georgia, serif);
   --c-mono: var(--mono, "JetBrains Mono", ui-monospace, Menlo, monospace);
   --c-out: cubic-bezier(.22, 1, .36, 1);
-  position: relative; height: 100%; min-height: 100%; color: var(--c-fg); font-family: var(--c-sans);
+  height: 100%; min-height: 100%; color: var(--c-fg); font-family: var(--c-sans);
 }
 .scr-console *, .scr-console *::before, .scr-console *::after { box-sizing: border-box; }
 .scr-console button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
@@ -21,6 +21,8 @@
 .scr-console .gold { background: var(--c-gold-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .scr-console .num { font-variant-numeric: tabular-nums; }
 .scr-console .cn-mute { color: var(--c-mute); }
+/* standalone the root is the positioned box; in the app it is the shell's .screen (absolute, the stage's full size) */
+.scr-console:not(.screen) { position: relative; }
 .scr-console .cn-ico { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
 .scr-console .cn-scroll { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;

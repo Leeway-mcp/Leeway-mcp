@@ -212,6 +212,25 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
   await p.close();
 }
 
+// 2b. Crew scrolls inside the app like every screen (the shell's .screen is the scroll container; a screen root with its
+// own position took that away): the Crew Pass segment's last block (Free vs Crew) is reachable above the tab bar
+for (const [w, hh] of [[390, 844], [360, 740]]) {
+  const p = await openPage(browser, { width: w, height: hh, mobile: true, scale: 2, extraScript: fakeTelegram() });
+  await p.go(`${origin}/app/#/crew`);
+  await p.until('Boolean(document.querySelector(".scr-crew .cw-seg__btn[data-sub=pass]"))', 8000);
+  await p.ev(tap('.scr-crew .cw-seg__btn[data-sub=pass]'));
+  await p.until('Boolean(document.querySelector(".scr-crew .cw-body")?.lastElementChild) && /Free vs Crew/.test(document.querySelector(".scr-crew .cw-body").textContent)', 6000);
+  await sleep(500);
+  const r = JSON.parse(await p.ev(`(async () => {
+    const scr = document.querySelector('.screen.scr-crew'); const tabs = document.querySelector('.lw-tabs');
+    const before = scr.scrollTop; scr.scrollTop = scr.scrollHeight; await new Promise((ok) => setTimeout(ok, 300));
+    const last = document.querySelector('.scr-crew .cw-body').lastElementChild;
+    return JSON.stringify({ pos: getComputedStyle(scr).position, overflow: scr.scrollHeight > scr.clientHeight, scrolled: scr.scrollTop > before, bottom: Math.round(last.getBoundingClientRect().bottom), tabsTop: Math.round(tabs.getBoundingClientRect().top), vh: innerHeight });
+  })()`));
+  check(`crew scrolls at ${w}x${hh}: the screen is the scroll container and the Pass segment's last block ends above the tab bar`, r.pos === 'absolute' && r.overflow && r.scrolled && r.bottom <= r.tabsTop, JSON.stringify(r));
+  await p.close();
+}
+
 // 3. deep links: startapp parameters and full loads of odd hashes
 {
   const p = await openPage(browser, { width: 390, height: 844, mobile: true, scale: 2, extraScript: fakeTelegram().replace("start_param: ''", "start_param: 'crew'") });
