@@ -239,3 +239,5 @@
 @media (prefers-reduced-motion: reduce) {
   .scr-policy *, .scr-policy *::before, .scr-policy *::after { animation: none !important; transition: none !important; }
 }
+/* the way to the Policy Lab (screens/lab) */
+.scr-policy .pb-lab { width: 100%; margin-top: 12px; }

@@ -49,7 +49,7 @@ export function mount(root, ctx) {
   async function useText(text, label = '') {
     try {
       const r = await M.readSource(text);
-      S.src = { kind: r.kind, events: r.events, integrity: r.integrity, label, at: Date.now() };
+      S.src = { kind: r.kind, events: r.events, integrity: r.integrity, label, at: Date.now(), text };
       if (r.kind.startsWith('export') && r.range?.since == null && S.range !== 'all') S.range = 'all';
       ctx.tg.haptic?.(r.integrity.verified ? 'success' : 'warning');
     } catch (e) { ctx.tg.haptic?.('error'); toast(e.message || 'This file could not be read.', 'no'); return; }
@@ -223,12 +223,22 @@ export function mount(root, ctx) {
 
   /* ---------------- sharing: only what the owner chooses ---------------- */
   function shareBlock(x) {
-    return [section('Share and export'), list(
+    return [section('Policy Lab'), list(row({ icon: 'bolt', title: 'Test a policy on this history', sub: S.src?.kind === 'console' ? 'Needs the ledger file: the Console state carries totals, not each action' : 'Replay these actions under a draft policy, on this phone', onClick: toLab })),
+      section('Share and export'), list(
       row({ icon: 'send', title: 'Weekly card', sub: 'Totals and top merchants. No addresses unless you choose.', onClick: () => cardSheet() }),
       row({ icon: 'copy', title: 'Copy as CSV', sub: 'Every table on this screen', onClick: () => copyOut(M.toCsv(x), 'CSV') }),
       row({ icon: 'copy', title: 'Copy as JSON', sub: 'The same, as data', onClick: () => copyOut(M.toJson(x), 'JSON') }),
       row({ icon: 'ext', title: 'Download CSV', sub: 'leeway-insights.csv', onClick: () => download(M.toCsv(x), 'leeway-insights.csv', 'text/csv') }),
       row({ icon: 'ext', title: 'Download JSON', sub: 'leeway-insights.json', onClick: () => download(M.toJson(x), 'leeway-insights.json', 'application/json') }))];
+  }
+  // the ledger this screen read goes to the Lab in memory, for that one navigation (screens/lab/handoff.js)
+  async function toLab() {
+    try {
+      const { offerLedger } = await import('../lab/handoff.js');
+      if (S.src?.kind === 'sample') offerLedger({ sample: true });
+      else if (S.src?.text) offerLedger({ text: S.src.text, label: S.src.label || 'From Insights' });
+    } catch { /* the Lab opens empty */ }
+    if (typeof ctx.nav !== 'function' || ctx.nav('#/lab') === false) location.hash = '#/lab';
   }
   async function copyOut(text, what) {
     const ok = await ctx.tg.copy?.(text);

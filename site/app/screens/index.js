@@ -81,6 +81,7 @@ const child = (opts) => (m) => asChild(m, opts);
 //    Daily's model pulls in the 1.5 MB engine bundle (site/app/engine/leeway-engine.js)
 //  policy  feat/miniapp-policy, under More; its share links are #/policy/p1.<token>
 //  merchants, verify  feat/miniapp-explore, under More, already shell screens; Verify's bundle is large (ledger-tools.js)
+//  lab  feat/miniapp-policy-lab, under More, a shell screen; it pulls in the engine bundle; drafts come as #/lab/p1.<token>
 export const LAZY = Object.freeze([
   { meta: freeze({ id: 'console', title: 'Console', icon: 'console', order: 10, needs: [], tab: true, kicker: 'Owner console' }), load: () => import('./console/index.js'), adapt: null },
   { meta: freeze({ id: 'check', title: 'Check', icon: 'shield', order: 20, needs: ['auth'], tab: true }), load: () => import('./check/index.js'), adapt: tab({ order: 20, title: 'Check' }) },
@@ -89,10 +90,11 @@ export const LAZY = Object.freeze([
   { meta: freeze({ id: 'policy', title: 'Policy Builder', icon: 'logo', iconPaths: POLICY_ICONS.logo, order: 15, needs: [], parent: 'more', tail: true }), load: () => import('./policy/index.js'), adapt: child({ parent: 'more', tail: true, routeAsHash: true }) },
   { meta: Object.freeze({ id: 'merchants', title: 'Merchants', icon: 'store', iconPaths: Object.freeze([...EXPLORE_ICONS.store]), order: 30, needs: Object.freeze([]), parent: 'more', kicker: 'x402 index' }), load: () => import('./merchants/index.js'), adapt: null },
   { meta: Object.freeze({ id: 'verify', title: 'Verify', icon: 'seal', iconPaths: Object.freeze([...EXPLORE_ICONS.seal]), order: 40, needs: Object.freeze([]), parent: 'more', kicker: 'Ledger and receipts' }), load: () => import('./verify/index.js'), adapt: null },
+  { meta: Object.freeze({ id: 'lab', title: 'Policy Lab', icon: 'check', order: 16, needs: Object.freeze([]), parent: 'more', tail: true, kicker: 'Policy Lab', iconPaths: Object.freeze(['M9 3h6', 'M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3', 'M7.5 15h9']) }), load: () => import('./lab/index.js'), adapt: null },
 ].map((e) => Object.freeze(e)));
 const lazy = Object.fromEntries(LAZY.map((e) => [e.meta.id, lazyScreen(e.meta, e.load, e.adapt)]));
 
-export const SCREENS = [lazy.console, lazy.check, lazy.daily, lazy.crew, playScreen, moreScreen, lazy.policy, lazy.merchants, lazy.verify, burnsScreen, receiptsScreen, aboutScreen, insightsScreen];
+export const SCREENS = [lazy.console, lazy.check, lazy.daily, lazy.crew, playScreen, moreScreen, lazy.policy, lazy.merchants, lazy.verify, lazy.lab, burnsScreen, receiptsScreen, aboutScreen, insightsScreen];
 
 // The first screen when a link names none, and old ids that still open something.
 export const DEFAULT_SCREEN = 'console';

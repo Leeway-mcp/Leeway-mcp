@@ -11,7 +11,7 @@ export const PAYTO = { 'data.example': A('1'), 'api.data.example': A('1'), 'news
 export const KNOWN = '0x1111' + 'a'.repeat(32) + '2222';
 export const LOOKALIKE = '0x1111' + 'b'.repeat(32) + '2222';
 export const OTHER = '0x' + '6'.repeat(40);
-const TOKEN = { base: '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', arbitrum: '0xaf88d065e77c8cc2239327c5edb3a432268e5831' };
+
 
 const x402 = (usd, host, o = {}) => ({ op: 'x402', usd, host, payTo: o.payTo ?? PAYTO[host] ?? A('7'), chain: o.chain ?? 'base', owner: o.owner ?? 'approve', decideAfter: o.decideAfter ?? 4 * MIN, payAfter: o.payAfter ?? MIN });
 const tx = (usd, to, o = {}) => ({ op: 'tx', usd, to, chain: o.chain ?? 'base', owner: o.owner ?? 'approve', decideAfter: o.decideAfter ?? 3 * MIN, payAfter: o.payAfter ?? MIN });
@@ -123,4 +123,4 @@ export function randomCase(seed, { policyText }) {
   return { name: `random ledger (seed ${seed})`, env, policyText: text, ops, drafts };
 }
 
-export { TOKEN };
+

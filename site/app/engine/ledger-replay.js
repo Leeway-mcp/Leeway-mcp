@@ -77,7 +77,7 @@ function inputsOf(e, reasons) {
   if (e.unpriced === true) facts.unpriced = true;
   if (facts.flagged) missing.push('The address reputation check flagged it then: taken as recorded');
   if (facts.reputationUnavailable) missing.push('Address reputation could not be read then: taken as recorded');
-  if (facts.unpriced) missing.push('The value could not be priced then: taken as recorded');
+  if (facts.unpriced) missing.push('The value had no USD figure then: taken as recorded');
   const recorded = isObj(e.action) ? e.action : null;
   const meta = {};
   for (const k of ['tool', 'chain', 'asset', 'payTo', 'sessionHost', 'to', 'token', 'amount', 'method']) if (typeof e[k] === 'string') meta[k] = e[k];
