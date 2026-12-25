@@ -7,8 +7,12 @@
 // reveal, the phone's code, the terminal's code typed into the phone (a wrong one first), the PIN chosen after both codes,
 // pair-confirm, Leeway's answer to it), live inbox with the machine chip, approve sent then confirmed, a STOP confirmed and
 // an earlier answer that confirms nothing (hands-on review F4), relay down, Leeway offline, a pairing link while a console
-// exists ("Add another machine?") that turns out to be a phishing machine (F1), a WebView without WebCrypto. No CSP violation, no uncaught error, no request
-// off this origin.
+// exists ("Add another machine?") that turns out to be a phishing machine (F1), a WebView without WebCrypto. Hands-on
+// review v3: a second machine paired beside the first (N1: which one to show, both on home with their STOP, a STOP to
+// the machine not shown, "Stop all", the choice kept by a new session), 50 pending requests and "+7 more" (N2), the
+// console running beside a pairing and a pairing nobody answers, also one built from this phone's own machine keys (N3),
+// the current machine named by its label (N4), the code2 warning and the full fingerprint (N5). No CSP violation, no
+// uncaught error, no request off this origin.
 // Run: LEEWAY_CHROME=<chrome> node site/app/screens/console/test/browser.shots.mjs [--shots <dir>]
 import fs from 'node:fs';
 import os from 'node:os';
@@ -259,7 +263,7 @@ try {
   await rc('POST', `/m/${mbox}/outbox`, { env: await sealTo('result', { ref: confirmEnv.n, kind: 'pair', ok: true, code: 'ok', message: 'paired' }) });
   await rc('PUT', `/m/${mbox}/state`, { env: await sealTo('state', stateBody(pendingList)) });
   check('live: paired, the inbox shows the machine\'s request', await live.until('document.querySelectorAll(".cn-appr").length === 1 && document.querySelector(".cn-pill--live")', 15000));
-  check('live (F1): the screen names the machine it shows once, in the header (name and key fingerprint; no second chip on home)', await live.until(`document.querySelector(".cn-title")?.textContent.includes("Studio laptop") && document.querySelector(".cn-topfp")?.textContent === ${JSON.stringify('key ' + fpM.split(':').slice(0, 4).join(':'))} && !document.querySelector(".cn-stopwrap .cn-mchip")`));
+  check('live (F1): the screen names the machine it shows once, in the header (name and key fingerprint; no second chip on home)', await live.until(`document.querySelector(".cn-title")?.textContent.includes("Studio laptop") && document.querySelector(".cn-topfp")?.textContent === ${JSON.stringify('key ' + fpM)} && !document.querySelector(".cn-stopwrap .cn-mchip")`));
   await live.shot('18-live-home');
   // approve: the phone sends, the mock has not answered yet
   await live.press('.cn-appr');
@@ -283,9 +287,9 @@ try {
   // earlier answer (the same envelope again, and another signed answer to STOP 1). Neither confirms STOP 2
   await live.ev('window.__toasts = []; new MutationObserver(() => window.__toasts.push(document.querySelector(".cn-toast").textContent)).observe(document.querySelector(".cn-toast"), { childList: true, characterData: true, subtree: true })');
   const stopOnce = async () => { await live.press('.cn-stop'); await live.until('!!document.querySelector(".cn-sheet--stop .cn-hold--stop")'); await live.press('.cn-hold--stop', 1500); return nextOf('stop'); };
-  // let the re-render from the state just pushed settle first (without --shots nothing else waits here, and a press that
-  // straddles the re-render lands on the replaced button)
-  check('STOP sheet (F1): names the machine it stops', await (async () => { await sleep(700); await live.press('.cn-stop'); const ok = await live.until('!!document.querySelector(".cn-sheet--stop .cn-mchip")'); await live.shot('20a-stop-sheet-machine'); await live.ev('window.__console.back()'); await sleep(400); return ok; })());
+  // (a press can be lost when the page re-renders between mouse down and up: the relay's online flag flips as this test
+  // polls as the machine; it is pressed again then)
+  check('STOP sheet (F1): names the machine it stops', await (async () => { let ok = false; for (let i = 0; i < 3 && !ok; i++) { await live.press('.cn-stop'); ok = await live.until('!!document.querySelector(".cn-sheet--stop .cn-mchip")', 2500); } await live.shot('20a-stop-sheet-machine'); await live.ev('window.__console.back()'); await sleep(400); return ok; })());
   const stop1 = await stopOnce();
   const stopState = { since: new Date().toISOString(), by: `console:${dev.id.slice(0, 8)}`, reason: 'from the Owner Console', until: null, count: 1 };
   const ans1 = await sealTo('result', { ref: stop1.n, kind: 'stop', ok: true, code: 'ok', message: 'spending is stopped', stop: { seq: 312, since: stopState.since } });
@@ -354,10 +358,147 @@ try {
     check('F1 (p6): there is no terminal code to type: any code is refused and nothing secret is sent', await ph.until('document.body.textContent.includes("did not come from your Leeway")') && !(await rc2('GET', `/m/${mbox2}/inbox?wait=1${cur2 ? `&after=${cur2}` : ''}`)).items.some((x) => x.env.kind === 'pair-confirm'));
     await ph.shot('26-phish-code-refused');
     await ph.clickText('Cancel');
-    check('F1: Cancel brings back this phone\'s own console, unchanged', await ph.until(`window.__console.ctrl._debug.S.mode === "live" && window.__console.ctrl._debug.S.rec.machineId === ${JSON.stringify(machine.id)} && document.querySelector(".cn-topfp")?.textContent === ${JSON.stringify('key ' + fpM.split(':').slice(0, 4).join(':'))}`, 10000));
+    check('F1: Cancel brings back this phone\'s own console, unchanged', await ph.until(`window.__console.ctrl._debug.S.mode === "live" && window.__console.ctrl._debug.S.rec.machineId === ${JSON.stringify(machine.id)} && document.querySelector(".cn-topfp")?.textContent === ${JSON.stringify('key ' + fpM)}`, 10000));
     await ph.shot('27-back-to-own-console');
     await health(ph, 'another machine');
     await ph.close();
+  }
+
+  // ---- hands-on review v3 N1-N5: a second machine, its STOP from home, the choice kept, every pending request, the
+  // console running beside a pairing, a pairing that never gets an answer (also one built from this phone's own machine keys)
+  {
+    const M3 = await P.newKeys({ extractable: true });
+    const pair3 = P.randomB64u(16), mbox3 = P.randomB64u(16), tok3 = P.randomB64u(32);
+    const rc3 = rcFor(tok3);
+    await rc3('POST', '/pair/open', { pair: pair3, mbox: mbox3, tokenHash: await sha(tok3), exp: Date.now() + 9 * 60_000 });
+    const str3 = P.pairingString({ pair: pair3, machine: M3 });
+    const fp3 = await P.fingerprintOf(M3.signPub);
+    const dbg = (expr) => `window.__console.ctrl._debug.${expr}`;
+    const pg3 = await openPage({ extra: `window.Telegram = { WebApp: { initData: ${JSON.stringify(`start_param=${str3}`)}, platform: 'ios' } };` });
+    await pg3.go(`${DEV}?api=1&user=1001`);
+    check('N4: "Add another machine?" names the current machine by its label (from its signed state), not "Your Leeway"', await pg3.until('document.body.textContent.includes("another machine?") && document.body.textContent.includes("Now: Studio laptop")', 10000));
+    check('N3: while the owner decides, the console of the current machine keeps running (its link, its STOP on the strip)', await pg3.until(`${dbg('S.link')} !== null && ${dbg('S.rec.machineId')} === ${JSON.stringify(machine.id)} && !!document.querySelector(".cn-pstrip__stop")`));
+    await pg3.clickText('Add this machine');
+    await pg3.until('document.body.textContent.includes("The key matches")');
+    await pg3.clickText('The key matches');
+    let cur3 = null;
+    const st3 = { get c() { return cur3; }, set c(v) { cur3 = v; } };
+    const ce3 = await nextOf('pair-commit', rc3, mbox3, st3);
+    const cb3 = await P.machineOpen(M3, ce3, { pair: pair3 });
+    const dv3 = { id: ce3.from, signPub: cb3.body.signPub, boxPub: cb3.body.boxPub, label: cb3.body.label, commit: cb3.body.commit };
+    check('N3: during the pairing (waiting for the new machine), the current console still runs', await pg3.until(`document.body.textContent.includes("Waiting for your Leeway") && ${dbg('S.link')} !== null && ${dbg('S.pairLink')} !== null && ${dbg('S.link')} !== ${dbg('S.pairLink')}`));
+    const nm3 = P.randomB64u(32);
+    await rc3('POST', `/m/${mbox3}/outbox`, { env: await P.seal(M3, dv3, 'pair-nonce', { pv: P.PAIR_PV, pair: pair3, commit: dv3.commit, nm: nm3 }, { seq: 1, exp: Date.now() + 600_000 }) });
+    await pg3.until('!!document.querySelector(".cn-input--code")', 15000);
+    const rv3 = await nextOf('pair-reveal', rc3, mbox3, st3);
+    const rb3 = await P.machineOpen(M3, rv3, { pair: pair3, devices: new Map([[dv3.id, dv3]]) });
+    check('N5: the code2 step says nobody will ever send this code: read it from your own terminal', await pg3.ev('(() => { const b = document.querySelector(".cn-nosend"); return !!b && b.textContent.includes("Nobody will ever send you this code") && b.textContent.includes("Read it from your own terminal"); })()'));
+    await pg3.shot('30-code2-nobody-sends-it');
+    const parsed3 = await P.parsePairing(str3);
+    const non3 = { commit: dv3.commit, nm: nm3, nd: rb3.body.nd };
+    const code2_3 = await P.terminalCode(parsed3, dv3, non3);
+    await pg3.ev(`(() => { const i = document.querySelector(".cn-input--code"); i.value = ${JSON.stringify(code2_3)}; })()`);
+    await pg3.clickText('Check the code');
+    await pg3.until('document.querySelector(".cn-pin__title")?.textContent === "Choose a device PIN"');
+    await pg3.type('135790'); await pg3.ev('document.querySelector(".cn-pin__ok").click()');
+    await pg3.until('document.querySelector(".cn-pin__title")?.textContent === "Type it again"');
+    await pg3.type('135790'); await pg3.ev('document.querySelector(".cn-pin__ok").click()');
+    const cf3 = await nextOf('pair-confirm', rc3, mbox3, st3);
+    const co3 = await P.machineOpen(M3, cf3, { pair: pair3, devices: new Map([[dv3.id, dv3]]) });
+    const d3 = { id: dv3.id, signPub: dv3.signPub, boxPub: dv3.boxPub, pinKey: co3.body.pinKey, label: dv3.label };
+    let seq3 = 10;
+    const seal3 = (kind, body) => P.seal(M3, d3, kind, body, { seq: ++seq3, exp: Date.now() + (kind === 'state' ? 86_400_000 : 3_600_000) });
+    const tnow = Date.now();
+    const req3 = (id, usd, ageMin) => ({ ...pendingList[0], id, summary: `Pay $${usd} for a GPU hour`, value_usd: usd, counterparty: '0x3333333333333333333333333333333333333333', created_at: new Date(tnow - ageMin * 60_000).toISOString(), expires_at: new Date(tnow + 14 * 60_000).toISOString() });
+    const office = (pend, extra = {}) => ({ ...stateBody(pend), machine: { id: M3.id, label: 'Office mini' }, console: { mode: 'full', approve_max_usd: null, use_min: 15, device: { id: d3.id, label: d3.label }, pin_tries_left: 5 }, ...extra });
+    await rc3('POST', `/m/${mbox3}/outbox`, { env: await seal3('result', { ref: cf3.n, kind: 'pair', ok: true, code: 'ok', message: 'paired' }) });
+    await rc3('PUT', `/m/${mbox3}/state`, { env: await seal3('state', office([req3('B3000000000000A1', 12, 1), req3('B3000000000000A2', 300, 2)])) });
+    check('N1: "Add this machine" asks whether the console should show the new machine, naming both', await pg3.until('document.body.textContent.includes("Paired with") && document.body.textContent.includes("Show Office mini") && document.body.textContent.includes("Keep showing Studio laptop")', 15000));
+    await pg3.shot('31-added-which-one-to-show');
+    await pg3.clickText('Keep showing Studio laptop');
+    check('N1: home lists both machines (label, full key fingerprint, state, requests waiting), the current one marked Shown', await pg3.until(`document.querySelectorAll(".cn-mrow").length === 2 && document.querySelector(".cn-mrow.is-shown .cn-mrow__name")?.textContent.includes("Studio laptop") && [...document.querySelectorAll(".cn-mrow__fp")].map((x) => x.textContent).join("|") === ${JSON.stringify(`${fpM}|${fp3}`)} && document.querySelector('.cn-mrow[data-machine="${M3.id}"]')?.textContent.includes("2 waiting")`, 15000));
+    const summ = await pg3.ev('JSON.parse(sessionStorage.getItem("lw:console:summary") || "null")');
+    check('N1/N2: Home\'s count sums every machine and names the one they wait on', summ?.pending === 2 && summ.machines?.length === 1 && summ.machines[0].name === 'Office mini' && summ.machines[0].pending === 2, JSON.stringify(summ));
+    await pg3.ev('document.querySelector(".cn-scroll").scrollTop = 0');
+    await pg3.shot('32-machine-switcher-home');
+    // N1 (critical): the STOP of the machine that is not shown, from home
+    await pg3.press(`.cn-mrow[data-machine="${M3.id}"] .cn-mrow__stop`);
+    check('N1/N5: that machine\'s STOP sheet names it, with its full 64-bit key fingerprint', await pg3.until(`!!document.querySelector(".cn-sheet--stop .cn-hold--stop") && document.querySelector(".cn-sheet--stop .cn-mchip")?.textContent.includes("Office mini") && document.querySelector(".cn-sheet--stop .cn-mchip code")?.textContent === ${JSON.stringify(fp3)}`));
+    await pg3.shot('33-stop-sheet-second-machine');
+    await pg3.press('.cn-hold--stop', 1500);
+    const stop3 = await nextOf('stop', rc3, mbox3, st3);
+    const so3 = stop3 ? await P.machineOpen(M3, stop3, { devices: new Map([[d3.id, d3]]) }) : null;
+    check('N1 (critical): a STOP reaches the second machine from home, signed with that pairing\'s key (verified there)', !!so3 && (await P.machineCheckStop(so3.dev, stop3, so3.body)) === 'ok');
+    check('N1: until it answers, that row says STOP sent, not confirmed', await pg3.until(`document.querySelector('.cn-mrow[data-machine="${M3.id}"]')?.textContent.includes("STOP sent, not confirmed")`, 5000));
+    const stopped3 = { since: new Date().toISOString(), by: `console:${d3.id.slice(0, 8)}`, reason: 'from the Owner Console', until: null, count: 1 };
+    await rc3('POST', `/m/${mbox3}/outbox`, { env: await seal3('result', { ref: stop3.n, kind: 'stop', ok: true, code: 'ok', message: 'spending is stopped', stop: { seq: 9, since: stopped3.since } }) });
+    await rc3('PUT', `/m/${mbox3}/state`, { env: await seal3('state', office([req3('B3000000000000A1', 12, 1), req3('B3000000000000A2', 300, 2)], { stop: stopped3 })) });
+    check('N1: Office mini confirms its own STOP (signed answer), and home shows it stopped', await pg3.until(`document.querySelector(".cn-toast")?.textContent.includes("Office mini: Stopped. Confirmed") || document.querySelector('.cn-mrow[data-machine="${M3.id}"] .cn-pill--stop')`, 15000) && await pg3.until(`!!document.querySelector('.cn-mrow[data-machine="${M3.id}"] .cn-pill--stop')`, 15000));
+    await pg3.ev('document.querySelector(".cn-scroll").scrollTop = 0');
+    await pg3.shot('34-multi-machine-stop-confirmed');
+    // one hold stops every machine
+    await pg3.press('.cn-stopall');
+    check('N1: "Stop all" names every machine', await pg3.until('document.querySelectorAll(".cn-sheet--stop .cn-mchip").length === 2 && document.querySelector(".cn-sheet--stop h3")?.textContent === "Stop every machine?"'));
+    await pg3.shot('35-stop-all-machines');
+    await pg3.press('.cn-hold--stop', 1500);
+    const stopA = await nextOf('stop');
+    const stopB = await nextOf('stop', rc3, mbox3, st3);
+    const soA = stopA ? await P.machineOpen(machine, stopA, { devices: new Map([[dev.id, dev]]) }) : null;
+    check('N1: "Stop all" sends a signed STOP to each machine (both verify)', !!soA && (await P.machineCheckStop(soA.dev, stopA, soA.body)) === 'ok' && !!stopB && stopB.n !== stop3.n);
+    await pg3.ev('window.__console.back()'); await sleep(300);
+    // switch: the other machine becomes the console; then a new session opens the one chosen last (not key order)
+    await pg3.press(`.cn-mrow[data-machine="${M3.id}"] .cn-mrow__show`);
+    check('N1: "Show" switches the console to the other machine, and its inbox', await pg3.until(`${dbg('S.rec.machineId')} === ${JSON.stringify(M3.id)} && document.querySelector(".cn-title")?.textContent.includes("Office mini") && document.querySelectorAll(".cn-appr").length === 2`, 15000));
+    await sleep(400); // the switch is written to IndexedDB; a tab closed within the same instant could drop that write
+    check('N2: the inbox lists by value (the $300 request first)', await pg3.ev('document.querySelector(".cn-appr .cn-appr__amt")?.textContent.includes("300")'));
+    await health(pg3, 'machines');
+    await pg3.close();
+    const reopen = async () => { const p = await openPage(); await p.go(`${DEV}?api=1&user=1001`); await p.until(`window.__console.ctrl._debug.S.mode === "live"`, 10000); return p; };
+    let pg4 = await reopen();
+    check('N1: a new session (session store gone) opens the machine chosen last, Office mini', await pg4.until(`${dbg('S.rec.machineId')} === ${JSON.stringify(M3.id)}`, 8000), await pg4.ev(dbg('S.rec.machineId')));
+    // the other way round too: one of the two orders differs from IndexedDB key order
+    await pg4.until(`!!document.querySelector('.cn-mrow[data-machine="${machine.id}"] .cn-mrow__show')`, 15000);
+    await pg4.press(`.cn-mrow[data-machine="${machine.id}"] .cn-mrow__show`);
+    await pg4.until(`${dbg('S.rec.machineId')} === ${JSON.stringify(machine.id)}`, 8000);
+    await sleep(500);
+    await pg4.close();
+    pg4 = await reopen();
+    check('N1: ...and after switching back, a new session opens Studio laptop', await pg4.until(`${dbg('S.rec.machineId')} === ${JSON.stringify(machine.id)}`, 8000), await pg4.ev(dbg('S.rec.machineId')));
+    check('N1: the machine not shown is watched (its STOP stays reachable from home)', await pg4.until(`!!document.querySelector('.cn-mrow[data-machine="${M3.id}"] .cn-mrow__stop')`, 15000));
+    // N2: more than 50 pending: the 50 that matter most, and how many more wait
+    const fifty = Array.from({ length: 50 }, (_, i) => ({ ...pendingList[0], id: `C${String(i).padStart(15, '0')}`, summary: `Request ${i}`, value_usd: 100 - i, details: null, created_at: new Date(tnow - i * 1000).toISOString(), expires_at: new Date(tnow + 14 * 60_000).toISOString() }));
+    await rc('PUT', `/m/${mbox}/state`, { env: await sealTo('state', { ...stateBody(fifty), pending_total: 57 }) });
+    check('N2: every request the state lists is in the inbox, with "+7 more waiting" and the terminal command', await pg4.until('document.querySelectorAll(".cn-appr").length === 50 && document.querySelector(".cn-more")?.textContent.includes("+7 more waiting") && document.querySelector(".cn-more")?.textContent.includes("leeway-mcp approvals") && document.querySelector(".cn-sec__head .cn-count")?.textContent === "57"', 15000));
+    await pg4.ev('document.querySelector(".cn-more").scrollIntoView({ block: "center" })');
+    await pg4.shot('36-inbox-plus-more');
+    await rc('PUT', `/m/${mbox}/state`, { env: await sealTo('state', stateBody([])) });
+    await health(pg4, 'machines reopened');
+    await pg4.close();
+
+    // N3: a pairing link nobody answers, and one built from this phone's own machine keys (public: in every link)
+    for (const [kind, M] of [['unknown', await P.newKeys({ extractable: true })], ['same', machine]]) {
+      const pairX = P.randomB64u(16), mboxX = P.randomB64u(16), tokX = P.randomB64u(32);
+      await rcFor(tokX)('POST', '/pair/open', { pair: pairX, mbox: mboxX, tokenHash: await sha(tokX), exp: Date.now() + 9 * 60_000 });
+      const strX = P.pairingString({ pair: pairX, machine: { id: M.id, signPub: M.signPub, boxPub: M.boxPub } });
+      const px = await openPage({ extra: `window.Telegram = { WebApp: { initData: ${JSON.stringify(`start_param=${strX}`)}, platform: 'ios' } };` });
+      await px.go(`${DEV}?api=1&user=1001&pairwait=2500`);
+      if (kind === 'same') check('N3: a link with the keys of a machine this phone controls says they are public and anyone can build one', await px.until('document.body.textContent.includes("which this phone already controls") && document.body.textContent.includes("anyone can build a link like this one")', 10000));
+      else await px.until('document.body.textContent.includes("another machine?")', 10000);
+      const shownBefore = await px.ev(dbg('S.rec.machineId'));
+      await px.clickText('Add this machine');
+      await px.until('document.body.textContent.includes("The key matches")');
+      await px.clickText('The key matches');
+      check(`N3 (${kind}): "Waiting for your Leeway" ends after its timeout with a clear message and a retry`, await px.until(`document.body.textContent.includes("No answer") && document.body.textContent.includes("Paste a new pairing string") && document.body.textContent.includes(${JSON.stringify(kind === 'same' ? 'someone built this link from its public keys' : 'did not answer within')})`, 10000));
+      check(`N3 (${kind}): the console link ran the whole time, on the same machine`, await px.ev(`${dbg('S.link')} !== null && ${dbg('S.rec.machineId')} === ${JSON.stringify(shownBefore)} && ${dbg('S.pairLink')} === null`));
+      let boxes = null;
+      for (let i = 0; i < 30; i++) { boxes = await (await fetch(`${origin}/app-api/console/pairings`, { headers: { authorization: 'Bearer dev-1001' } })).json(); if (Array.isArray(boxes.items) && !boxes.items.some((x) => x.mbox === mboxX)) break; await sleep(100); }
+      check(`N3 (${kind}): the mailbox the abandoned pairing claimed is dropped at the relay`, Array.isArray(boxes?.items) && !boxes.items.some((x) => x.mbox === mboxX), JSON.stringify(boxes?.items?.length));
+      if (kind === 'same') await px.shot('37-same-machine-link-timeout');
+      await px.clickText('Back to');
+      check(`N3 (${kind}): "Back" returns to the running console`, await px.until(`${dbg('S.mode')} === "live" && ${dbg('S.rec.machineId')} === ${JSON.stringify(shownBefore)}`, 8000));
+      await health(px, `timeout ${kind}`);
+      await px.close();
+    }
   }
 
   // ---- a WebView without WebCrypto -----------------------------------------------------------------------------------
