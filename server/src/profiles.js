@@ -50,6 +50,8 @@ export const ONCHAIN_LIMIT_WRITE_TOOLS = ['revoke_onchain_permission'];
 export const ONCHAIN_LIMIT_TOOLS = [...ONCHAIN_LIMIT_READ_TOOLS, ...ONCHAIN_LIMIT_WRITE_TOOLS];
 /** Paid MCP tools (paidmcp.js), only with LEEWAY_PAID_MCP=preview: signs an x402 payment, so only where the agent may pay. */
 export const PAID_MCP_TOOLS = ['x402_mcp_pay'];
+/** x402 payments for the agent's own HTTP client (x402client.js), only with LEEWAY_X402_CLIENT=preview: signs an x402 payment, so only where the agent may pay. */
+export const X402_CLIENT_TOOLS = ['x402_authorize'];
 /**
  * Portable owner-signed mandates (mandates.js), only with LEEWAY_MANDATES=preview: `list_mandates` only reads (the owner
  * issues and revokes mandates in a terminal, with the owner key), so it is in every profile while the flag is on.
@@ -62,12 +64,14 @@ export const MANDATE_READ_TOOLS = ['list_mandates'];
  */
 export const SELF_STOP_TOOLS = ['stop_spending'];
 /** Every tool name tools.js can register, whatever the flags (the catalogue the drift test compares against). */
-export const KNOWN_TOOLS = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...ONCHAIN_LIMIT_TOOLS, ...PAID_MCP_TOOLS, ...MANDATE_READ_TOOLS, ...SELF_STOP_TOOLS];
+export const KNOWN_TOOLS = [...READ_TOOLS, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...ONCHAIN_LIMIT_TOOLS, ...PAID_MCP_TOOLS, ...X402_CLIENT_TOOLS, ...MANDATE_READ_TOOLS, ...SELF_STOP_TOOLS];
 
 /** True when LEEWAY_ONCHAIN_LIMITS turns the 0.8 on-chain limits on (same reading as onchainLimits.js; an unsupported value is reported there). */
 export const onchainLimitsOn = (env = process.env) => !['', 'off', 'false', '0'].includes(String(env.LEEWAY_ONCHAIN_LIMITS ?? 'off').trim().toLowerCase());
 /** True when LEEWAY_PAID_MCP=preview (same reading as paidmcp.js; an invalid value is reported there and counts as off). */
 export const paidMcpPreview = (env = process.env) => String(env.LEEWAY_PAID_MCP ?? '').trim().toLowerCase() === 'preview';
+/** True when LEEWAY_X402_CLIENT=preview (same reading as x402client.js; an invalid value is reported there and counts as off). */
+export const x402ClientPreview = (env = process.env) => String(env.LEEWAY_X402_CLIENT ?? '').trim().toLowerCase() === 'preview';
 /** True when LEEWAY_MANDATES=preview (same reading as mandates.js; an invalid value is reported there and counts as off). */
 export const mandatesOn = (env = process.env) => String(env.LEEWAY_MANDATES ?? '').trim().toLowerCase() === 'preview';
 /** True when LEEWAY_AGENT_SELF_STOP turns the agent's own stop tool on (1, on or true; anything else is off). */
@@ -77,20 +81,21 @@ export const agentSelfStopOn = (env = process.env) => ['1', 'on', 'true'].includ
  * The flags that add tools (on-chain limits, paid MCP, mandates, the agent's own stop), taken from `env`: what a per-agent
  * tool list or profile (agents.js) must be resolved with, so a registry agent sees the same flag-gated tools as the server.
  */
-export const TOOL_FLAG_KEYS = ['LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_PAID_MCP', 'LEEWAY_MANDATES', 'LEEWAY_AGENT_SELF_STOP'];
+export const TOOL_FLAG_KEYS = ['LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_PAID_MCP', 'LEEWAY_X402_CLIENT', 'LEEWAY_MANDATES', 'LEEWAY_AGENT_SELF_STOP'];
 export const toolFlagEnv = (env = process.env) => Object.fromEntries(TOOL_FLAG_KEYS.filter((k) => env[k] != null).map((k) => [k, env[k]]));
 /** The tool catalogue and profiles for an environment (the on-chain limit tools exist only with the flag on). */
 export function catalogue(env = process.env) {
   const ol = onchainLimitsOn(env);
   const pm = paidMcpPreview(env);
+  const xc = x402ClientPreview(env) ? X402_CLIENT_TOOLS : [];
   const md = mandatesOn(env) ? MANDATE_READ_TOOLS : [];
   const ss = agentSelfStopOn(env) ? SELF_STOP_TOOLS : [];
-  const all = [...READ_TOOLS, ...md, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : []), ...(pm ? PAID_MCP_TOOLS : []), ...ss];
+  const all = [...READ_TOOLS, ...md, ...EQUITY_TOOLS, ...EXECUTION_TOOLS, ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : []), ...(pm ? PAID_MCP_TOOLS : []), ...xc, ...ss];
   return {
     all,
     profiles: {
       readonly: [...READ_TOOLS, ...md, ...EQUITY_TOOLS, ...(ol ? ONCHAIN_LIMIT_READ_TOOLS : []), ...ss],
-      payments: [...READ_TOOLS, ...md, ...EQUITY_TOOLS, 'x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants', ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : []), ...(pm ? PAID_MCP_TOOLS : []), ...ss],
+      payments: [...READ_TOOLS, ...md, ...EQUITY_TOOLS, 'x402_pay', 'wallet_info', 'approval_status', 'list_approvals', 'list_grants', ...SESSION_WRITE_TOOLS, ...INTENT_WRITE_TOOLS, ...(ol ? ONCHAIN_LIMIT_TOOLS : []), ...(pm ? PAID_MCP_TOOLS : []), ...xc, ...ss],
       full: all,
     },
   };

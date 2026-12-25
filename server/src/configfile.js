@@ -297,7 +297,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_MAX_MICRO_PER_HOUR', 'LEEWAY_MAX_TX_PER_HOUR', 'LEEWAY_MICRO_ALLOWANCE_USD', 'LEEWAY_MICRO_DAILY_USD', 'LEEWAY_ONCHAIN_LIMITS', 'LEEWAY_OWNER_KEY_FILE',
   'LEEWAY_OWNER_PUBKEY', 'LEEWAY_PAYMASTER_URL', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_POLICY_FILE', 'LEEWAY_PROFILE',
   'LEEWAY_PROXY_ALLOWED_ORIGINS', 'LEEWAY_PROXY_AUTH_MAX_SECONDS', 'LEEWAY_PROXY_CHAIN', 'LEEWAY_PROXY_CLIENT_TOKENS', 'LEEWAY_PROXY_HOST', 'LEEWAY_PROXY_PERSONAL_SIGN',
-  'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_TOKEN', 'LEEWAY_PROXY_TYPED_DATA', 'LEEWAY_PROXY_UPSTREAM', 'LEEWAY_RADAR', 'LEEWAY_RADAR_DEDUP_MIN', 'LEEWAY_MPP', 'LEEWAY_CIRCLE', 'LEEWAY_PAID_MCP', 'LEEWAY_PAID_MCP_LOCAL', 'LEEWAY_PAID_MCP_PINS', 'LEEWAY_MANDATES', 'LEEWAY_MANDATES_FILE', 'LEEWAY_POLICY_DIGEST_FILE',
+  'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_TOKEN', 'LEEWAY_PROXY_TYPED_DATA', 'LEEWAY_PROXY_UPSTREAM', 'LEEWAY_RADAR', 'LEEWAY_RADAR_DEDUP_MIN', 'LEEWAY_MPP', 'LEEWAY_CIRCLE', 'LEEWAY_PAID_MCP', 'LEEWAY_PAID_MCP_LOCAL', 'LEEWAY_PAID_MCP_PINS', 'LEEWAY_X402_CLIENT', 'LEEWAY_MANDATES', 'LEEWAY_MANDATES_FILE', 'LEEWAY_POLICY_DIGEST_FILE',
   'LEEWAY_RADAR_DENIAL_BURST', 'LEEWAY_RADAR_DENIAL_WINDOW_MIN', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_RADAR_EXPIRED_APPROVALS',
   'LEEWAY_RADAR_LOOKBACK_HOURS', 'LEEWAY_RADAR_MAX_ALERTS_PER_HOUR', 'LEEWAY_RADAR_NEAR_LIMIT_COUNT', 'LEEWAY_RADAR_NEAR_LIMIT_PCT',
   'LEEWAY_RADAR_NEW_COUNTERPARTY_MIN_USD', 'LEEWAY_RADAR_NEW_METHOD_MIN_USD', 'LEEWAY_RADAR_PAUSE_MIN', 'LEEWAY_RADAR_PAUSE_ON',
@@ -521,6 +521,12 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       // environment only; a file, trusted or not, can only turn them off
       if (fv.toLowerCase() === 'off') set(k, 'off', how);
       else ignore(k, 'portable mandates are enabled from the client config env only: a config file can only set LEEWAY_MANDATES=off');
+      continue;
+    }
+    if (k === 'LEEWAY_X402_CLIENT') {
+      // the x402 client hook preview (x402_authorize), like paid MCP: enabled from the client's environment only; a file can only turn it off
+      if (fv.toLowerCase() === 'off') set(k, 'off', how);
+      else ignore(k, 'the x402 client preview is enabled from the client config env only: a config file can only set LEEWAY_X402_CLIENT=off');
       continue;
     }
     if (k === 'LEEWAY_PAID_MCP' || k === 'LEEWAY_PAID_MCP_LOCAL') {

@@ -257,7 +257,7 @@ function parentOf(extra) {
 
 /* ---------------- tool spans ---------------- */
 // tools whose result carries a decision, an approval or a payment outcome: their JSON result is read (whitelisted fields)
-const DECISION_TOOLS = new Set(['send_transaction', 'execute_swap', 'x402_pay', 'x402_mcp_pay', 'revoke_allowance', 'revoke_onchain_permission', 'policy_check', 'policy_explain', 'simulate_tx', 'approval_status', 'propose_intent', 'equity_policy_check', 'swap_quote']);
+const DECISION_TOOLS = new Set(['send_transaction', 'execute_swap', 'x402_pay', 'x402_mcp_pay', 'x402_authorize', 'revoke_allowance', 'revoke_onchain_permission', 'policy_check', 'policy_explain', 'simulate_tx', 'approval_status', 'propose_intent', 'equity_policy_check', 'swap_quote']);
 const DRY_RUN = new Set(['policy_check', 'policy_explain', 'simulate_tx', 'equity_policy_check', 'swap_quote']);
 const DECISIONS = new Set(['allow', 'needs_approval', 'deny']);
 
@@ -334,7 +334,7 @@ function resultOf(tool, res) {
   if (typeof text !== 'string' || text.length > 512 * 1024 || res.isError) return null;
   try { const o = JSON.parse(text); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch { return null; }
 }
-// authorized: x402_mcp_pay handed out a signed payment (spent when returned, also on an idempotent replay)
+// authorized: x402_mcp_pay / x402_authorize handed out a signed payment (spent when returned, also on an idempotent replay)
 const OUTCOME_OF_STATUS = { pending_approval: 'parked', blocked: 'denied', sent: 'paid', paid: 'paid', authorized: 'paid', proposed: 'proposed', failed: 'failed', payment_failed: 'failed', partial: 'failed', free: 'ok' };
 const OUTCOME_OF_DECISION = { allow: 'allowed', needs_approval: 'parked', deny: 'denied' };
 

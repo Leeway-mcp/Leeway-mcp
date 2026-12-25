@@ -342,7 +342,7 @@ function claudeCodeHere() {
   try { return claudeCodeEntries().filter((x) => x.scope === 'user' || samePath(x.project, process.cwd())).map((x) => ({ ...x, label: `${x.entry} (${x.scope === 'local' ? 'local scope' : 'user scope'}, claude mcp add)` })); } catch { return []; }
 }
 // the tools that sign or move value (the tool profile row, the execution row and the client config row)
-const SIGNING_TOOLS = ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'revoke_onchain_permission', 'x402_mcp_pay'];
+const SIGNING_TOOLS = ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'revoke_onchain_permission', 'x402_mcp_pay', 'x402_authorize'];
 // the settings the client config row compares (what the agent can do and spend), DX walkthrough 1.10
 const CLIENT_DIFF_KEYS = ['LEEWAY_PROFILE', 'LEEWAY_EXECUTION', 'LEEWAY_EXECUTION_CHAINS', 'LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_MICRO_ALLOWANCE_USD', 'LEEWAY_REQUIRE_APPROVAL', 'LEEWAY_POLICY_FILE'];
 

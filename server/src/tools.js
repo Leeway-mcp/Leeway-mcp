@@ -33,6 +33,7 @@ import { mppOn } from './mpp.js';
 import { x402PostOn, POST_BODY_MAX_BYTES, POST_CONTENT_TYPES } from './x402-post.js';
 
 import { paidMcpOn, payMcpTool } from './paidmcp.js';
+import { x402ClientOn, authorizeX402, X402_CLIENT_METHODS } from './x402client.js';
 import { withIdempotency, toolScope, withoutKeys, KEY_RE, KEY_RULE } from './idempotency.js';
 import { MAX_HEX_DATA } from './hex.js';
 import { traceTool } from './otel.js';
@@ -760,6 +761,24 @@ function registerExecutionTools(server, ctx, mine = {}) {
       },
       annotations: WRITE,
     }, safe((args) => idempotent(mine, 'x402_mcp_pay', args, () => payMcpTool(ctx, { serverUrl: args.server_url, tool: args.tool, args: args.arguments ?? {}, accepts: args.accepts, maxUsd: args.max_usd, approvalId: args.approval_id }))));
+  }
+
+  // LEEWAY_X402_CLIENT=preview (x402client.js, docs/design/x402-client-guard.md): registered only with the flag on; off, the
+  // tool list is unchanged. The client side is the leeway-x402 hook for @x402/fetch and @x402/axios.
+  if (x402ClientOn()) {
+    server.registerTool('x402_authorize', {
+      title: 'Authorize an x402 payment for your own HTTP client (preview)',
+      description: 'Preview (LEEWAY_X402_CLIENT=preview). For a request your own code makes with an x402 client (@x402/fetch, @x402/axios, through the leeway-x402 hook) that the merchant answered with HTTP 402: Leeway requests the URL itself (the same method, no body), pays only an option that is also in `accepts` (what the merchant showed the client), through the same gate as x402_pay (Circle USDC or USDG at its pinned address, schemes exact and upto only, no splits, pay-to reputation and look-alike checks, policy, budget sessions for the merchant host, approvals, ledger), and returns the signed payment header as `result` ({ header: "PAYMENT-SIGNATURE" or "X-PAYMENT", value, payload }) for the client to send with the retried request. Leeway does not send the paid request. Recorded as spent when returned. Use one idempotency_key per request: a retry with the same key and arguments returns the same header, never a second payment. Small payments inside the micro-allowance or a budget session go through automatically; others return pending_approval.',
+      inputSchema: {
+        url: z.string().url().max(2048).describe('The URL the client requested (the one that answered 402)'),
+        method: z.enum(X402_CLIENT_METHODS).optional().describe('The HTTP method of the request (default GET). Leeway repeats it without a body to read the price itself'),
+        accepts: z.array(z.record(z.string(), z.unknown())).min(1).max(8).describe('The `accepts` list of the PaymentRequired the merchant returned to the client'),
+        max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price (for upto: the maximum) is above this'),
+        approval_id: ApprovalId,
+        idempotency_key: IdempotencyKey,
+      },
+      annotations: WRITE,
+    }, safe((args) => idempotent(mine, 'x402_authorize', args, () => authorizeX402(ctx, { url: args.url, method: args.method ?? 'GET', accepts: args.accepts, maxUsd: args.max_usd, approvalId: args.approval_id }))));
   }
 
   server.registerTool('list_allowances', {

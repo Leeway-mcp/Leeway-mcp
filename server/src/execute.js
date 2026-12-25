@@ -1481,7 +1481,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const x402Host = sessionHostOf(url);
   const ix = await indexFor(ctx, url, option);
   const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], recipients: [], x402: true, x402Host: x402Host || '', ...(ctx.x402Via === 'mcp' && { x402Via: 'mcp' }), action: withIndex(x402Action(option, rq), ix) });
-  const x402Meta = { tool: 'x402', chain, asset: sym, urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), payTo: lc(option.payTo), ...requestMeta(rq), ...(ctx.x402Via === 'mcp' && { via: 'mcp' }), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(atomic != null && { amountRaw: atomic.toString(), token: lc(asset) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
+  const x402Meta = { tool: 'x402', chain, asset: sym, urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), payTo: lc(option.payTo), ...requestMeta(rq), ...((ctx.x402Via === 'mcp' || ctx.x402Via === 'sdk') && { via: ctx.x402Via }), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(atomic != null && { amountRaw: atomic.toString(), token: lc(asset) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   const indexView = ix ? { x402_index: ix.display } : {};
   if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', ...deniedOut(policy), policy, ...(flags.length && { pay_to_flags: flags }), ...indexView }; }
   // recipient screening of everything the authorization will name (pay-to, asset, the upto facilitator) before the

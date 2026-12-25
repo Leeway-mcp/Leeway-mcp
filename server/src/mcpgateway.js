@@ -460,7 +460,7 @@ export class UpstreamConn {
 }
 
 // tools that can sign or pay: an agent (or a single-agent server) whose tool profile has none of them is read-only
-const MONEY_TOOLS = ['send_transaction', 'execute_swap', 'x402_pay', 'x402_mcp_pay'];
+const MONEY_TOOLS = ['send_transaction', 'execute_swap', 'x402_pay', 'x402_mcp_pay', 'x402_authorize'];
 /**
  * What `agent` may do with the tools of upstream `entry`: 'spend' (read, spend and unmapped tools, decided as usual),
  * 'read' (read tools only: its tool profile cannot move money, e.g. readonly) or 'none' (the entry's `agents` list

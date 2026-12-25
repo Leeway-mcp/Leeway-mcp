@@ -138,6 +138,16 @@ From a timed fresh-user walkthrough on Windows and Linux (WSL): install, `setup`
 - **Team servers refuse version 1 approver request signatures on every route**, as 1.9.1 announced: the roster, approvals and intents routes take only version 2 (`Leeway-Approver-2`: method, path, host, body SHA-256, nonce, time), as the grant routes already did, whether `LEEWAY_TEAM_HOST` is set or not (hands-on review 1.9.1, F5). A version 1 request gets 401 with the reason, and nothing is done. The server logs, once an hour per approver id, the id such a request names (not verified); since the id is the client's choice, at most 20 such lines an hour in all, then one "not logged" line and, in the next hour, the count left out (hands-on review 1.10, F5: 5,010 requests with rotating ids gave 5,010 lines). `doctor`'s "approver signatures" row says version 2 only. Approvers on leeway-mcp 1.0.2 or later are not affected; update the others. docs/TEAM.md
 - Tests: `test/team-1.0.js` (version 1 refused on every route, GET and POST, with and without `LEEWAY_TEAM_HOST`, a refused roster change proposes nothing, the log line and its hourly cap (THREAT_MODEL S77), the doctor row; every other request of the suite signs version 2), `test/team-grants.js`
 
+#### x402 client hook (preview)
+
+**Added**
+- **`x402_authorize` (preview, `LEEWAY_X402_CLIENT=preview`; off by default, the tool list is unchanged):** the signed x402 payment header for a request the agent's own HTTP client makes. Leeway requests the URL itself (the client's method, no body), pays only an option that is in both its own answer and the `accepts` the client saw, through the `x402_pay` gate (the same policy action, approval hash and ledger row; the row says `via: "sdk"`), and returns the header instead of sending the paid request. Recorded as spent when returned. Idempotency keys as for `x402_pay`. In the `payments` and `full` profiles; a config file can only turn it off
+- **`packages/x402-guard`** (working name `leeway-x402`, not published): a hook for `@x402/fetch` and `@x402/axios` 2.35.0 (`x402HTTPClient.onPaymentRequired`) that pays through `x402_authorize`. Remote mode (a separate `leeway-mcp http`: the app process holds no key) and local mode (a leeway-mcp child process: same trust as the non-isolated profile, labelled as such). Typed errors for parked, refused, unreachable and unknown outcomes; optional wait for the owner. Design: docs/design/x402-client-guard.md
+
+**Honest gaps**
+- Tested against local stand-ins of the x402 SDKs written from their published code, not the SDKs themselves; a run against the real `@x402/*` packages and a real seller is still to do
+- x402 only (no MPP on this path); Leeway's own request carries no body and none of the client's headers, so a merchant that prices only with them is refused
+
 #### HyperEVM and Elysium (chains)
 
 **Added**

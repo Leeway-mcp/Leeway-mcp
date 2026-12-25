@@ -2264,6 +2264,8 @@ function cleanMeta(m) {
   // never the body itself. A GET has neither, so 1.9.0 entries and GET entries read as before
   if (out.tool === 'x402' && m.httpMethod === 'POST') out.httpMethod = 'POST';
   if (out.tool === 'x402' && m.httpMethod === 'POST' && typeof m.bodyDigest === 'string' && /^[0-9a-f]{64}$/.test(m.bodyDigest)) out.bodyDigest = m.bodyDigest;
+  // an x402 spend authorized for the agent's own HTTP client (x402_authorize, x402client.js: @x402/fetch / @x402/axios hook)
+  if (out.tool === 'x402' && m.via === 'sdk') out.via = 'sdk';
   // the amount of `asset` that left (a decimal string in token units, as the simulation or quote gave it); ledger export
   if (typeof m.amount === 'string' && /^\d{1,40}(\.\d{1,36})?$/.test(m.amount)) out.amount = m.amount;
   // since 1.0.4: the raw amount that left, in the token's base units (wei, USDC's 6-decimal units), and which token
