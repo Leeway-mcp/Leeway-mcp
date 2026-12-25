@@ -38,9 +38,62 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
   /* ── back ── */
   const isRoot = (id) => Boolean(registry.get(id)?.meta.tab);
   function backVisible() { return backOverrides.length > 0 || backStack.length > 0 || (current && !isRoot(current.id)); }
+  let nativeBack = false;
   function syncBack() {
     const r = tg.bridge.backButton({ visible: backVisible(), onClick: back });
-    document.body.classList.toggle('has-native-back', Boolean(r && r.native));
+    nativeBack = Boolean(r && r.native);
+    document.body.classList.toggle('has-native-back', nativeBack);
+    syncHistory();
+    queueSheet();
+  }
+
+  /* ── Back outside Telegram (review 18ba F3) ──
+     Telegram draws its own BackButton. In a browser the shell does two things instead:
+     - an in-screen Back control (.lw-shellback, top left) whenever there is somewhere to go back to and the visible screen
+       draws no back arrow of its own (the Console's request, Budgets, Ledger, History and This phone pages, Policy
+       Builder, x402 Market, Verify, Daily Break, ...): it is the same back() Telegram's button calls;
+     - one browser history entry per back step, so the browser's Back (or a phone's back gesture) steps back inside the
+       app, screen by screen and through a screen's own pages, instead of leaving it. The entries carry the current route;
+       when the app goes back by itself the extra entries are taken off again. */
+  const webHistory = !tg.inTelegram && typeof history === 'object' && typeof history.pushState === 'function';
+  let histDepth = 0, histQuiet = 0;
+  const wantDepth = () => Math.min(12, backOverrides.length + backStack.length + (current && !isRoot(current.id) ? 1 : 0));
+  function syncHistory() {
+    if (!webHistory || !current) return;
+    const want = wantDepth();
+    try {
+      while (histDepth < want) { histDepth++; history.pushState({ lw: histDepth }, '', current.path); }
+      if (histDepth > want && !histQuiet) { histQuiet = histDepth - want; histDepth = want; history.go(-histQuiet); }
+    } catch { /* a sandboxed frame: the in-screen Back still works */ }
+  }
+  if (webHistory) {
+    try { history.replaceState({ lw: 0 }, '', location.href); } catch { /* sandboxed */ }
+    addEventListener('popstate', (e) => {
+      const at = Number(e.state?.lw);
+      if (histQuiet) {
+        // the app took its own extra entries off: nothing to do but put the current route back into the address bar
+        histQuiet = 0;
+        if (Number.isInteger(at)) histDepth = at;
+        if (current) { try { history.replaceState({ lw: histDepth }, '', current.path); } catch { /* */ } }
+        syncHistory();
+        return;
+      }
+      if (!Number.isInteger(at)) return; // an entry the app did not make (a hash typed by hand): hashchange handles it
+      if (at < histDepth) { histDepth = at; back(); if (current) { try { history.replaceState({ lw: histDepth }, '', current.path); } catch { /* */ } } syncHistory(); }
+      else { histDepth = at; } // Forward: nothing to redo; the next sync trims what is not needed
+    });
+  }
+  const shellBack = h('button.lw-shellback', { type: 'button', 'aria-label': COPY['nav.back'], 'data-nav-back': '', hidden: true }, ico('back'), h('span', { text: COPY['nav.back'] }));
+  stage.after(shellBack);
+  // a back arrow the screen draws itself (the design system's header, the first app's .back, the Market's detail back)
+  const OWN_BACK = '[data-nav-back], .back, .xp-back:not(.is-native)';
+  const shown = (el) => { const r = el.getClientRects(); if (!r.length) return false; const cs = getComputedStyle(el); return cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0.05; };
+  function syncShellBack() {
+    const scr = current ? live.get(current.id)?.root : null;
+    const need = !nativeBack && backVisible() && Boolean(scr) && !scr.hidden && ![...scr.querySelectorAll(OWN_BACK)].some(shown);
+    if (shellBack.hidden === !need) return;
+    shellBack.hidden = !need;
+    document.body.classList.toggle('has-shellback', need);
   }
   function takeBack(owner, fn) {
     const i = backOverrides.findIndex(([o]) => o === owner);
@@ -82,8 +135,9 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
   function syncSheet() {
     sheetRaf = 0;
     document.body.classList.toggle('has-sheet', modalOpen());
+    syncShellBack();
   }
-  const queueSheet = () => { if (!sheetRaf) sheetRaf = (globalThis.requestAnimationFrame || setTimeout)(syncSheet); };
+  function queueSheet() { if (!sheetRaf) sheetRaf = (globalThis.requestAnimationFrame || setTimeout)(syncSheet); }
   if (typeof MutationObserver === 'function') {
     const mo = new MutationObserver(queueSheet);
     mo.observe(stage, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-modal'] });
@@ -122,8 +176,13 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
   function onTab(id) {
     if (current && registry.tabOf(current.id) === id) {
       // the lit tab again: from a child screen go back to the tab root, on the root scroll to the top
-      if (current.id !== id || current.sub.length) { backStack.length = 0; go({ id, sub: [], path: formatRoute(id) }, { kind: 'pop' }); }
-      else live.get(id)?.root.scrollTo({ top: 0, behavior: reduced.matches ? 'auto' : 'smooth' });
+      if (current.id !== id) { backStack.length = 0; go({ id, sub: [], path: formatRoute(id) }, { kind: 'pop' }); return; }
+      // a tab with pages of its own (the Console's request, Budgets, ...): its toRoot() goes back to its first page
+      const s = live.get(id);
+      let moved = false;
+      try { moved = Boolean(s?.inst?.toRoot?.()); } catch (e) { console.error(e); }
+      if (current.sub.length) { backStack.length = 0; go({ id, sub: [], path: formatRoute(id) }, { kind: 'pop' }); return; }
+      if (!moved) s?.root.scrollTo({ top: 0, behavior: reduced.matches ? 'auto' : 'smooth' });
       return;
     }
     sound.play('tab', { index: tabs.findIndex((s) => s.meta.id === id) }); // with its select haptic (core/sound)
@@ -330,7 +389,8 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
   }
 
   function setHash(route) {
-    if (location.hash !== route.path) history.replaceState(null, '', route.path);
+    // the entry's state (its place among the app's history entries, F3) stays with it
+    if (location.hash !== route.path) { try { history.replaceState(history.state, '', route.path); } catch { /* sandboxed */ } }
   }
 
   /* ── delegated taps: [data-nav] goes somewhere in the app, [data-href] opens a link, [data-nav-back] is Back ── */

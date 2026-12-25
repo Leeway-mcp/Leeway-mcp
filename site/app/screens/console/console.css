@@ -26,7 +26,7 @@
 .scr-console .cn-scroll { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   /* what scrollIntoView keeps clear at the bottom: the tab bar and the safe area (the pairing's inline PIN pad, F2) */
   scroll-padding-bottom: calc(var(--sab, 0px) + var(--tabs-h, 0px) + 14px); }
-.scr-console .cn-page { padding: calc(var(--sat, 0px) + 14px) 18px calc(var(--sab, 0px) + var(--tabs-h, 0px) + 36px); display: flex; flex-direction: column; gap: 14px; max-width: 520px; margin: 0 auto; }
+.scr-console .cn-page { padding: calc(var(--sat, 0px) + 14px + var(--lw-backbar, 0px)) 18px calc(var(--sab, 0px) + var(--tabs-h, 0px) + 36px); display: flex; flex-direction: column; gap: 14px; max-width: 520px; margin: 0 auto; }
 .scr-console .cn-boot { min-height: 60vh; display: grid; place-items: center; }
 
 /* ── header ── */

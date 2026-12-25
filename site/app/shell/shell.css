@@ -65,3 +65,17 @@ body.has-sheet .lw-demo-tag { opacity: 0; visibility: hidden; }
    chrome, so it never sits on a header or a card */
 .lw-demo-tag { position: fixed; z-index: 21; left: 50%; width: 100%; max-width: 460px; bottom: calc(var(--lw-sab, 0px) + var(--lw-tabs-h)); transform: translateX(-50%); margin: 0; padding: 4px 0;
   font: 600 11px/1 var(--lw-sans); text-align: center; color: var(--lw-hold); background: rgba(20, 16, 8, .92); box-shadow: inset 0 1px 0 rgba(245, 165, 36, .25); pointer-events: none; white-space: nowrap; }
+
+/* ── Back outside Telegram (shell.js syncShellBack, review 18ba F3): for a screen that draws no back arrow of its own.
+   It sits top left over the screen, which steps down by --lw-backbar to make room; under a sheet it goes away. ── */
+.lw-shellback { position: absolute; z-index: 18; top: calc(var(--lw-sat, var(--lw-inset-top, env(safe-area-inset-top, 0px))) + 6px); left: calc(10px + var(--lw-sal, 0px));
+  display: inline-flex; align-items: center; gap: 4px; min-height: 44px; min-width: 44px; padding: 0 14px 0 8px; border-radius: 22px;
+  border: 1px solid var(--lw-line-2); background: var(--lw-glass-solid, rgba(16, 16, 24, .9)); -webkit-backdrop-filter: var(--lw-glass-blur); backdrop-filter: var(--lw-glass-blur);
+  color: var(--lw-fg); font: 600 14px/1 var(--lw-sans); cursor: pointer; }
+.lw-shellback[hidden] { display: none; }
+.lw-shellback .lw-ico { width: 18px; height: 18px; }
+.lw-shellback:active { transform: scale(.96); }
+.lw-shellback:focus-visible { outline: 2px solid var(--lw-gold); outline-offset: 2px; }
+body.has-shellback { --lw-backbar: 52px; }
+body.has-shellback .screen:not(.scr-console) { padding-top: calc(var(--sat) + 14px + var(--lw-backbar)); }
+body.has-sheet .lw-shellback, body.has-native-back .lw-shellback { display: none; }

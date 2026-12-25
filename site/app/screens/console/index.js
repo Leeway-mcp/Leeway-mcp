@@ -226,7 +226,7 @@ export function mount(root, ctx) {
     return addDemoView({ own: r ? { label: r.machineLabel || r.machine?.label || 'Your Leeway', id: shortId(r.machineId, 6) } : null, busy: Boolean(S.live?.busy), error: S.live?.error || '',
       onAdd: () => beginLiveDemo(), onBack: () => { const own = S.addOwn; S.addOwn = null; S.live = null; leaveDemoRoute(); if (own) startLive(own); else boot({ ignoreRoute: true }); } });
   }
-  function leaveDemoRoute() { try { if (/live-demo/.test(location.hash)) history.replaceState(null, '', '#/console'); } catch { /* the shell's own router keeps its route */ }
+  function leaveDemoRoute() { try { if (/live-demo/.test(location.hash)) history.replaceState(history.state, '', '#/console'); } catch { /* the shell's own router keeps its route */ }
   }
   async function startDemo() {
     stopLink(); stopWatches(); endPairLink(); clearPairTimer();
@@ -1319,6 +1319,14 @@ export function mount(root, ctx) {
     },
     onRoute(route) { if (route?.sub?.[0] === 'demo' && S.mode !== 'demo') startDemo(); else if (route?.sub?.[0] === DEMO_ROUTE && !S.rec?.demo && !S.pair?.live && S.ks && S.mode !== 'adddemo') boot(); },
     show() { S.link?.poke(); for (const w of S.others.values()) w.link?.poke(); render(); },
+    // the lit Console tab tapped again (shell onTab, review 18ba F3): from a request, Budgets, Ledger, History or This
+    // phone back to the console's home; a pairing in progress is not cancelled by it (its own Cancel and Back do that)
+    toRoot() {
+      const had = sheets.length > 0 || S.stack.length > 1;
+      closeSheets();
+      if (S.stack.length > 1) { S.stack = [S.stack[0]]; render({ top: true }); }
+      return had;
+    },
     // test hooks (dev/dev.html, browser shots): not used by the app
     _debug: { S, go, render, back, startDemo, beginPair, finishPair, checkTerminalCode, sendConfirm, onResult, startLive, stopAllFlow, beginLiveDemo },
   };
