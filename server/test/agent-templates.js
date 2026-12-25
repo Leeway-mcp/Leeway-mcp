@@ -21,6 +21,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import * as T from '../src/agenttemplates.js';
 import { KNOWN_KEYS, ENV_ONLY } from '../src/configfile.js';
 import { PROFILES } from '../src/profiles.js';
+import { templatesDir } from '../src/policycli.js';
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-agent-templates-'));
 const SRC = path.resolve('src');
@@ -298,7 +299,9 @@ const X402 = (url, usd) => ({ action: 'x402', url, value_usd: usd, chain: 'base-
 {
   const H = home('run-trading');
   cli(H.env, 'template', 'apply', 'trading-bot', '--yes');
-  const pol = path.join(path.resolve('..'), 'examples', 'policies', 'templates', 'dex-trader', 'leeway.policy.json');
+  // where the product finds the policy templates (policycli.js templatesDir): at the repository root in a clone, next to
+  // src/ in the installed package (hands-on review 1.10.0, I1: the suite run against the installed package)
+  const pol = path.join(templatesDir(), 'dex-trader', 'leeway.policy.json');
   const usdcWeth = ['0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'usdc', '0x4200000000000000000000000000000000000006', 'weth'];
   const swap = (usd, bps) => ({ action: 'swap', chain: 'base', counterparty: 'kyberswap', asset: usdcWeth, value_usd: usd, slippage_bps: bps });
   const s = await serve(H.env, [swap(30, 30), swap(250, 30), swap(10, 30), swap(0.5, 30)]);
