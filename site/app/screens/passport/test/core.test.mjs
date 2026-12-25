@@ -40,7 +40,9 @@ if (fs.existsSync(site)) check('and site/js/passport-core.js (sync-site) is the 
 /* ---------------- vectors ---------------- */
 const V = JSON.parse(fs.readFileSync(path.join(here, 'vectors.json'), 'utf8'));
 const docVectors = path.join(repo, 'docs', 'specs', 'vectors', 'passport-v1.json');
-if (fs.existsSync(docVectors)) check('test/vectors.json is docs/specs/vectors/passport-v1.json', fs.readFileSync(docVectors, 'utf8') === fs.readFileSync(path.join(here, 'vectors.json'), 'utf8'));
+// line endings aside: docs/specs/vectors is LF by .gitattributes, this copy follows the checkout's setting
+const lf = (f) => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
+if (fs.existsSync(docVectors)) check('test/vectors.json is docs/specs/vectors/passport-v1.json', lf(docVectors) === lf(path.join(here, 'vectors.json')));
 check(`the vectors: ${V.vectors.length}, at least 120 random passports, every verdict`, V.vectors.length >= 260 && V.vectors.filter((v) => /^random \d+$/.test(v.name)).length >= 120 && ['valid', 'stale', 'expired', 'not-yet-valid', 'invalid'].every((x) => V.vectors.some((v) => v.expect.verdict === x)));
 check('the token dictionary is the one the vectors were made with', sha(core.tokenDictionary()) === V.token_dictionary_sha256);
 async function run(adapters, label) {
