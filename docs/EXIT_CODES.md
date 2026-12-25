@@ -15,11 +15,22 @@
 line that names the option (with the closest known one, `did you mean --per-tx?`) and the usage of the command. So
 `leeway-mcp grant api.example.com 5 2 --pertx 0.5` creates no grant, where 1.9.1 created one without its
 per-transaction cap, and `leeway-mcp ledger verify --bogus` verifies nothing. `--name=value` is not a form any command
-reads: write `--name value`. An option a command knows is accepted for each of its subcommands (the check is per
-command); a subcommand still says when an option does not apply to it where it did before. The MCP server started
-without a command (`leeway-mcp`, stdio) is the one exception: it ignores words it does not know, as before, so an MCP
-client config that passes extra arguments keeps starting it. In 1.9.1 only `doctor`, `watch`, `try`, `scan`,
-`isolate`, `allowances`, `new` and `replay`, among others, checked their options; the rest ignored an unknown one.
+reads: write `--name value`.
+
+- **Per subcommand.** Where the subcommands of a command read different options, each takes only its own: an option of
+  a sibling subcommand is unknown, and the message names the subcommand it belongs to. `grant api.example.com 5 2
+  --per-payment 0.5` is refused with `did you mean --per-tx?` (`--per-payment` is a budget session option), `grant ...
+  --ttl 1h` and `session start ... --ttl 5m` are refused (`--ttl` is an option of `grant propose` and `session
+  propose`), and `agents rotate bot --daily 5` is refused (`--daily` belongs to `agents add`). This holds for `grant`,
+  `session`, `agents`, `ledger`, `passport`, `digest`, `intent`, `key`, `mandate`, `verified`, `sanctions`,
+  `owner-key`, `owner-state`, `approvers`, `passkey` and `console`. `team`, `upstream`, `merchant`, `onchain-limits`
+  and `policy` still check against one set for the whole command; their subcommands say when an option does not
+  apply where they did before.
+- **stdio.** The MCP server started without a command (`leeway-mcp`, stdio) is the one exception: it ignores words it
+  does not know, as before, so an MCP client config that passes extra arguments keeps starting it.
+
+In 1.9.1 only `doctor`, `watch`, `try`, `scan`, `isolate`, `allowances`, `new` and `replay`, among others, checked
+their options; the rest ignored an unknown one.
 
 ## Commands with codes of their own
 

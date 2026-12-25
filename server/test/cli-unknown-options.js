@@ -8,13 +8,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { OPTIONS, specFor, unknownOption } from '../src/cliopts.js';
+import { OPTIONS, specFor, unknownOption, allOptions } from '../src/cliopts.js';
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const INDEX = path.join(SRC, 'index.js');
 let failed = 0, passed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${extra}` : ''}`); if (cond) passed++; else failed++; };
-const known = (cmd) => { const s = specFor(cmd); return s === 'self' ? null : new Set([...(s.value ?? []), ...(s.flag ?? []), ...(s.raw ?? []), ...(s.optional ?? [])]); };
+// every option of the command, in any of its subcommands (cliopts.js allOptions; a subcommand takes only its own: part 2)
+const known = (cmd) => allOptions(cmd);
 
 /* ---------------- 1. the table against the code ---------------- */
 {
@@ -49,12 +50,15 @@ const known = (cmd) => { const s = specFor(cmd); return s === 'self' ? null : ne
   // table of every command that calls them
   const src = lines.join('\n');
   const helperOpts = (name) => { const a = src.indexOf(`const ${name} = `) >= 0 ? src.indexOf(`const ${name} = `) : src.indexOf(`function ${name}(`); const b = src.indexOf('\n};\n', a) > 0 ? src.indexOf('\n};\n', a) : src.indexOf('\n}\n', a); return new Set([...src.slice(a, b).matchAll(/\bopts?\('([a-z0-9-]+)'|argv\.includes\('--([a-z0-9-]+)'\)|'--([a-z0-9-]+)'/g)].map((x) => x[1] || x[2] || x[3])); };
-  const users = { approverSigners: ['approvals', 'approve', 'deny', 'grant', 'session', 'intent', 'team'], teamServerArg: ['approvals', 'approve', 'deny', 'grant', 'session', 'intent', 'team'], teamGrantCli: ['grant', 'session'] };
+  const users = { approverSigners: ['approvals', 'approve', 'deny', 'grant', 'session', 'intent', 'team'], teamServerArg: ['approvals', 'approve', 'deny', 'grant', 'session', 'intent', 'team'] };
   for (const [h, cmds] of Object.entries(users)) {
     const o = helperOpts(h);
     check(`table: the helper ${h} reads options (${[...o].join(', ')})`, o.size > 0);
     for (const c of cmds) { const miss = [...o].filter((x) => !known(c).has(x)); check(`table: ${c} knows every option of ${h}`, miss.length === 0, miss.join(', ')); }
   }
+  // teamGrantCli serves grant and session: each option it reads is one of grant's or of session's (a grant term on a
+  // grant, a session term on a session: part 2 checks the subcommands)
+  { const o = helperOpts('teamGrantCli'); const miss = [...o].filter((x) => !known('grant').has(x) && !known('session').has(x)); check(`table: grant or session knows every option of teamGrantCli (${[...o].join(', ')})`, o.size > 0 && miss.length === 0, miss.join(', ')); }
   // the modules a command hands its words to, that do not check options themselves
   const modOpts = (file) => new Set([...fs.readFileSync(path.join(SRC, file), 'utf8').matchAll(/\b(?:opt|flag|all)\('([a-z0-9-]+)'|includes\('--([a-z0-9-]+)'\)|'--([a-z0-9-]+)'/g)].map((x) => x[1] || x[2] || x[3]));
   for (const [file, c] of [['keycli.js', 'key'], ['onchainLimitsCli.js', 'onchain-limits'], ['policycli.js', 'policy'], ['verified-verify.js', 'verified'], ['merchant.js', 'merchant']]) {
@@ -79,19 +83,48 @@ const known = (cmd) => { const s = specFor(cmd); return s === 'self' ? null : ne
 /* ---------------- 2. unknownOption ---------------- */
 {
   const u = unknownOption;
-  check('unit: grant x 5 2 --pertx 0.5 -> unknown --pertx, did you mean --per-tx', /unknown option --pertx \(did you mean --per-tx\?\)/.test(u('grant', ['x', '5', '2', '--pertx', '0.5']) ?? ''));
+  check('unit: grant x 5 2 --pertx 0.5 -> unknown --pertx, did you mean --per-tx', /unknown option --pertx for grant <counterparty> <usd> <hours> \(did you mean --per-tx\?\)/.test(u('grant', ['x', '5', '2', '--pertx', '0.5']) ?? ''));
   check('unit: grant x 5 2 --per-tx 0.5 --agent a -> known', u('grant', ['x', '5', '2', '--per-tx', '0.5', '--agent', 'a']) === null);
   check('unit: a value option does not swallow an option after it (--agent --pertx 0.5)', /--pertx/.test(u('grant', ['x', '5', '2', '--agent', '--pertx', '0.5']) ?? ''));
-  check('unit: --per-tx=0.5 is unknown, with the hint to drop "="', /unknown option --per-tx=0\.5 \(write --per-tx <value>, without "="\)/.test(u('grant', ['x', '5', '2', '--per-tx=0.5']) ?? ''));
+  check('unit: --per-tx=0.5 is unknown, with the hint to drop "="', /unknown option --per-tx=0\.5 for grant <counterparty> <usd> <hours> \(write --per-tx <value>, without "="\)/.test(u('grant', ['x', '5', '2', '--per-tx=0.5']) ?? ''));
   check('unit: a single-dash option (-y) is unknown', /unknown option -y/.test(u('ledger', ['verify', '-y']) ?? ''));
   check('unit: a negative number and a lone "-" are words, not options', u('grant', ['x', '-5', '2']) === null && u('ledger', ['verify', '-']) === null);
-  check('unit: a value that is not an option is skipped (--reason "-- careful" no; --reason x --bogus yes)', /--bogus/.test(u('stop', ['--reason', 'x', '--bogus']) ?? '') && u('stop', ['--reason', 'hack', '--for', '2h']) === null);
+  check('unit: a value that is not an option is skipped (--reason x --bogus: --bogus is unknown)', /--bogus/.test(u('stop', ['--reason', 'x', '--bogus']) ?? '') && u('stop', ['--reason', 'hack', '--for', '2h']) === null);
   check('unit: upstream --arg takes the next word whatever it is (--arg --port)', u('upstream', ['add', 'x', '--command', 'node', '--arg', '--port', '--preset', 'p']) === null);
   check('unit: an optional value (ledger anchor --tx) as a flag or with a value', u('ledger', ['anchor', '--tx']) === null && u('ledger', ['anchor', '--tx', '0xabc', '--json']) === null);
   check('unit: the alias tables (sessions, intents, mandates, firewall) are their command\'s', specFor('sessions') === OPTIONS.session && specFor('intents') === OPTIONS.intent && specFor('mandates') === OPTIONS.mandate && specFor('firewall') === OPTIONS.proxy);
   check('unit: a command that checks its own options is not checked twice', u('doctor', ['--bogus']) === null && u('watch', ['--bogus']) === null);
   check('unit: init --template hands its options to template apply (its prompts are not in the table)', u('init', ['--template', 'research-agent', '--merchants', 'a.com']) === null && /--bogus/.test(u('init', ['--bogus']) ?? ''));
   check('unit: the message is printable (control characters replaced) and short', !/[\u0000-\u001f]/.test(u('grant', ['--x\u001b[2J']) ?? '') && (u('grant', ['--' + 'a'.repeat(500)]) ?? '').length < 200);
+
+  // hands-on review 1.10, F1: a subcommand takes only its own options; one of a sibling subcommand is unknown there, and
+  // the message names the subcommand it belongs to (and the right spelling where one exists)
+  const g = ['api.example.com', '5', '2'];
+  check('F1 unit: grant <counterparty> --per-payment -> unknown, did you mean --per-tx? (a budget session option)', /unknown option --per-payment for grant <counterparty> <usd> <hours> \(did you mean --per-tx\? --per-payment is a budget session option/.test(u('grant', [...g, '--per-payment', '0.5']) ?? ''));
+  check('F1 unit: grant <counterparty> --ttl -> unknown, an option of grant propose', /unknown option --ttl for grant <counterparty> <usd> <hours> \(it is an option of grant propose\)/.test(u('grant', [...g, '--ttl', '1h']) ?? ''));
+  for (const o of ['budget', 'merchant', 'max-payments', 'template', 'hours', 'server', 'server-key']) check(`F1 unit: grant <counterparty> --${o} -> unknown`, /unknown option/.test(u('grant', [...g, `--${o}`, '1']) ?? ''));
+  check('F1 unit: grant <counterparty> --local -> unknown (a team-vote flag)', /unknown option --local/.test(u('grant', [...g, '--local']) ?? ''));
+  check('F1 unit: grant <counterparty> keeps --per-tx, --agent, --as, --key-file (team mode signs a grant)', u('grant', [...g, '--per-tx', '1', '--agent', 'a', '--as', 'alice', '--key-file', 'k.json']) === null);
+  check('F1 unit: options before the counterparty are the grant\'s too', u('grant', ['--per-tx', '1', ...g]) === null && /--ttl/.test(u('grant', ['--ttl', '5', ...g]) ?? ''));
+  check('F1 unit: grant propose takes --per-tx --agent --as --server --server-key --ttl --local, not --budget', u('grant', ['propose', ...g, '--per-tx', '1', '--agent', 'a', '--as', 'b', '--server', 'https://t', '--server-key', 'K', '--ttl', '30', '--local']) === null && /--budget for grant propose/.test(u('grant', ['propose', ...g, '--budget', '1']) ?? ''));
+  check('F1 unit: grant approve takes --as --key-file --server --server-key --local, not --ttl or --per-tx', u('grant', ['approve', 'G1', '--as', 'b', '--key-file', 'k', '--server', 'https://t', '--server-key', 'K', '--local']) === null && /--ttl/.test(u('grant', ['approve', 'G1', '--ttl', '5']) ?? '') && /--per-tx/.test(u('grant', ['approve', 'G1', '--per-tx', '5']) ?? ''));
+  const ss = ['start', '--budget', '5', '--per-payment', '1', '--merchant', 'h.example', '--hours', '1'];
+  check('F1 unit: session start takes its own options', u('session', [...ss, '--max-payments', '3', '--agent', 'a', '--template', 'research', '--as', 'x', '--key-file', 'k']) === null);
+  check('F1 unit: session start --ttl -> unknown, an option of session propose', /unknown option --ttl for session start \(it is an option of session propose\)/.test(u('session', [...ss, '--ttl', '5m']) ?? ''));
+  check('F1 unit: session start --per-tx -> unknown, did you mean --per-payment? (a grant option)', /--per-tx for session start \(did you mean --per-payment\? --per-tx is a grant option/.test(u('session', [...ss, '--per-tx', '0.5']) ?? ''));
+  check('F1 unit: session start --days / --json -> unknown (session suggest options)', /--days for session start/.test(u('session', [...ss, '--days', '3']) ?? '') && /--json for session start/.test(u('session', [...ss, '--json']) ?? ''));
+  check('F1 unit: session suggest takes --days --hours --json, not --budget', u('session', ['suggest', '--days', '14', '--hours', '8', '--json']) === null && /--budget for session suggest/.test(u('session', ['suggest', '--budget', '5']) ?? ''));
+  check('F1 unit: session list / sessions / session end take no option', /--json for session list/.test(u('session', ['list', '--json']) ?? '') && /--budget for session list/.test(u('sessions', ['--budget', '5']) ?? '') && /--hours for session end/.test(u('session', ['end', 'S1', '--hours', '2']) ?? ''));
+  check('F1 unit: session propose takes the session terms and the team options', u('session', ['propose', '--budget', '5', '--per-payment', '1', '--merchant', 'h', '--hours', '1', '--max-payments', '2', '--agent', 'a', '--as', 'b', '--server', 'https://t', '--ttl', '30']) === null);
+  check('F1 unit: agents rotate --daily -> unknown (an option of agents add); agents add --daily 5 known', /--daily for agents rotate \(it is an option of agents add\)/.test(u('agents', ['rotate', 'bot', '--daily', '5']) ?? '') && u('agents', ['add', 'bot', '--daily', '5', '--per-tx', '1']) === null);
+  check('F1 unit: ledger verify --format -> unknown (an option of ledger export)', /--format for ledger verify \(it is an option of ledger export\)/.test(u('ledger', ['verify', '--format', 'csv']) ?? ''));
+  check('F1 unit: ledger export / anchor / join / verify-export keep their options', u('ledger', ['export', '--format', 'csv', '--since', '7d', '--out', 'f', '--force', '--agent', 'a', '--spends', '--sign', 'none', '--manifest', 'm']) === null && u('ledger', ['anchor', '--seq', '3', '--chain', 'base-sepolia', '--tx', '--json']) === null && u('ledger', ['join', '--out', 'f', '--force', '--json']) === null && u('ledger', ['verify-export', 'f', '--key', 'K', '--keys', 'k', '--ledger', 'l', '--allow-unpinned', '--json']) === null);
+  check('F1 unit: passport show --days -> unknown (an option of passport issue); issue --label alone is accepted', /--days for passport show/.test(u('passport', ['show', '--days', '3']) ?? '') && u('passport', ['issue', '--days', '3', '--label']) === null && /--days for passport show/.test(u('passport', ['--days', '3']) ?? ''));
+  check('F1 unit: owner-key show --out -> unknown; init --rotate --out known', /--out for owner-key show/.test(u('owner-key', ['show', '--out', 'f']) ?? '') && u('owner-key', ['init', '--rotate', '--out', 'f']) === null);
+  check('F1 unit: digest preview --force -> unknown (send-now); mandate list --budget -> unknown (issue)', /--force for digest preview/.test(u('digest', ['preview', '--force']) ?? '') && /--budget for mandate list/.test(u('mandates', ['--budget', '5']) ?? ''));
+  check('F1 unit: intent approve --as known; intent list --as unknown', u('intent', ['approve', 'I1', '--as', 'a', '--server', 'https://t']) === null && /--as for intent list/.test(u('intents', ['--as', 'a']) ?? ''));
+  check('F1 unit: an unknown subcommand is left to the command (its usage line), with every option of the command', u('session', ['strat', '--budget', '5']) === null && u('ledger', ['bogus', '--json']) === null);
+
 }
 
 /* ---------------- 3. every command, end to end ---------------- */
@@ -155,6 +188,30 @@ for (const [i, c] of calls.entries()) {
   check('F1: stop --status --bogus -> exit 2', ss.code === 2, String(ss.code));
   check('F1: approvals --bogus -> exit 2', ap.code === 2, String(ap.code));
   check('F1: key status --bogus -> exit 2', ks.code === 2, String(ks.code));
+}
+
+// hands-on review 1.10, F1: an option of a sibling subcommand creates nothing
+{
+  const G = ['grant', 'f1.example', '5', '2'];
+  const SS = ['session', 'start', '--budget', '5', '--per-payment', '1', '--merchant', 'f1s.example', '--hours', '1'];
+  const cases = [
+    [[...G, '--per-payment', '0.5'], /did you mean --per-tx\?/], [[...G, '--ttl', '1h'], /an option of grant propose/],
+    [[...G, '--budget', '1', '--merchant', 'x', '--max-payments', '1', '--template', 'foo', '--hours', '99', '--local'], /unknown option --budget/],
+    [[...SS, '--per-tx', '0.5'], /did you mean --per-payment\?/], [[...SS, '--ttl', '5m'], /an option of session propose/],
+    [['agents', 'rotate', 'bot2', '--daily', '5'], /an option of agents add/],
+  ];
+  const res = await all(cases.map((c) => c[0]));
+  for (const [i, [args, re]] of cases.entries()) {
+    const r = res[i];
+    check(`F1: ${args.join(' ')} -> exit 2, ${re.source}, a usage line`, r.code === 2 && re.test(r.err) && /usage: leeway-mcp/.test(r.err) && /nothing was done/.test(r.err), `exit ${r.code}: ${r.err.slice(0, 200)}`);
+  }
+  const grants = fs.existsSync(env.LEEWAY_GRANTS) ? fs.readFileSync(env.LEEWAY_GRANTS, 'utf8') : '';
+  const sessions = fs.existsSync(env.LEEWAY_SESSIONS) ? fs.readFileSync(env.LEEWAY_SESSIONS, 'utf8') : '';
+  check('F1: no grant and no session was created by any of them', !/f1\.example/.test(grants) && !/f1s\.example/.test(sessions));
+  check('F1: no agent was added', !fs.existsSync(path.join(home, '.leeway-mcp', 'agents.json')) || !/bot2/.test(fs.readFileSync(path.join(home, '.leeway-mcp', 'agents.json'), 'utf8')));
+  // the documented session start still runs, with every term it was given
+  const ok = await run([...SS.slice(0, 2), '--budget', '5', '--per-payment', '1', '--merchant', 'f1ok.example', '--hours', '1', '--max-payments', '3']);
+  check('F1: session start with its own options -> exit 0, started with its terms', ok.code === 0 && /f1ok\.example/.test(ok.out) && /max \$1 per payment/.test(ok.out) && /at most 3 payments/.test(ok.out), `${ok.code} ${ok.out.slice(0, 200)} ${ok.err.slice(0, 200)}`);
 }
 
 // known options still work
