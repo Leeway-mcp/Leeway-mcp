@@ -49,8 +49,16 @@ body.has-mainbtn .lw-toasts { bottom: calc(var(--lw-sab) + var(--lw-tabs-h) + 92
 /* their headers' back arrow, like the design system's, hides when Telegram shows its own */
 .has-native-back .lw-head__back { display: none; }
 
+/* a screen's own sheet is open (shell.js syncSheet): the tab bar, the main button and the demo ribbon step aside, so
+   nothing of the chrome covers the sheet's bottom row (a PIN pad's 0 and Sign, Hold to stop) */
+.lw-tabs, .lw-mainbtn-host, .lw-demo-tag { transition: transform var(--lw-t-base, 220ms) var(--lw-ease-out), opacity var(--lw-t-fast, 160ms) ease, visibility 0s linear 0s; }
+body.has-sheet .lw-tabs, body.has-sheet .lw-mainbtn-host { transform: translateY(calc(100% + var(--lw-sab, 0px) + 24px)); opacity: 0; visibility: hidden; pointer-events: none;
+  transition: transform var(--lw-t-fast, 160ms) var(--lw-ease-out), opacity var(--lw-t-fast, 160ms) ease, visibility 0s linear var(--lw-t-fast, 160ms); }
+body.has-sheet .lw-tabs__rail, body.has-sheet .lw-mainbtn { pointer-events: none; }
+body.has-sheet .lw-demo-tag { opacity: 0; visibility: hidden; }
+
 @media (prefers-reduced-motion: reduce) {
-  .lw-tab, .lw-mainbtn, .lw-tabs__ind { transition: none; }
+  .lw-tab, .lw-mainbtn, .lw-tabs__ind, .lw-tabs, .lw-mainbtn-host, .lw-demo-tag { transition: none; }
 }
 
 /* the local demo's tag (shell/demo.js, ?demo=1 on loopback only): a thin ribbon docked on the tab bar, part of the

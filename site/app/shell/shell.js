@@ -64,6 +64,32 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
   /* ── sheets and toasts for screens ── */
   const sheet = createSheets(sheetHost, { haptic: () => sound.play('sheetOpen'), onClose: () => sound.play('sheetClose'), takeBack: (fn) => takeBack('sheet', fn) });
 
+  /* ── a screen's own bottom sheet (Console's PIN pad, Hold to stop, ...) hides the tab bar ──
+     Screens may draw dialogs inside their own section (role=dialog + aria-modal=true). Those sit in the screen's
+     stacking context, under the tab bar and the main button, so while one is open on the visible screen the chrome steps
+     aside (body.has-sheet): every key of a PIN pad and every Hold button stays reachable, safe area included. */
+  const modalOpen = () => {
+    if (sheetHost.children.length) return true;
+    for (const d of stage.querySelectorAll('[aria-modal="true"]')) {
+      const scr = d.closest('.screen');
+      if (scr && scr.hidden) continue;
+      if (d.closest('.is-out, [hidden]')) continue; // closing (its fall animation) or hidden
+      return true;
+    }
+    return false;
+  };
+  let sheetRaf = 0;
+  function syncSheet() {
+    sheetRaf = 0;
+    document.body.classList.toggle('has-sheet', modalOpen());
+  }
+  const queueSheet = () => { if (!sheetRaf) sheetRaf = (globalThis.requestAnimationFrame || setTimeout)(syncSheet); };
+  if (typeof MutationObserver === 'function') {
+    const mo = new MutationObserver(queueSheet);
+    mo.observe(stage, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-modal'] });
+    mo.observe(sheetHost, { childList: true });
+  }
+
   /* ── tab bar ── */
   const tabs = registry.tabs();
   tabsEl.style.setProperty('--n', String(tabs.length));
