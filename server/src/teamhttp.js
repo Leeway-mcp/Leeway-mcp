@@ -101,15 +101,30 @@ export function teamHostSetting(e = process.env) {
 }
 // version 1 headers (deprecated in 1.9.1, refused from 1.10 on every route, whatever LEEWAY_TEAM_HOST says): one line per
 // approver id and hour on stderr, so the operator sees who still runs an old CLI. The id is the one the header names, not
-// verified (a version 1 signature is not checked at all): the line says so
+// verified (a version 1 signature is not checked at all): the line says so. Because the id is the client's choice, the
+// lines are also capped for the whole server (hands-on review 1.10, F5: 5,010 requests with rotating ids gave 5,010
+// lines): at most V1_WARN_MAX in an hour, then one line that says the rest are not logged, and at the first refusal of
+// the next hour one line with how many were left out
 const V1_WARN_MS = 3600_000;
+export const V1_WARN_MAX = 20;
 const v1Warned = new Map();
+const v1Window = { start: -Infinity, lines: 0, suppressed: 0 };
+const v1Write = (line) => { try { process.stderr.write(`${line}\n`); } catch { /* no stderr */ } };
+/** Test hook: forget the per-id and global log state (a fresh server). */
+export function resetV1Log() { v1Warned.clear(); Object.assign(v1Window, { start: -Infinity, lines: 0, suppressed: 0 }); }
 export const V1_REFUSED = 'version 1 approver signatures are refused from leeway-mcp 1.10 (they bind no host, body or nonce): this server needs a version 2 approver signature (Authorization: Leeway-Approver-2 <id>:<ts>:<nonce>:<sig>). Update leeway-mcp on your machine (1.0.2 or later signs version 2)';
 function noteV1(id, now) {
   if (v1Warned.size > 1000) v1Warned.clear();
   if (now - (v1Warned.get(id) ?? -Infinity) < V1_WARN_MS) return;
   v1Warned.set(id, now);
-  try { process.stderr.write(`leeway-mcp: refused a team request with a version 1 header that names approver ${id} (not verified). Version 1 is refused from 1.10: update leeway-mcp on that approver's machine (1.0.2 or later signs version 2)\n`); } catch { /* no stderr */ }
+  if (now - v1Window.start >= V1_WARN_MS) {
+    if (v1Window.suppressed) v1Write(`leeway-mcp: ${v1Window.suppressed} more team request(s) with a version 1 header were refused and not logged in the hour before (at most ${V1_WARN_MAX} lines an hour)`);
+    Object.assign(v1Window, { start: now, lines: 0, suppressed: 0 });
+  }
+  if (v1Window.lines >= V1_WARN_MAX) { v1Window.suppressed++; return; }
+  v1Window.lines++;
+  v1Write(`leeway-mcp: refused a team request with a version 1 header that names approver ${id} (not verified). Version 1 is refused from 1.10: update leeway-mcp on that approver's machine (1.0.2 or later signs version 2)`);
+  if (v1Window.lines === V1_WARN_MAX) v1Write(`leeway-mcp: ${V1_WARN_MAX} version 1 refusals logged this hour: the rest are refused as well but not logged until ${new Date(v1Window.start + V1_WARN_MS).toISOString().slice(11, 16)} UTC (the approver ids are the client's choice, not verified)`);
 }
 /**
  * The active approver a request authenticates as ({ok, approver, version, nonce} or {ok: false, error}). `body`: the raw

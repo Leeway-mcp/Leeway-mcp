@@ -61,7 +61,8 @@ exposing them adds no shared secret; still, expose `/team` and `/decide` only, k
 **Signatures.** Each request carries a version 2 approver signature (`Authorization: Leeway-Approver-2`: method, path, the
 host the approver connects to, the SHA-256 of the body, a one-time nonce and the time). Since 1.10 a version 1 signature
 (method, path and time only, sent by CLIs before 1.0.2) is refused on every route; the server logs the approver id such a
-request names. Every approver needs leeway-mcp 1.0.2 or later. Set `LEEWAY_TEAM_HOST` on the team server to the host
+request names (not verified), once an hour per id and at most 20 lines an hour in all: past that, one line says the rest
+are not logged, and the next hour starts with how many were left out. Every approver needs leeway-mcp 1.0.2 or later. Set `LEEWAY_TEAM_HOST` on the team server to the host
 approvers use.
 
 **Probes.** Every `/team` route, `GET /team/roster` included, answers `401` to an unsigned request by design. Point liveness

@@ -206,6 +206,27 @@ try {
     check('1.10: refused with LEEWAY_TEAM_HOST set too (F5), while a version 2 header for that host is accepted', r6.status === 401 && r7.status === 200, `${r6.status} ${r7.status}`);
     check('1.10: a refused version 1 roster change proposes nothing', readItems().filter((x) => x.status === 'pending').length === pendingBefore && !readItems().some((x) => x.kind === 'roster' && JSON.stringify(x).includes('zed')));
     check('1.10: the server logs the refusal once an hour per approver id, naming it as not verified', said.length === 1 && /refused a team request with a version 1 header that names approver alice \(not verified\)/.test(said[0]), JSON.stringify(said));
+    // hands-on review 1.10, F5: the id is the client's choice, so the lines are capped for the whole server too: at most
+    // V1_WARN_MAX an hour, one line that says the rest are not logged, and the count at the first refusal of the next hour
+    {
+      const lines = [];
+      process.stderr.write = (chunk, ...rest) => { if (/version 1/.test(String(chunk))) { lines.push(String(chunk)); return true; } return write.call(process.stderr, chunk, ...rest); };
+      const sigX = 'A'.repeat(86) + '==';
+      const reqX = (id, t) => ({ method: 'GET', headers: { authorization: `Leeway-Approver ${id}:${t}:${sigX}`, host: 'team.example.com' } });
+      const t0 = Date.parse('2026-12-25T10:00:00Z');
+      let refused = 0;
+      try {
+        H.resetV1Log();
+        for (let i = 0; i < 5010; i++) if (H.checkAuth(reqX(`id${i}`, t0), '/team/roster', t0 + i).v1) refused++;
+        var firstHour = lines.slice();
+        lines.length = 0;
+        H.checkAuth(reqX('alice', t0 + 3600_000 + 5000), '/team/roster', t0 + 3600_000 + 5000);
+        H.checkAuth(reqX('alice', t0 + 3600_000 + 6000), '/team/roster', t0 + 3600_000 + 6000);
+      } finally { process.stderr.write = write; H.resetV1Log(); }
+      const named = firstHour.filter((l) => /names approver/.test(l));
+      check(`F5: 5,010 version 1 requests with rotating ids are all refused, and give at most ${H.V1_WARN_MAX} named lines plus one "not logged" line`, refused === 5010 && named.length === H.V1_WARN_MAX && firstHour.length === H.V1_WARN_MAX + 1 && /the rest are refused as well but not logged until 11:00 UTC/.test(firstHour.at(-1)), `${refused} refused, ${firstHour.length} lines: ${firstHour.at(-1)}`);
+      check('F5: the next hour starts with one line counting the refusals left out, then logs again (per id once an hour)', lines.length === 2 && new RegExp(`${5010 - H.V1_WARN_MAX} more team request\\(s\\) with a version 1 header were refused and not logged`).test(lines[0]) && /names approver alice \(not verified\)/.test(lines[1]), JSON.stringify(lines));
+    }
     // doctor: the deprecation row, and the team host row (Round 1 reports 69 and 59)
     const { doctor } = await import('../src/console.js');
     const rows = async (extra) => { const keep = { ...process.env }; Object.assign(process.env, extra); const o = []; try { await doctor({ out: (...l) => o.push(l.join(' ')) }); } finally { for (const k of Object.keys(extra)) { if (k in keep) process.env[k] = keep[k]; else delete process.env[k]; } } return o.join('\n'); };
