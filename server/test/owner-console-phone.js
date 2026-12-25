@@ -1,6 +1,7 @@
 // A simulated Owner Console phone for the tests, written ONLY with WebCrypto (globalThis.crypto.subtle), TextEncoder,
 // btoa/atob: the same calls a Telegram Mini App makes. It is the reference client for the protocol (Owner Console
-// PROTOCOL v1, pairing v2: commit, then reveal): the Mini App can port it line by line. No node:crypto, no Buffer.
+// PROTOCOL v1, pairing string v2, exchange v3: commit, reveal, a code each way, then confirm): the Mini App can port it
+// line by line. No node:crypto, no Buffer.
 const subtle = globalThis.crypto.subtle;
 const enc = new TextEncoder(), dec = new TextDecoder();
 
@@ -41,11 +42,21 @@ export class Phone {
     p.signPub = b64u(p.signPubRaw); p.boxPub = b64u(p.boxPubRaw);
     p.id = await idOf(p.signPubRaw);
     p.label = label; p.pin = pin; p.seq = 0; p.lastStateSeq = 0;
+    // the PIN secret (exchange v3, hands-on review F1): a non-extractable HMAC key that never leaves the phone; the PIN key
+    // the machine stores is keyed by it, so nobody holding that PIN key can test PIN guesses offline
+    p.pinSecret = await subtle.generateKey({ name: 'HMAC', hash: 'SHA-256', length: 256 }, false, ['sign']);
+    p.pinKeys = new Map();
     return p;
   }
+  /** pinKey = HMAC(pinSecret, "leeway-console-pin-v3\0" + id + "\0" || PBKDF2-SHA-256(PIN, "leeway-console-pin\0" + id, 600000)). */
   async pinKey(pin = this.pin) {
-    const k = await subtle.importKey('raw', enc.encode(String(pin).normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
-    return new Uint8Array(await subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(`leeway-console-pin\0${this.id}`), iterations: 310_000 }, k, 256));
+    const key = String(pin);
+    if (this.pinKeys.has(key)) return this.pinKeys.get(key); // tests only: one PBKDF2 run per PIN
+    const k = await subtle.importKey('raw', enc.encode(key.normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
+    const stretched = new Uint8Array(await subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(`leeway-console-pin\0${this.id}`), iterations: 600_000 }, k, 256));
+    const out = new Uint8Array(await subtle.sign('HMAC', this.pinSecret, cat(enc.encode(`leeway-console-pin-v3\0${this.id}\0`), stretched)));
+    this.pinKeys.set(key, out);
+    return out;
   }
   async pinTag(payload, pin = this.pin) {
     const k = await subtle.importKey('raw', await this.pinKey(pin), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -61,28 +72,44 @@ export class Phone {
   }
   /** Pairing step 1: a fresh device nonce nd and the commitment to (pair, device keys, label, nd). */
   async commit(opts = {}) {
-    this.nd = b64u(rand(32)); this.nm = null;
-    this.commitment = b64u(await sha256(enc.encode(`leeway-console-pair-v2/commit\0${canon({ pair: this.m.pair, device: devView(this), nd: this.nd })}`)));
-    return this.seal('pair-commit', { pv: 2, pair: this.m.pair, signPub: this.signPub, boxPub: this.boxPub, label: this.label, commit: this.commitment }, opts);
+    this.nd = b64u(rand(32)); this.nm = null; this.code2ok = false;
+    this.commitment = b64u(await sha256(enc.encode(`leeway-console-pair-v3/commit\0${canon({ pair: this.m.pair, device: devView(this), nd: this.nd })}`)));
+    return this.seal('pair-commit', { pv: 3, pair: this.m.pair, signPub: this.signPub, boxPub: this.boxPub, label: this.label, commit: this.commitment }, opts);
   }
   /** Pairing step 2: the machine's nonce, signed by the machine key from the pairing string and bound to OUR commitment. */
   async takeNonce(env) {
     const body = await this.open(env, { kinds: ['pair-nonce'] });
-    if (body.pv !== 2 || body.pair !== this.m.pair || body.commit !== this.commitment || typeof body.nm !== 'string' || unb64u(body.nm).length !== 32) throw new Error('a nonce for another commitment');
+    if (body.pv !== 3 || body.pair !== this.m.pair || body.commit !== this.commitment || typeof body.nm !== 'string' || unb64u(body.nm).length !== 32) throw new Error('a nonce for another commitment');
     this.nm = body.nm;
     return body;
   }
-  /** Pairing step 3: only after a nonce for our commitment: reveal nd (and send the PIN key). */
+  /** Pairing step 3: only after a nonce for our commitment: reveal nd (nothing secret: the PIN key waits for code2). */
   async reveal(opts = {}) {
     if (!this.nm) throw new Error('no machine nonce yet: never reveal before it');
-    return this.seal('pair-reveal', { pv: 2, pair: this.m.pair, commit: this.commitment, nd: this.nd, pinKey: b64u(await this.pinKey()) }, opts);
+    return this.seal('pair-reveal', { pv: 3, pair: this.m.pair, commit: this.commitment, nd: this.nd }, opts);
   }
-  /** The confirmation code this phone shows (after the reveal). */
-  async code() {
+  transcript() { return canon({ pair: this.m.pair, machine: { id: this.m.machine, signPub: this.m.signPub, boxPub: this.m.boxPub }, device: devView(this), commit: this.commitment, nm: this.nm, nd: this.nd }); }
+  async codeOf(which) {
     if (!this.nm) throw new Error('no machine nonce yet');
-    const h = await sha256(enc.encode(`leeway-console-pair-v2/code\0${canon({ pair: this.m.pair, machine: { id: this.m.machine, signPub: this.m.signPub, boxPub: this.m.boxPub }, device: devView(this), commit: this.commitment, nm: this.nm, nd: this.nd })}`));
+    const h = await sha256(enc.encode(`leeway-console-pair-v3/${which}\0${this.transcript()}`));
     const s = [...h.slice(0, 10)].map((x) => A32[x % 32]).join('');
     return `${s.slice(0, 5)}-${s.slice(5)}`;
+  }
+  /** The confirmation code this phone shows (after the reveal); the owner types it into the terminal. */
+  code() { return this.codeOf('code'); }
+  /** The code the terminal should show next (code2); the owner types it into this phone, which compares. */
+  code2() { return this.codeOf('code2'); }
+  /**
+   * Pairing step 6: the owner typed `typed` (what the terminal showed) into this phone. Only when it is this phone's own
+   * code2 does the phone send pair-confirm, the proof of code2 and, for the first time, its PIN key. Throws otherwise.
+   */
+  async confirm(typed, opts = {}) {
+    const norm = (c) => String(c ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (norm(typed) !== norm(await this.code2())) throw new Error('the code typed into the phone is not the terminal\'s code for this pairing');
+    this.code2ok = true;
+    const k = await subtle.importKey('raw', enc.encode(norm(typed)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const confirm = b64u(await subtle.sign('HMAC', k, enc.encode(`leeway-console-pair-v3/confirm\0${this.transcript()}`)));
+    return this.seal('pair-confirm', { pv: 3, pair: this.m.pair, commit: this.commitment, confirm, pinKey: b64u(await this.pinKey()) }, opts);
   }
   /**
    * The whole phone side of a pairing through a relay client `rc` ({ claim(pair, env), outbox(mbox), send(mbox, env) }):
@@ -102,6 +129,12 @@ export class Phone {
       if (Date.now() > until) throw new Error('no machine nonce for this commitment');
       await new Promise((ok) => setTimeout(ok, 50));
     }
+  }
+  /** After pairThrough: the owner typed the terminal's code2 into the phone; the phone sends its confirmation. */
+  async confirmThrough(rc, mbox, typed) {
+    const env = await this.confirm(typed);
+    await rc.send(mbox, env);
+    return env;
   }
   /** Seals an envelope to the machine. `opts`: { now, ttlMs, n, signKey } (tests forge with them). */
   async seal(kind, body, { now = Date.now(), ttlMs = 300_000, n = b64u(rand(16)), signKey = this.sign.privateKey, from = this.id, to = this.m.machine } = {}) {
@@ -142,4 +175,26 @@ export class Phone {
     const pt = await subtle.decrypt({ name: 'AES-GCM', iv: unb64u(env.iv), additionalData: enc.encode(canon(head)) }, key, unb64u(env.ct));
     return JSON.parse(dec.decode(pt));
   }
+}
+
+/**
+ * A whole honest pairing (exchange v3) for the tests: `link` (ownerconsole/link.js), a phone, a relay client rc ({claim,
+ * outbox, send}), the owner key `signer`. `typed`: what the owner types into the terminal (default: the phone's code).
+ * Returns { hello, rec, code, code2, mbox }.
+ */
+export async function pairAll(link, phone, rc, signer, { typed = null, approve, label = null, openOpts = {}, waitS = 1 } = {}) {
+  const o = await link.openPairing({ label, ...openOpts });
+  await phone.takePairing(o.pairing);
+  const hp = link.awaitHello({ waitS });
+  hp.catch(() => {});
+  const { mbox, code } = await phone.pairThrough(rc);
+  const hello = await hp;
+  const code2 = link.confirmCode(hello, typed ?? code);
+  const cp = link.awaitConfirm(hello, { waitS });
+  cp.catch(() => {});
+  await phone.confirmThrough(rc, mbox, code2);
+  await cp;
+  const rec = await link.completePairing(hello, { signer, ...(approve !== undefined && { approve }) });
+  phone.mbox = mbox;
+  return { o, hello, rec, code, code2, mbox };
 }

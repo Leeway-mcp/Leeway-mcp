@@ -12,12 +12,18 @@ import crypto from 'node:crypto';
 export const T = 'leeway-console';
 export const V = 1;
 // pairing v2 (2026-12-24, red team RT-C9): pair-commit and pair-reveal from the phone, pair-nonce from the machine. The v1
-// pair-hello is gone: a v1 phone's hello is an unknown kind here (dropped), a v2 phone refuses a v1 pairing string
-export const KINDS_TO_MACHINE = ['pair-commit', 'pair-reveal', 'decision', 'stop', 'ping'];
+// pair-hello is gone: a v1 phone's hello is an unknown kind here (dropped), a v2 phone refuses a v1 pairing string.
+// pairing exchange v3 (2026-12-25, hands-on review F1): pair-confirm from the phone, sent only after the owner typed the
+// terminal's second code into the phone; it alone carries the PIN key
+export const KINDS_TO_MACHINE = ['pair-commit', 'pair-reveal', 'pair-confirm', 'decision', 'stop', 'ping'];
 export const KINDS_TO_DEVICE = ['state', 'result', 'pair-nonce'];
 export const COMMAND_MAX_MS = 5 * 60_000; // exp - iat of a command
 export const NOTE_MAX_MS = 24 * 3600_000; // exp - iat of a state or result
 export const SKEW_MS = 2 * 60_000; // how far ahead of this clock an iat may be
+// a STOP is honoured with an iat this far behind or ahead of this clock (hands-on review F5: a phone whose clock offset was
+// poisoned, or is simply wrong, must still stop spending; a STOP only takes power away). Its nonce is kept as long, so a
+// copy is never honoured twice. The phone bounds its own offset estimate to the same 7 days
+export const STOP_WINDOW_MS = 7 * 24 * 3600_000;
 export const ENVELOPE_MAX = 64 * 1024;
 export const STATE_MAX = 256 * 1024;
 const B64U_RE = /^[A-Za-z0-9_-]*$/;
@@ -134,6 +140,16 @@ export function freshnessProblem(e, now = Date.now()) {
   if (!(now <= e.exp)) return 'expired';
   return null;
 }
+/**
+ * Freshness of a STOP (hands-on review F5): the lifetime rule of every command, but the iat may be up to STOP_WINDOW_MS
+ * behind or ahead of this clock. Null or why not. Deny-safe: a late STOP stops spending; it never loosens anything.
+ */
+export function stopFreshnessProblem(e, now = Date.now()) {
+  if (!(e.exp > e.iat) || e.exp - e.iat > COMMAND_MAX_MS) return 'bad lifetime';
+  if (e.iat > now + STOP_WINDOW_MS) return 'issued more than 7 days in the future';
+  if (e.iat < now - STOP_WINDOW_MS) return 'issued more than 7 days ago';
+  return null;
+}
 /** True when the envelope signature verifies with `signPub` (node key). */
 export const envelopeSigned = (e, signPub) => verifyWith(signPub, 'env', Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'sig')), e.sig);
 /** Decrypts an envelope with the receiver's box private key; returns the parsed body or throws. */
@@ -148,22 +164,32 @@ export function openBody(e, boxPriv) {
   return JSON.parse(pt.toString('utf8'));
 }
 
-/* ---------------- pairing (v2: commit, then reveal) ---------------- */
+/* ---------------- pairing (string v2; exchange v3: commit, reveal, then a code each way) ---------------- */
 // The pairing string carries no secret: only the pair id and the machine's public keys, so Telegram (start_param) and the
-// relay (which most likely sees initData) may read all of it (red team RT-C9). The confirmation code is computed from two
+// relay (which most likely sees initData) may read all of it (red team RT-C9). The confirmation codes are computed from two
 // random nonces that are revealed in an order neither side can exploit (a short authenticated string, as in Bluetooth
 // numeric comparison / MANA IV):
-//   1. phone -> machine  pair-commit {pv, pair, signPub, boxPub, label, commit}, commit = H(pair, device keys, label, nd)
-//   2. machine -> phone  pair-nonce  {pv, pair, commit, nm}  (nm drawn only after a commit was accepted; one per pairing;
-//                         signed by the machine key from the pairing string, bound to that commit)
-//   3. phone -> machine  pair-reveal {pv, pair, commit, nd, pinKey}  (only after a pair-nonce for its own commit)
-//   code = base32(SHA-256("leeway-console-pair-v2/code\0" + canon({pair, machine, device, commit, nm, nd})))[0..10]
+//   1. phone -> machine  pair-commit  {pv, pair, signPub, boxPub, label, commit}, commit = H(pair, device keys, label, nd)
+//   2. machine -> phone  pair-nonce   {pv, pair, commit, nm}  (nm drawn only after a commit was accepted; one per pairing;
+//                          signed by the machine key from the pairing string, bound to that commit)
+//   3. phone -> machine  pair-reveal  {pv, pair, commit, nd}  (only after a pair-nonce for its own commitment; no secret)
+//   4. code  (phone -> owner -> terminal): the phone shows it, the owner types it into the terminal
+//   5. code2 (terminal -> owner -> phone): the terminal shows it only after code matched; the owner types it into the phone
+//   6. phone -> machine  pair-confirm {pv, pair, commit, confirm, pinKey}  (only after code2 matched on the phone)
+//   code  = base32(SHA-256("leeway-console-pair-v3/code\0"  + T))[0..10],  T = canon({pair, machine, device, commit, nm, nd})
+//   code2 = base32(SHA-256("leeway-console-pair-v3/code2\0" + T))[0..10]
+//   confirm = base64url(HMAC-SHA-256(key = normCode(code2), "leeway-console-pair-v3/confirm\0" + T))
 // A man in the middle (the relay, Telegram, both) must fix his device's nd in a commitment before he learns nm, and nm is
-// fixed before he learns the phone's nd: whatever he computes, his code matches the phone's with probability 2^-50, and
-// the owner types the code once per pairing.
+// fixed before he learns the phone's nd: whatever he computes, his code matches the phone's with probability 2^-50.
+// code2 is the other direction (hands-on review F1): a forged pairing string (a phishing startapp link) names a machine
+// that is not the owner's; that machine can show the phone anything, but it cannot make the owner's own terminal print
+// code2 for the phone's transcript. Until code2 matched, the phone sends nothing secret (no PIN key) and does not go live.
 
 export const PAIR_PREFIX = 'lc2_';
+/** The pairing STRING layout version (lc2_, byte 0x02): unchanged since pairing v2. */
 export const PAIR_V = 2;
+/** The pairing EXCHANGE version (`pv` in every pairing body): 3 since the two-way codes (hands-on review F1). */
+export const PAIR_PV = 3;
 const PAIR_BYTES = 1 + 16 + 65 + 65;
 /** The pairing string the terminal shows: lc2_ + base64url(0x02 | pair 16 | machine sign pub 65 | machine box pub 65). */
 export function pairingString({ pair, signPub, boxPub }) {
@@ -179,23 +205,36 @@ export function parsePairing(s) {
   return { pair: b64u(b.subarray(1, 17)), signPub, boxPub: b64u(b.subarray(82, 147)), machine: idOf(signPub) };
 }
 const devView = (d) => ({ id: d.id, signPub: d.signPub, boxPub: d.boxPub, label: d.label });
-/** The phone's commitment: base64url(SHA-256("leeway-console-pair-v2/commit\0" + canon({pair, device, nd}))). */
-export const pairCommit = ({ pair, device, nd }) => b64u(sha256(Buffer.from(`leeway-console-pair-v2/commit\0${canon({ pair, device: devView(device), nd })}`, 'utf8')));
+/** The phone's commitment: base64url(SHA-256("leeway-console-pair-v3/commit\0" + canon({pair, device, nd}))). */
+export const pairCommit = ({ pair, device, nd }) => b64u(sha256(Buffer.from(`leeway-console-pair-v3/commit\0${canon({ pair, device: devView(device), nd })}`, 'utf8')));
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-/** The confirmation code (XXXXX-XXXXX, 50 bits) over both sides' keys as one side saw them and both nonces. */
-export function pairCode({ pair, machine, device, commit, nm, nd }) {
-  const h = sha256(Buffer.from(`leeway-console-pair-v2/code\0${canon({ pair, machine: { id: machine.id, signPub: machine.signPub, boxPub: machine.boxPub }, device: devView(device), commit, nm, nd })}`, 'utf8'));
-  const s = [...h.subarray(0, 10)].map((x) => CODE_ALPHABET[x % 32]).join('');
-  return `${s.slice(0, 5)}-${s.slice(5)}`;
-}
+/** The pairing transcript both codes and the confirmation are computed over (as one side saw it). */
+export const pairTranscript = ({ pair, machine, device, commit, nm, nd }) => canon({ pair, machine: { id: machine.id, signPub: machine.signPub, boxPub: machine.boxPub }, device: devView(device), commit, nm, nd });
+const codeOf = (which, t) => { const h = sha256(Buffer.from(`leeway-console-pair-v3/${which}\0${pairTranscript(t)}`, 'utf8')); const s = [...h.subarray(0, 10)].map((x) => CODE_ALPHABET[x % 32]).join(''); return `${s.slice(0, 5)}-${s.slice(5)}`; };
+/** The phone's code (XXXXX-XXXXX, 50 bits): the phone shows it, the owner types it into the terminal. */
+export const pairCode = (t) => codeOf('code', t);
+/** The terminal's code (XXXXX-XXXXX, 50 bits): shown only after pairCode matched; the owner types it into the phone. */
+export const pairCode2 = (t) => codeOf('code2', t);
 export const normCode = (c) => String(c ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+/** The phone's proof that the owner typed code2 into it: HMAC keyed by the normalised code2 over the transcript. */
+export const pairConfirm = (t, code2) => b64u(crypto.createHmac('sha256', Buffer.from(normCode(code2), 'utf8')).update(Buffer.from(`leeway-console-pair-v3/confirm\0${pairTranscript(t)}`, 'utf8')).digest());
 
 /* ---------------- PIN ---------------- */
 
-export const PIN_ITER = 310_000;
+// hands-on review F1: the PIN key the machine stores (and the phone sends once, in pair-confirm) is keyed by a 256-bit
+// secret that never leaves the phone (a non-extractable HMAC key in its keystore). Whoever reads pinKey (devices.json, or a
+// machine that tricked a phone) cannot test a PIN guess offline without that secret: 2^256 work, not 10^6 PBKDF2 runs.
+// PBKDF2 stays in front (600 000 iterations, OWASP 2023 for PBKDF2-HMAC-SHA-256) for the case where both leak.
+export const PIN_ITER = 600_000;
 export const PIN_RE = /^[0-9]{6,12}$/;
-/** pinKey = PBKDF2-SHA-256(PIN, "leeway-console-pin\0" + device id, 310000, 32 bytes). The phone derives it; tests too. */
-export const pinKeyOf = (pin, dev) => crypto.pbkdf2Sync(Buffer.from(String(pin).normalize('NFKC'), 'utf8'), Buffer.from(`leeway-console-pin\0${dev}`, 'utf8'), PIN_ITER, 32, 'sha256');
+/**
+ * pinKey = HMAC-SHA-256(pinSecret, "leeway-console-pin-v3\0" + device id + "\0" || PBKDF2-SHA-256(PIN, "leeway-console-pin\0"
+ * + device id, 600000, 32 bytes)). `pinSecret`: the phone's 32-byte PIN secret (tests; the phone keeps it non-extractable).
+ */
+export const pinKeyOf = (pin, dev, pinSecret) => {
+  const stretched = crypto.pbkdf2Sync(Buffer.from(String(pin).normalize('NFKC'), 'utf8'), Buffer.from(`leeway-console-pin\0${dev}`, 'utf8'), PIN_ITER, 32, 'sha256');
+  return crypto.createHmac('sha256', Buffer.from(pinSecret)).update(Buffer.concat([Buffer.from(`leeway-console-pin-v3\0${dev}\0`, 'utf8'), stretched])).digest();
+};
 export const pinTag = (pinKey, payload) => b64u(crypto.createHmac('sha256', pinKey).update(domain('pin', payload)).digest());
 export function pinOk(pinKey, payload, tag) {
   if (typeof tag !== 'string' || !B64U_RE.test(tag) || tag.length !== 43) return false;

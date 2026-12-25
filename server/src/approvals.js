@@ -148,7 +148,31 @@ function sweepTmp(now = Date.now()) {
 }
 // a rename onto a read-only file fails with EPERM like one onto a file another program holds open: tell them apart
 const readOnly = (f) => { try { fs.accessSync(f, fs.constants.W_OK); return false; } catch (e) { return e.code === 'EPERM' || e.code === 'EACCES'; } };
+// approvals.json keeps what is live and the recent history: a request that is finished (denied, expired, or approved and
+// used) is dropped from it once it has been finished for PRUNE_AFTER_MS, and beyond KEEP_FINISHED finished requests the
+// oldest go first (hands-on review F3: the store grew by one entry per held request forever, and every reader parses all
+// of it). The ledger stays the record of every request and decision (approval_requested, approval_decided,
+// approval_used); a pruned id reads as unknown, which refuses it like an expired one. Pending and usable requests are
+// never dropped.
+export const PRUNE_AFTER_MS = 7 * 86_400_000;
+export const KEEP_FINISHED = 2000;
+const finishedAt = (a) => {
+  const r = refresh({ ...a });
+  if (!(r.status === 'denied' || r.status === 'expired' || (r.status === 'approved' && r.used))) return null;
+  const ts = [a.decidedAt, a.usedAt, a.expiresAt, a.useBy, a.createdAt].map((x) => Date.parse(x)).filter(Number.isFinite);
+  return ts.length ? Math.max(...ts) : 0;
+};
+function prune(db, now = Date.now()) {
+  if (!Array.isArray(db?.items)) return;
+  const done = [];
+  db.items.forEach((a, i) => { if (!a || typeof a !== 'object') return; const t = finishedAt(a); if (t != null) done.push({ i, t }); });
+  const drop = new Set(done.filter((x) => now - x.t > PRUNE_AFTER_MS).map((x) => x.i));
+  const left = done.filter((x) => !drop.has(x.i)).sort((x, y) => x.t - y.t || x.i - y.i);
+  for (const x of left.slice(0, Math.max(0, left.length - KEEP_FINISHED))) drop.add(x.i);
+  if (drop.size) db.items = db.items.filter((_, i) => !drop.has(i));
+}
 const write = (db) => {
+  prune(db);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   sweepTmp();
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
@@ -439,6 +463,17 @@ export function getApprovalRecord(id) {
 
 /** Pending roster changes (team.js), over the whole store: the cap on proposals (teamhttp.js). */
 export const pendingRosterChanges = () => read().items.filter((a) => a?.kind === 'roster' && refresh(a).status === 'pending').length;
+/**
+ * The 20 most recent requests as listApprovals shows them, each with its full stored record (null when two stored
+ * requests share the id, as getApprovalRecord): one read of the store for the Owner Console state (hands-on review F3:
+ * a read per pending request made each state cost O(n^2) in the size of approvals.json).
+ */
+export function recentApprovalRecords() {
+  const items = read().items;
+  const count = new Map();
+  for (const a of items) if (typeof a?.id === 'string') count.set(a.id, (count.get(a.id) ?? 0) + 1);
+  return items.slice(-20).reverse().map((a) => { refresh(a); return { view: pub(a, approvalUsedInLedger(a.id)), record: count.get(a.id) === 1 ? { ...a } : null }; });
+}
 /** The 20 most recent approval requests (`agent`: only that agent's). */
 export function listApprovals({ agent } = {}) {
   return read().items.filter((a) => mineOnly(a, agent)).map(refresh).slice(-20).reverse().map((a) => pub(a, approvalUsedInLedger(a.id)));
@@ -451,7 +486,7 @@ export function listApprovals({ agent } = {}) {
  * `guard(record)` (decision links): re-checks, under the store lock, that the stored request is still the one the
  * link was issued for; a returned string refuses the decision with that message.
  */
-export function decide(id, decision, by = 'owner', { signer = null, tag = null, approver = null, guard = null, vote = null } = {}) {
+export function decide(id, decision, by = 'owner', { signer = null, tag = null, approver = null, guard = null, vote = null, consoleRef = null } = {}) {
   // the passkey counter is noted after the approvals lock is released (it may wait for the passkeys.json lock: NF-2)
   let noteUse = null;
   const out = locked(() => {
@@ -522,7 +557,7 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // counts only approvals it can check were the owner's (red team AR-1)
     // an approval is refused when the ledger already holds a decision for this id (red team AH-1.5 F4: the first
     // approval_decided is the record later checks read); a deny is always recorded (it only takes permission away)
-    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs, n: pk.proof.n, ...assertionFields(pk.proof) } : null, console: cs && a.status === 'approved' ? { dev: cs.proof.dev, n: cs.proof.n } : null, proof: a.status === 'approved' ? a.proof ?? null : null, counterparty: a.counterparty ?? null, sessionHost: a.sessionHost ?? null, first: a.status === 'approved' }, now);
+    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs, n: pk.proof.n, ...assertionFields(pk.proof) } : null, console: cs && a.status === 'approved' ? { dev: cs.proof.dev, n: cs.proof.n } : a.status === 'denied' && consoleRef ? { dev: consoleRef.dev, n: consoleRef.n } : null, proof: a.status === 'approved' ? a.proof ?? null : null, counterparty: a.counterparty ?? null, sessionHost: a.sessionHost ?? null, first: a.status === 'approved' }, now);
     try { write(db); } catch (e) {
       // the ledger holds the decision; approvals.json does not yet (R3-1). Say what is true and what happens next
       const next = a.status === 'denied' || (a.proof && (a.proof.via === 'owner' || a.proof.via === 'telegram'))

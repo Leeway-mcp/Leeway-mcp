@@ -2889,7 +2889,7 @@ export function recordApprovalDecision({ approval, paramsHash, decision = 'appro
     const at = new Date(now).toISOString();
     const u = useBy && Number.isFinite(Date.parse(useBy)) ? new Date(Date.parse(useBy)).toISOString() : null;
     const ok = decision === 'approve';
-    return appendEntry({ at, day: dayOf(at), kind: 'approval_decided', approval: String(approval), paramsHash: String(paramsHash), decision: ok ? 'approve' : 'deny', by: String(by ?? 'owner').replace(CTRL_RE, ' ').slice(0, 64), ...(u && { useBy: u }), ...decisionTag(ok ? proof : null, counterparty, sessionHost), ...passkeyTag(passkey), ...consoleTag(ok ? consoleProof : null), ...agentTag(agentId) });
+    return appendEntry({ at, day: dayOf(at), kind: 'approval_decided', approval: String(approval), paramsHash: String(paramsHash), decision: ok ? 'approve' : 'deny', by: String(by ?? 'owner').replace(CTRL_RE, ' ').slice(0, 64), ...(u && { useBy: u }), ...decisionTag(ok ? proof : null, counterparty, sessionHost), ...passkeyTag(passkey), ...consoleTag(consoleProof), ...agentTag(agentId) });
   });
 }
 // Since 1.4 an approval's ledger entry carries the owner's decision proof (owner key signature or Telegram attestation
@@ -2912,6 +2912,8 @@ function decisionTag(proof, counterparty, sessionHost) {
 const PASSKEY_NONCE_RE = /^[A-Za-z0-9_-]{16,64}$/;
 // Owner Console approvals (ownerconsole/, preview): which enrolled device approved and the nonce of its signed command; the
 // approval's stored proof must name the same pair when it is used (ownerconsole/proof.js)
+// an Owner Console decision (approve or deny) names its device and command nonce: a deny's never proves anything (proof.js
+// reads it for approvals only); it lets the console read back the outcome of a command after a crash (hands-on review F8)
 const consoleTag = (p) => (p && /^[A-Za-z0-9_-]{22}$/.test(String(p.dev)) && /^[A-Za-z0-9_-]{22}$/.test(String(p.n)) ? { console: { dev: String(p.dev), n: String(p.n) } } : {});
 const B64U_RE = /^[A-Za-z0-9_-]+$/;
 const assertionTag = (p) => (typeof p.ad === 'string' && p.ad.length <= 2800 && B64U_RE.test(p.ad) && typeof p.sig === 'string' && p.sig.length <= 280 && B64U_RE.test(p.sig) && typeof p.cdjHash === 'string' && /^[0-9a-f]{64}$/.test(p.cdjHash) ? { ad: p.ad, sig: p.sig, cdjHash: p.cdjHash } : {});

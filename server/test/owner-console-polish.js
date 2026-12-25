@@ -32,7 +32,7 @@ const link = await import('../src/ownerconsole/link.js');
 const status = await import('../src/ownerconsole/status.js');
 const pairui = await import('../src/ownerconsole/pairui.js');
 const { doctor } = await import('../src/console.js');
-const { Phone } = await import('./owner-console-phone.js');
+const { Phone, pairAll } = await import('./owner-console-phone.js');
 
 /* ---------- mock relay (PROTOCOL section 3; the device side without Telegram) ---------- */
 const sha = (t) => createHash('sha256').update(t, 'utf8').digest('hex');
@@ -115,15 +115,8 @@ await wait(400);
 check('hot start: waiting opens no connection and creates no console folder', linkFetches === 0 && !fs.existsSync(process.env.LEEWAY_CONSOLE_DIR));
 
 async function pair(phone) {
-  const o = await link.openPairing({ label: null });
-  await phone.takePairing(o.pairing);
-  const hp = link.awaitHello({ waitS: 1 });
-  hp.catch(() => {});
-  const { mbox, code } = await phone.pairThrough(dev(relay));
-  const h = await hp;
   // the doctor rows below read the rule this device was paired with: full, no cap of its own (`--approve full`)
-  const rec = await link.completePairing(h, { code, signer, approve: { mode: 'full', maxUsd: null } });
-  phone.mbox = mbox;
+  const { o, rec } = await pairAll(link, phone, dev(relay), signer, { approve: { mode: 'full', maxUsd: null } });
   return { o, rec };
 }
 {

@@ -36,7 +36,7 @@ const core = await import('../src/ownerconsole/core.js');
 const link = await import('../src/ownerconsole/link.js');
 const pairui = await import('../src/ownerconsole/pairui.js');
 const announce = await import('../src/ownerconsole/announce.js');
-const { Phone, b64u: pb64u } = await import('./owner-console-phone.js');
+const { Phone, b64u: pb64u, pairAll } = await import('./owner-console-phone.js');
 const SRC = path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..', 'src', 'index.js');
 const FIX = path.join(path.dirname(SRC), '..', 'test', 'fixtures');
 
@@ -110,7 +110,7 @@ const signer = owner.unlockOwnerKey(PASS);
   check('pairing string: lc2_, 200 characters, Telegram start_param alphabet', /^lc2_[A-Za-z0-9_-]{196}$/.test(o.pairing) && o.pairing.length <= 512);
   check('pairing string: exactly version 2 | pair id | machine signing public key | machine box public key (no secret)', raw.equals(Buffer.concat([Buffer.from([2]), Buffer.from(pend.pair, 'base64url'), Buffer.from(m.signPub, 'base64url'), Buffer.from(m.boxPub, 'base64url')])));
   check('startapp link: the app link and the pairing string, nothing else', o.link === `https://t.me/LeewayProBot/console?startapp=${o.pairing}`);
-  check('the open pairing on disk holds no pairing secret and no machine nonce (the nonce is drawn in memory after a commitment)', pend.v === 2 && !('secret' in pend) && !('nm' in pend) && !JSON.stringify(pend).includes(m.signPriv));
+  check('the open pairing on disk holds no pairing secret and no machine nonce (the nonce is drawn in memory after a commitment; pending record v3 since exchange v3)', pend.v === 3 && !('secret' in pend) && !('nm' in pend) && !JSON.stringify(pend).includes(m.signPriv));
   const qrText = pairui.pairingQr(o, { ansi: false });
   check('the terminal QR encodes the startapp link (the same safe payload)', qrText.length > 0 && pairui.pairingQr({ pairing: o.pairing, link: o.link }, { ansi: false }) === qrText);
   store.clearPending();
@@ -263,14 +263,7 @@ const signer = owner.unlockOwnerKey(PASS);
 /* ---------- 4. a real pairing; a new pairing is deny-only by default ---------- */
 const phone = await Phone.create({ label: 'Arthur iPhone', pin: '246810' });
 async function pair(ph, opts = {}) {
-  const o = await link.openPairing({ label: null });
-  await ph.takePairing(o.pairing);
-  const hp = link.awaitHello({ waitS: 1 });
-  hp.catch(() => {});
-  const { mbox, code } = await ph.pairThrough(dev);
-  const h = await hp;
-  const rec = await link.completePairing(h, { code, signer, ...opts });
-  ph.mbox = mbox;
+  const { hello: h, rec, code } = await pairAll(link, ph, dev, signer, opts);
   return { h, rec, code };
 }
 const mkReq = (usd = 12, to = '0x1111111111111111111111111111111111111111') => {
@@ -282,7 +275,7 @@ const mkReq = (usd = 12, to = '0x1111111111111111111111111111111111111111') => {
 {
   const { rec, h, code } = await pair(phone);
   check('pairing v2 end to end: the code the phone shows is the terminal\'s, the device is enrolled', code === link.expectedCode(h, { pair: phone.m.pair }, store.machine()) && store.listDevices().some((d) => d.dev === phone.id && !d.problem));
-  check('the pairing result reaches the phone (ref = its reveal)', await (async () => { const out = await dev.outbox(phone.mbox); for (const e of out) { try { const b = await phone.open(e); if (b.kind === 'pair' && b.ok && b.ref === h.n) return true; } catch { /* the nonce etc. */ } } return false; })());
+  check('the pairing result reaches the phone (ref = its confirmation, exchange v3)', await (async () => { const out = await dev.outbox(phone.mbox); for (const e of out) { try { const b = await phone.open(e); if (b.kind === 'pair' && b.ok && b.ref === h.confirmN) return true; } catch { /* the nonce etc. */ } } return false; })());
   check('default rule: a pairing with no --approve is deny-only (signed into the enrollment)', rec.approve === 'deny-only' && rec.maxCents === null && store.approveSetting(store.storedDevices().find((x) => x.record.dev === phone.id)).mode === 'deny-only');
   const A = mkReq(5);
   const item = core.stateBody(phone.id).pending.find((x) => x.id === A.a.id);
@@ -321,6 +314,9 @@ async function cliPair(args) {
     ph.mbox = mbox;
     if (!(await waitFor(/Type the code your phone shows/))) throw new Error(`no code prompt: ${err.slice(-300)}`);
     child.stdin.write(`${code}\n`);
+    // exchange v3: the terminal shows its own code; the owner types it into the phone, which confirms
+    if (!(await waitFor(/Now type this code into your phone:\s+[A-Z2-9]{5}-[A-Z2-9]{5}/))) throw new Error(`no terminal code: ${err.slice(-300)}`);
+    await ph.confirmThrough(dev, mbox, /Now type this code into your phone:\s+([A-Z2-9]{5}-[A-Z2-9]{5})/.exec(err)[1]);
     if (!(await waitFor(/Owner passphrase \(signs this device and its rule\)/))) throw new Error(`no passphrase prompt: ${err.slice(-300)}`);
     child.stdin.end(`${PASS}\n`);
     const code2 = await Promise.race([exited, sleep(60_000).then(() => 'timeout')]);

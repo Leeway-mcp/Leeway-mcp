@@ -2271,7 +2271,7 @@ switch (cmd) {
       if (sub === 'list') {
         const all = listDevices();
         if (!all.length) { console.log('No console devices. Pair one with `leeway-mcp console pair` (your own terminal).'); break; }
-        for (const d of all) console.log(`${d.dev}  ${printable(d.label)}  paired ${String(d.createdAt ?? '?').slice(0, 16).replace('T', ' ')} UTC  ${d.approve.mode === 'full' ? `approves${d.approve.maxUsd != null ? ` up to $${d.approve.maxUsd}` : ''}` : 'deny-only'}  ${d.problem ? `CANNOT ACT: ${printable(d.problem)}` : 'active'}${d.pinFails ? `  (${d.pinFails} wrong PIN${d.pinFails > 1 ? 's' : ''} in a row)` : ''}`);
+        for (const d of all) console.log(`${d.dev}  ${printable(d.label)}  paired ${String(d.createdAt ?? '?').slice(0, 16).replace('T', ' ')} UTC  ${d.approve.mode === 'full' ? `approves${d.approve.maxUsd != null ? ` up to $${d.approve.maxUsd}` : ''}` : 'deny-only'}  ${d.problem ? `CANNOT ACT: ${printable(d.problem)}` : 'active'}${d.pairing === 3 ? '' : '  (paired one-way, before pairing v3: pair it again)'}${d.pinFails ? `  (${d.pinFails} wrong PIN${d.pinFails > 1 ? 's' : ''} in a row)` : ''}`);
         break;
       }
       if (sub === 'status') {
@@ -2332,9 +2332,15 @@ switch (cmd) {
         const hello = await link.awaitHello({ onCommit: () => console.error('\nA phone started the pairing; waiting for it to finish...') });
         console.error(`\nA phone answered: "${printable(hello.phoneLabel)}", device ${hello.dev}, key ${hello.fingerprint}.`);
         const code = await promptPassphrase('Type the code your phone shows (XXXXX-XXXXX; it is not echoed): ');
+        // pairing exchange v3 (hands-on review F1): the other direction. The phone goes live, and sends its PIN key, only
+        // after the owner typed this code into it: a phone that opened someone else's pairing link never gets it
+        const code2 = link.confirmCode(hello, code);
+        console.error(`\nThe phone's code matches. Now type this code into your phone:\n\n    ${code2}\n\nThe phone shows this machine as key ${hello.machineFingerprint}. Waiting for the phone to confirm...`);
+        await link.awaitConfirm(hello);
+        console.error('The phone confirmed this terminal\'s code.');
         console.error(`This device: ${ruleText(rule, envRule)} Your passphrase signs this rule: changing the environment later can only make it stricter; to loosen it, pair again.`);
         const signer = unlockOwnerKey(await promptPassphrase('Owner passphrase (signs this device and its rule): '));
-        const rec = await link.completePairing(hello, { code, signer, approve: rule });
+        const rec = await link.completePairing(hello, { signer, approve: rule });
         console.log(`Paired: console device ${rec.dev} (${printable(rec.label)}). It can ${rule.mode === 'full' ? 'approve (with its PIN) and deny' : 'deny (not approve: deny-only)'} held requests and stop spending; it can never resume, grant, open a session or change a limit. Revoke it with \`leeway-mcp console revoke ${rec.dev.slice(0, 8)}\`.`);
         console.log(printable(await afterPairing({ pairedAt: Date.parse(rec.createdAt) })));
         break;

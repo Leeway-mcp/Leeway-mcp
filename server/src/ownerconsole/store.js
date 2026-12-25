@@ -79,6 +79,7 @@ function envApproveSetting() {
 
 function readJson(file) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return null; throw new Error(`${file} cannot be read: ${e.message}`); } }
 function writeJson(file, d) {
+  memo?.delete(file);
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(d, null, 2), { mode: 0o600 });
@@ -88,50 +89,106 @@ const locked = (name, fn) => { fs.mkdirSync(consoleDir(), { recursive: true, mod
 
 /* ---------------- machine keys ---------------- */
 
+// Files read on every envelope or state are cached by their stat (mtime, size, inode): a hostile relay that hands over
+// many envelopes per poll costs a stat each, not a parse of the file and of its keys (hands-on review F2). Any write by
+// any process changes the stat, so a cached value is never older than the file.
+const statOf = (file) => { try { const st = fs.statSync(file); return `${st.mtimeMs}:${st.size}:${st.ino}`; } catch (e) { return e.code === 'ENOENT' ? 'none' : null; } };
+// within one poll's batch (link.js runLink, statMemo) a file is stat'ed once, not once per envelope: a write by this process
+// drops the memo of that file; one by another process during the batch (at most the poll's budget) is seen next batch
+let memo = null;
+const statKey = (file) => { if (!memo) return statOf(file); if (!memo.has(file)) memo.set(file, statOf(file)); return memo.get(file); };
+/** link.js: memoize the stats of the console files for one batch of envelopes (on), or stop (off). */
+export const statMemo = (on) => { memo = on ? new Map() : null; };
+const statCache = new Map();
+function cachedRead(name, parse) {
+  const file = f(name), k = statKey(file);
+  const hit = statCache.get(file);
+  if (k && hit && hit.k === k) return hit.v;
+  const v = parse(readJson(file));
+  if (k) statCache.set(file, { k, v });
+  return v;
+}
+/** Drops the stat caches (tests that rewrite a file within the same mtime tick). */
+export const dropStoreCaches = () => statCache.clear();
+const machineOf = (m) => {
+  if (!m) return null;
+  const signPriv = privateFromB64(m.signPriv), boxPriv = privateFromB64(m.boxPriv);
+  const signPub = b64u(rawPublic(signPriv)), boxPub = b64u(rawPublic(boxPriv));
+  return Object.freeze({ id: idOf(signPub), signPriv, boxPriv, signPub, boxPub, label: typeof m.label === 'string' ? m.label : os.hostname().slice(0, 40) });
+};
+
 /** The machine's keys, created on first use (`create`), else null when there are none. */
 export function machine({ create = false } = {}) {
-  const m = readJson(f('machine.json'));
-  if (m) {
-    const signPriv = privateFromB64(m.signPriv), boxPriv = privateFromB64(m.boxPriv);
-    const signPub = b64u(rawPublic(signPriv)), boxPub = b64u(rawPublic(boxPriv));
-    return { id: idOf(signPub), signPriv, boxPriv, signPub, boxPub, label: typeof m.label === 'string' ? m.label : os.hostname().slice(0, 40) };
-  }
+  const m = cachedRead('machine.json', machineOf);
+  if (m) return m;
   if (!create) return null;
   return locked('machine.json', () => {
-    if (readJson(f('machine.json'))) return machine();
+    if (readJson(f('machine.json'))) return machineOf(readJson(f('machine.json')));
     const s = newKeyPair(), b = newKeyPair();
     writeJson(f('machine.json'), { v: 1, signPriv: privateToB64(s.privateKey), boxPriv: privateToB64(b.privateKey), label: os.hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40) || 'leeway', createdAt: new Date().toISOString() });
-    return machine();
+    return machineOf(readJson(f('machine.json')));
   });
 }
-/** The next outgoing seq to device `dev` (strictly increasing, persisted). */
+// Outgoing seq numbers (strictly increasing per device, persisted): reserved in blocks, so a busy link writes seq.json
+// once per SEQ_BLOCK messages, not once per message (hands-on review F2). A block a process did not use up is skipped
+// (gaps are allowed; only order matters, PROTOCOL 1.1). Every reservation reads the file under its lock and starts after
+// the highest value any process reserved, so two processes never hand out the same number.
+const SEQ_BLOCK = 64;
+const seqBlocks = new Map(); // `${dir}\0${dev}` -> { next, end }
+/** The next outgoing seq to device `dev` (strictly increasing, persisted in blocks). */
 export function nextSeq(dev) {
-  return locked('seq.json', () => {
-    const d = readJson(f('seq.json')) ?? {};
-    const n = (Number.isSafeInteger(d[dev]) ? d[dev] : 0) + 1;
-    d[dev] = n;
-    writeJson(f('seq.json'), d);
-    return n;
-  });
+  const key = `${consoleDir()}\0${dev}`;
+  let b = seqBlocks.get(key);
+  if (!b || b.next > b.end) {
+    b = locked('seq.json', () => {
+      const d = readJson(f('seq.json')) ?? {};
+      const from = (Number.isSafeInteger(d[dev]) ? d[dev] : 0) + 1;
+      d[dev] = from + SEQ_BLOCK - 1;
+      writeJson(f('seq.json'), d);
+      return { next: from, end: from + SEQ_BLOCK - 1 };
+    });
+    seqBlocks.set(key, b);
+  }
+  return b.next++;
 }
 
 /* ---------------- devices ---------------- */
 
 /** The enrollment record the owner key signs. */
 // `approve` / `maxCents`: the approve rule the owner signed (anchoredApprove); left out of the payload only when the record
-// has none (then the device is deny-only)
-export const deviceRecordPayload = (r) => ({ t: 'leeway-console-device', v: 1, dev: r.dev, machine: r.machine, signPub: r.signPub, boxPub: r.boxPub, label: r.label, mbox: r.mbox, createdAt: r.createdAt, ...(r.approve !== undefined && { approve: r.approve }), ...(r.maxCents !== undefined && { maxCents: r.maxCents }) });
-const readDevices = () => { const d = readJson(f('devices.json')); return { v: 1, devices: Array.isArray(d?.devices) ? d.devices.filter((x) => x && typeof x === 'object' && x.record && typeof x.record === 'object') : [] }; };
+// has none (then the device is deny-only). `pairing`: the pairing exchange the device was paired with (3: both codes,
+// hands-on review F1; absent: an older one-way pairing, shown as such by `console list`)
+export const deviceRecordPayload = (r) => ({ t: 'leeway-console-device', v: 1, dev: r.dev, machine: r.machine, signPub: r.signPub, boxPub: r.boxPub, label: r.label, mbox: r.mbox, createdAt: r.createdAt, ...(r.approve !== undefined && { approve: r.approve }), ...(r.maxCents !== undefined && { maxCents: r.maxCents }), ...(r.pairing !== undefined && { pairing: r.pairing }) });
+const devicesOf = (d) => ({ v: 1, devices: Array.isArray(d?.devices) ? d.devices.filter((x) => x && typeof x === 'object' && x.record && typeof x.record === 'object') : [] });
+// a fresh copy for read-modify-write (updateDevices); readers that only look use the cached one
+const readDevices = () => devicesOf(readJson(f('devices.json')));
+const cachedDevices = () => cachedRead('devices.json', (d) => { const v = devicesOf(d); return { ...v, keys: deviceKeyIndex(v.devices) }; });
+// device id -> { signKey (node key), mbox, boxPub } from the stored records, before any owner-signature or ledger check:
+// what the link needs to drop an envelope that is not signed by a stored device key without any further work (F2)
+function deviceKeyIndex(devices) {
+  const m = new Map();
+  for (const x of devices) {
+    const r = x.record;
+    if (typeof r?.dev !== 'string' || !ID_RE.test(r.dev) || m.has(r.dev)) continue;
+    try { if (idOf(r.signPub) !== r.dev) continue; m.set(r.dev, Object.freeze({ signKey: publicFromB64u(r.signPub), mbox: String(r.mbox ?? ''), boxPub: String(r.boxPub ?? '') })); } catch { /* malformed: never matches */ }
+  }
+  return m;
+}
+/** The stored signing key (and mailbox, box key) of device `dev`, or null. No owner-signature or ledger check: routing only. */
+export const deviceKeyOf = (dev) => cachedDevices().keys.get(dev) ?? null;
 /** Every stored device (raw entries), for listing. */
-export const storedDevices = () => readDevices().devices;
+export const storedDevices = () => cachedDevices().devices;
 export function updateDevices(fn) { return locked('devices.json', () => { const d = readDevices(); const r = fn(d); writeJson(f('devices.json'), d); return r; }); }
 
 /**
  * Why stored device entry `x` cannot act on this machine, or null. `led`: ledgerConsole(); `m`: machine().
  * `forStop`: the checks a stop (and the answer or state sent back to the device) needs: the same, except that a ledger
  * failing verification or gone backwards does not refuse it. A stop only takes power away, the terminal's `leeway-mcp
- * stop` works on such a ledger too, and that is when the owner most needs it (red team RT-C7). The enrollment is still
- * read from verified lines only, a revocation from any line, and the record must carry the owner signature.
+ * stop` works on such a ledger too, and that is when the owner most needs it (red team RT-C7). A revocation counts from
+ * any line, and the record must carry the owner signature in force. The enrollment line is read from verified lines only;
+ * for a stop, a record whose enrollment line is not among them (the break lies before it: hands-on review F6) still
+ * counts: the owner signature over the record is the authority, and the device can only stop. An enrollment line that
+ * names another key still refuses it.
  */
 export function deviceProblem(x, led, m, { forStop = false } = {}) {
   const r = x?.record;
@@ -141,7 +198,9 @@ export function deviceProblem(x, led, m, { forStop = false } = {}) {
   if (!led) return 'the ledger cannot be read';
   if (led.revoked.has(r.dev)) return 'revoked';
   if (!led.ok && !forStop) return 'the ledger fails verification or went backwards';
-  if (led.enrolled.get(r.dev)?.keyHash !== keyHashOf(r.signPub)) return 'not recorded in the ledger (console_enrolled)';
+  const enr = led.enrolled.get(r.dev);
+  if (enr && enr.keyHash !== keyHashOf(r.signPub)) return 'recorded in the ledger with another key';
+  if (!enr && !(forStop && !led.ok)) return 'not recorded in the ledger (console_enrolled)';
   if (!ownerKeyConfigured()) return 'no owner key (console devices need one)';
   if (!(x.proof?.via === 'owner' && verifyProof(deviceRecordPayload(r), x.proof))) return 'not signed with the owner key in force';
   return null;
@@ -151,7 +210,7 @@ export function activeDevice(dev, { forStop = false } = {}) {
   const m = machine();
   let led = null;
   try { led = ledgerConsole(); } catch { led = null; }
-  const all = readDevices().devices.filter((x) => x.record?.dev === dev);
+  const all = cachedDevices().devices.filter((x) => x.record?.dev === dev);
   if (!all.length) return { problem: led?.revoked.has(dev) ? 'revoked' : 'unknown device' };
   let problem = null;
   for (const x of all) {
@@ -166,7 +225,7 @@ export function listDevices() {
   const m = machine();
   let led = null;
   try { led = ledgerConsole(); } catch { led = null; }
-  return readDevices().devices.map((x) => ({ dev: String(x.record?.dev ?? ''), label: String(x.record?.label ?? ''), mbox: String(x.record?.mbox ?? ''), createdAt: x.record?.createdAt ?? null, pinFails: Number(x.pinFails) || 0, approve: anchoredApprove(x.record), problem: deviceProblem(x, led, m), canStop: !deviceProblem(x, led, m, { forStop: true }) }));
+  return cachedDevices().devices.map((x) => ({ dev: String(x.record?.dev ?? ''), label: String(x.record?.label ?? ''), mbox: String(x.record?.mbox ?? ''), createdAt: x.record?.createdAt ?? null, pinFails: Number(x.pinFails) || 0, approve: anchoredApprove(x.record), pairing: Number(x.record?.pairing) || 2, problem: deviceProblem(x, led, m), canStop: !deviceProblem(x, led, m, { forStop: true }) }));
 }
 /** Counts a wrong PIN; returns the number of wrong PINs in a row now. */
 export const notePinFail = (dev) => updateDevices((d) => { let n = 0; for (const x of d.devices) if (x.record?.dev === dev) { x.pinFails = (Number(x.pinFails) || 0) + 1; n = Math.max(n, x.pinFails); } return n; });
@@ -175,6 +234,14 @@ export const notePinOk = (dev) => updateDevices((d) => { for (const x of d.devic
 /* ---------------- seen nonces ---------------- */
 
 const SEEN_PER_DEVICE = 2000;
+const liveSeen = (d, dev, n, now) => { const t = d?.[dev]?.[n]; return t != null && Number(t) > now; };
+/**
+ * True when (dev, n) is already marked used: a read of seen.json (cached by its stat), no lock and no write. The link
+ * asks this first, so a replay costs no disk write (hands-on review F2); claimNonce decides under the lock.
+ */
+export function nonceSeen(dev, n, now = Date.now()) {
+  try { return liveSeen(cachedRead('seen.json', (d) => d ?? {}), dev, n, now); } catch { return false; }
+}
 /**
  * Marks (dev, n) used until `until` (ms). False when it was already seen (a replay). Persisted under a lock, so every Leeway
  * process on this console folder agrees; expired marks are dropped on write. Fails closed: a store that cannot be read

@@ -86,6 +86,7 @@ export const STEPS = [
   "node test/owner-console-rt.js",
   "node test/owner-console-v2.js",
   "node test/owner-console-insights.js",
+  "node test/owner-console-v3.js",
   "node test/decision-pages-browser.js",
   "node test/security.js",
   "node test/owner-key.js",

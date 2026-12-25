@@ -29,7 +29,7 @@ const store = await import('../src/ownerconsole/store.js');
 const core = await import('../src/ownerconsole/core.js');
 const link = await import('../src/ownerconsole/link.js');
 const { verifyConsoleProof } = await import('../src/ownerconsole/proof.js');
-const { Phone, b64u: pb64u } = await import('./owner-console-phone.js');
+const { Phone, b64u: pb64u, pairAll } = await import('./owner-console-phone.js');
 
 /* ---------- mock relay (PROTOCOL section 3, device side without Telegram) ---------- */
 function mockRelay() {
@@ -124,14 +124,8 @@ check('relay must be https or loopback', store.relaySetting('http://example.com/
 // the terminal checks the code. `approve`: the rule signed into the enrollment (these tests approve, so full by default;
 // the CLI's default is deny-only, tested in owner-console-v2.js)
 async function pair(phone, { typed = null, approve = { mode: 'full', maxUsd: null } } = {}) {
-  const o = await link.openPairing({ label: null });
-  await phone.takePairing(o.pairing);
-  const hp = link.awaitHello({ waitS: 1 });
-  hp.catch(() => {});
-  const { mbox, code: shown } = await phone.pairThrough(dev(relay));
-  const h = await hp;
-  const rec = await link.completePairing(h, { code: typed ?? shown, signer, approve });
-  phone.mbox = mbox;
+  // exchange v3: the terminal checks the phone's code, the phone checks the terminal's code2 (pairAll)
+  const { o, hello: h, rec } = await pairAll(link, phone, dev(relay), signer, { typed, approve });
   return { o, h, rec };
 }
 

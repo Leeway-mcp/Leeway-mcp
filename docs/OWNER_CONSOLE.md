@@ -53,13 +53,30 @@ for no cap of its own; without `--max-usd`, the `LEEWAY_CONSOLE_APPROVE_MAX_USD`
 `--max-usd` without `--approve full` is refused. The terminal shows the rule before anything starts and again just before
 it asks your passphrase.
 
-`console pair` prints a **QR code**, the pairing string and, with `LEEWAY_CONSOLE_APP_LINK` set, the link. Scan the QR
-code with your phone camera (with the app link it opens the Mini App with the pairing in it; without it, scan it from
-the Owner Console screen of the Mini App), or open the link, or paste the string. Choose a **device PIN** (6 to 12
-digits; it is never stored on the phone). The terminal says a phone started the pairing, the phone and Leeway exchange
-one more message, and the phone shows a code like `K7QPM-2ZD4W`. Type that code in the terminal, then your owner
-passphrase. The pairing string holds no secret (only public keys and a one-time id), so it is fine that the relay and
-Telegram see it: the code is what proves the phone and the terminal talked to each other. `--no-qr` leaves the QR code out (for a terminal that cannot draw it).
+`console pair` prints a **QR code**, the pairing string and, with `LEEWAY_CONSOLE_APP_LINK` set, the link, and the
+machine's **key fingerprint** (`Pair your phone with this machine (key 17:BA:94:16:3D:A2:16:24)`). Scan the QR code with
+your phone camera (with the app link it opens the Mini App with the pairing in it; without it, scan it from the Owner
+Console screen of the Mini App), or open the link, or paste the string. Then the codes go **both ways** (pairing exchange
+v3, since 1.10):
+
+1. The phone shows a code like `K7QPM-2ZD4W`. Type it in the terminal.
+2. Once it matches, the terminal shows **its own code** (`code2`, same shape) and the key fingerprint the phone should
+   show. Type that code into the phone. The phone checks it: a code that is not the terminal's is refused there and
+   nothing leaves the phone.
+3. Only now does the phone ask for the **device PIN** (6 to 12 digits; it is never stored on the phone). It sends its proof
+   that it knows `code2`, with the PIN check key, and the terminal asks your owner passphrase.
+
+The pairing string holds no secret (only public keys and a one-time id), so it is fine that the relay and Telegram see
+it: the two codes prove the phone and your terminal talked to each other, in both directions. A pairing link that
+someone sent you never gets as far as the PIN: there is no terminal of yours to show `code2`, so the phone never sends the
+PIN check key and never becomes a console. A phone that is already a console and opens another pairing link asks
+**"Add another machine?"** and shows the current machine and the one the link names (label and key fingerprint); nothing
+changes unless you finish the new pairing. The console shows which machine it is connected to (name and key fingerprint)
+on the home screen, the STOP sheet and every approval. `--no-qr` leaves the QR code out (for a terminal that cannot draw
+it).
+
+A phone paired before 1.10 (pairing v2) is not used as a console any more: it shows "Pair this phone again", and
+`leeway-mcp console list` marks those devices. Pair it again, then revoke the old device.
 
 **No restart needed.** A Leeway server (stdio or HTTP) that runs with `LEEWAY_CONSOLE=preview` and `LEEWAY_CONSOLE_RELAY`
 in its environment starts the console link by itself within a few seconds of the pairing: it watches the console
@@ -119,6 +136,11 @@ envelopes between your machine and your phone. Every envelope is **encrypted end
   key is on probation. The phone says a stop or a decision is done only when Leeway's signed answer arrives; until then
   it says "not confirmed" and points to `leeway-mcp stop` and `/stop` in the Telegram owner chat.
 - **Wrong PINs**: five in a row revoke the device. Pair it again from the terminal.
+- **The PIN check key** Leeway keeps is `HMAC-SHA-256(phone secret, PBKDF2-SHA-256(PIN, 600 000 iterations))`. The phone
+  secret is a random 256-bit key the Mini App creates as non-extractable and never sends. Without it, the stored key gives
+  nothing to search offline: a 6-digit PIN would need 2^256 guesses of the secret instead of 10^6 guesses of the PIN. With
+  only PBKDF2, the review measured about 250 ms per guess per CPU core at 310 000 iterations, about 70 core-hours for
+  every 6-digit PIN; 600 000 iterations (OWASP 2023) roughly doubles that, and the phone secret removes the search.
 - **Every console approval is told in the Telegram owner chat** (when `LEEWAY_TELEGRAM_BOT_TOKEN` and
   `LEEWAY_TELEGRAM_CHAT_ID` are set), like a console STOP: what was approved, its value, which device, until when it can
   be used, and the commands to revoke the device or stop. Leeway sends it to Telegram itself, not through the relay, so a
@@ -133,6 +155,7 @@ envelopes between your machine and your phone. Every envelope is **encrypted end
 |---|---|---|
 | The relay | see when and how much is sent, and which Telegram account paired; delay, drop, reorder or replay envelopes; stop the console working | read the contents; forge, alter or replay a decision or a stop; approve; loosen anything; lift a stop |
 | Telegram (carries the pairing link) | the same as the relay for the link | enroll its own device: the link holds no secret, and the code you type covers both sides' keys and a nonce from each side, fixed in turn (whoever is in the middle must commit before it sees Leeway's nonce, so it cannot search for a key that gives your code) |
+| Someone who sends you a pairing link (phishing) | make your phone show their pairing; a phone that is already a console asks "Add another machine?" with both key fingerprints | get your PIN or its check key (the phone sends it only after you type the code that only your own terminal shows), become your console, or switch an existing console to their machine without you finishing a pairing |
 | A thief with your unlocked phone | open the Mini App; deny; stop | approve without the PIN; more than 4 wrong tries |
 | An agent on your machine (same OS user) | what it can already do there: read Leeway's files, show you a misleading summary on the phone (as it could in the terminal or a Telegram message); with the machine key file it can also answer "STOP ok" to the phone without stopping anything, as it can fake a stop in the terminal or kill the Telegram bot today, so after a STOP that matters, check with `leeway-mcp status` from a terminal you trust | enroll a device (needs your passphrase), use the phone's key, make an approval you did not sign count |
 
@@ -146,6 +169,31 @@ extend that trust, keep the phone deny-only (the default for a new pairing: it v
 trust in Telegram and in whoever holds the bot token, with more power (they can also create grants and sessions).
 
 When the relay is down, nothing else changes: the terminal, Telegram, decision links and passkeys work as before.
+
+## Limits and timings
+
+- **Approve while spending is stopped**: refused with `stopped` and nothing is recorded; a deny still works. Resume from
+  the terminal first.
+- **STOP freshness**: Leeway takes a STOP whose time is up to 7 days off its own clock (a decision keeps the 5-minute
+  window), so a phone with a wrong clock never gets a STOP refused as expired. A STOP while an earlier console STOP is in
+  force answers "already in force" without a new ledger entry. A STOP is also taken while the ledger fails verification,
+  wherever the damage is.
+- **Answers to copies**: a command the relay hands over again is answered once more at most, with what was done (the
+  approval's status or the stop, read back from the ledger, also after a restart); after that copies are dropped without
+  any work. Each poll gives at most 5 such "no" or "already done" answers and spends at most 150 ms; a phone's commands
+  are limited to 100 at once, then 20 a second.
+- **Pairing flood**: the relay opens at most 10 pairings a minute per network and holds at most 2 000 open pairings; a
+  pairing lasts 10 minutes.
+- **Takeover**: when the process that runs the link dies, another Leeway process takes over when the 30-second lease
+  runs out: the review measured 27.9 s from the crash to the answer of a queued STOP. That is the STOP delay to expect
+  after a crash; `leeway-mcp stop` and `/stop` in the Telegram owner chat do not wait for it.
+- **Same OS user**: anything that runs as your OS user can read the machine's key file and the device file. It can show
+  the phone a misleading state or answer a STOP "ok" without stopping (see the trust model), revoke a device, or keep the
+  link off by rewriting its lease. It cannot enroll a device (needs your passphrase), use the phone's key, find the PIN
+  (the PIN check key is useless without the phone's secret), or make an approval you did not sign count. OS-user isolation
+  (docs/ISOLATION.md) is the fix.
+- **Storage**: `approvals.json` drops finished requests older than 7 days and keeps at most the newest 2 000 finished
+  ones (pending requests always stay); the phone's state is built once per change and shared by every paired phone.
 
 ## Insights (optional)
 

@@ -27,7 +27,7 @@ const wire = await import('../src/ownerconsole/wire.js');
 const store = await import('../src/ownerconsole/store.js');
 const core = await import('../src/ownerconsole/core.js');
 const link = await import('../src/ownerconsole/link.js');
-const { Phone, b64u: pb64u } = await import('./owner-console-phone.js');
+const { Phone, b64u: pb64u, pairAll } = await import('./owner-console-phone.js');
 
 /* ---------- a mock relay (PROTOCOL 3) with knobs for hostile behaviour ---------- */
 const sha = (t) => createHash('sha256').update(t, 'utf8').digest('hex');
@@ -87,14 +87,7 @@ const rc = {
 };
 // pairs `phone`; with no `approve` in opts the rule is completePairing's default (deny-only since pairing v2)
 async function pair(phone, opts = {}) {
-  const o = await link.openPairing({ label: null });
-  await phone.takePairing(o.pairing);
-  const hp = link.awaitHello({ waitS: 1 });
-  hp.catch(() => {});
-  const { mbox, code } = await phone.pairThrough(rc);
-  const h = await hp;
-  const rec = await link.completePairing(h, { code, signer, ...opts });
-  phone.mbox = mbox;
+  const { rec } = await pairAll(link, phone, rc, signer, opts);
   return rec;
 }
 const mk = (usd = 12, to = '0x1111111111111111111111111111111111111111') => {
