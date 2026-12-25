@@ -22,10 +22,11 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { clientLocations, normalizeServers, identify, leewayInfo } from './scan-core.js';
+import { clientLocations, normalizeServers, identify, leewayInfo, MAX_CLAUDE_JSON_BYTES } from './scan-core.js';
 import { mergeConfig, KEY_GROUPS, SP_ENV_ONLY } from './configfile.js';
 import { SIGNER_ENV_KEYS } from './signers/keys.js';
 import { RPC_ENV } from './rpcenv.js';
+import { CHAINS } from './data.js';
 
 /** The clients `setup` writes to, and the config kinds it understands (JSON with mcpServers, or VS Code's servers). */
 export const SETUP_CLIENTS = ['Claude Desktop', 'Claude Code', 'Cursor', 'VS Code'];
@@ -386,6 +387,42 @@ export function clientPins(targets = setupTargets(), readFile = readText) {
   return found;
 }
 
+/**
+ * The Leeway entries `claude mcp add` wrote into ~/.claude.json (user scope: top-level mcpServers; local scope:
+ * projects.<dir>.mcpServers), read only: {client, file, entry, scope ('user' | 'local'), project, env, pin}[]. Setup never
+ * writes that file (it also holds Claude Code's history), so an entry there keeps whatever env it was added with: the
+ * README's `claude mcp add` line has no pin (DX walkthrough 1.10). A file that is missing, too large or not JSON has none.
+ */
+export function claudeCodeEntries({ platform = process.platform, home = os.homedir(), env = process.env, readFile = null } = {}) {
+  const found = [];
+  const files = [...new Set(clientLocations({ platform, home, env }).configs.filter((c) => c.kind === 'claude-json').map((c) => c.path))];
+  for (const f of files) {
+    let text;
+    try {
+      if (readFile) text = readFile(f);
+      else { const st = fs.statSync(f); if (!st.isFile() || st.size > MAX_CLAUDE_JSON_BYTES) continue; text = fs.readFileSync(f, 'utf8'); }
+    } catch { continue; }
+    if (text == null) continue;
+    let data;
+    try { data = JSON.parse(String(text).replace(/^\uFEFF/, '')); } catch { continue; }
+    for (const s0 of normalizeServers('claude-json', data)) {
+      const s = setupView(s0);
+      const id = identify(s);
+      if (leewayInfo(s, id)?.match !== 'package' || s.url) continue;
+      const e = s0.env && typeof s0.env === 'object' ? Object.fromEntries(Object.entries(s0.env).filter(([, v]) => typeof v === 'string')) : {};
+      const local = String(s0.scope ?? '').startsWith('local: ');
+      found.push({ client: 'Claude Code', file: f, entry: s0.name, scope: local ? 'local' : 'user', project: local ? String(s0.scope).slice(7) : null, env: e, pin: typeof e.LEEWAY_OWNER_PUBKEY === 'string' && e.LEEWAY_OWNER_PUBKEY.trim() ? e.LEEWAY_OWNER_PUBKEY.trim() : null });
+    }
+  }
+  return found;
+}
+/** What setup says about a ~/.claude.json Leeway entry that does not carry the pin `pin` (or null when it does). */
+export function claudeCodeEntryAdvice(x, pin) {
+  if (!pin || x.pin === pin) return null;
+  const rm = `claude mcp remove ${q(x.entry).replace(/^"(.*)"$/, '$1')} -s ${x.scope}`;
+  return `WARNING: Claude Code · ${x.file}: the entry ${q(x.entry)} (${x.scope === 'local' ? `local scope, project ${x.project}` : 'user scope'}, added with \`claude mcp add\`) runs leeway-mcp ${x.pin ? 'pinning ANOTHER owner key' : 'without the owner key pin'}, and setup does not write that file. Claude Code starts that entry, not .mcp.json, for ${x.scope === 'local' ? 'that project' : 'every project without its own entry'}. Replace it: ${x.scope === 'local' ? `in ${x.project}, ` : ''}\`${rm}\`, then run the \`claude mcp add\` line above (it carries the pin and your settings).`;
+}
+
 /** A short line diff (the changed block with `context` lines around it): `- ` removed, `+ ` added, `  ` kept. */
 export function lineDiff(before, after, context = 2) {
   const a = String(before).split('\n'), b = String(after).split('\n');
@@ -503,14 +540,25 @@ export async function runSetup(io) {
     // the settings an existing entry keeps that loosen or redirect what the person sets up (hands-on review 1.9.0 release,
     // P2-1): each one is named in a WARNING and kept only when the person answers yes; the default removes it
     const risky = (p.kept ?? []).filter((k) => k.warn);
+    const drop = {};
     if (risky.length) {
       out(`\n  ${t.client} · ${t.path}: the Leeway entry already has settings that loosen or redirect what you set up here:`);
       for (const k of risky) out(`    WARNING: "${k.entry}" has ${k.key}=${shownValue(k.key, k.value)}: ${k.warn}.`);
       out('    If you did not set one of these yourself, something else did (an agent, or a repository you cloned): see docs/AGENT_PROOF.md. Each one is removed unless you keep it.');
-      const drop = {};
       for (const k of risky) if (!await yes(`    Keep ${k.key} in "${k.entry}"? Answer y only if you set it yourself.`, false)) (drop[k.entry] ??= []).push(k.key);
-      if (Object.keys(drop).length) p = planConfigEdit(text, { kind: t.kind, env, create: adding, drop });
     }
+    // LEEWAY_EXECUTION=off kept from a read-only install (the one-click configs carry it) next to a profile that can sign
+    // (DX walkthrough 1.10, F1): the agent sees x402_pay and every payment is refused, while doctor in a shell says
+    // "execution base-sepolia". Removing it turns signing on, so the person answers; the default is yes only when every
+    // chain they chose is a testnet. Once Leeway has started on this state folder, the change is held as any loosening
+    for (const k of execOffKept(p.kept, env)) {
+      const chains = String(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia');
+      out(`\n  ${t.client} · ${t.path}: "${k.entry}" has LEEWAY_EXECUTION=${shownValue(k.key, k.value)} (a read-only install sets it). With the ${env.LEEWAY_PROFILE} profile you chose, the agent sees its signing tools, but nothing can sign: every payment would be refused ("execution is turned off").`);
+      if (st?.anchored) out('    Leeway has already started on this state folder: turning execution on is held until you confirm it with your owner key (`leeway-mcp owner-key changes`, then `leeway-mcp owner-key confirm <id>`).');
+      if (await yes(`    Remove LEEWAY_EXECUTION=${shownValue(k.key, k.value)} from "${k.entry}", so the agent can sign on ${chains}?`, testnetOnly(chains))) (drop[k.entry] ??= []).push(k.key);
+      else out(`    Kept: nothing can sign through "${k.entry}" (a read-only setup with the ${env.LEEWAY_PROFILE} tools listed). Remove it yourself when you want the agent to pay.`);
+    }
+    if (Object.keys(drop).length) p = planConfigEdit(text, { kind: t.kind, env, create: adding, drop });
     if (!p.changed) {
       out(`  ${t.client} · ${t.path}: already has these settings.`);
       skipped.push({ file: t.path, why: 'up to date' });
@@ -545,7 +593,10 @@ export async function runSetup(io) {
     } catch (e) { out(`  ✕ not written: ${e.message}`); skipped.push({ file: t.path, why: e.message }); }
   }
   if (!written.length) out('  No client config was written. Add the settings from the snippets above to your client config by hand.');
-  out('  Claude Code user scope (~/.claude.json) is not written here: use the `claude mcp add` line above, or a project .mcp.json.');
+  // entries `claude mcp add` wrote (~/.claude.json, never written here): named when they do not carry this pin
+  let ccWarned = false;
+  try { for (const x of (typeof io.claudeCode === 'function' ? io.claudeCode() : [])) { const w = claudeCodeEntryAdvice(x, env.LEEWAY_OWNER_PUBKEY); if (w) { out(`\n  ${w}`); ccWarned = true; } } } catch { /* unreadable: nothing to say */ }
+  out(`${ccWarned ? '\n' : ''}  Claude Code user scope (~/.claude.json) is not written here: use the \`claude mcp add\` line above, or a project .mcp.json.`);
   if (written.length) out('  Restart those clients so the server starts with the new settings.');
   // doctor with each written entry's own env, as its client starts Leeway (P2-1): not the wizard's settings, which leave
   // out what an entry kept and carry the bot token placeholder (P4-1: doctor said "Telegram owner chat on" for a config
@@ -594,6 +645,50 @@ export function pinDefaultFor(pk, { envPin = null, clientPins = [], anchoredKey 
   return others.length === 0;
 }
 
+const OFF_RE = /^(off|false|0|no)$/i;
+/**
+ * The LEEWAY_EXECUTION=off entries `kept` holds (planConfigEdit's kept list) that contradict the wizard's `env`: a
+ * profile that can sign (payments, full) with execution not turned off there. Setup asks before removing each one.
+ */
+export function execOffKept(kept = [], env = {}) {
+  if (!/^(payments|full)$/i.test(String(env.LEEWAY_PROFILE ?? '').trim()) || OFF_RE.test(String(env.LEEWAY_EXECUTION ?? '').trim())) return [];
+  return (kept ?? []).filter((k) => String(k.key).toUpperCase() === 'LEEWAY_EXECUTION' && OFF_RE.test(String(k.value ?? '').trim()) && !k.dropped);
+}
+/** True when every chain in the comma list `chains` is a known testnet (an unknown name counts as not one). */
+export function testnetOnly(chains) {
+  const names = String(chains ?? '').split(',').map((c) => c.trim()).filter(Boolean);
+  return names.length > 0 && names.every((c) => CHAINS[c]?.testnet === true);
+}
+
+/**
+ * `leeway-mcp doctor --client <file> [--entry <name>]` (DX walkthrough 1.10, F5): doctor with the env block of the Leeway
+ * entry in that MCP client config, as the client starts Leeway; this shell's LEEWAY_* variables are left out. The file is
+ * read, never written. Resolves to doctor's exit code (1 when the file or the entry cannot be used).
+ */
+export async function doctorForClient(file, entryName = null, { out = (s) => process.stdout.write(`${s}\n`), err = (s) => process.stderr.write(`${s}\n`) } = {}) {
+  const f = path.resolve(String(file ?? ''));
+  const text = readText(f);
+  if (text == null) { err(`leeway-mcp doctor --client: ${f} does not exist. Give the MCP client config that starts Leeway (a project .mcp.json, .cursor/mcp.json, .vscode/mcp.json, claude_desktop_config.json)`); return 1; }
+  let data;
+  try { data = JSON.parse(String(text).replace(/^\uFEFF/, '')); } catch { err(`leeway-mcp doctor --client: ${f} is not plain JSON (comments or trailing commas): doctor cannot read its env block`); return 1; }
+  const kind = data && typeof data === 'object' && !Array.isArray(data) && data.servers && !data.mcpServers ? 'vscode-servers' : 'mcpServers';
+  const p = planConfigEdit(text, { kind, env: {} });
+  if (!p.ok) { err(`leeway-mcp doctor --client: ${f}: ${p.why}`); return 1; }
+  const names = Object.keys(p.envs ?? {});
+  if (!names.length) { err(`leeway-mcp doctor --client: ${f} has no server that runs leeway-mcp${(p.unmatched ?? []).length ? ` (${p.unmatched.map((u) => q(u.entry)).join(', ')} only ${p.unmatched.length > 1 ? 'look' : 'looks'} like one: ${p.unmatched[0].why})` : ''}`); return 1; }
+  const name = entryName ?? (names.length === 1 ? names[0] : null);
+  if (!name || !names.includes(name)) { err(`leeway-mcp doctor --client: ${f} has ${names.length > 1 ? `${names.length} Leeway entries` : 'one Leeway entry'} (${names.map(q).join(', ')})${entryName ? `, not ${q(entryName)}` : ''}: name one with --entry <name>`); return 1; }
+  const env = Object.fromEntries(Object.entries(p.envs[name] ?? {}).filter(([, v]) => typeof v === 'string'));
+  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.toUpperCase().startsWith('LEEWAY_')));
+  out(`leeway-mcp doctor with the env of ${q(name)} in ${f} (what that client starts Leeway with; this shell's LEEWAY_* variables left out):`);
+  const self = path.join(path.dirname(fileURLToPath(import.meta.url)), 'index.js');
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [self, 'doctor'], { env: { ...base, ...env }, stdio: 'inherit' });
+    child.on('error', (e) => { err(`leeway-mcp doctor --client: ${e.message}`); resolve(1); });
+    child.on('close', (code) => resolve(code ?? 1));
+  });
+}
+
 /** Terminal entry point for `leeway-mcp setup`. Resolves to the exit code. */
 export async function setupMain({ stdin = process.stdin, stdout = process.stdout, argv = process.argv.slice(3) } = {}) {
   if (!stdin.isTTY || !stdout.isTTY) { console.error(NO_TTY_TEXT.join('\n')); return 1; }
@@ -628,7 +723,7 @@ export async function setupMain({ stdin = process.stdin, stdout = process.stdout
   });
   try {
     await runSetup({
-      ask, out, targets, ownerState: () => anchored, doctor, isolation: () => isolationSignals(),
+      ask, out, targets, ownerState: () => anchored, doctor, isolation: () => isolationSignals(), claudeCode: () => claudeCodeEntries(),
       wizard: () => runWizard({
         ask, askSecret: (q) => promptPassphrase(q), out, file: configFilePath() || DEFAULT_CONFIG_FILE,
         ownerKey: { configured: ownerKeyConfigured, publicKey: ownerPublicKeyB64, source: ownerKeySource, init: () => initOwnerKeyInteractive(), pinDefault: (pk) => pinDefaultFor(pk, { envPin: process.env.LEEWAY_OWNER_PUBKEY, clientPins: (() => { try { return clientPins(targets); } catch { return []; } })(), anchoredKey: anchored?.mode === 'key' ? anchored.key : null }) },
