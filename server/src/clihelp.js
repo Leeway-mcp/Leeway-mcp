@@ -52,7 +52,7 @@ export const HELP = {
   stop: {
     what: ['The stop switch. Anyone may stop: every Leeway process on this ledger refuses every spend from its next decision', 'on, and the owner is told. Only the owner resumes (`leeway-mcp resume`). No passphrase is asked: a stop only', 'tightens.'],
     options: [['--reason <text>', 'shown with the stop (to the owner, in doctor and watch)'], ['--for <N>m|<N>h|<N>d', 'the stop lifts itself after that time'], ['--status [--json]', 'show the stop in force and exit with its state']],
-    exit: '0 stopped (written to the ledger) · 1 the stop could not be written · 2 a usage error (a bad --for) · --status: 0 not stopped, 3 stopped · --status: 4 stopped here, but the ledger holds a resume this process does not accept · --status: 5 the ledger fails verification (every spend is refused)',
+    exit: '0 stopped (written to the ledger; a mistyped option or a bad --for is a warning on stderr, the stop is recorded anyway, without an end for a bad --for) · 1 the stop could not be written · --status: 2 a usage error (an unknown option) · --status: 0 not stopped, 3 stopped · --status: 4 stopped here, but the ledger holds a resume this process does not accept · --status: 5 the ledger fails verification (every spend is refused)',
     docs: 'STOP.md',
   },
   resume: {

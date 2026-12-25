@@ -31,6 +31,10 @@ reads: write `--name value`.
   nothing (1.9.1 and the first 1.10 builds created them without the cap). A negative number is a value (`--per-tx -1`;
   the command then judges it). An option whose value is optional (`ledger anchor --tx`, `passport issue --label`,
   `passkey revoke --resign`) can still stand alone.
+- **`stop` always stops.** The panic button fails closed: `stop` with an unknown option, an option without its value or
+  a `--for` that is not a duration still records the stop, then prints a warning on stderr that names the problem and
+  the usage line, and exits 0 like any recorded stop (a bad `--for` stops without an end, until the owner resumes).
+  `stop --status` only reads and refuses an unknown option with exit 2. [STOP.md](STOP.md)
 - **stdio.** The MCP server started without a command (`leeway-mcp`, stdio) is the one exception: it ignores words it
   does not know, as before, so an MCP client config that passes extra arguments keeps starting it.
 
@@ -41,6 +45,7 @@ their options; the rest ignored an unknown one.
 
 | Command | Codes |
 |---|---|
+| `stop` | 0 stopped (recorded in the ledger), also when an option was mistyped or `--for` is not a duration: a warning on stderr names it. 1 the stop could not be written. Never 2. [STOP.md](STOP.md) |
 | `stop --status` | 0 not stopped, 3 stopped, 4 stopped here but the ledger holds a resume this process does not accept, 5 the ledger fails verification or went backwards (every spend refused). [STOP.md](STOP.md) |
 | `doctor` | 0 no problem (✗), 1 at least one problem, 2 a usage error (an unknown option; nothing is checked). |
 | `setup` | 0 done: the owner key is pinned in a client config and the closing doctor found no problem. 1 not done: no terminal, no owner key pinned, a doctor problem, or setup stopped before it wrote anything. |
@@ -55,4 +60,5 @@ their options; the rest ignored an unknown one.
 `scan` and `policy test` give 1 for the answer the check exists to give (a finding, a failing case), and `allowances`
 gives 3 for it; for these three, 2 covers every way of reaching no verdict, a usage error included. Up to 1.9.0 some usage errors exited 1 (`stop
 --for 2q`, `allowances --chain nope`, `agents bogus`, an unknown command) and some `isolate` refusals exited 2, and
-`doctor` ignored an option it does not know: that changed after 1.9.0.
+`doctor` ignored an option it does not know: that changed after 1.9.0. In 1.9.1 `stop --for 2q` exited 2 without
+stopping; since 1.10 it stops (without an end) and warns.

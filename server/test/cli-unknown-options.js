@@ -133,6 +133,7 @@ const known = (cmd) => allOptions(cmd);
   check('F2 unit: a negative number is still a value (--per-tx -1: the command judges it)', u('grant', [...g, '--per-tx', '-1']) === null && u('agents', ['add', 'b', '--daily', '-5']) === null);
   check('F2 unit: an optional-value option still stands alone (ledger anchor --tx, passport issue --label, passkey revoke --resign)', u('ledger', ['anchor', '--tx']) === null && u('passport', ['issue', '--label']) === null && u('passkey', ['revoke', '--resign']) === null);
   check('F2 unit: a raw option still takes an option-looking word (upstream add --arg --port)', u('upstream', ['add', 'x', '--command', 'node', '--arg', '--port']) === null);
+  check('F3 unit: stop words its message for the stop that goes ahead', /stop: unknown option -f \(did you mean --for\?\); it was ignored: the stop is recorded anyway/.test(u('stop', ['-f'], { tail: 'it was ignored: the stop is recorded anyway' }) ?? ''));
 }
 
 /* ---------------- 3. every command, end to end ---------------- */
@@ -162,7 +163,7 @@ async function all(list, n = 6) { const res = new Array(list.length); let i = 0;
 const BOGUS = '--bogus-option';
 const calls = [
   ['init-wallet'], ['key', 'status'], ['approvals'], ['approve', 'X'], ['deny', 'X'], ['grants'], ['grant', 'api.example.com', '5', '2'], ['revoke-grant', 'G1'],
-  ['session', 'list'], ['sessions'], ['radar'], ['digest', 'preview'], ['stop', '--status'], ['stop'], ['resume'], ['intent', 'list'], ['intents'], ['upstream', 'list'],
+  ['session', 'list'], ['sessions'], ['radar'], ['digest', 'preview'], ['stop', '--status'], ['resume'], ['intent', 'list'], ['intents'], ['upstream', 'list'],
   ['gateway'], ['owner-state', 'reset'], ['owner-key', 'show'], ['agents', 'list'], ['ledger', 'verify'], ['ledger', 'export', '--format', 'csv'], ['sanctions', 'status'],
   ['mandate', 'verify', 'x.json'], ['mandates'], ['verified', 'show'], ['verified', 'verify', 'x.json'], ['passport', 'show'], ['approver-key', 'show', 'a'], ['approvers', 'list'],
   ['team', 'show'], ['setup'], ['init'], ['onchain-limits', 'status'], ['policy', 'check'], ['version'], ['decision-secret', 'show'], ['passkey', 'list'], ['console', 'status'],
@@ -185,7 +186,7 @@ for (const [i, c] of calls.entries()) {
   check('refused: no grant was created by `grant ... --bogus-option`', !/api\.example\.com/.test(grants));
   check('refused: no agent wallet was created by `init-wallet --bogus-option`', !fs.existsSync(env.LEEWAY_AGENT_KEY_FILE));
   const st = await run(['stop', '--status', '--json']);
-  check('refused: `stop --bogus-option` did not stop spending (stop --status: not stopped)', st.code === 0 && !/"stopped":\s*true/.test(st.out), `${st.code} ${st.out.slice(0, 120)}`);
+  check('refused: `stop --status --bogus-option` is refused and nothing stopped spending (stop --status: not stopped)', st.code === 0 && !/"stopped":\s*true/.test(st.out), `${st.code} ${st.out.slice(0, 120)}`);
 }
 
 // the hands-on review's own cases (1.9.1, F1)
@@ -221,6 +222,44 @@ for (const [i, c] of calls.entries()) {
   // the documented session start still runs, with every term it was given
   const ok = await run([...SS.slice(0, 2), '--budget', '5', '--per-payment', '1', '--merchant', 'f1ok.example', '--hours', '1', '--max-payments', '3']);
   check('F1: session start with its own options -> exit 0, started with its terms', ok.code === 0 && /f1ok\.example/.test(ok.out) && /max \$1 per payment/.test(ok.out) && /at most 3 payments/.test(ok.out), `${ok.code} ${ok.out.slice(0, 200)} ${ok.err.slice(0, 200)}`);
+}
+
+// hands-on review 1.10, F3: `stop` always stops. In a state folder of its own (the checks above need spending not stopped)
+{
+  const d3 = path.join(scratch, 'stop');
+  const h3 = path.join(d3, 'home');
+  for (const x of ['AppData/Local', 'AppData/Roaming', 'tmp']) fs.mkdirSync(path.join(h3, x), { recursive: true });
+  const e3 = { ...env, HOME: h3, USERPROFILE: h3, APPDATA: path.join(h3, 'AppData/Roaming'), LOCALAPPDATA: path.join(h3, 'AppData/Local'), XDG_CONFIG_HOME: path.join(h3, '.config') };
+  for (const k of Object.keys(e3)) if (/^LEEWAY_(LEDGER|LEDGER_LOG|GRANTS|SESSIONS|APPROVALS|AGENT_KEY_FILE|OWNER_KEY_FILE)$/.test(k)) e3[k] = path.join(d3, path.basename(env[k]));
+  const run3 = (args) => new Promise((resolve) => {
+    const p = spawn(process.execPath, [INDEX, ...args], { env: e3, cwd: scratch, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    p.stdout.on('data', (x) => { out += x; }); p.stderr.on('data', (x) => { err += x; });
+    p.on('close', (code) => resolve({ code, out, err }));
+  });
+  const stops = () => (fs.existsSync(e3.LEEWAY_LEDGER_LOG) ? fs.readFileSync(e3.LEEWAY_LEDGER_LOG, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((x) => x.kind === 'spend_stop') : []);
+  const cases = [
+    [['-f'], /unknown option -f \(did you mean --for\?\); it was ignored: the stop is recorded anyway/],
+    [['--resaon', 'agent loose'], /unknown option --resaon \(did you mean --reason\?\)/],
+    [['--for', '30'], /--for 30 is not a duration .* until the owner resumes/],
+    [['--for', '0m'], /--for must be more than 0/],
+    [['--for'], /--for needs a value/],
+    [[BOGUS, '--reason', 'kept'], /unknown option --bogus-option/],
+  ];
+  for (const [i, [args, re]] of cases.entries()) {
+    const r = await run3(['stop', ...args]);
+    const st = stops();
+    check(`F3: stop ${args.join(' ')} -> stopped anyway (exit 0, STOPPED, ledger entry), a warning naming the problem and the usage`, r.code === 0 && /STOPPED since/.test(r.out) && st.length === i + 1 && re.test(r.err) && /\[leeway-mcp\] warning: /.test(r.err) && /usage: leeway-mcp stop/.test(r.err), `exit ${r.code}, ${st.length} stops: ${r.err.slice(0, 240)}`);
+  }
+  const st = stops();
+  check('F3: a bad --for stops without an end (until the owner resumes)', !st[2].until && !st[3].until && !st[4].until);
+  check('F3: the reason given next to a bad option is kept', st[5].reason === 'kept', JSON.stringify(st[5]));
+  const s3 = await run3(['stop', '--status', '--json']);
+  check('F3: stop --status says stopped (exit 3)', s3.code === 3 && /"stopped":\s*true/.test(s3.out), `${s3.code} ${s3.out.slice(0, 120)}`);
+  const sb = await run3(['stop', '--status', '--bogus']);
+  check('F3: stop --status (it only reads) still refuses an unknown option (exit 2)', sb.code === 2 && /unknown option --bogus/.test(sb.err), String(sb.code));
+  const okStop = await run3(['stop', '--reason', 'drill', '--for', '2h']);
+  check('F3: a well-formed stop prints no warning', okStop.code === 0 && !/warning: stop:/.test(okStop.err) && Boolean(stops().at(-1).until), okStop.err.slice(0, 200));
 }
 
 // known options still work

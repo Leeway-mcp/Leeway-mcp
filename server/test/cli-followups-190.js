@@ -85,7 +85,7 @@ try {
     const H = scratch('e1', { LEEWAY_UNKEYED_OWNER: 'agent-can-approve' });
     // usage errors: 2 (several were 1 before: the review's stop --for 2q and allowances --chain nope among them)
     const usage = [
-      ['stop', '--for', '2q'], ['stop', '--for', '0m'], ['allowances', '--chain', 'nope'], ['allowances', '--days', '0'], ['allowances', '--bogus'],
+      ['stop', '--status', '--bogus'], ['allowances', '--chain', 'nope'], ['allowances', '--days', '0'], ['allowances', '--bogus'],
       ['agents', 'bogus'], ['no-such-command'], ['key', 'bogus'], ['key', 'export'], ['isolate', '--bogus'], ['isolate', '--dry-run', '--client', 'emacs'],
       ['onchain-limits', 'bogus'], ['revoke-grant'], ['approve'], ['grant', 'shop.example'], ['sanctions', 'check', '0x12'], ['ledger', 'bogus'],
       ['upstream', 'bogus'], ['intent', 'bogus'], ['owner-key', 'bogus'], ['team', 'veto', 'maybe'], ['session', 'start', '--merchant', 'x.example'], ['watch', '--bogus'],
@@ -93,8 +93,10 @@ try {
     const wrong = [];
     for (const a of usage) { const r = cli(H, a); if (r.status !== 2) wrong.push(`${a.join(' ')} -> ${r.status}`); }
     check('E1: every usage error exits 2 (unknown command, subcommand or option, a missing or malformed argument)', wrong.length === 0, wrong.join('; '));
-    const s = cli(H, ['stop', '--for', '2q']);
-    check('E1: ... and prints the usage of the command', /usage: leeway-mcp stop/.test(s.err), s.err);
+    // `stop --for 2q` was a usage error here (exit 2, nothing stopped); since 1.10 the panic button fails closed (hands-on
+    // review 1.10, F3): it stops without an end and prints the warning with the usage of the command, exit 0
+    const s = cli(scratch('e1-stop', { LEEWAY_UNKEYED_OWNER: 'agent-can-approve' }), ['stop', '--for', '2q']);
+    check('E1: stop --for 2q stops anyway (exit 0) and prints the usage of the command', s.status === 0 && /STOPPED since/.test(s.out) && /usage: leeway-mcp stop/.test(s.err), `${s.status} ${s.err}`);
     // failures and refusals: 1
     const fail = [['revoke-grant', 'GFFFFFF'], ['approve', 'AFFFFFFFFFFFFFFF'], ['upstream', 'remove', 'nothing-here']];
     const wrong1 = [];

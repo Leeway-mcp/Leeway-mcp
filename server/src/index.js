@@ -245,9 +245,15 @@ if (!COMMANDS.includes(cmd)) {
 // an option the command does not know is a usage error before anything runs (cliopts.js; hands-on review 1.9.1, F1:
 // `grant x 5 2 --pertx 0.5` created the grant without its cap). The server without a command (stdio) is not checked: an
 // MCP client config may carry words for it that 1.9.1 ignored, and refusing them would stop the agent's server
+// `stop` (not `stop --status`) is the exception the other way (hands-on review 1.10, F3): the panic button fails closed,
+// so a mistyped option never keeps it from stopping. It records the stop, then warns about the option on stderr (exit 0;
+// docs/EXIT_CODES.md). `stop --status` only reads and refuses an unknown option like every other command
+const stopAction = cmd === 'stop' && !argv.includes('--status');
+let stopOptionWarning = null;
 {
-  const bad = cmd === 'stdio' || cmd === 'help' ? null : unknownOption(cmd, argv.slice(1));
-  if (bad) {
+  const bad = cmd === 'stdio' || cmd === 'help' ? null : unknownOption(cmd, argv.slice(1), stopAction ? { tail: 'it was ignored: the stop is recorded anyway' } : undefined);
+  if (bad && stopAction) stopOptionWarning = bad;
+  else if (bad) {
     console.error(`${bad}\n${usageFor(cmd) ?? `usage: leeway-mcp ${cmd} (see leeway-mcp ${cmd} --help)`}`);
     process.exit(USAGE_EXIT);
   }
@@ -886,18 +892,25 @@ switch (cmd) {
       process.exitCode = code;
       break;
     }
-    const dur = opt('for');
+    // fail closed (hands-on review 1.10, F3): an unknown option, a --for that is not a duration (`--for 30`, `--for 2q`,
+    // `--for 0`) or an option without its value never keeps the stop from being recorded. A bad --for stops until the
+    // owner resumes (the safe reading); every such problem is a warning on stderr after the stop, and the exit stays 0
+    const STOP_USAGE = 'usage: leeway-mcp stop [--reason <text>] [--for <N>m|<N>h|<N>d]   (--for: the stop lifts itself after that time)';
+    const stopWarnings = stopOptionWarning ? [stopOptionWarning] : [];
+    const word = (name) => { const v = opt(name); return v == null || String(v).startsWith('--') ? null : v; };
+    const dur = word('for');
     const m = dur == null ? null : /^(\d{1,6})(m|h|d)$/.exec(String(dur).trim());
-    if (dur != null && !m) { console.error('usage: leeway-mcp stop [--reason <text>] [--for <N>m|<N>h|<N>d]   (--for: the stop lifts itself after that time)'); process.exit(USAGE_EXIT); }
-    const minutes = m ? Number(m[1]) * { m: 1, h: 60, d: 1440 }[m[2]] : null;
-    if (minutes === 0) { console.error('--for must be more than 0\nusage: leeway-mcp stop [--reason <text>] [--for <N>m|<N>h|<N>d]'); process.exit(USAGE_EXIT); }
-    const reason = String(opt('reason', '') ?? '');
+    let minutes = m ? Number(m[1]) * { m: 1, h: 60, d: 1440 }[m[2]] : null;
+    if (dur != null && !m) stopWarnings.push(`stop: --for ${printable(String(dur)).slice(0, 40)} is not a duration (<N>m, <N>h or <N>d): the stop is recorded without an end, until the owner resumes`);
+    if (minutes === 0) { minutes = null; stopWarnings.push('stop: --for must be more than 0: the stop is recorded without an end, until the owner resumes'); }
+    const reason = String(word('reason') ?? '');
     if (reason.length > STOP_REASON_MAX) console.error(`[leeway-mcp] the reason is cut to ${STOP_REASON_MAX} characters`);
     let r;
     try { r = stopSpending({ by: 'cli', reason, minutes }); } catch (e) { console.error(`the stop could not be written to the ledger: ${e.message}`); process.exit(1); }
     cfgWarn();
     const s = spendStop();
     console.log(`${show(s)}\nledger entry ${r.seq}. Every Leeway process on this ledger (MCP server, HTTP, Firewall, gateway) refuses every spend from its next decision on; a small revoke (approve(spender, 0) on a token Leeway knows, docs/STOP.md) still passes. ${stopAdvice(s?.until ?? r.until ?? null).text}`);
+    if (stopWarnings.length) console.error(`[leeway-mcp] warning: ${stopWarnings.join('\n[leeway-mcp] warning: ')}\n${STOP_USAGE}`);
     const line = `Spending STOPPED from the CLI${r.until ? ` (lifts itself at ${r.until.slice(0, 16).replace('T', ' ')} UTC)` : ''}. Only the owner can resume it.${r.reason ? ` ${stopReasonLabel({ by: 'cli', reason: r.reason })}` : ''}`;
     // rate-limited (red team R1): a loop of `leeway-mcp stop` must not flood the owner's channels and bury approval prompts.
     // Counted from the ledger, so it holds across processes: at most 3 stop notifications in any 10 minutes

@@ -139,8 +139,17 @@ try {
   check('`leeway-mcp stop --status` exits 3 and says STOPPED', status.status === 3 && /STOPPED since .* by cli/.test(status.stdout) && /reason given by cli \(their words, not Leeway's\): "drill: agent looped"/.test(status.stdout), `${status.status} ${status.stdout.trim()}`);
   const sj = cli(env1, 'stop', '--status', '--json');
   check('`stop --status --json`', sj.status === 3 && JSON.parse(sj.stdout).stopped === true && JSON.parse(sj.stdout).stop.seq === st.seq);
-  const badFor = cli(env1, 'stop', '--for', '10x');
-  check('`stop --for 10x` is a usage error and writes nothing', badFor.status === 2 && /usage: leeway-mcp stop/.test(badFor.stderr) && ledgerOf(dirA).filter((e) => e.kind === 'spend_stop').length === 1);
+  // since 1.10 (hands-on review 1.10, F3) the panic button fails closed: a --for that is not a duration still stops, without
+  // an end, and warns with the usage line (exit 0). In a folder of its own, so the stop above stays the one in force here
+  {
+    const dirF = path.join(root, 'badfor');
+    fs.mkdirSync(path.join(dirF, 'home'), { recursive: true });
+    const envF = { ...env1, ...stateEnv(dirF) };
+    const badFor = cli(envF, 'stop', '--for', '10x');
+    const stopsF = fs.existsSync(path.join(dirF, 'ledger.jsonl')) ? ledgerOf(dirF).filter((e) => e.kind === 'spend_stop') : [];
+    check('`stop --for 10x` still stops (no end, until the owner resumes), warns with the usage line, exit 0', badFor.status === 0 && /STOPPED since/.test(badFor.stdout) && /is not a duration/.test(badFor.stderr) && /usage: leeway-mcp stop/.test(badFor.stderr) && stopsF.length === 1 && !stopsF[0].until, `${badFor.status} ${badFor.stderr.slice(0, 200)}`);
+    check('... and the stop in the first folder is untouched', ledgerOf(dirA).filter((e) => e.kind === 'spend_stop').length === 1);
+  }
 
   // forged resumes by hand: a bad signature, or a resume naming a stop that is not in this ledger, lift nothing
   appendByHand(dirA, { at: new Date().toISOString(), day: new Date().toISOString().slice(0, 10), kind: 'spend_resume', upTo: st.seq, upToHash: st.hash, by: 'cli', proof: { via: 'owner', sig: Buffer.alloc(64, 7).toString('base64') } });

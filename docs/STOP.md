@@ -17,6 +17,12 @@ leeway-mcp resume                                    # owner only: asks for the 
 `stop` and `stop --status` work even when `config.env` is invalid (they warn about the file); every other command,
 `resume` included, still refuses to run until the configuration is fixed.
 
+`stop` also never refuses on a typo (since 1.10): a mistyped or unknown option (`stop -f`, `stop --resaon x`), an
+option without its value, or a `--for` that is not a duration (`--for 30`, `--for 2q`, `--for 0m`) still records the
+stop, and then prints a warning on stderr that names the problem, with the usage line. Exit 0, as for any recorded
+stop. A bad `--for` stops without an end: only the owner's resume lifts it. `stop --status` only reads, and refuses an
+unknown option with exit 2 like every other command ([EXIT_CODES.md](EXIT_CODES.md)).
+
 The circuit breaker ([BREAKER.md](BREAKER.md), `LEEWAY_BREAKER=on`) pulls the same switch by itself when money leaves
 too fast or the agent keeps failing or being refused: its stop is `by: breaker`, and only you lift it, like any other.
 

@@ -44,6 +44,7 @@ export const OPTIONS = Object.freeze({
   },
   radar: { value: V('days'), flag: V('json') },
   digest: { subs: { preview: { flag: V('json') }, 'send-now': { flag: V('json', 'force') } } },
+  // `stop` (not `stop --status`) never refuses on an option: it records the stop and warns (index.js; review 1.10, F3)
   stop: { value: V('for', 'reason'), flag: V('status', 'json') },
   resume: {},
   intent: { bare: 'list', subs: { list: NONE, show: NONE, end: NONE, approve: TEAM_VOTE, deny: TEAM_VOTE } },
@@ -172,9 +173,9 @@ const shown = (s) => String(s).replace(/[^\x20-\x7e]/g, '?').slice(0, 60);
  * option (`upstream add --arg <a>`) takes the next word whatever it is; an optional-value option takes it only when it
  * is not an option. `--name=value` is not a form any command reads: it is unknown, with the hint. Words that are not
  * options (subcommands, ids, amounts, a lone `-`) are left to the command. Commands not in the table ('self', help,
- * stdio) are not checked here.
+ * stdio) are not checked here. `tail` ends the message ("nothing was done"; `stop` says the stop is recorded anyway).
  */
-export function unknownOption(cmd, args) {
+export function unknownOption(cmd, args, { tail = 'nothing was done' } = {}) {
   const top = specFor(cmd);
   if (!top || top === 'self') return null;
   // `init --template <name> ...` runs `template apply`, which knows the template's own prompt options and checks them
@@ -190,7 +191,7 @@ export function unknownOption(cmd, args) {
     if (name !== null && raw.has(name)) { i++; continue; }
     if (name !== null && value.has(name)) {
       const next = args[i + 1] == null ? null : String(args[i + 1]);
-      if (next == null || next.startsWith('--') || next.trim() === '') return `${cmd}: ${shown(a)} needs a value${next == null ? '' : next.trim() === '' ? ' (it is empty)' : ` (the next word, ${shown(next)}, is an option)`}; nothing was done`;
+      if (next == null || next.startsWith('--') || next.trim() === '') return `${cmd}: ${shown(a)} needs a value${next == null ? '' : next.trim() === '' ? ' (it is empty)' : ` (the next word, ${shown(next)}, is an option)`}; ${tail}`;
       i++;
       continue;
     }
@@ -204,7 +205,7 @@ export function unknownOption(cmd, args) {
       : see ? ` (did you mean --${see[0]}? --${shown(base)} is ${see[1]})`
         : sib.length ? ` (it is an option of ${sib.join(', ')}${(() => { const c = closest(base, known); return c && c !== base ? `; did you mean --${c}?` : ''; })()})`
           : (() => { const c = closest(base, known); return c ? ` (did you mean --${c}?)` : ''; })();
-    return `${cmd}: unknown option ${shown(a)}${here}${hint}; nothing was done`;
+    return `${cmd}: unknown option ${shown(a)}${here}${hint}; ${tail}`;
   }
   return null;
 }
