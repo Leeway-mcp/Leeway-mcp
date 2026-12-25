@@ -22,7 +22,7 @@
 //   leeway-mcp grant propose <counterparty> <usd> <hours> | session propose ... | grant approve|deny|withdraw|revoke <id> | grant proposals
 //                                    --as <approver> [--server <url>]   distributed-team grants (LEEWAY_TEAM_GRANTS=preview)
 //   leeway-mcp radar [--days 7] [--json]   spend radar: analytics and anomaly alerts from the verified ledger
-//   leeway-mcp digest preview [--json] | send-now [--force]   Leeway Week: the weekly owner digest (docs/DIGEST.md)
+//   leeway-mcp digest preview [--json] | send-now [--force]   the weekly owner digest in Telegram (docs/DIGEST.md)
 //   leeway-mcp stop [--reason <text>] [--for 30m|2h|1d] | stop --status [--json] | resume   the stop switch: anyone may stop
 //                                    every spend in every process on this ledger; only the owner resumes (docs/STOP.md)
 //   leeway-mcp watch [--json] [--since 2h|today|all] [--no-color] [--no-follow]   live, read-only view of the decisions
@@ -784,13 +784,13 @@ switch (cmd) {
     break;
   }
   case 'digest': {
-    // Leeway Week (digest.js, docs/DIGEST.md): preview prints the digest of the 7 whole UTC days before today, as the owner
+    // the weekly owner digest, "Your agents this week" (digest.js, docs/DIGEST.md): preview prints the digest of the 7 whole UTC days before today, as the owner
     // chat would get it; send-now sends it to the Telegram owner chat at once (once per week: --force sends it again)
     const D = await import('./digest.js');
     const sub = argv[argv.indexOf('digest') + 1];
     if (configErrors.length) { console.error(`[leeway-mcp] the configuration is invalid:\n  ${configErrors.map(printable).join('\n  ')}`); process.exit(1); }
     if (sub === 'preview') {
-      const d = D.composeDigest({ end: Date.now() });
+      const d = D.composeDigest({ end: Date.now(), skipped: D.previousWeekGap(D.readDigestState(), D.weekEndingAt(Date.now())) });
       const r = D.renderDigest(d);
       if (argv.includes('--json')) console.log(JSON.stringify({ digest: d, html: r.html, keyboard: r.keyboard }, null, 2));
       else {
@@ -804,7 +804,7 @@ switch (cmd) {
       if (!telegramEnabled) { console.error('no Telegram owner chat: set LEEWAY_TELEGRAM_BOT_TOKEN and LEEWAY_TELEGRAM_CHAT_ID (or run `leeway-mcp digest preview`)'); process.exit(1); }
       const r = await D.deliverWeek({ end: Date.now(), by: 'send-now', force: argv.includes('--force') });
       if (argv.includes('--json')) console.log(JSON.stringify({ status: r.status, key: r.key, ...(r.reason && { reason: r.reason }), ...(r.messageId && { messageId: r.messageId }) }));
-      else console.log(r.status === 'sent' ? `sent: Leeway Week ${r.digest?.period?.label ?? r.key} to the Telegram owner chat` : r.status === 'skipped' ? `not sent: ${r.reason} (--force sends it again)` : 'not sent: Telegram did not take the message (check the network, the bot token and the owner chat; `leeway-mcp doctor`)');
+      else console.log(r.status === 'sent' ? `sent: ${D.DIGEST_TITLE}, ${r.digest?.period?.label ?? r.key}, to the Telegram owner chat` : r.status === 'skipped' ? `not sent: ${r.reason} (--force sends it again)` : 'not sent: Telegram did not take the message (check the network, the bot token and the owner chat; `leeway-mcp doctor`)');
       process.exitCode = r.status === 'sent' ? 0 : r.status === 'skipped' ? 0 : 1;
     } else { console.error('usage: leeway-mcp digest preview [--json] | send-now [--force] [--json]'); process.exit(1); }
     break;

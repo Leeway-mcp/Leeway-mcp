@@ -139,6 +139,7 @@ export const STEPS = [
   "node test/policy-v2.js",
   "node test/policy-playground.js",
   "node test/radar.js",
+  "node test/digest.js",
   "node test/incremental-ledger.js",
   "node test/ledger-memory.js",
   "node test/ledger-scale.js",

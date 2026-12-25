@@ -95,7 +95,7 @@ jobs:
       - name: Boot test (offline)
         working-directory: server
         run: node test/boot.js
-      - name: "Leeway Week owner digest (offline: fixture ledgers vs ledger export, UTC week boundaries, once per week across processes, Telegram mock with a made-up token)"
+      - name: "Weekly owner digest (offline: fixture ledgers vs ledger export, UTC week boundaries, once per week across processes, Telegram mock with a made-up token)"
         working-directory: server
         env:
           LEEWAY_CONFIG: none

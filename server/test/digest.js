@@ -1,4 +1,4 @@
-// Leeway Week, the weekly owner digest (digest.js, docs/DIGEST.md). Offline: fixture ledgers with real hash chains, each
+// The weekly owner digest, "Your agents this week" (digest.js, docs/DIGEST.md). Offline: fixture ledgers with real hash chains, each
 // read by the digest in one child process and by `leeway-mcp ledger export` in another (the money figures must be the
 // export's totals, to the cent); the schedule at week, month and year boundaries (UTC only); once per week across
 // restarts and across two processes racing for the same week; failed sends retried at most 3 times; the Telegram Bot API
@@ -99,8 +99,8 @@ const busy = [
 
 /* ---------------- 1. the digest's figures are the export's ---------------- */
 console.log('— figures match `ledger export` (separate processes, the same ledger file)');
-function digestOf(H, end = END, now = end) {
-  const r = spawnSync(process.execPath, [CASE], { env: { ...H.env, DIGEST_END: new Date(end).toISOString(), DIGEST_NOW: new Date(now).toISOString() }, encoding: 'utf8', timeout: 60000 });
+function digestOf(H, end = END, now = end, extra = {}) {
+  const r = spawnSync(process.execPath, [CASE], { env: { ...H.env, DIGEST_END: new Date(end).toISOString(), DIGEST_NOW: new Date(now).toISOString(), ...extra }, encoding: 'utf8', timeout: 60000 });
   try { return JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { return { error: `${r.stdout}${r.stderr}`.slice(-1500) }; }
 }
 function exportOf(H, since, until) {
@@ -168,7 +168,7 @@ check('the money figures are not floats summed: 3 x $0.005 stays $0.015 in the e
 /* ---------------- 2. rendering ---------------- */
 console.log('— rendering');
 const html = bd.html ?? '';
-check('title: bold with an emoji, the week as dates', html.startsWith('<b>📬 Leeway Week</b> · 14–20 Dec 2026\n'));
+check('title: bold with an emoji, the week as dates', html.startsWith('<b>📬 Your agents this week</b> · 14–20 Dec 2026\n') && !/Leeway Week/.test(html));
 check('one blockquote list, an italic version line and an italic call to action', (html.match(/<blockquote>/g) ?? []).length === 1 && /<\/blockquote>\n<i>leeway-mcp 9\.9\.9-test · to update/.test(html) && /<i>The whole week: <code>leeway-mcp radar --days 7<\/code> 👈<\/i>$/.test(html));
 check('figures in the message: spent, top, biggest, held, refused, sessions, STOP, radar, ledger', ['<b>$28.28</b> spent in 10 payments', 'daily limit $50.00', 'Top: <code>0x1234…5678</code> $12.40', 'Biggest payment: $12.40 to <code>0x1234…5678</code>', 'Held for you: 3 · 1 approved · 1 denied', 'Refused by policy: 6 · denylist ×3, daily limit ×1, hard cap ×1, other ×1', 'Sessions: 1 started · $5.83 paid through 1 session', 'STOP: 2 (Telegram, circuit breaker) · 1 lifted', 'Radar: 3 new merchants · 1 new counterparty', `Ledger: verified · ${busy.length} entries · head <code>`].every((s) => html.includes(s)), html);
 check('privacy: no memo, no URL, no reason text, no full address, no token', !/SECRET|evil\.example|APIKEY|https?:|denylist \(|above the daily limit of|exceeds hard cap/.test(html) && !html.includes(ADDR) && !html.includes(ADDR2) && !html.includes(FAKE_TOKEN));
@@ -191,6 +191,35 @@ check('app button: none for a web app URL in a group chat (Telegram refuses web_
 check('labels: a week across months and years', R.rangeLabel('2026-11-30', '2026-12-06') === '30 Nov – 6 Dec 2026' && R.rangeLabel('2026-12-28', '2027-01-03') === '28 Dec 2026 – 3 Jan 2027' && R.rangeLabel('2026-12-14', '2026-12-20') === '14–20 Dec 2026');
 check('short form: an address as 0x1234…5678, a long host cut to 40', R.shortParty(ADDR) === '0x1234…5678' && R.shortParty('a'.repeat(60) + '.example').length === 40);
 check('reason categories', [['exceeds hard cap of $500', 'hard cap'], ['spending is stopped by the owner', 'spending stopped'], ['policy rule "night": no payments at night', 'policy file rule'], ['counterparty 0xab… is a look-alike of 0xab…', 'look-alike address'], ['exceeds the per-transaction limit of $25', 'per-transaction limit'], ['recipient is LISTED (OFAC SDN)', 'sanctions screening'], ['', 'other']].every(([r, c]) => R.reasonCategory(r) === c));
+
+// the radar items: "unusual hours" is left out of the weekly message; a cost-per-call change is never called a price
+{
+  const H = home('quiet-hours', { LEEWAY_RADAR_QUIET_HOURS_UTC: '22-6' });
+  writeLedger(H.log, busy);
+  const r = digestOf(H, END, END, { DIGEST_RADAR: '1' });
+  check('radar raised unusual_hours over the week (quiet hours 22-6, spends at 00:00-04:00 UTC)', r.radarRules?.includes('unusual_hours'), JSON.stringify(r.radarRules ?? r.error));
+  check('"unusual hours" is not in the digest (data or message)', r.digest?.ok === true && !r.digest.unusual.other.some((o) => o.rule === 'unusual_hours') && !/unusual hours/.test(r.html), JSON.stringify(r.digest?.unusual));
+  const h = R.renderDigest({ ...D, unusual: { ...D.unusual, priceChanges: 2 } }, { app: null }).html;
+  check('a cost-per-call change is worded as such, never "price"', h.includes('2 cost-per-call changes on a paid URL') && !/price/i.test(h), h);
+}
+// a skipped week: the next message says so when the ledger has entries in it
+{
+  const r = digestOf(B, END, END, { DIGEST_SKIPPED: '2026-12-14' });
+  check('skipped week before: the note names it and counts its ledger entries (3 in 7–13 Dec)', r.digest?.skippedWeek?.label === '7–13 Dec 2026' && r.digest.skippedWeek.entries === 3 && r.html.includes('⚠️ No weekly message is recorded as sent for 7–13 Dec 2026, and the ledger has 3 entries in that week: <code>leeway-mcp radar --days 14</code>'), JSON.stringify(r.digest?.skippedWeek) + (r.html ?? r.error));
+  const r3 = digestOf(B, END, END, { DIGEST_SKIPPED: '2026-12-07' });
+  check('a skipped key that is not the week just before: no note', r3.digest?.ok === true && r3.digest.skippedWeek === null && !/No weekly message/.test(r3.html));
+  check('no skipped week: no note', D.skippedWeek === null && !/No weekly message/.test(html));
+  const E = home('quiet-before');
+  writeLedger(E.log, busy.filter((b) => b.t >= W0));
+  const r4 = digestOf(E, END, END, { DIGEST_SKIPPED: '2026-12-14' });
+  check('the week before had no ledger entries: no note (nothing was missed)', r4.digest?.ok === true && r4.digest.skippedWeek === null, JSON.stringify(r4.digest?.skippedWeek));
+  const gk = R.weekEndingAt(END);
+  const st = (weeks) => ({ v: 1, weeks: Object.fromEntries(Object.entries(weeks).map(([k, status]) => [k, { status, at: '2026-12-01T00:00:00.000Z', attempts: 1, by: 'schedule' }])) });
+  check('gap: an earlier week sent, the week before missing', JSON.stringify(R.previousWeekGap(st({ '2026-12-07': 'sent' }), gk)) === JSON.stringify({ key: '2026-12-14' }));
+  check('gap: the week before failed every attempt', R.previousWeekGap(st({ '2026-11-30': 'sent', '2026-12-14': 'failed' }), gk)?.key === '2026-12-14');
+  check('gap: none when the week before was sent', R.previousWeekGap(st({ '2026-12-07': 'sent', '2026-12-14': 'sent' }), gk) === null);
+  check('gap: none for a first digest ever (no earlier week sent)', R.previousWeekGap(st({}), gk) === null && R.previousWeekGap(st({ '2026-12-14': 'failed' }), gk) === null);
+}
 
 // snapshots of the rendered messages
 fs.mkdirSync(SNAP, { recursive: true });
@@ -273,6 +302,19 @@ console.log('— once per week');
   check('a record dated in the future is ignored', r.status === 'sent');
   fs.writeFileSync(f5, '{not json');
   check('an unreadable state file reads as empty', JSON.stringify(R.readDigestState(f5)) === JSON.stringify({ v: 1, weeks: {} }));
+  // the gap reaches compose: the week before missing from the state file, an earlier one sent
+  const f7 = path.join(H.st, 'digest-gap.json');
+  fs.writeFileSync(f7, JSON.stringify({ v: 1, weeks: { '2026-12-07': { status: 'sent', at: '2026-12-07T09:01:00.000Z', attempts: 1, by: 'schedule' } } }));
+  const seen = [];
+  r = await R.deliverWeek({ end: t0, now: t0, file: f7, send: okSend, compose: (o) => { seen.push(o.skipped); return D; }, render });
+  check('deliverWeek: the week before not recorded as sent is passed to compose as skipped', r.status === 'sent' && seen[0]?.key === '2026-12-14', JSON.stringify(seen));
+  r = await R.deliverWeek({ end: t0 + 7 * DAY, now: t0 + 7 * DAY, file: f7, send: okSend, compose: (o) => { seen.push(o.skipped); return D; }, render });
+  check('deliverWeek: the next week (the week before sent) has no gap', r.status === 'sent' && seen[1] === null, JSON.stringify(seen));
+  const dd = R.digestDoctor({ cfg: mon9, enabled: true, privateChat: true, file: f7, now: t0 + 7 * DAY + HOUR });
+  check('doctor row names the last week sent', dd[0] === 'ok' && /last sent: 21–27 Dec 2026/.test(dd[1]), dd[1]);
+  fs.writeFileSync(f7, JSON.stringify({ v: 1, weeks: { '2026-12-14': { status: 'sent', at: '2026-12-14T09:01:00.000Z', attempts: 1, by: 'schedule' }, '2026-12-21': { status: 'failed', at: '2026-12-21T09:01:00.000Z', attempts: 2, by: 'schedule' } } }));
+  const df = R.digestDoctor({ cfg: mon9, enabled: true, privateChat: true, file: f7, now: t0 + HOUR });
+  check('doctor row: the last week sent and the failed one after it', df[0] === 'warn' && /last sent: 7–13 Dec 2026 · 14–20 Dec 2026 failed \(2 attempt\(s\)\)/.test(df[1]), df[1]);
   // the tick: due only within 48 hours after the send time, off without Telegram or with mode off
   const tick = (now, over = {}) => R.digestTick({ now, cfg: mon9, enabled: true, file: path.join(H.st, 'digest-tick.json'), send: okSend, compose, render, ...over });
   check('tick before the send time: not due (the week before is past its catch-up window)', (await tick(Date.parse('2026-12-21T08:59:00Z'))).status === 'not-due');
@@ -299,12 +341,12 @@ console.log('— once per week');
   const sends = () => st().calls.filter((c) => c.method === 'sendMessage');
   const s0 = sends()[0]?.body;
   check('send-now: one sendMessage to the owner chat, HTML, no link preview', p.status === 0 && /"status":"sent"/.test(p.stdout) && sends().length === 1 && s0.chat_id === '4242' && s0.parse_mode === 'HTML' && s0.disable_web_page_preview === true, `${p.stdout}${p.stderr}`);
-  check('send-now: the message is the digest, with the Open in app button (startapp=insights)', /^<b>📬 Leeway Week<\/b>/.test(s0?.text) && JSON.stringify(s0?.reply_markup) === JSON.stringify({ inline_keyboard: [[{ text: '📊 Open in app', url: 'https://t.me/LeewayProBot/app?startapp=insights' }]] }));
+  check('send-now: the message is the digest, with the Open in app button (startapp=insights)', /^<b>📬 Your agents this week<\/b>/.test(s0?.text) && JSON.stringify(s0?.reply_markup) === JSON.stringify({ inline_keyboard: [[{ text: '📊 Open in app', url: 'https://t.me/LeewayProBot/app?startapp=insights' }]] }));
   check('send-now: nothing secret in the request body', !JSON.stringify(s0).includes(FAKE_TOKEN) && !/SECRET|evil\.example/.test(JSON.stringify(s0)));
   p = cli('send-now', '--json');
   check('send-now twice in one week: the second is skipped (exit 0), nothing sent', p.status === 0 && /"status":"skipped"/.test(p.stdout) && sends().length === 1, p.stdout + p.stderr);
   p = cli('send-now', '--force');
-  check('send-now --force: sent again', p.status === 0 && /^sent: Leeway Week/.test(p.stdout) && sends().length === 2, p.stdout + p.stderr);
+  check('send-now --force: sent again', p.status === 0 && /^sent: Your agents this week, /.test(p.stdout) && sends().length === 2, p.stdout + p.stderr);
   // Telegram down: exit 1, recorded as failed, doctor warns
   fs.writeFileSync(mock, JSON.stringify({ ...st(), down: true }));
   const H2 = { ...H, env: { ...H.env, LEEWAY_LEDGER_LOG: H.log } };
@@ -312,7 +354,7 @@ console.log('— once per week');
   p = cli('send-now');
   check('Telegram down: not sent, exit 1, the week recorded as failed', p.status === 1 && /not sent: Telegram did not take the message/.test(p.stdout) && R.readDigestState(path.join(H.st, 'digest.json')).weeks[R.weekEndingAt(Date.now()).key]?.status === 'failed', p.stdout + p.stderr);
   const doc = spawnSync(process.execPath, ['--import', MOCK, 'src/index.js', 'doctor'], { env: H2.env, encoding: 'utf8', timeout: 90000 });
-  check('doctor: a warning row for the failed week, with the fix', /! weekly digest\s+weekly, mon 09:00 UTC · last: week of \d{4}-\d{2}-\d{2} failed \(1 attempt\(s\)\) · app button: Mini App link/.test(doc.stdout) && /digest send-now/.test(doc.stdout), doc.stdout.split('\n').filter((l) => /digest/.test(l)).join('\n') || doc.stdout.slice(-800));
+  check('doctor: a warning row for the failed week, with the fix', /! weekly digest\s+weekly, mon 09:00 UTC · none sent yet · [^·]+ \d{4} failed \(1 attempt\(s\)\) · app button: Mini App link/.test(doc.stdout) && /digest send-now/.test(doc.stdout), doc.stdout.split('\n').filter((l) => /digest/.test(l)).join('\n') || doc.stdout.slice(-800));
   fs.writeFileSync(mock, JSON.stringify({ ...st(), down: false }));
   // two processes at the same tick, the same week: exactly one message
   const tickCode = path.join(H.h, 'tick.mjs');
@@ -329,7 +371,7 @@ console.log('— once per week');
   // preview never sends
   const n = sends().length;
   p = cli('preview');
-  check('digest preview prints the digest and the button, sends nothing', p.status === 0 && /📬 Leeway Week · /.test(p.stdout) && /\[button\] 📊 Open in app -> https:\/\/t\.me\/LeewayProBot\/app\?startapp=insights/.test(p.stdout) && /nothing was sent/.test(p.stdout) && sends().length === n, p.stdout + p.stderr);
+  check('digest preview prints the digest and the button, sends nothing', p.status === 0 && /📬 Your agents this week · /.test(p.stdout) && /\[button\] 📊 Open in app -> https:\/\/t\.me\/LeewayProBot\/app\?startapp=insights/.test(p.stdout) && /nothing was sent/.test(p.stdout) && sends().length === n, p.stdout + p.stderr);
   p = cli('preview', '--json');
   let pj = null; try { pj = JSON.parse(p.stdout); } catch { /* */ }
   check('digest preview --json: the digest data, the HTML and the keyboard', pj?.digest?.ok === true && typeof pj.html === 'string' && pj.keyboard.length === 1);

@@ -1,4 +1,4 @@
-// Leeway Week: the owner's weekly digest in the Telegram owner chat (docs/DIGEST.md). Off by default:
+// "Your agents this week": the owner's weekly digest in the Telegram owner chat (docs/DIGEST.md). Off by default:
 // LEEWAY_TELEGRAM_DIGEST=weekly turns it on; LEEWAY_TELEGRAM_DIGEST_DAY (mon..sun, default mon) and
 // LEEWAY_TELEGRAM_DIGEST_UTC_HOUR (0-23, default 9) say when. `leeway-mcp digest preview` prints it here, `digest send-now`
 // sends it at once.
@@ -25,7 +25,9 @@
 //     with its process and is not repeated (the digest is information, not a control: one missing week is better than
 //     two copies). A process that was not running at the send time catches up within 48 hours; after that the week is
 //     skipped, never sent days late. digest.json sits in the agent-writable state folder like radar.json: an agent with
-//     a shell could mark a week as sent (that only silences a summary; nothing is decided from this file).
+//     a shell could mark a week as sent (that only silences a summary; nothing is decided from this file). The next
+//     message names a week that has ledger entries and no message recorded as sent (previousWeekGap), and doctor shows
+//     the last week sent (THREAT_MODEL S68).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +40,8 @@ import { telegramEnabled, telegramChatIsPrivate, sendOwnerCard, escapeTelegramTe
 import { ownerTrustNow } from './probation.js';
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, WEEK = 7 * DAY;
+/** The message title ("Leeway Week" is the channel's Sunday post; this is the owner's own summary). */
+export const DIGEST_TITLE = 'Your agents this week';
 export const DIGEST_DAYS = Object.freeze(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
 const DAY_NAMES = { monday: 'mon', tuesday: 'tue', wednesday: 'wed', thursday: 'thu', friday: 'fri', saturday: 'sat', sunday: 'sun' };
 export const DIGEST_LIMITS = Object.freeze({ catchUpMs: 48 * HOUR, retryMs: 15 * MIN, maxAttempts: 3, staleSendingMs: 2 * MIN, keepWeeks: 26, checkEveryMs: 10 * MIN, firstCheckMs: 60_000 });
@@ -170,7 +174,10 @@ export function reasonCategory(r) {
   for (const [re, label] of REASONS) if (re.test(s)) return label;
   return 'other';
 }
-const RADAR_WORDS = { spend_spike: 'spend spike', denial_burst: 'burst of refusals', limit_probing: 'amounts just under a limit', new_contract_method: 'new contract method', unusual_hours: 'unusual hours', approvals_expired: 'approvals expired unused', link_guessing: 'decision link guessing', sanctioned_address: 'sanctioned address', re_signed_nonce: 're-signed nonce', reserved_at_risk: 'reserved amounts at risk' };
+// rules left out of the weekly message: unusual_hours fires on most active weeks and says little in a summary (radar
+// alerts and `leeway-mcp radar` still show it)
+const RADAR_LEFT_OUT = new Set(['first_counterparty', 'x402_price_change', 'ledger_unverified', 'unusual_hours']);
+const RADAR_WORDS = { spend_spike: 'spend spike', denial_burst: 'burst of refusals', limit_probing: 'amounts just under a limit', new_contract_method: 'new contract method', approvals_expired: 'approvals expired unused', link_guessing: 'decision link guessing', sanctioned_address: 'sanctioned address', re_signed_nonce: 're-signed nonce', reserved_at_risk: 'reserved amounts at risk' };
 const STOP_BY = (by) => (by === 'agent' ? 'the agent' : by === 'breaker' ? 'circuit breaker' : /telegram/i.test(String(by)) ? 'Telegram' : by === 'restored' ? 'restored copy' : 'you');
 
 /**
@@ -180,8 +187,9 @@ const STOP_BY = (by) => (by === 'agent' ? 'the agent' : by === 'breaker' ? 'circ
  * @param {object} [o.snapshot] ledgerSnapshot() by default
  * @param {object} [o.limits]  the policy (daily limit)
  * @param {object|null} [o.stopNow] spendStop() now (a stop in force), or null
+ * @param {object|null} [o.skipped] previousWeekGap(): the week before has no message recorded as sent
  */
-export function composeDigest({ end, now = Date.now(), snapshot = ledgerSnapshot(), limits = policy, stopNow = undefined, owner = undefined, version = VERSION, radarCfg = radarConfig } = {}) {
+export function composeDigest({ end, now = Date.now(), snapshot = ledgerSnapshot(), limits = policy, stopNow = undefined, owner = undefined, version = VERSION, radarCfg = radarConfig, skipped = null } = {}) {
   const wk = weekEndingAt(end ?? now);
   const base = { v: 1, key: wk.key, period: { from: new Date(wk.from).toISOString(), to: new Date(wk.to).toISOString(), fromDay: wk.fromDay, lastDay: wk.lastDay, label: rangeLabel(wk.fromDay, wk.lastDay) }, version };
   if (!snapshot.ok) return { ...base, ok: false, ledger: { ok: false, entries: snapshot.count ?? null, firstBadSeq: snapshot.firstBadSeq ?? null } };
@@ -218,7 +226,13 @@ export function composeDigest({ end, now = Date.now(), snapshot = ledgerSnapshot
   const fresh = alerts.filter((al) => al.rule === 'first_counterparty');
   const isMerchant = (al) => { const e = bySeq.get(al.seqs?.[0]); return ['x402', 'mpp', 'paid_mcp', 'mcp_upstream'].includes(String(e?.tool ?? '')) || /^x402\b/.test(String(e?.memo ?? '')); };
   const others = new Map();
-  for (const al of alerts) if (al.rule !== 'first_counterparty' && al.rule !== 'x402_price_change' && al.rule !== 'ledger_unverified') others.set(al.rule, (others.get(al.rule) ?? 0) + 1);
+  for (const al of alerts) if (!RADAR_LEFT_OUT.has(al.rule)) others.set(al.rule, (others.get(al.rule) ?? 0) + 1);
+  // the week before, when no message for it is recorded as sent (skipped: see previousWeekGap) and the ledger has entries in it
+  let skippedWeek = null;
+  if (skipped && skipped.key === dayOf(wk.from)) {
+    const n = snapshot.entries.filter((en) => { const at = Date.parse(en.at); return at >= wk.from - WEEK && at < wk.from; }).length;
+    if (n) skippedWeek = { key: skipped.key, label: rangeLabel(dayOf(wk.from - WEEK), dayOf(wk.from - DAY)), entries: n };
+  }
   const ownerT = owner === undefined ? (() => { try { return ownerTrustNow(); } catch { return null; } })() : owner;
   return {
     ...base,
@@ -241,6 +255,7 @@ export function composeDigest({ end, now = Date.now(), snapshot = ledgerSnapshot
       other: [...others].map(([rule, n]) => ({ rule, label: RADAR_WORDS[rule] ?? rule.replace(/_/g, ' '), n })),
     },
     owner: ownerT && ownerT.label && !['confirmed', 'none'].includes(ownerT.label) ? { label: ownerT.label, probation: Boolean(ownerT.probation) } : null,
+    skippedWeek,
   };
 }
 
@@ -261,7 +276,7 @@ export function appButton(app, { privateChat = telegramChatIsPrivate() } = {}) {
  * counterparties in <code> so Telegram does not turn a host into a link.
  */
 export function renderDigest(d, { app = digestConfig.app, privateChat } = {}) {
-  const title = `<b>📬 Leeway Week</b> · ${e(d.period.label)}`;
+  const title = `<b>📬 ${DIGEST_TITLE}</b> · ${e(d.period.label)}`;
   const btn = appButton(app, privateChat === undefined ? {} : { privateChat });
   const keyboard = btn ? [[btn]] : [];
   if (!d.ok) {
@@ -289,7 +304,7 @@ export function renderDigest(d, { app = digestConfig.app, privateChat } = {}) {
   const u = d.unusual, news = [];
   if (u.newMerchants) news.push(plural(u.newMerchants, 'new merchant'));
   if (u.newCounterparties) news.push(plural(u.newCounterparties, 'new counterparty', 'new counterparties'));
-  if (u.priceChanges) news.push(`${plural(u.priceChanges, 'price change')} on a paid URL`);
+  if (u.priceChanges) news.push(`${plural(u.priceChanges, 'cost-per-call change')} on a paid URL`);
   for (const o of u.other) news.push(`${o.label}${o.n > 1 ? ` ×${o.n}` : ''}`);
   L.push(news.length ? `🆕 Radar: ${e(news.join(' · '))}` : '🆕 Radar: nothing unusual');
   L.push(`🔐 Ledger: verified · ${e(plural(d.ledger.entries, 'entry', 'entries'))} · head ${code(`${d.ledger.head}…`)}${d.ledger.rewound ? ' · <b>went backwards</b> (run <code>leeway-mcp doctor</code>)' : ''}`);
@@ -297,6 +312,7 @@ export function renderDigest(d, { app = digestConfig.app, privateChat } = {}) {
   const quiet = !d.spent.spends && !h.requested && !d.refused.count && !d.stops.count;
   const html = [
     title,
+    d.skippedWeek ? `⚠️ No weekly message is recorded as sent for ${e(d.skippedWeek.label)}, and the ledger has ${e(plural(d.skippedWeek.entries, 'entry', 'entries'))} in that week: <code>leeway-mcp radar --days 14</code>` : null,
     quiet ? 'A quiet week: no payments, nothing held, nothing refused.' : null,
     `<blockquote>${L.join('\n')}</blockquote>`,
     `<i>leeway-mcp ${e(d.version || '?')} · to update, restart your MCP client on <code>npx -y leeway-mcp@latest</code></i>`,
@@ -335,6 +351,18 @@ function writeDigestState(file, s) {
   fs.writeFileSync(tmp, JSON.stringify({ v: 1, weeks }));
   fs.renameSync(tmp, file);
 }
+/**
+ * The week before `wk` when digest.json has no "sent" record for it although earlier weeks were sent (the process was
+ * down past the catch-up window, every attempt failed, or the record was removed): {key}, or null. composeDigest adds a
+ * note only when the ledger has entries in that week. A first digest ever gets no note. A planted "sent" record is not
+ * caught here (THREAT_MODEL S68): doctor shows the last week sent.
+ */
+export function previousWeekGap(state, wk) {
+  const prev = dayOf(wk.from);
+  const keys = Object.keys(state?.weeks ?? {});
+  if (state.weeks[prev]?.status === 'sent') return null;
+  return keys.some((k) => k < prev && state.weeks[k].status === 'sent') ? { key: prev } : null;
+}
 /** Whether week `key` may be (re)sent now: never sent, or failed with attempts left and the retry pause over. */
 function claimable(w, now, force) {
   if (!w || force) return true;
@@ -355,14 +383,15 @@ export async function deliverWeek({ end, now = Date.now(), by = 'schedule', forc
     const s = readDigestState(file, now);
     const w = s.weeks[wk.key];
     if (!claimable(w, now, force)) return { ok: false, w };
+    const gap = previousWeekGap(s, wk);
     s.weeks[wk.key] = { status: 'sending', at: new Date(now).toISOString(), attempts: (w?.status === 'failed' && !force ? w.attempts : 0) + 1, by };
     writeDigestState(file, s);
-    return { ok: true, attempts: s.weeks[wk.key].attempts };
+    return { ok: true, attempts: s.weeks[wk.key].attempts, gap };
   }, lock, { waitMs: 5000 });
   if (!claim.ok) return { status: 'skipped', key: wk.key, reason: claim.w?.status === 'sent' ? `already sent ${claim.w.at.slice(0, 16).replace('T', ' ')} UTC` : claim.w?.status === 'sending' ? 'being sent by another process (or lost with it)' : `failed ${claim.w?.attempts} time(s); next try after ${DIGEST_LIMITS.retryMs / MIN} min` };
   let digest = null, out = null, messageId = null;
   try {
-    digest = compose({ end: wk.to, now });
+    digest = compose({ end: wk.to, now, skipped: claim.gap });
     out = render(digest);
     messageId = await send(out.html, out.keyboard);
   } catch { messageId = null; }
@@ -398,6 +427,7 @@ export function startDigest({ cfg = digestConfig } = {}) {
   return true;
 }
 
+const weekOfKey = (k) => { const t = Date.parse(`${k}T00:00:00Z`); return rangeLabel(dayOf(t - WEEK), dayOf(t - DAY)); };
 /** The doctor row: [state ('ok'|'warn'|'off'), text, fix?]. */
 export function digestDoctor({ cfg = digestConfig, enabled = telegramEnabled, privateChat = telegramChatIsPrivate(), file = defaultStateFile(), now = Date.now() } = {}) {
   const when = `${cfg.dayName} ${String(cfg.hour).padStart(2, '0')}:00 UTC`;
@@ -407,7 +437,8 @@ export function digestDoctor({ cfg = digestConfig, enabled = telegramEnabled, pr
   const keys = Object.keys(s.weeks).sort();
   const last = keys.length ? s.weeks[keys.at(-1)] : null;
   const btn = !cfg.app ? 'no app button (LEEWAY_MINIAPP_URL unset)' : cfg.app.kind === 'link' ? 'app button: Mini App link' : privateChat ? 'app button: web_app' : 'no app button: a web_app button needs a private chat (use a https://t.me/<bot>/<app> link)';
-  const lastText = last ? `last: week of ${keys.at(-1)} ${last.status}${last.status === 'failed' ? ` (${last.attempts} attempt(s))` : ''}` : 'none sent yet';
+  const lastSent = keys.filter((k) => s.weeks[k].status === 'sent').at(-1);
+  const lastText = `${lastSent ? `last sent: ${weekOfKey(lastSent)}` : 'none sent yet'}${last && keys.at(-1) !== lastSent ? ` · ${weekOfKey(keys.at(-1))} ${last.status}${last.status === 'failed' ? ` (${last.attempts} attempt(s))` : ''}` : ''}`;
   const next = new Date(nextSlotAfter(now, cfg)).toISOString().slice(0, 16).replace('T', ' ');
   if (last?.status === 'failed') return ['warn', `weekly, ${when} · ${lastText} · ${btn}`, 'check that Telegram is reachable; `leeway-mcp digest send-now` tries at once'];
   return ['ok', `weekly, ${when} · next ${next} UTC · ${lastText} · ${btn}`];
