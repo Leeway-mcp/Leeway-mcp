@@ -23,6 +23,12 @@ names `LEEWAY_X402_POST`, and nothing is requested: a POST is never sent as a GE
 does not declare; Leeway reads them from the call first.) The same refusal, naming `x402_pay`, comes from `x402_quote`
 on a server whose tools have no `x402_pay`. `method: "GET"` alone is what the tools do anyway and runs.
 
+That check runs inside the MCP SDK's call path, so Leeway proves it once per process: a throwaway in-memory server
+with the same check takes one call with an undeclared `method: "POST"` and must see it. If it does not (an SDK
+version that no longer passes calls that way), every x402 call that asks for POST is refused, the server start prints
+a WARNING and `doctor` shows an `x402 POST` problem row; with the preview off, a method an agent passes then cannot be
+seen at all, which the warning says. Reinstall the SDK version the release was built with (`npm ci`).
+
 `leeway-mcp doctor` shows an `x402 POST` line when either is set: the hosts listed, a preview that is on with no host
 (nothing can be sent), a list with the preview off (not used), and any entry that is not `host[:port]` (it never
 matches).

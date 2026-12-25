@@ -531,6 +531,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else if (postOn) ok('x402 POST', `preview on: x402_pay and x402_quote send agent-written bodies (at most ${POST_BODY_MAX_BYTES / 1024} KiB, shown on the approval card, their SHA-256 bound and recorded) to ${hosts.length} listed host${hosts.length === 1 ? '' : 's'} only: ${hosts.slice(0, 8).join(', ')}${hosts.length > 8 ? ', …' : ''}`);
     else if (hosts.length) warn('x402 POST', `LEEWAY_X402_POST_HOSTS lists ${hosts.length} host${hosts.length === 1 ? '' : 's'} but the preview is off (LEEWAY_X402_POST): every request is a GET, the list is not used`, 'set LEEWAY_X402_POST=preview in the MCP client config env to send POST bodies, or remove the list');
     if (malformed.length) warn('x402 POST', `LEEWAY_X402_POST_HOSTS: ${malformed.slice(0, 4).map((h) => JSON.stringify(printable(h.slice(0, 80)))).join(', ')} ${malformed.length === 1 ? 'is' : 'are'} not host or host:port: never matched`, 'write each entry as the URL names its host (texel.example or api.example:8443), no scheme, path or wildcard');
+    // re-review 1.10, R5: the check that sees POST arguments a tool does not declare runs inside the MCP SDK's call path;
+    // a self-check proves the SDK passes calls through it. Shown only when it fails (then every POST is refused)
+    const { postArgSelfCheck } = await import('./tools.js');
+    const pc = await postArgSelfCheck();
+    if (!pc.ok) bad('x402 POST', `the argument check is not in the MCP SDK's call path (${pc.why}): every x402 call that asks for POST is refused, and with LEEWAY_X402_POST off a method an agent passes cannot be seen (the call runs as a GET)`, 'install the @modelcontextprotocol/sdk version this leeway-mcp was released with (`npm ci` from its package-lock), or report the SDK version');
   }
   // x402 Endpoint Facts (LEEWAY_X402_INDEX): facts for policy-file rules (read on use, not here). Whoever serves it decides
   // whether those rules fire, so doctor names the source, the pinned key and a file other accounts may edit

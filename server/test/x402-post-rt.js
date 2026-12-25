@@ -299,6 +299,36 @@ async function mcp(opts = {}) {
   process.env.LEEWAY_X402_POST = before;
 }
 
+/* ---------------- re-review 1.10, R5: the Q4 check must be in the SDK's call path, or every POST is refused ---------------- */
+{
+  check('R5: with the installed SDK the self-check passes (the wrapper sees an undeclared method: "POST")', (await TOOLS.postArgSelfCheck()).ok === true);
+  // an SDK that keeps validateToolInput but never calls the instance's (the wrapper is set and silently not used)
+  const { McpServer } = await import('@modelcontextprotocol/sdk/server/mcp.js');
+  class NoWrapperSdk extends McpServer {
+    constructor(...a) { super(...a); const orig = McpServer.prototype.validateToolInput; Object.defineProperty(this, 'validateToolInput', { get: () => orig, set: () => {}, configurable: true }); }
+  }
+  TOOLS._mcpServerClassForTest(NoWrapperSdk);
+  const chk = await TOOLS.postArgSelfCheck();
+  check('R5: an SDK that never calls the wrapper fails the self-check, with the reason', chk.ok === false && /did not pass a call through McpServer\.validateToolInput/.test(chk.why ?? ''), JSON.stringify(chk));
+  const sim = await mcp({});
+  const n0 = seen.length;
+  const p = await sim.call('x402_pay', { url: `${base}/gen?price=900`, method: 'POST', body: { prompt: 'r5' } });
+  const q = await sim.call('x402_quote', { url: `${base}/gen?price=900`, method: 'POST', body: { prompt: 'r5' } });
+  const ct = await sim.call('x402_quote', { url: `${base}/gen?price=900`, content_type: 'text/plain', method: 'POST' });
+  check('R5: fail closed: with the preview on, x402_pay and x402_quote with method POST are refused, naming the reason; nothing requested', p.status === 'blocked' && q.status === 'blocked' && ct.status === 'blocked' && /could not confirm that it sees the arguments/.test(p.reason ?? '') && /could not confirm/.test(q.reason ?? '') && seen.length === n0, why(p));
+  const g = await sim.call('x402_quote', { url: `${base}/gen?price=900`, method: 'GET' });
+  check('R5: a GET still runs', g.status !== 'blocked' && seen.length === n0 + 1 && seen.at(-1).method === 'GET', why(g));
+  const tl = sim.tools.find((t) => t.name === 'x402_quote');
+  check('R5: the tool list does not change (the POST arguments stay declared with the preview on)', Object.keys(tl?.inputSchema?.properties ?? {}).sort().join(',') === 'body,content_type,method,url');
+  await sim.close();
+  const { doctor } = await import('../src/console.js');
+  const lines = [];
+  await doctor({ env: { ...process.env, LEEWAY_RPC_BASE: 'http://127.0.0.1:9', LEEWAY_RPC_BASE_SEPOLIA: 'http://127.0.0.1:9', LEEWAY_RPC_ETHEREUM: 'http://127.0.0.1:9' }, out: (l) => lines.push(String(l)), health: true });
+  check('R5: doctor shows the failed check as a problem row', lines.some((l) => /x402 POST\s+the argument check is not in the MCP SDK's call path/.test(l)), lines.filter((l) => /x402/.test(l)).join(' | ').slice(0, 300));
+  TOOLS._mcpServerClassForTest(null);
+  check('R5: the real SDK passes again after the hook is reset', (await TOOLS.postArgSelfCheck()).ok === true);
+}
+
 merchant.close();
 fs.rmSync(dir, { recursive: true, force: true });
 if (failed) { console.log(`\n${failed} x402 POST red-team check(s) failed`); process.exit(1); }

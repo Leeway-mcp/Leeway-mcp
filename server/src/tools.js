@@ -1,5 +1,7 @@
 // Tool registry. createServer() builds a fresh MCP server; stdio uses one, HTTP mode one per request.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { z } from 'zod';
 import * as data from './data.js';
 import { evaluate, report, verifyLedger, verifyLedgerFull, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, activePolicyFile, normCounterparty, agentBudget, recipientRuleActive } from './policy.js';
@@ -55,7 +57,63 @@ const postGiven = (raw) => POST_KEYS.filter((k) => Object.hasOwn(raw, k) && !(k 
 export const POST_OFF_REFUSAL = 'x402 POST is disabled on this server (LEEWAY_X402_POST is not set to preview): method "POST", body and content_type are not taken, and a POST is never sent as a GET. Nothing was requested';
 export const POST_NO_PAY_REFUSAL = 'x402_quote takes method "POST", body and content_type only where x402_pay is available too, and this server\'s tools have no x402_pay: a POST is never sent as a GET. Nothing was requested';
 const undeclaredPost = new WeakMap();
+// re-review 1.10, R5: the note above depends on the SDK calling McpServer.validateToolInput on the instance. A later SDK
+// may keep the method and stop calling it; then a POST would quietly become a GET again. postArgSelfCheck() proves it
+// once per process: a throwaway server with the same wrapper takes one MCP call (in memory) with `method: "POST"` that
+// its schema does not declare, and the wrapper must see it. Until it has passed, and for good if it fails, every x402
+// call that asks for a POST is refused (fail closed), and the server start and `doctor` say why
+const POST_UNCHECKED_REFUSAL = (why) => `x402 POST is not available: Leeway could not confirm that it sees the arguments of an MCP call (${why}), so a call that asks for POST is refused rather than risk sending it as a GET. Nothing was requested`;
+let McpServerImpl = McpServer;
+let postArgCheck = null;
+/** Test hook: build servers (and the self-check) with another McpServer class; null restores the SDK's. */
+export function _mcpServerClassForTest(cls) { McpServerImpl = cls ?? McpServer; postArgCheck = null; }
+// wraps validateToolInput: `seen(parsed, keys)` gets the POST arguments of an x402 call that its schema dropped
+function watchPostArgs(server, seen) {
+  const validate = server.validateToolInput;
+  if (typeof validate !== 'function') return false;
+  server.validateToolInput = async function (tool, raw, name) {
+    const parsed = await validate.call(this, tool, raw, name);
+    if ((name === 'x402_quote' || name === 'x402_pay') && raw && typeof raw === 'object' && parsed && typeof parsed === 'object') {
+      const extra = postGiven(raw).filter((k) => !Object.hasOwn(parsed, k));
+      if (extra.length) seen(parsed, extra);
+    }
+    return parsed;
+  };
+  return true;
+}
+/** Whether the SDK passes MCP calls through the wrapper (once per process): { ok: true } or { ok: false, why }. */
+export function postArgSelfCheck() {
+  return (postArgCheck ??= (async () => {
+    let s = null, c = null;
+    try {
+      s = new McpServerImpl({ name: 'leeway-selfcheck', version: '0' });
+      let saw = false;
+      if (!watchPostArgs(s, (_parsed, keys) => { if (keys.includes('method')) saw = true; })) return { ok: false, why: 'the MCP SDK has no McpServer.validateToolInput' };
+      s.registerTool('x402_quote', { description: 'self-check', inputSchema: { url: z.string() } }, async () => ({ content: [{ type: 'text', text: 'ok' }] }));
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await s.connect(b);
+      c = new Client({ name: 'leeway-selfcheck', version: '0' });
+      await c.connect(a);
+      await c.callTool({ name: 'x402_quote', arguments: { url: 'https://selfcheck.invalid/', method: 'POST' } });
+      return saw ? { ok: true } : { ok: false, why: 'the MCP SDK did not pass a call through McpServer.validateToolInput' };
+    } catch (e) {
+      return { ok: false, why: `the self-check did not run: ${String(e?.message ?? e).slice(0, 160)}` };
+    } finally {
+      await c?.close().catch(() => {}); await s?.close().catch(() => {});
+    }
+  })());
+}
 const postRefusal = (args, payAvailable) => (undeclaredPost.has(args) ? (x402PostOn() && !payAvailable ? POST_NO_PAY_REFUSAL : POST_OFF_REFUSAL) : null);
+// a call that asks for a POST (a method other than GET, a body or a content type it was given) while the self-check has
+// not passed: refused (R5). With the preview off such arguments never reach here (the SDK drops them): see the warning
+const asksPost = (args) => (args?.method !== undefined && String(args.method).trim().toUpperCase() !== 'GET') || args?.body !== undefined || args?.content_type !== undefined;
+async function postGate(args, payAvailable) {
+  const no = postRefusal(args, payAvailable);
+  if (no) return no;
+  if (!asksPost(args)) return null;
+  const chk = await postArgSelfCheck();
+  return chk.ok ? null : POST_UNCHECKED_REFUSAL(chk.why);
+}
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
@@ -101,21 +159,14 @@ const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancec
  *   `log`: where the elicitation answers are logged (never the URL).
  */
 export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools, elicit = false, log = () => {} } = {}) {
-  const server = new McpServer({ name: 'leeway-mcp', version: '1.9.1' });
+  const server = new McpServerImpl({ name: 'leeway-mcp', version: '1.9.1' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
   // the POST arguments an x402 call gave that its schema does not take (Q4 above), read from the raw call before the
-  // SDK strips them (undeclaredPost, keyed by the parsed arguments object the tool receives)
-  const validate = server.validateToolInput;
-  if (typeof validate !== 'function') throw new Error('MCP SDK: McpServer.validateToolInput is missing (x402 POST arguments could not be checked)');
-  server.validateToolInput = async function (tool, raw, name) {
-    const parsed = await validate.call(this, tool, raw, name);
-    if ((name === 'x402_quote' || name === 'x402_pay') && raw && typeof raw === 'object' && parsed && typeof parsed === 'object') {
-      const extra = postGiven(raw).filter((k) => !Object.hasOwn(parsed, k));
-      if (extra.length) undeclaredPost.set(parsed, extra);
-    }
-    return parsed;
-  };
+  // SDK strips them (undeclaredPost, keyed by the parsed arguments object the tool receives). Whether the SDK really
+  // calls the wrapper is proved once per process (postArgSelfCheck, R5); a missing method fails that check
+  watchPostArgs(server, (parsed, keys) => undeclaredPost.set(parsed, keys));
+  postArgSelfCheck();
   const ctx = contextFor(agent);
   const bind = agent?.bindId ?? null;
   // portable mandates (preview): publish the policy this server runs, so the owner's terminal can compare a mandate
@@ -375,7 +426,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     // hands-on review 1.10, Q3: with the POST preview on, a quote can send an unpaid POST, which has effects at the
     // merchant, so the tool is not read-only then. Off (the default) it stays READ, byte-identical to 1.9.0
     annotations: quotePost && x402PostOn() ? QUOTE_POST : READ,
-  }, safe((args) => { const no = postRefusal(args, quotePost); return no ? { url: args.url, status: 'blocked', paywalled: false, reason: no, error: no } : quoteX402(ctx, { url: args.url, ...(quotePost && postOf(args)) }); }));
+  }, safe(async (args) => { const no = await postGate(args, quotePost); return no ? { url: args.url, status: 'blocked', paywalled: false, reason: no, error: no } : quoteX402(ctx, { url: args.url, ...(quotePost && postOf(args)) }); }));
 
   server.registerTool('spending_report', {
     title: 'Agent spending report',
@@ -690,7 +741,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
     },
     annotations: WRITE,
     // the idempotency key binds every argument (method, body and content_type included): the same key with another body is refused
-  }, safe((args) => postRefusal(args, true) ? { status: 'blocked', reason: postRefusal(args, true) } : idempotent(mine, 'x402_pay', args, () => payX402(ctx, { url: args.url, maxUsd: args.max_usd, approvalId: args.approval_id, ...(mpp && args.protocol && { protocol: args.protocol }), ...postOf(args) }))));
+  }, safe(async (args) => { const no = await postGate(args, true); return no ? { status: 'blocked', reason: no } : idempotent(mine, 'x402_pay', args, () => payX402(ctx, { url: args.url, maxUsd: args.max_usd, approvalId: args.approval_id, ...(mpp && args.protocol && { protocol: args.protocol }), ...postOf(args) })); }));
 
   // LEEWAY_PAID_MCP=preview (paidmcp.js, docs/design/paid-mcp-tools.md): registered only with the flag on; off, the tool
   // list is unchanged

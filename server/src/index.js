@@ -123,7 +123,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { createServer } from './tools.js';
+import { createServer, postArgSelfCheck } from './tools.js';
 import { initWallet, loadAccount, execution, keyFile, keyStore, signerSettings } from './wallet.js';
 import { decide, listApprovals, olderPendingApprovals, OLDER_PENDING_ORDER, getApproval, approvalArguments } from './approvals.js';
 import { screeningOffWarning } from './sanctions.js';
@@ -262,6 +262,9 @@ const opt = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 
 // every value of a repeatable option: --merchant a.com --merchant b.com (each may also be a comma list)
 const opts = (name) => argv.flatMap((a, i) => (a === `--${name}` && argv[i + 1] ? argv[i + 1].split(',') : [])).map((x) => x.trim()).filter(Boolean);
 const log = (...a) => console.error('[leeway-mcp]', ...a);
+// the x402 POST argument check (tools.js postArgSelfCheck, re-review 1.10, R5): a warning at server start when the MCP SDK
+// does not pass calls through it (then every x402 call that asks for POST is refused)
+const postArgWarning = () => postArgSelfCheck().then((r) => { if (!r.ok) console.error(`[leeway-mcp] WARNING: the x402 POST argument check is not in the MCP SDK's call path (${r.why}): every x402 call that asks for POST is refused, and with LEEWAY_X402_POST off a method an agent passes cannot be seen (the call runs as a GET). Install the SDK version this release was built with (npm ci).`); }, () => {});
 // The Owner Console link (preview, ownerconsole/link.js): with LEEWAY_CONSOLE=preview only (otherwise the link module is
 // not even loaded). It connects once a paired device can act: at start, or when one is paired while the server runs (a
 // file watch, no connection before). A stop and an approval from the phone are told on the owner's other channels
@@ -2588,6 +2591,7 @@ switch (cmd) {
     startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment; before the tools are registered
     // elicit: chat-client approvals (preview, elicit.js) are a stdio-only feature; HTTP mode never sends them
     const server = createServer({ agent, elicit: true, log });
+    postArgWarning(); // re-review 1.10, R5: the x402 POST argument check is in the SDK's call path, or a warning
     await startAnchor({ log }); // the ledger head pinned in the Telegram owner chat, read before any tool call (tganchor.js)
     await server.connect(new StdioServerTransport());
     // a Gateway hold that lapsed while no Leeway process ran is booked now, so the ledger has the spend the limits count
@@ -2768,6 +2772,7 @@ async function serveHttp() {
   });
   await startAnchor({ log }); // the ledger head pinned in the Telegram owner chat, read before any request (tganchor.js)
   await new Promise((ok) => srv.listen(port, host, ok));
+  postArgWarning(); // re-review 1.10, R5
   bookLapsedReservations(); // as in stdio mode
   startTelegramPolling(); startResumeNotifier();
   startRadar();
