@@ -1,4 +1,47 @@
-# Release checklist: Leeway MCP 1.9.0 (owner steps, in order)
+# Release checklist: Leeway MCP 1.9.1 (owner steps, in order)
+
+## 1.9.1, a patch release on 1.9.0
+
+The release branch is **`release/1.9.1`** (worktree `D:\leeway-wt-rel-191`, in the repository `D:\leeway-release152`),
+made from `next/1.9.1-b`, on top of the 1.9.0 release (`efe3bc6a`) and its `INTEGRITY['1.9.0']` commit (`8708a58c`).
+Sections 0 to 9 below are the 1.9.0 checklist. For 1.9.1 follow them from step 1 with these substitutions, except
+where this section says otherwise:
+
+| In the 1.9.0 steps | For 1.9.1 |
+|---|---|
+| `1.9.0`, `v1.9.0`, `INTEGRITY['1.9.0']` | `1.9.1`, `v1.9.1`, `INTEGRITY['1.9.1']` (after `'1.9.0'`) |
+| `release/1.9.0-main`, worktree `D:\leeway-wt-190-main` | `release/1.9.1`, worktree `D:\leeway-wt-rel-191` |
+| the fresh clone `D:\leeway-release190` | `D:\leeway-release191` (`git clone --branch release/1.9.1 D:/leeway-release152 D:/leeway-release191`) |
+| `D:\leeway-tmp\publish-190`, `publish-190.ps1` | `D:\leeway-tmp\publish-191`, the kit in `D:\leeway-review\rel-191\` |
+| plugin 1.1.5 | plugin 1.1.6 |
+
+What does not apply to 1.9.1: step 0 (the 1.5.4 port, the transplant reviews and the owner decisions were 1.9.0's);
+the "available from 1.9.0" labels, `LAB_VERSION` and `MERCHANT_RELEASE` (they name the release that first carried the
+lab features and stay `1.9.0`); the 1.9.0 banners, the DRAFT comment and the ROADMAP placeholders of step 2.
+
+- [ ] **Hands-on review** of the release candidate: `D:\leeway-review\pkg11-191b\HANDSON-191.md` (SHIP WITH NOTES on
+  `cea6d39b`; F1 is reworded and F6 is the release commit).
+- [ ] **The release commit** "Release 1.9.1" (one commit on `release/1.9.1`): the version fields of the table "Version
+  fields" below, the plugin 1.1.6 (`plugin.json`, its README pin and changelog), the CHANGELOG heading
+  `### 1.9.1 · … (<DATE>)`, `docs/releases/v1.9.1.md`, ROADMAP ("Last updated", "Where we are", the 1.9.1 section) and
+  the homepages' latest-release badge, "MCP tools in v1.9.1" and the Leeway MCP JSON-LD `softwareVersion` (EN, ZH, KO
+  in the same commit). The What's new cards stay 1.9.0's. On it, these print nothing:
+
+  ```bash
+  git grep -n -E -e "\"version\": \"1\.(9\.0|[5-8]\.[0-9]+)\"" -e "leeway-mcp@1\.(9\.0|[5-8]\.[0-9]+)" -e "LEEWAY_VERSION:-1\.9\.0" -e "VERSION( =|=) ?'?\"?1\.9\.0" -e "version: '1\.9\.0'" -e "default: \"1\.9\.0" -- server/package.json server/server.json server/mcpb/manifest.json server/Dockerfile deploy/docker/docker-compose.yml claude-plugin/.mcp.json server/src/index.js server/src/tools.js actions/leeway-scan/src/main.mjs actions/leeway-scan/action.yml
+  git grep -n -e "npx -y leeway-mcp@1\.9\.0" -- README.md claude-plugin/README.md
+  git grep -n -e "(unreleased)" -e "2026-12-XX" -- CHANGELOG.md docs/ROADMAP.md docs/releases/v1.9.1.md
+  ```
+
+- [ ] **OFAC list:** dated 2026-12-18; `doctor` warns from 2027-01-17. A refresh changes `server/src/`, so it is its own
+  reviewed commit before the release commit, never part of it.
+- [ ] **Before the INTEGRITY commit (step 4):** in the worktree you commit in, `git symbolic-ref --short HEAD` prints
+  `release/1.9.1` and `git rev-parse HEAD` prints the release commit. `git diff --stat $REL HEAD -- server/` prints
+  nothing afterwards.
+- [ ] **Leeway Guard:** the 1.9.1 Guard fix (GHSA-gpfr) ships only with a Guard build (`extension/manifest.json` is
+  still 0.4.2); `npm publish` does not deliver it. The site's verifier copy ships with the site deploy.
+
+## The 1.9.0 checklist
 
 The release branch is **`release/1.9.0-main`** (worktree `D:\leeway-wt-190-main`, in the repository
 `D:\leeway-release152`). It is built on the rewritten `main` history (`59b2f08d`, the identity scrub of 2026-12-23;

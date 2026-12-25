@@ -2,7 +2,7 @@
 
 ## Server
 
-### 1.9.1 (unreleased)
+### 1.9.1 · The remaining Round 1 fixes, clearer exit codes, command help (2026-12-25)
 
 Fixes for the low-severity [Break Leeway](docs/BREAK_LEEWAY.md) Round 1 reports still open after 1.9.0. Each has a private GitHub security advisory; the details are published there after the release. Credits are GitHub handles.
 
@@ -18,7 +18,7 @@ Fixes for the low-severity [Break Leeway](docs/BREAK_LEEWAY.md) Round 1 reports 
 - Added the example policy `examples/policies/team-treasury-stablecoins.json` (version 2): the team treasury that moves only the listed USDC and USDT contracts, on Base or Ethereum (GHSA-jfrx-43hh-pp6x, Radz91).
 
 **Changed**
-- **One exit-code rule for every command:** 0 done, 1 failed or refused, 2 a usage error (an unknown command, subcommand or option, a missing or malformed argument). Usage errors that exited 1 now exit 2: `stop --for 2q`, `allowances --chain nope` or `--days 0`, `agents bogus`, `key bogus`, `key export` without `--to-file`, `grant` or `session start` with arguments missing, `onchain-limits bogus`, an unknown command, among others. `isolate` swaps its two: a usage error (an unknown option or client, a malformed value) is 2, and a refusal because it cannot run here (no Docker, no systemd, node inside the home folder) is 1. `allowances` keeps 2 for "an allowance could not be read" and gives 2 for a usage error too (no verdict either way); a failure such as no agent wallet is 1, without the usage line. The commands with codes of their own are listed in [docs/EXIT_CODES.md](docs/EXIT_CODES.md).
+- **One exit-code rule:** 0 done, 1 failed or refused, 2 a usage error: an unknown command or subcommand, a missing or malformed argument, and an unknown option for the commands that check their options (`doctor`, `watch`, `try`, `scan`, `isolate`, `allowances`, `new` and `replay` among them). Other commands, such as `ledger verify`, `ledger export`, `stop --status`, `approvals` and `resume`, still ignore an option they do not know and run without it, as in 1.9.0 (`ledger verify --bogus` exits 0); 1.10 is planned to make every command reject one. Usage errors that exited 1 now exit 2: `stop --for 2q`, `allowances --chain nope` or `--days 0`, `agents bogus`, `key bogus`, `key export` without `--to-file`, `grant` or `session start` with arguments missing, `onchain-limits bogus`, an unknown command, among others. `isolate` swaps its two: a usage error (an unknown option or client, a malformed value) is 2, and a refusal because it cannot run here (no Docker, no systemd, node inside the home folder) is 1. `allowances` keeps 2 for "an allowance could not be read" and gives 2 for a usage error too (no verdict either way); a failure such as no agent wallet is 1, without the usage line. The commands with codes of their own are listed in [docs/EXIT_CODES.md](docs/EXIT_CODES.md).
 - **`<command> --help` is a usage block:** the usage lines, what the command does, the options that need a word, its exit codes and its own page in docs/, where it was one usage line and a link to the docs root.
 - **`setup` exits 1 when it is not done:** when its closing `doctor` finds a problem (✗), the owner key is not pinned in any client config, or no owner key is pinned at all. It says why on its last line. Before, it exited 0 in every case.
 - **`resume` with an owner key on probation refuses before it asks for the passphrase**, as `key export` and `key remove` do. It exits 1 with the probation reason, also without a terminal.

@@ -1,15 +1,21 @@
 # Exit codes
 
-Every `leeway-mcp` command follows one rule, so a script can tell a typo from a refusal:
+`leeway-mcp` commands follow one rule, so a script can tell a typo from a refusal:
 
 | Code | Means |
 |---|---|
 | **0** | Done. |
 | **1** | Failed or refused: an owner check that did not pass (no owner key, a wrong passphrase, a key on probation, no terminal), a refusal by the policy or the owner state, a file or the ledger that could not be read or written, an invalid configuration. The message says why, and whether anything changed. |
-| **2** | A usage error: an unknown command, subcommand or option, or an argument that is missing or malformed. Nothing was done. The message ends with the usage of the command. |
+| **2** | A usage error: an unknown command or subcommand, an argument that is missing or malformed, or an unknown option for a command that checks its options (see below). Nothing was done. The message ends with the usage of the command. |
 | **3** and up | Only where a command says so below. |
 
 `leeway-mcp <command> --help` prints what the command does, its usage, its options and its exit codes (exit 0).
+
+**Unknown options.** Not every command checks its options yet. `doctor`, `watch`, `try`, `scan`, `isolate`,
+`allowances`, `new` and `replay`, among others, do: an option they do not know is a usage error (2). Other commands,
+such as `ledger verify`, `ledger export`, `stop --status`, `approvals` and `resume`, ignore an option they do not know
+and run without it, as in 1.9.0 (`leeway-mcp ledger verify --bogus` verifies the ledger and exits 0), so check the
+spelling of an option in a script. 1.10 is planned to make every command reject an unknown option.
 
 ## Commands with codes of their own
 
