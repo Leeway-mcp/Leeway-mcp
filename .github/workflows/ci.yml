@@ -84,6 +84,8 @@ jobs:
           node site/app/shell/test/router.test.mjs
           node site/app/shell/test/ctx.test.mjs
           node site/app/shell/test/tgx.test.mjs
+      - name: "Mini App Settings: the Leeway Week card's view models, sample answers and copy rules (offline)"
+        run: node site/app/screens/settings/test/model.test.mjs
       - name: "Extension unit tests (offline: screening, wrapped calls, EIP-7702 and EIP-5792)"
         run: |
           node extension/test/poison.test.mjs
@@ -307,6 +309,9 @@ jobs:
       - name: "Mini App Daily Break API tests (offline: the server replays each run through the bundled engine)"
         working-directory: community
         run: node crew/test/daily.test.mjs
+      - name: "Leeway Week crew digest tests (offline: fake sender, fixed clock, scratch database; composer, snapshot, scheduler, routes, erasure)"
+        working-directory: community
+        run: node crew/test/digest.test.mjs
       - name: "Burn snapshot, burn payment and Radar bot tests (offline: the homepage burn figures, fake Robinhood Chain RPC and Bot API)"
         working-directory: community
         run: |
