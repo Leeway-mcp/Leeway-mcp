@@ -1,4 +1,4 @@
-// Leeway Week opt-ins, in crew.db (the store's own SQLite file), in a table of their own. A row exists only while the
+// Weekly summary opt-ins, in crew.db (the store's own SQLite file), in a table of their own. A row exists only while the
 // member has the digest ON; turning it off deletes the row. member_id references members(id) ON DELETE CASCADE, and the
 // store runs with foreign_keys=ON and secure_delete=ON, so /delete (store.deleteMemberByTg) erases it with the member.
 // Columns: when it was turned on, the last week sent (the week key, see scheduler.mjs), when, and the week a send is in

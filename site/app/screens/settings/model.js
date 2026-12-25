@@ -1,4 +1,4 @@
-// Settings: pure view models for the "Leeway Week in the bot" card (no DOM, no network), shared by the Settings screen
+// Settings: pure view models for the "Weekly summary in the bot" card (no DOM, no network), shared by the Settings screen
 // and the Crew screen's Alerts tab. Data: GET/POST /app-api/digest/settings and GET /app-api/digest/preview
 // (community/crew/lib/digest/index.mjs). Tested by test/model.test.mjs.
 

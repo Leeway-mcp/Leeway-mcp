@@ -1,4 +1,4 @@
-// Leeway Week for Crew members (lib/digest) test, offline. FAKE bot token, fake Telegram sender, a fixed clock, one
+// Your Crew week, the weekly summary for Crew members (lib/digest) test, offline. FAKE bot token, fake Telegram sender, a fixed clock, one
 // local HTTP listen for the Mini App routes. Covers:
 //   1. compose + render: the sections from fixture alerts / pass / Daily Break / burns / radar, the HTML snapshot
 //      (test/fixtures/digest-crew.snap.html), the quiet week, escaping, masked addresses only, copy rules, the buttons
@@ -73,14 +73,15 @@ check('Wallet Watch: 3 alerts on 2 wallets, by kind (the approval is Allowance G
 check('Allowance Guard: 1 new approval on the masked wallet', /^1 new approval on 0x7a3f…091c · check each one in the app$/i.test(line('guard')), line('guard'));
 check('Crew Pass in grace: days left and the end day', line('pass') === 'grace period, 3 days left (ends 29 Dec)', line('pass'));
 check('Daily Break: played, best rank, streak', line('daily') === 'played 5 of 7 days · best rank #3 · streak 4 days', line('daily'));
-check('Radar: the watched merchant\'s change per call', line('radar') === 'api.weather.example $0.010 → $0.012 per call', line('radar'));
-check('Burns: count and tokens only', /^1 burn this week \(2,500,000 \$LEEWAY\) · [\d,]+ burned in total, \d+\.\d{2}% of supply$/.test(line('burns')), line('burns'));
+check('Radar: the watched merchant\'s cost per call, never "price"', line('radar') === 'api.weather.example: cost per call $0.010 → $0.012', line('radar'));
+check('Burns: count and tokens only', /^1 burn this week \(2,500,000 \$LEEWAY\) · [\d,]+ burned in total$/.test(line('burns')), line('burns'));
 const links = createAppLinks({ enabled: true, botUsername: 'LeewayProBot', sessionSecret: SECRET });
 const msg = renderCrewDigest(model, { links, params: { home: PARAMS.home, alerts: PARAMS.crewAlerts } });
+check('copy: titled "Your Crew week", never "price", no share of supply', /^<b>⚓ Your Crew week<\/b> · /.test(msg.html) && !/Leeway Week/.test(msg.html) && !/price/i.test(msg.html) && !/supply/i.test(msg.html), msg.html);
 const snapFile = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'digest-crew.snap.html');
 if (UPDATE || !fs.existsSync(snapFile)) { fs.mkdirSync(path.dirname(snapFile), { recursive: true }); fs.writeFileSync(snapFile, msg.html + '\n'); console.log(`  (snapshot written: ${snapFile})`); }
 check('HTML matches the snapshot (test/fixtures/digest-crew.snap.html)', fs.readFileSync(snapFile, 'utf8').replace(/\r\n/g, '\n') === msg.html + '\n', msg.html);
-check('layout: bold title with an emoji, one blockquote list, an italic CTA', /^<b>⚓ Leeway Week<\/b> · /.test(msg.html) && (msg.html.match(/<blockquote>/g) || []).length === 1 && /<\/blockquote>\n<i>[^<]+<\/i>/.test(msg.html));
+check('layout: bold title with an emoji, one blockquote list, an italic CTA', /^<b>⚓ Your Crew week<\/b> · /.test(msg.html) && (msg.html.match(/<blockquote>/g) || []).length === 1 && /<\/blockquote>\n<i>[^<]+<\/i>/.test(msg.html));
 check('buttons: "Open in app" -> t.me/LeewayProBot/app?startapp=home, then this week\'s alerts -> crew__alerts', msg.buttons?.length === 2 && msg.buttons[0][0].url === 'https://t.me/LeewayProBot/app?startapp=home' && msg.buttons[0][0].text === 'Open in app' && msg.buttons[1][0].url === 'https://t.me/LeewayProBot/app?startapp=crew__alerts', JSON.stringify(msg.buttons));
 const off = renderCrewDigest(model, { links: createAppLinks({ enabled: false, botUsername: 'LeewayProBot' }) });
 check('links off (CREW_MINIAPP_LINKS unset): no buttons, the CTA names the bot commands', off.buttons === null && /<i>Details: \/alerts and \/status in this chat\.<\/i>/.test(off.html));

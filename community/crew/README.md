@@ -448,7 +448,7 @@ the message and its other buttons do not change. `param` is a Mini App route: `h
 signed-in member's own alerts. `CREW_MINIAPP_BUTTON=web_app` uses an inline `web_app` button on `CREW_MINIAPP_URL`
 instead (private chats only). Tests: `node crew/test/miniapp-home.test.mjs` (part of `npm run test:crew`).
 
-### Leeway Week in the bot (`lib/digest`, `CREW_DIGEST=1`)
+### Your Crew week: the weekly summary in the bot (`lib/digest`, `CREW_DIGEST=1`)
 
 A weekly message for members who turn it on in the Mini App (More › Settings, or the card in Crew › Alerts). Off by
 default: without `CREW_DIGEST=1` nothing is scheduled and the routes answer `503 digest_off`.
@@ -462,7 +462,7 @@ default: without `CREW_DIGEST=1` nothing is scheduled and the routes answer `503
 What one message says, from data this service already has: Wallet Watch alerts of the week on the member's own
 watches (by kind), the approval alerts among them (Allowance Guard), the Crew Pass state and days left (grace, or an
 owner grant), Daily Break days played, best rank and streak, the burns of the week and the total (from
-`site/token/burns.json`: counts and tokens only), and Radar price changes of merchants the member watches when a
+`site/token/burns.json`: counts and tokens only), and Radar cost-per-call changes of merchants the member watches when a
 radar module is wired (`createCrewDigest({ radar })`, optional; no line without it). Never an owner's leeway-mcp
 ledger (it never reaches this service), never a full address, never a value of the token. Bold title, one
 blockquote list, an italic call to action; the "Open in app" buttons come from `CREW_MINIAPP_LINKS` (home, and this

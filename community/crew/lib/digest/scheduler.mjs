@@ -1,4 +1,4 @@
-// Leeway Week scheduler (crew service, CREW_DIGEST=1). Once a week, at CREW_DIGEST_DAY / CREW_DIGEST_UTC_HOUR (UTC, so
+// Your Crew week scheduler (crew service, CREW_DIGEST=1). Once a week, at CREW_DIGEST_DAY / CREW_DIGEST_UTC_HOUR (UTC, so
 // no daylight saving), every member who turned the digest on gets one message, covering the 7 days before that slot.
 //
 //   - Week key: the UTC date of the slot ("2026-12-27"). A member is done for a week once its key is their last_week.

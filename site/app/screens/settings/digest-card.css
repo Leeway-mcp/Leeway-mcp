@@ -1,4 +1,4 @@
-/* The "Leeway Week in the bot" card (digest-card.js), on the Settings screen and in Crew > Alerts. Classes dgc-*;
+/* The "Weekly summary in the bot" card (digest-card.js), on the Settings screen and in Crew > Alerts. Classes dgc-*;
    the app's tokens (ds/tokens.css) with the same values as fallbacks, so it also stands alone (dev.html).
    Motion: transform and opacity only, none under prefers-reduced-motion. Buttons are .dgc .dgc-* so a host screen's
    own button rules (e.g. .scr-crew button) do not override them. */

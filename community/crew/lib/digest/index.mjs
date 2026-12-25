@@ -1,4 +1,4 @@
-// Leeway Week in the crew bot (CREW_DIGEST=1, off by default): the weekly digest for Crew members who turned it on in
+// Your Crew week in the crew bot (CREW_DIGEST=1, off by default): the weekly digest for Crew members who turned it on in
 // the Mini App. One factory ties the parts together for server.mjs:
 //   compose.mjs    the message (pure)           store.mjs      opt-ins in crew.db (erased with the member)
 //   scheduler.mjs  weekly, jittered, paced      routes         /app-api/digest/* (settings, preview)
@@ -106,7 +106,7 @@ export function createCrewDigest(o) {
     if (sub === 'settings') {
       if (method === 'GET') return { status: 200, body: settingsView(member) };
       if (method !== 'POST') return err(405, 'method', 'Method not allowed.');
-      if (!dcfg.enabled) return err(503, 'digest_off', 'Leeway Week in the bot is not switched on yet.');
+      if (!dcfg.enabled) return err(503, 'digest_off', 'The weekly summary in the bot is not switched on yet.');
       if (!body || typeof body.on !== 'boolean') return err(400, 'bad_on', 'Send { "on": true } or { "on": false }.');
       if (lim.change.hit(key)) return tooMany(lim.change, key);
       if (!member) return err(409, 'not_member', 'Start @LeewayProBot first (open the bot and send /start), then turn this on here.');
@@ -116,7 +116,7 @@ export function createCrewDigest(o) {
     }
     if (sub === 'preview') {
       if (method !== 'GET') return err(405, 'method', 'Method not allowed.');
-      if (!dcfg.enabled) return err(503, 'digest_off', 'Leeway Week in the bot is not switched on yet.');
+      if (!dcfg.enabled) return err(503, 'digest_off', 'The weekly summary in the bot is not switched on yet.');
       if (lim.preview.hit(key)) return tooMany(lim.preview, key);
       if (!member) return err(409, 'not_member', 'Start @LeewayProBot first (open the bot and send /start).');
       const t = now();

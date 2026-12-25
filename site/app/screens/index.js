@@ -84,7 +84,7 @@ const child = (opts) => (m) => asChild(m, opts);
 //  daily  feat/miniapp-daily, under More (Play); its model pulls in the 1.5 MB engine bundle (site/app/engine/leeway-engine.js)
 //  policy  feat/miniapp-policy, under More; its share links are #/policy/p1.<token>
 //  merchants, verify  feat/miniapp-explore, under More, already shell screens; Verify's bundle is large (ledger-tools.js)
-//  settings  feat/miniapp-digest, under More, already a shell screen: the "Leeway Week in the bot" switch
+//  settings  feat/miniapp-digest, under More, already a shell screen: the "Weekly summary in the bot" switch
 export const LAZY = Object.freeze([
   { meta: freeze({ id: 'home', title: 'Home', icon: 'sail', iconPaths: HOME_ICONS.lighthouse, order: 0, needs: [], tab: true, kicker: 'Your harbour' }), load: () => import('./home/index.js'), adapt: null },
   { meta: freeze({ id: 'console', title: 'Console', icon: 'console', order: 10, needs: [], tab: true, kicker: 'Owner console' }), load: () => import('./console/index.js'), adapt: null },

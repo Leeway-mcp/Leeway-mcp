@@ -46,7 +46,7 @@ export function digestStub({ now = () => Date.now(), available = true, member = 
       return view();
     }
     if (p === 'digest/settings' && method === 'POST') {
-      if (!available) no('digest_off', 'Leeway Week in the bot is not switched on yet.', 503);
+      if (!available) no('digest_off', 'The weekly summary in the bot is not switched on yet.', 503);
       if (!body || typeof body.on !== 'boolean') no('bad_on', 'Send { "on": true } or { "on": false }.', 400);
       if (fail.has('toggle')) no('rate_limited', 'Too many changes. Please wait a minute.', 429);
       if (!member) no('not_member', 'Start @LeewayProBot first (open the bot and send /start), then turn this on here.', 409);
@@ -54,7 +54,7 @@ export function digestStub({ now = () => Date.now(), available = true, member = 
       return view();
     }
     if (p === 'digest/preview' && method === 'GET') {
-      if (!available) no('digest_off', 'Leeway Week in the bot is not switched on yet.', 503);
+      if (!available) no('digest_off', 'The weekly summary in the bot is not switched on yet.', 503);
       if (fail.has('preview')) no('internal', 'Something went wrong. Please try again.', 500);
       if (!member) no('not_member', 'Start @LeewayProBot first (open the bot and send /start).', 409);
       const to = now(); const from = to - 7 * DAY;

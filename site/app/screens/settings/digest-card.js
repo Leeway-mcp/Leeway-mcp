@@ -1,4 +1,4 @@
-// The "Leeway Week in the bot" card: a switch for the weekly digest (POST /app-api/digest/settings) and this week's
+// The "Weekly summary in the bot" card: a switch for the weekly digest (POST /app-api/digest/settings) and this week's
 // preview (GET /app-api/digest/preview). Used by the Settings screen and, compact, by the Crew screen's Alerts tab.
 // Everything from the server goes in with textContent. Its stylesheet (digest-card.css, classes dgc-*) is added once.
 import { PATHS, digestState, errorText, previewLines, toggled } from './model.js';
@@ -40,11 +40,11 @@ export function createDigestCard(ctx, { compact = false, autoPreview = !compact,
   const haptic = (k) => { try { tg.haptic?.(k); } catch { /* not in Telegram */ } };
   let alive = true; let st = null; let busy = false; let loaded = false; let loading = null; let pv = null; let pvBusy = false; let pvErr = '';
 
-  const root = el('section', `dgc${compact ? ' is-compact' : ''}`, null, { 'aria-label': 'Leeway Week in the bot', 'data-role': 'digest' });
+  const root = el('section', `dgc${compact ? ' is-compact' : ''}`, null, { 'aria-label': 'Weekly summary in the bot', 'data-role': 'digest' });
   const ico = el('span', 'dgc-ico'); ico.append(glyph(CAL));
-  const title = el('b', 'dgc-title', 'Leeway Week in the bot');
+  const title = el('b', 'dgc-title', 'Weekly summary in the bot');
   const sub = el('span', 'dgc-sub', 'One message a week from @LeewayProBot: your Wallet Watch alerts, new approvals, Daily Break, Crew Pass and burns.');
-  const sw = el('button', 'dgc-switch', null, { type: 'button', role: 'switch', 'aria-checked': 'false', 'aria-label': 'Leeway Week in the bot', disabled: '' });
+  const sw = el('button', 'dgc-switch', null, { type: 'button', role: 'switch', 'aria-checked': 'false', 'aria-label': 'Weekly summary in the bot', disabled: '' });
   sw.append(el('span', 'dgc-knob', null, { 'aria-hidden': 'true' }));
   const main = el('div', 'dgc-main'); main.append(title, sub);
   const top = el('div', 'dgc-top'); top.append(ico, main, sw);

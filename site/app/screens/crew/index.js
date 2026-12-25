@@ -52,7 +52,7 @@ export function mount(root, ctx) {
   ]);
   const body = h('div.cw-body', { attrs: { 'aria-live': 'polite' } });
   root.append(top, seg, body);
-  const digest = createDigestCard(ctx, { compact: true }); // Leeway Week in the bot (screens/settings), shown in Alerts
+  const digest = createDigestCard(ctx, { compact: true }); // the weekly summary in the bot (screens/settings), shown in Alerts
 
   /* ---------------- data ---------------- */
   async function get(key, path) {

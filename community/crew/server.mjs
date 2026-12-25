@@ -452,7 +452,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const daily = createDailyRoutes({ file: path.join(env.dataDir, 'daily.json'), secret: process.env.CREW_MINIAPP_SESSION_SECRET || '', log: (m) => log(`daily: ${m}`) });
   const walletsFor = (sub) => { const m = store.getMemberByTg(sub); return m ? store.walletsOf(m.id).map((w) => w.address) : []; };
   let consoleRelay = null;
-  // Leeway Week for Crew members (lib/digest): CREW_DIGEST=1, off by default. Its own paced sender (20 messages/s at most)
+  // Your Crew week, the weekly summary for Crew members (lib/digest): CREW_DIGEST=1, off by default. Its own paced sender (20 messages/s at most)
   const digestOn = process.env.CREW_DIGEST === '1' && !!bot;
   const digest = createCrewDigest({ store, cfg, daily, links: appLinks, log, env: { ...process.env, CREW_DIGEST: digestOn ? '1' : '0' }, send: digestOn ? makeNotifier({ token: env.botToken, globalGapMs: 50, log: (m) => log(`digest: ${m}`) }).send : undefined });
   for (const e of digest.errors) console.warn(`[crew] ${e}`);
@@ -532,7 +532,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const ac = new AbortController();
   if (bot) bot.run({ signal: ac.signal }).catch((e) => console.error(`[crew] bot stopped: ${e.message}`));
   if (bot && buys) buys.run({ signal: ac.signal }).catch((e) => console.error(`[crew] buy feed stopped: ${e.message}`));
-  if (digest.start()) log(`Leeway Week on: ${digest.config.day} ${String(digest.config.hour).padStart(2, '0')}:00 UTC + up to ${digest.config.jitterMin} min, ${digest.config.rate}/s`);
+  if (digest.start()) log(`weekly summary on: ${digest.config.day} ${String(digest.config.hour).padStart(2, '0')}:00 UTC + up to ${digest.config.jitterMin} min, ${digest.config.rate}/s`);
   if (watch) {
     watch.start();
     log(`Wallet Watch started: ${Object.values(watch.chains).map((c) => { const v = watch.coverage(c.key); return `${c.key} (${v.scope} scope${v.customRpc ? ', custom RPC' : ''})`; }).join(', ')}`);

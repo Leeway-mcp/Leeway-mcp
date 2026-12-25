@@ -95,8 +95,8 @@ try {
   await p.go(`${DEV}?s=off`);
   const errs0 = await p.errors();
   check('settings/off: renders, no error, no CSP violation, no foreign request', !errs0.length && !p.foreign().length, `${errs0.join(' | ')} ${p.foreign().join(' ')}`);
-  check('settings/off: header and the card titled "Leeway Week in the bot"', /settings\./.test(await p.ev(txt('.lw-title'))) && (await p.ev(txt('.dgc-title'))) === 'Leeway Week in the bot');
-  check('settings/off: a role=switch, off, enabled, labelled', await p.ev('(() => { const b = document.querySelector(".dgc-switch"); return b.getAttribute("role") === "switch" && b.getAttribute("aria-checked") === "false" && !b.disabled && b.getAttribute("aria-label") === "Leeway Week in the bot"; })()'));
+  check('settings/off: header and the card titled "Weekly summary in the bot"', /settings\./.test(await p.ev(txt('.lw-title'))) && (await p.ev(txt('.dgc-title'))) === 'Weekly summary in the bot');
+  check('settings/off: a role=switch, off, enabled, labelled', await p.ev('(() => { const b = document.querySelector(".dgc-switch"); return b.getAttribute("role") === "switch" && b.getAttribute("aria-checked") === "false" && !b.disabled && b.getAttribute("aria-label") === "Weekly summary in the bot"; })()'));
   check('settings/off: the send slot in UTC', /Sundays at 17:00 UTC/.test(await p.ev(txt('.dgc-when'))));
   check('settings/off: the preview loads by itself, five lines in a gold-ruled list', await p.until('document.querySelectorAll(".dgc-line").length === 5') && /This week so far/.test(await p.ev(txt('.dgc-pv-head'))));
   check('settings/off: the digest stylesheet came from the same origin, once', await p.ev('document.querySelectorAll("link#lw-digest-card-css").length === 1 && getComputedStyle(document.querySelector(".dgc-switch")).borderRadius === "999px"'));
@@ -146,7 +146,7 @@ try {
 
   // Crew > Alerts
   await p.go(`${CREW}?s=active&sub=alerts`, '!!document.querySelector(".cw-alert") && !!document.querySelector(".dgc") && document.querySelector(".dgc").dataset.state !== "loading"');
-  check('crew/alerts: the Leeway Week card sits under Agent alerts, compact', await p.ev('(() => { const c = document.querySelector(".dgc"); return c.classList.contains("is-compact") && c.previousElementSibling?.classList.contains("cw-agent"); })()'));
+  check('crew/alerts: the weekly summary card sits under Agent alerts, compact', await p.ev('(() => { const c = document.querySelector(".dgc"); return c.classList.contains("is-compact") && c.previousElementSibling?.classList.contains("cw-agent"); })()'));
   check('crew/alerts: preview behind a button, not loaded until asked', await p.ev('document.querySelector(".dgc-preview").hidden && !window.__crew.rec.calls.some((c) => c.path === "digest/preview")'));
   await p.ev(click('.dgc-switch'));
   check('crew/alerts: the switch posts { on: true } through the same API', await p.until('window.__crew.rec.calls.some((c) => c.path === "digest/settings" && c.method === "POST" && c.body.on === true)') && await p.until('/^Next one /.test(document.querySelector(".dgc-next").textContent)'));

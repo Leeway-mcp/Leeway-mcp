@@ -1,4 +1,4 @@
-// Leeway Week for Crew members: the weekly digest the crew bot sends to members who turned it on (lib/digest).
+// Your Crew week, the weekly summary for Crew members: the weekly digest the crew bot sends to members who turned it on (lib/digest).
 // Pure: composeCrewDigest() turns what the service already holds about ONE member into a model of plain-text lines,
 // renderCrewDigest() turns the model into Telegram HTML (escaped) and the "Open in app" buttons. The Mini App's preview
 // (/app-api/digest/preview) shows the same lines through textContent.
@@ -95,10 +95,10 @@ export function composeCrewDigest({ period, alerts = [], watches = 0, pass = nul
     lines.push({ k: 'guard', icon: '🔏', label: 'Allowance Guard', text: 'no new approvals on your watched wallets' });
   }
 
-  // Radar (optional module): price changes of merchants the member watches
+  // Radar (optional module): cost-per-call changes of merchants the member watches
   if (Array.isArray(radar) && radar.length) {
     const xs = radar.filter((r) => HOST_RE.test(String(r?.host ?? '').toLowerCase()) && usdPer(r.fromUsd) && usdPer(r.toUsd)).slice(0, 3);
-    if (xs.length) lines.push({ k: 'radar', icon: '📡', label: 'Radar', text: `${xs.map((r) => `${String(r.host).toLowerCase().slice(0, 48)} ${usdPer(r.fromUsd)} → ${usdPer(r.toUsd)}`).join(' · ')}${radar.length > xs.length ? ` · +${radar.length - xs.length} more` : ''} per call` });
+    if (xs.length) lines.push({ k: 'radar', icon: '📡', label: 'Radar', text: `${xs.map((r) => `${String(r.host).toLowerCase().slice(0, 48)}: cost per call ${usdPer(r.fromUsd)} → ${usdPer(r.toUsd)}`).join(' · ')}${radar.length > xs.length ? ` · +${radar.length - xs.length} more` : ''}` });
   }
 
   // Crew Pass
@@ -126,7 +126,7 @@ export function composeCrewDigest({ period, alerts = [], watches = 0, pass = nul
   // Burns (public chain data): counts and tokens only
   if (burns) {
     const w = burns.week.count ? `${plural(burns.week.count, 'burn')} this week (${burns.week.tokens} $LEEWAY)` : 'no burn this week';
-    lines.push({ k: 'burns', icon: '🔥', label: 'Burns', text: `${w} · ${burns.total.tokens} burned in total, ${burns.total.pct} of supply` });
+    lines.push({ k: 'burns', icon: '🔥', label: 'Burns', text: `${w} · ${burns.total.tokens} burned in total` }); // no share of supply in this copy (not approved)
   }
 
   const quiet = !watchA.length && !guardA.length && !(daily && daily.played > 0) && !lines.some((l) => l.k === 'radar');
@@ -139,7 +139,7 @@ export function composeCrewDigest({ period, alerts = [], watches = 0, pass = nul
  * @returns {{ html: string, buttons: Array<Array<object>> | null }}
  */
 export function renderCrewDigest(model, { links = null, lang = 'en', params = { home: 'home', alerts: 'crew__alerts' } } = {}) {
-  const head = `<b>⚓ Leeway Week</b> · ${esc(model.label)}`;
+  const head = `<b>⚓ Your Crew week</b> · ${esc(model.label)}`;
   const intro = model.quiet ? 'A quiet week on your side of the harbour.' : 'Your week with Leeway, in one message.';
   const body = model.lines.map((l) => `${l.icon} <b>${esc(l.label)}</b>: ${esc(l.text)}`).join('\n');
   const rows = [];
@@ -150,7 +150,7 @@ export function renderCrewDigest(model, { links = null, lang = 'en', params = { 
     if (a) rows.push([{ ...a, text: '🔔 This week’s alerts' }]);
   }
   const cta = rows.length ? '<i>Everything in one place: open the app 👇</i>' : '<i>Details: /alerts and /status in this chat.</i>';
-  const foot = 'You get this because you turned on Leeway Week in the app (More › Settings). Turn it off there any time.';
+  const foot = 'You get this because you turned on the weekly summary in the app (More › Settings). Turn it off there any time.';
   let html = `${head}\n${esc(intro)}\n<blockquote>${body}</blockquote>\n${cta}\n${esc(foot)}`;
   if (html.length > DIGEST_MAX_CHARS) html = `${head}\n<blockquote>${model.lines.slice(0, 3).map((l) => `${l.icon} <b>${esc(l.label)}</b>: ${esc(l.text.slice(0, 200))}`).join('\n')}</blockquote>\n${cta}`;
   return { html, buttons: rows.length ? rows : null };

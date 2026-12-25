@@ -73,7 +73,7 @@ export function stubCtx(scenario = 'active', { now = Date.now(), fail = new Set(
   const rec = { calls: [], opened: [], main: [], haptics: [], nav: [] };
   const data = { me: meFor(scenario, now), watches: watchesFor(scenario, now), alerts: alertsFor(scenario, now), profiles: profilesFor(scenario, now) };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const digest = digestStub(); // /app-api/digest/* (the Leeway Week card in Alerts)
+  const digest = digestStub(); // /app-api/digest/* (the weekly summary card in Alerts)
   const api = async (path, { method = 'GET', body } = {}) => {
     const p = String(path).replace(/^\/?(app-api\/)?/, '');
     rec.calls.push({ path: p, method, body });

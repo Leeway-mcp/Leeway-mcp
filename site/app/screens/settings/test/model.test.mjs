@@ -1,4 +1,4 @@
-// Settings screen: node tests of the "Leeway Week in the bot" view models (no DOM, no network), the sample stub the dev
+// Settings screen: node tests of the "Weekly summary in the bot" view models (no DOM, no network), the sample stub the dev
 // page and the Crew dev page use, and the copy rules. Run: node site/app/screens/settings/test/model.test.mjs
 import fs from 'node:fs';
 import path from 'node:path';

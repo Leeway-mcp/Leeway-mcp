@@ -7,7 +7,7 @@ import { BOT_URL } from '../../shell/copy.js';
 
 export const meta = { id: 'more', title: 'More', icon: 'more', order: 50, needs: [], tab: true };
 
-const SUB = { daily: 'One scenario a day: try to get money past the rules', play: 'Throw agent moves at the limits, see what holds', merchants: 'The x402 index, and what Leeway would do', verify: 'Check a ledger, an export or a receipt on this phone', policy: 'Build a setup, try it on a sample day, export it', burns: 'Every $LEEWAY burn, read from the chain', receipts: 'The decisions Leeway made for your agents', about: 'How Leeway sits between agent and wallet', settings: 'Leeway Week: one message a week in the bot' };
+const SUB = { daily: 'One scenario a day: try to get money past the rules', play: 'Throw agent moves at the limits, see what holds', merchants: 'The x402 index, and what Leeway would do', verify: 'Check a ledger, an export or a receipt on this phone', policy: 'Build a setup, try it on a sample day, export it', burns: 'Every $LEEWAY burn, read from the chain', receipts: 'The decisions Leeway made for your agents', about: 'How Leeway sits between agent and wallet', settings: 'Your Crew week: one message a week in the bot' };
 
 export function mount(root, ctx) {
   const burnsVal = h('span.lw-mono.scr-more__v');

@@ -1,4 +1,4 @@
-// Settings (#/settings, under More): app settings that live on the Crew service. For now one: "Leeway Week in the
+// Settings (#/settings, under More): app settings that live on the Crew service. For now one: "Weekly summary in the
 // bot", the weekly digest from @LeewayProBot (community/crew/lib/digest), off until the user turns it on here or in
 // Crew > Alerts. The card itself is digest-card.js; its view models are model.js.
 import { h, header, section, list, row } from '../../ds/ui.js';
