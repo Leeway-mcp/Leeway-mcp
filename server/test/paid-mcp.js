@@ -188,6 +188,13 @@ const acc2 = (await seen('weather', { city: 'Oslo' })).accepts;
 const i3 = ans(await leeway.callTool('x402_mcp_pay', { server_url: srv.url, tool: 'weather', arguments: { city: 'Oslo' }, accepts: acc2, idempotency_key: K }));
 check('the same key with another price (a server asking again inside one call): refused, nothing signed', i3.status === 'blocked' && !i3.result && /idempotency|key/i.test(i3.reason ?? ''), `${i3.status} ${i3.reason}`);
 state.amount = '10000';
+// the signed payload is kept at rest only while the server can settle it (valid_until + HEADER_GRACE_MS)
+const { sweepHeadersForTest } = await import('../src/idempotency.js');
+sweepHeadersForTest(Date.now() + 10 * 60_000);
+const i4 = ans(await leeway.callTool('x402_mcp_pay', { server_url: srv.url, tool: 'weather', arguments: { city: 'Oslo' }, accepts: acc, idempotency_key: K }));
+check('after its validity the signed payload is gone from the idempotency record: the same key answers "authorized, header expired" without it, nothing signed again', i4.status === 'authorized' && i4.header_expired === true && !i4.result && !i4.payment_token && spends().length === spendsBefore + 1, JSON.stringify(i4).slice(0, 200));
+const stored = fs.readdirSync(process.env.LEEWAY_IDEMPOTENCY).filter((f) => /\.json(\.bak)?$/.test(f) && !f.startsWith('.')).map((f) => fs.readFileSync(path.join(process.env.LEEWAY_IDEMPOTENCY, f), 'utf8'));
+check('...and from every record file and its .bak (no nonce of that payment at rest)', !stored.some((t) => t.includes(i1.result?.payload?.authorization?.nonce ?? 'none')), String(stored.length));
 
 /* ---------- the @x402/mcp hook and the generic client path ---------- */
 console.log('— adapter');

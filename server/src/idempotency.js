@@ -30,8 +30,9 @@
 // content or simulation details; a JSON-RPC result is kept whole up to RESULT_MAX_CHARS, else only as its digest (a
 // replay then answers "outcome retained only as a hash", never a success with altered data).
 //
-// A signed payment header x402_authorize handed out (outcome `result` with a `valid_until`, 1.11 "Pay from code") is kept
-// only while the merchant can still settle it (red team 1.11 RT-7): HEADER_GRACE_MS after its valid_until (minutes, as
+// A signed payment header x402_authorize handed out (outcome `result` with a `valid_until`, 1.11 "Pay from code"), and the
+// signed payload x402_mcp_pay hands out (status authorized, `result` the payload), are kept only while the merchant can
+// still settle it (red team 1.11 RT-7): HEADER_GRACE_MS after its valid_until (minutes, as
 // Leeway signs x402 authorizations for at most 300 s) it is taken out of the record and its .bak, and the record stays
 // as a tombstone for the usual 24 hours: the same key replays "authorized, header expired", never a second payment.
 // The deadlines are listed in the meta file and swept on the next store operation and by a timer in the process that
@@ -436,9 +437,13 @@ export async function withIdempotency({ key, scope, tool, params, approvalId = n
 }
 
 /* ---------------- payment headers: kept only while they can settle (red team 1.11 RT-7) ---------------- */
-/** When a compact outcome's payment header may go (ms), or null when it holds none. */
+/**
+ * When a compact outcome's payment header may go (ms), or null when it holds none: an x402_authorize header
+ * (result.value) or the signed payload x402_mcp_pay hands out (status authorized, result the payload object).
+ */
 function headerDeadline(outcome) {
-  if (!outcome || typeof outcome.result !== 'object' || outcome.result === null || typeof outcome.result.value !== 'string') return null;
+  if (!outcome || typeof outcome.result !== 'object' || outcome.result === null) return null;
+  if (typeof outcome.result.value !== 'string' && outcome.status !== 'authorized') return null;
   const until = Date.parse(outcome.valid_until);
   // a header without a readable valid_until: the shortest window Leeway signs (it never signs one for longer than 300 s
   // except Circle Gateway, which always states its valid_until)

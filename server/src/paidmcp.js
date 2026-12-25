@@ -377,7 +377,7 @@ export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, max
         status: 'authorized', ...rest, server: host, tool,
         ...(validBefore && { valid_until: new Date(Number(validBefore) * 1000).toISOString() }),
         result: captured, payment_token: b64(captured),
-        note: `Put result in params._meta["${META_PAYMENT}"] of the same tools/call (payment_token is the base64 form for servers that read a string). Recorded as spent now: ${host} can settle it until it expires, whatever it answers. Retry a lost call with the same idempotency_key to get the same payment back, never a second one.`,
+        note: `Put result in params._meta["${META_PAYMENT}"] of the same tools/call (payment_token is the base64 form for servers that read a string). Recorded as spent now: ${host} can settle it until it expires, whatever it answers. Retry a lost call with the same idempotency_key to get the same payment back (kept only until it expires), never a second one.`,
       };
     }
     if (r.status === 'pending_approval') return { ...r, server: host, tool, next: `${r.next ?? ''} Call x402_mcp_pay again with the same arguments, the same idempotency_key and approval_id.`.trim() };
