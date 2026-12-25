@@ -27,6 +27,8 @@ These are not the policy-file templates of `leeway-mcp policy templates` ([POLIC
 | `research-agent` | An agent that buys data from paid APIs over x402 | Profile `payments`; calls up to $0.05 pass, $1 a day of those; every call above $0.05 asks (above $0.50 it is also over the per-call limit); $3 a day; above $2 refused |
 | `shopping-agent` | An agent that buys from a few merchants you name | Profile `payments`; asks for the merchant allowlist; every purchase asks; $20 per purchase, $40 a day; above $100 refused; first payments to new recipients parked |
 | `trading-bot` | An agent that trades through the guarded swap | A tool list with `execute_swap` and no transfers or x402; trades up to $1 pass (Leeway's default micro-allowance), every trade above $1 asks (above $20 it is also over the per-trade limit); $50 a day; above $200 refused; 12 trades an hour; radar pause; companions for slippage caps and a gateway preset |
+| `dex-trading-guard` (1.11) | A trading agent that swaps on its own, usually under an intent mandate | The `trading-bot` tool list; $20 a trade, $50 a day, above $100 refused; mandates of 12 hours and $50 at most; new recipients refused; the circuit breaker on (40% of the daily limit sold in an hour, or 8 refusals in 30 minutes, stops everything); companion: the `trading-guard` policy template ([TRADING.md](TRADING.md)) |
+| `exchange-trading-guard` (1.11) | A trading agent on an exchange, behind the MCP spend firewall | Leeway signs nothing; every exchange order waits for you; withdrawals, transfers and leverage refused; the circuit breaker on (5 refusals in 30 minutes stop everything); companions: the `ccxt-mcp` and `okx-trade-mcp` gateway presets ([TRADING.md](TRADING.md)) |
 | `devops-agent` | An agent that pays cloud and API usage, and may loop | Profile `payments`; asks for a daily budget per provider; charges up to $0.25 pass, every charge above $0.25 asks (above $10 it is also over the per-charge limit); $25 a day; above $50 refused; velocity limits; radar pause |
 
 `leeway-mcp template show <name>` prints each setting with its reason. The files are in `server/src/agent-templates/`.
@@ -114,6 +116,56 @@ Companions:
 
 Not covered: a stop on profit and loss. Leeway counts what is spent or sold, not what a position is worth.
 
+### dex-trading-guard
+
+New in 1.11.0. It limits the blast radius of a bad or hijacked agent: it does not protect against losses from market
+moves ([TRADING.md](TRADING.md)).
+
+| Setting | Value | Why |
+|---|---|---|
+| `LEEWAY_TOOLS` | the `trading-bot` list | No `send_transaction` and no `x402_pay`: only the guarded swap moves money |
+| `LEEWAY_PER_TX_LIMIT_USD` | `20` | Above $20 a trade no mandate or grant covers it: it asks you |
+| `LEEWAY_DAILY_LIMIT_USD` | `50` | $50 a UTC day; the breaker's outflow share is a share of it |
+| `LEEWAY_HARD_CAP_USD` | `100` | A trade above $100 is refused, even with your approval: a wrong-magnitude order stops here |
+| `LEEWAY_MAX_TX_PER_HOUR` | `12` | A runaway loop surfaces to you |
+| `LEEWAY_INTENT_MAX_HOURS`, `LEEWAY_INTENT_MAX_USD` | `12`, `50` | An intent mandate lasts half a day and covers $50 at most |
+| `LEEWAY_NEW_RECIPIENT` | `deny` | A first transfer or payment to a new address is refused, whoever asks; holds if the tool list is widened |
+| `LEEWAY_RADAR_PAUSE_ON`, `LEEWAY_RADAR_PAUSE_MIN` | `spend_spike,denial_burst,limit_probing`, `120` | A spike, a burst of refusals or limit probing pauses every trade that would pass, for two hours |
+| `LEEWAY_BREAKER` | `on` | The circuit breaker stops every spend by itself when a signal crosses its threshold; only you resume ([BREAKER.md](BREAKER.md)) |
+| `LEEWAY_BREAKER_OUTFLOW_PCT`, `LEEWAY_BREAKER_OUTFLOW_MIN` | `40`, `60` | More than $20 (40% of $50) traded without your one-by-one approval within an hour stops everything |
+| `LEEWAY_BREAKER_DENIALS`, `LEEWAY_BREAKER_DENIALS_MIN` | `8`, `30` | 8 refused attempts in 30 minutes stop everything: the agent is looping or being steered |
+
+Companion: the `trading-guard` policy template (the token allowlist by address, a notional cap per asset per trade and
+per UTC day, a ceiling for all swaps, slippage caps).
+
+Not covered: a stop on realized profit and loss (the breaker counts what is sold, not what a trade made or lost); a
+check of the order size in token units against the agent's stated intent (sizes are bounded in USD); who instructed
+the agent; signing on a mainnet; the breaker sits in `config.env`, which an agent with a shell may edit, so also set
+`LEEWAY_BREAKER=on` in the MCP client config env.
+
+### exchange-trading-guard
+
+New in 1.11.0. For an agent that trades on an exchange through an exchange MCP server behind `leeway-mcp gateway`
+([SPEND_FIREWALL.md](SPEND_FIREWALL.md)). It limits the blast radius of a bad or hijacked agent: it does not protect
+against losses from market moves.
+
+| Setting | Value | Why |
+|---|---|---|
+| `LEEWAY_TOOLS` | the `trading-bot` list | The gateway forwards an order only for an agent whose tool list can move money; with execution off, Leeway's own `execute_swap` signs nothing |
+| `LEEWAY_EXECUTION` | `off` | Leeway signs nothing on chain |
+| `LEEWAY_MICRO_ALLOWANCE_USD` | `0` | No spend passes without a human |
+| `LEEWAY_PER_TX_LIMIT_USD`, `LEEWAY_DAILY_LIMIT_USD`, `LEEWAY_HARD_CAP_USD` | `20`, `50`, `100` | For an order tool you remap to be valued in USD; held orders count at no value |
+| `LEEWAY_NEW_RECIPIENT` | `deny` | Holds if a mapping is widened to transfers later |
+| `LEEWAY_RADAR_PAUSE_ON` | `denial_burst,limit_probing` | A burst of refused calls pauses everything that would pass |
+| `LEEWAY_BREAKER`, `LEEWAY_BREAKER_DENIALS`, `LEEWAY_BREAKER_DENIALS_MIN` | `on`, `5`, `30` | 5 refused calls in 30 minutes stop everything, held exchange orders included: the refused tools are not even offered, so an agent calling them is being steered |
+
+Companions: the `ccxt-mcp` and `okx-trade-mcp` gateway presets ([WALLET_PRESETS.md](WALLET_PRESETS.md)): every order
+waits for you, withdrawals, transfers and leverage are refused, any tool they do not name is refused.
+
+Not covered: profit and loss and market moves; the USD size of an exchange order (base or quote units Leeway cannot
+value: read the size and the symbol in every approval request); an agent that holds the exchange API keys; the
+exchange's own limits (set them there too); who instructed the agent.
+
 ### devops-agent
 
 | Setting | Value | Why |
@@ -146,6 +198,17 @@ Companion (optional): the `x402-api-consumer` policy template.
   config env, and the owner state holds the change until it is confirmed.
 - **Set an env-only setting** (the policy file path, approval channels, the owner key, signers, RPCs). Those stay the
   owner's, in the MCP client config env.
+
+### Circuit breaker settings (1.11.0)
+
+A template may hold the circuit breaker's settings ([BREAKER.md](BREAKER.md)), with the same rule as a config file:
+`LEEWAY_BREAKER` only `on`; the counts and the outflow share or amount only lower than the default
+(`LEEWAY_BREAKER_OUTFLOW_PCT`, `LEEWAY_BREAKER_OUTFLOW_USD`, `LEEWAY_BREAKER_DENIALS`, `LEEWAY_BREAKER_NEW_PAYEES`,
+`LEEWAY_BREAKER_FAILED_PAYMENTS`); the windows only longer (`LEEWAY_BREAKER_OUTFLOW_MIN`, `LEEWAY_BREAKER_DENIALS_MIN`,
+`LEEWAY_BREAKER_NEW_PAYEES_MIN`, `LEEWAY_BREAKER_FAILED_PAYMENTS_MIN`); and inside the breaker's own ranges. A template
+that would not apply unchanged, or that the breaker would refuse at start, does not validate. `LEEWAY_BREAKER_SIGNALS`
+is not a template setting: unset, every signal counts. The owner state does not anchor the breaker, so `--loosen` never
+applies to it.
 
 ## How `apply` decides
 

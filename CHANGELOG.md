@@ -2,6 +2,24 @@
 
 ## Server
 
+### Unreleased (1.11.0)
+
+Not on npm yet. Nothing changes unless you apply one of the new templates or presets.
+
+#### Trading guard pack ([docs/TRADING.md](docs/TRADING.md))
+
+It limits the blast radius of a bad or hijacked trading agent: it does not protect against losses from market moves.
+
+**Added**
+- **Agent template `dex-trading-guard`**: guarded swaps only ($20 a trade, $50 a day, a $100 hard cap that stops a wrong-magnitude order), intent mandates of 12 hours and $50 at most, new recipients refused, the radar pause, and the circuit breaker on (40% of the daily limit sold without one-by-one approval within an hour, or 8 refusals in 30 minutes, stops every spend). Companion: the `trading-guard` policy template.
+- **Agent template `exchange-trading-guard`**: for an agent trading on an exchange behind `leeway-mcp gateway`. Leeway signs nothing, no micro-allowance, the circuit breaker on 5 refusals in 30 minutes. Companions: the two exchange presets.
+- **Policy template `trading-guard`** (version 2, 13 rules, 21 cases): a token allowlist by address on Base, a notional cap per asset on both sides of a swap (ETH and WETH $100 a UTC day, cbBTC $60, refused beyond; above $40 or $25 a trade asks, also under a grant or mandate), $150 a day for all swaps, slippage caps, stand-alone allowances and permits ask.
+- **Gateway presets `ccxt-mcp`** (CCXT MCP server 0.1.3) **and `okx-trade-mcp`** (OKX Agent Trade Kit MCP server 1.5.3, started in demo mode with its market, spot and account modules). Read from the published packages and documentation, checked 2026-12-25, not tried against a live exchange account (`live_tested: false`). Reads pass; every order, edit and cancel waits for the owner (orders are sized in base or quote units Leeway cannot value); withdrawals, transfers, deposit addresses, leverage, margin and raw writes are refused; any tool the preset does not name is refused.
+- **An agent template may hold the circuit breaker's settings** (`LEEWAY_BREAKER` and its thresholds), under the config file's rule: only on, counts only lower, windows only longer, inside the breaker's ranges. `LEEWAY_BREAKER_SIGNALS` stays out. A template the breaker would refuse at start does not validate ([TEMPLATES.md](docs/TEMPLATES.md#circuit-breaker-settings-1110)).
+- Tests: `test/trading-pack.js` (offline): both agent templates, the policy template and both presets load and validate; then a simulated session per template trips each rule (per-trade limit, hard cap, sell-volume and denials breakers, token allowlist and a look-alike token, per-asset daily cap, intent mandate limits, commands and approval buttons from a chat that is not the owner's, and the gateway in front of mock CCXT and OKX servers).
+
+**Not covered** (docs/TRADING.md, "What the pack does not do"): a stop on realized profit and loss; a USD value for exchange orders (they wait for the owner and count at no value against the daily limit); a token-unit size check against the agent's stated intent; who instructed the agent.
+
 ### Unreleased (1.10.0)
 
 Not on npm yet. New settings are off by default, except the x402 pay-to check (`LEEWAY_X402_PAYTO_CHECK`, `approve`), which holds a look-alike or changed pay-to for the owner. With every preview off, the tool list is the one of 1.9.1 (36 tools by default, 32 with the `payments` profile, 26 with `readonly`; the chain lists of the tools add `hyperevm`, `elysium` and `elysium-testnet`). Two changes can break a script or an old approver: every command now rejects an unknown option (exit 2), and team servers refuse version 1 approver signatures. A rotated ledger needs `ledger join` before going back to 1.9.x. The Owner Console needs the matching Mini App and relay.

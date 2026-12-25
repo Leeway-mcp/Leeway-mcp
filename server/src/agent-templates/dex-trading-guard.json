@@ -1,0 +1,83 @@
+{
+  "schema": "leeway-agent-template/v1",
+  "name": "dex-trading-guard",
+  "title": "DEX trading guard: guarded swaps only, small caps, a circuit breaker and no new payees",
+  "for": "An agent that trades tokens on its own through Leeway's guarded swap (execute_swap), usually under an intent mandate you approve, and does nothing else with money. It limits the blast radius of a bad or hijacked agent: it does not protect against losses from market moves.",
+  "settings": {
+    "LEEWAY_TOOLS": {
+      "value": "get_price,trending_tokens,get_gas,get_balance,scan_token,swap_quote,simulate_tx,check_address,policy_check,policy_explain,x402_quote,spending_report,my_budget,list_sessions,list_intents,intent_status,verify_ledger,ledger_export,spend_report,radar_alerts,verified_statement,verified_attest,get_equity_quote,parity_check,market_hours,equity_policy_check,wallet_info,execute_swap,list_allowances,revoke_allowance,approval_status,list_approvals,list_grants,propose_intent",
+      "why": "The read-only tools plus execute_swap, revoke_allowance, propose_intent and the wallet and approval status tools. No send_transaction and no x402_pay: the agent can swap, and nothing else moves money, whoever tells it to."
+    },
+    "LEEWAY_PER_TX_LIMIT_USD": {
+      "value": "20",
+      "why": "Above $20 a trade is over the per-transaction limit: no intent mandate or grant can cover it, it asks you. Every trade above the $1 micro-allowance asks you anyway unless a mandate or grant you gave covers it."
+    },
+    "LEEWAY_DAILY_LIMIT_USD": {
+      "value": "50",
+      "why": "At most $50 of trades (the USD value sold) a UTC day pass without asking you; the grant and mandate caps follow it, and the circuit breaker's outflow share below is a share of it."
+    },
+    "LEEWAY_HARD_CAP_USD": {
+      "value": "100",
+      "why": "A single trade above $100 is refused outright, even with your approval: a wrong-magnitude order (a unit or decimals mistake) is valued in USD before signing and stops here."
+    },
+    "LEEWAY_MAX_TX_PER_HOUR": {
+      "value": "12",
+      "why": "More than 12 trades in an hour surface to you instead of going through: a runaway loop stops early."
+    },
+    "LEEWAY_INTENT_MAX_HOURS": {
+      "value": "12",
+      "why": "An intent mandate (the agent states the tokens, the slippage, the per-trade and total budget; you approve once) lasts half a day at most."
+    },
+    "LEEWAY_INTENT_MAX_USD": {
+      "value": "50",
+      "why": "One intent mandate covers at most $50 in all; each trade it covers must also fit the per-trade cap the agent stated in it."
+    },
+    "LEEWAY_NEW_RECIPIENT": {
+      "value": "deny",
+      "why": "A first transfer or payment to anyone you never dealt with is refused, whoever asks for it. With this tool list the agent cannot transfer at all; this holds if the list is widened later. The guarded swap names no recipient and is not affected."
+    },
+    "LEEWAY_RADAR_PAUSE_ON": {
+      "value": "spend_spike,denial_burst,limit_probing",
+      "why": "When the spend radar sees a spike, a burst of refusals or the agent probing its limits, every trade that would pass asks you for the pause period instead."
+    },
+    "LEEWAY_RADAR_PAUSE_MIN": {
+      "value": "120",
+      "why": "That pause lasts two hours (the default is one)."
+    },
+    "LEEWAY_BREAKER": {
+      "value": "on",
+      "why": "The circuit breaker: when a signal below crosses its threshold, Leeway stops every spend by itself, as leeway-mcp stop does, and tells you. Only you resume. It counts what was sold, not profit or loss."
+    },
+    "LEEWAY_BREAKER_OUTFLOW_PCT": {
+      "value": "40",
+      "why": "The sell-volume trip: more than 40% of the daily limit ($20 with $50 a day) traded without your one-by-one approval inside the window below stops everything."
+    },
+    "LEEWAY_BREAKER_OUTFLOW_MIN": {
+      "value": "60",
+      "why": "The window for that share: one hour (the default is 15 minutes). A bot that trades its whole mandate in an hour stops and waits for you."
+    },
+    "LEEWAY_BREAKER_DENIALS": {
+      "value": "8",
+      "why": "8 refused attempts trip the breaker (the default is 15): an agent that keeps trying tokens off the list or trades above the caps is looping or being steered."
+    },
+    "LEEWAY_BREAKER_DENIALS_MIN": {
+      "value": "30",
+      "why": "Counted over 30 minutes (the default is 10)."
+    }
+  },
+  "prompts": [],
+  "companions": [
+    {
+      "kind": "policy-template",
+      "name": "trading-guard",
+      "why": "The token allowlist by address and the per-asset caps: only listed tokens on Base, a notional cap per asset per trade and per UTC day, a ceiling for all swaps together, slippage above 1% refused. Leeway enforces token lists, per-asset caps and slippage only through a policy file."
+    }
+  ],
+  "not_covered": [
+    "A stop on realized profit and loss: Leeway counts the USD value sold and the refusals, not what a position is worth or what a trade made or lost. Market moves are not limited.",
+    "A check of the order size in token units against what the agent said it meant to trade: the guarded swap reads the token decimals from the chain, and the size is bounded in USD (the per-trade limit, the hard cap and the intent mandate's per-trade cap), not in tokens.",
+    "Who told the agent to trade: Leeway cannot see whether an instruction came from you or from a stranger in a chat or a post. It decides on the trade; only you approve, from your owner channels.",
+    "Signing on a mainnet: a config file can only narrow LEEWAY_EXECUTION_CHAINS (base-sepolia by default). Add the chain to the MCP client config env yourself; once Leeway has started, that change is held until you confirm it with your owner key.",
+    "The circuit breaker is a setting in config.env, which an agent with a shell may be able to edit: also put LEEWAY_BREAKER=on in the MCP client config env (a stop the breaker already wrote stays until you resume)."
+  ]
+}

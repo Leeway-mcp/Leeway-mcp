@@ -85,7 +85,7 @@ async function serve(env, cases = []) {
 const readCfg = (H) => { try { return fs.readFileSync(H.cfg, 'utf8'); } catch { return null; } };
 const valuesOf = (text) => Object.fromEntries(String(text ?? '').split('\n').filter((l) => /^LEEWAY_/.test(l)).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
 
-const NAMES = ['devops-agent', 'read-only', 'research-agent', 'shopping-agent', 'trading-bot'];
+const NAMES = ['devops-agent', 'dex-trading-guard', 'exchange-trading-guard', 'read-only', 'research-agent', 'shopping-agent', 'trading-bot'];
 
 /* ---------- 1. the templates and the schema ---------- */
 const all = await T.listAgentTemplates();
@@ -221,7 +221,7 @@ const settings = (name) => Object.fromEntries(Object.entries(all.find((t) => t.n
   const sh = cli(H.env, 'template', 'show', 'trading-bot');
   check('template show: settings with their reasons, companions, what it does not cover', sh.status === 0 && /LEEWAY_HARD_CAP_USD=200/.test(sh.stdout) && /refused outright/.test(sh.stdout) && /policy init --template dex-trader/.test(sh.stdout) && /profit and loss/.test(sh.stdout), sh.stdout.slice(0, 300));
   const unk = cli(H.env, 'template', 'apply', 'no-such-template', '--yes');
-  check('an unknown template: exit 1, the error lists the templates there are, nothing written', unk.status === 1 && /unknown template "no-such-template"; available: devops-agent, read-only/.test(unk.stderr) && !fs.existsSync(H.d), unk.stderr);
+  check('an unknown template: exit 1, the error lists the templates there are, nothing written', unk.status === 1 && /unknown template "no-such-template"; available: devops-agent, dex-trading-guard, exchange-trading-guard, read-only/.test(unk.stderr) && !fs.existsSync(H.d), unk.stderr);
   const unkShow = cli(H.env, 'template', 'show', '../../etc/passwd');
   check('a name that is a path is just an unknown template (only shipped templates load)', unkShow.status === 1 && /unknown template/.test(unkShow.stderr));
   const opt = cli(H.env, 'template', 'apply', 'research-agent', '--daily', '500');

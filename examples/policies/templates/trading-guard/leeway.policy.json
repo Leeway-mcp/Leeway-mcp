@@ -1,0 +1,89 @@
+{
+  "version": 2,
+  "description": "Template trading-guard (version 2): a trading agent on Base that swaps through Leeway's guarded swap and does nothing else. A token allowlist by address, a notional cap per asset (per trade and per UTC day), a ceiling for all swaps together, slippage caps, and every allowance outside a swap goes to a human. It limits the blast radius of a bad or hijacked agent: it does not protect against losses from market moves. A starting point, not compliance or legal advice: replace the token list, adjust the caps and run policy test before use.",
+  "rules": [
+    {
+      "name": "swaps-only",
+      "description": "The agent trades: it does not send funds, pay paywalls or sign arbitrary messages",
+      "when": { "action": ["transfer", "x402", "signature"] },
+      "effect": "deny"
+    },
+    {
+      "name": "base-only",
+      "description": "Swaps run on Base; any other chain is refused",
+      "when": { "action": "swap", "chain": { "not_in": ["base"] } },
+      "effect": "deny"
+    },
+    {
+      "name": "token-allowlist",
+      "description": "Both sides of a swap must be listed tokens on Base, by address (replace the list): ETH, USDC, WETH, cbBTC. Any other token is refused, and so is a swap that names its tokens only by symbol (a symbol is a name anyone can give a token)",
+      "when": { "action": "swap", "asset": { "not_in": ["native", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", "0x4200000000000000000000000000000000000006", "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"] } },
+      "effect": "deny"
+    },
+    {
+      "name": "max-slippage",
+      "description": "Slippage above 1% is refused: a wide band is how a sandwich attack gets paid",
+      "when": { "action": "swap", "slippage_bps": { "min": 101 } },
+      "effect": "deny"
+    },
+    {
+      "name": "slippage-review",
+      "description": "Between 0.5% and 1% the owner looks first",
+      "when": { "action": "swap", "slippage_bps": { "min": 51, "max": 100 } },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "eth-notional",
+      "description": "ETH and WETH, bought or sold: at most $100 a UTC day; above it refused, whoever approves",
+      "when": { "action": "swap", "asset": ["native", "0x4200000000000000000000000000000000000006"] },
+      "effect": "allow",
+      "budget": { "daily_usd": 100, "over": "deny" }
+    },
+    {
+      "name": "eth-trade-size",
+      "description": "An ETH or WETH trade above $40 asks the owner, also under a grant or an intent mandate",
+      "when": { "action": "swap", "asset": ["native", "0x4200000000000000000000000000000000000006"] },
+      "effect": "allow",
+      "budget": { "per_tx_usd": 40, "over": "needs_approval" }
+    },
+    {
+      "name": "cbbtc-notional",
+      "description": "cbBTC, bought or sold: at most $60 a UTC day; above it refused, whoever approves",
+      "when": { "action": "swap", "asset": ["0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"] },
+      "effect": "allow",
+      "budget": { "daily_usd": 60, "over": "deny" }
+    },
+    {
+      "name": "cbbtc-trade-size",
+      "description": "A cbBTC trade above $25 asks the owner, also under a grant or an intent mandate",
+      "when": { "action": "swap", "asset": ["0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"] },
+      "effect": "allow",
+      "budget": { "per_tx_usd": 25, "over": "needs_approval" }
+    },
+    {
+      "name": "all-swaps-ceiling",
+      "description": "All swaps together: at most $150 a UTC day, whoever approves",
+      "when": { "action": "swap" },
+      "effect": "allow",
+      "budget": { "daily_usd": 150, "over": "deny" }
+    },
+    {
+      "name": "value-moving-calls",
+      "description": "A contract call outside a swap that moves value is refused",
+      "when": { "action": "contract_call", "usd": { "min": 0.01 } },
+      "effect": "deny"
+    },
+    {
+      "name": "contract-calls-ask",
+      "description": "Every contract call outside a swap asks the owner, a stand-alone approve, increaseAllowance, setApprovalForAll or Permit2 approve included: an allowance outlives the trade (the exact approve inside a swap is part of the swap)",
+      "when": { "action": "contract_call" },
+      "effect": "needs_approval"
+    },
+    {
+      "name": "permits-need-a-human",
+      "description": "A signed token allowance (EIP-2612, DAI permit, Permit2) asks the owner",
+      "when": { "action": "permit" },
+      "effect": "needs_approval"
+    }
+  ]
+}

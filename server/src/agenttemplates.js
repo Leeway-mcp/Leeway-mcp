@@ -32,6 +32,7 @@ import { parseConfig, mergeConfig, formatConfig, writeConfigFile, readConfigFile
 import { normCounterparty, counterpartyEntryError } from './config.js';
 import { resolveTools } from './profiles.js';
 import { lineDiff, setupTargets, planConfigEdit } from './setup.js';
+import { loadBreakerConfig } from './breaker.js';
 
 export const AGENT_TEMPLATES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'agent-templates');
 export const SCHEMA = 'leeway-agent-template/v1';
@@ -59,6 +60,10 @@ const items = (v) => String(v ?? '').split(/[,\s]+/).map((s) => s.trim().toLower
  *   union      a list where more entries are stricter (denylist, radar pause rules)
  *   budgets    LEEWAY_COUNTERPARTY_LIMITS, name=USD, lower or more budgets are stricter
  *   enum       LEEWAY_NEW_RECIPIENT, deny > approve > off
+ * The circuit breaker (1.11, docs/BREAKER.md, docs/TRADING.md): LEEWAY_BREAKER is a protection a file can only turn on
+ * (off by default, unlike the other protections), its counts and amounts only lower and its windows only longer
+ * (configfile.js NUM, NUM_HIGHER, ON_ONLY); validateTemplate also checks them against the breaker's own ranges.
+ * LEEWAY_BREAKER_SIGNALS is not here: unset is every signal, and a file can only add to a list the environment set.
  */
 export const TEMPLATE_KEYS = Object.freeze({
   LEEWAY_DAILY_LIMIT_USD: 'lower', LEEWAY_PER_TX_LIMIT_USD: 'lower', LEEWAY_HARD_CAP_USD: 'lower', LEEWAY_MICRO_ALLOWANCE_USD: 'lower',
@@ -67,6 +72,9 @@ export const TEMPLATE_KEYS = Object.freeze({
   LEEWAY_INTENT_MAX_USD: 'lower', LEEWAY_INTENT_DAILY_CAP_USD: 'lower', LEEWAY_APPROVAL_TTL_MIN: 'lower', LEEWAY_APPROVAL_USE_MIN: 'lower',
   LEEWAY_EQ_MAX_TRADE_USD: 'lower', LEEWAY_EQ_MAX_POSITION_USD: 'lower',
   LEEWAY_RADAR_PAUSE_MIN: 'higher', LEEWAY_RESERVATION_TTL_SECONDS: 'higher',
+  LEEWAY_BREAKER_OUTFLOW_PCT: 'lower', LEEWAY_BREAKER_OUTFLOW_USD: 'lower', LEEWAY_BREAKER_DENIALS: 'lower', LEEWAY_BREAKER_NEW_PAYEES: 'lower',
+  LEEWAY_BREAKER_FAILED_PAYMENTS: 'lower', LEEWAY_BREAKER_OUTFLOW_MIN: 'higher', LEEWAY_BREAKER_DENIALS_MIN: 'higher',
+  LEEWAY_BREAKER_NEW_PAYEES_MIN: 'higher', LEEWAY_BREAKER_FAILED_PAYMENTS_MIN: 'higher', LEEWAY_BREAKER: 'on',
   LEEWAY_REQUIRE_APPROVAL: 'on', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_SANCTIONS: 'on', LEEWAY_MALICIOUS_LIST: 'on', LEEWAY_RADAR: 'on', LEEWAY_UNATTENDED: 'on',
   LEEWAY_EXECUTION: 'execution',
   LEEWAY_PROFILE: 'tools', LEEWAY_TOOLS: 'tools',
@@ -105,6 +113,7 @@ export function readSetting(k, e) {
     const v = lc(e[k]);
     if (k === 'LEEWAY_REQUIRE_APPROVAL') return String(e[k] ?? 'true') !== 'false'; // policy.js: on unless exactly "false"
     if (k === 'LEEWAY_UNATTENDED') return v === 'deny';
+    if (k === 'LEEWAY_BREAKER') return ON_WORDS.includes(v); // breaker.js: off unless on (an invalid word stops the server)
     return !OFF_WORDS.includes(v); // strict contract calls, screening, the malicious-address list and the radar are on by default
   }
   if (kind === 'execution') return !OFF_WORDS.includes(lc(e[k])); // true: signing is on
@@ -214,6 +223,8 @@ export function validateTemplate(doc, { name = null, policyTemplates = null, pre
       if (num('LEEWAY_PER_TX_LIMIT_USD') > num('LEEWAY_DAILY_LIMIT_USD')) errs.push('the per-transaction limit is above the daily limit');
       if (num('LEEWAY_PER_TX_LIMIT_USD') > num('LEEWAY_HARD_CAP_USD')) errs.push('the per-transaction limit is above the hard cap');
       if (num('LEEWAY_MICRO_ALLOWANCE_USD') > num('LEEWAY_PER_TX_LIMIT_USD')) errs.push('the micro-allowance is above the per-transaction limit');
+      // the circuit breaker's own ranges (a value the config file applies but the breaker refuses stops the server)
+      for (const x of loadBreakerConfig(e).errors) errs.push(`the circuit breaker would refuse it: ${x}`);
       for (const k of ['LEEWAY_ALLOWLIST', 'LEEWAY_DENYLIST']) for (const x of String(values[k] ?? '').split(',').map((y) => y.trim()).filter(Boolean)) { const why = counterpartyEntryError(x); if (why) errs.push(`${k} entry "${x}": ${why}`); }
     }
   }

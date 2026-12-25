@@ -1,0 +1,259 @@
+{
+  "label": "OKX Agent Trade Kit MCP server (@okx_ai/okx-trade-mcp 1.5.3), started with only its market, spot and account modules and in demo mode: tool names and inputs read from the published package, checked 2026-12-25, not tried against a live account; every spot order waits for the owner, transfers and leverage are refused, and any tool not listed is refused.",
+  "product": "OKX Agent Trade Kit MCP server (@okx_ai/okx-trade-mcp on npm, okx/agent-trade-kit on GitHub)",
+  "category": "crypto exchange",
+  "verification": {
+    "status": "source",
+    "checked": "2026-12-25",
+    "live_tested": false,
+    "sources": [
+      {
+        "url": "https://www.npmjs.com/package/@okx_ai/okx-trade-mcp",
+        "checked": "2026-12-25",
+        "what": "the package and version 1.5.3 (MIT), whose dist/index.js the mapping was read from: tool names, modules, write flags, input schemas, the --modules, --demo and --read-only options"
+      },
+      {
+        "url": "https://github.com/okx/agent-trade-kit",
+        "checked": "2026-12-25",
+        "what": "the repository the package points to: modules, --read-only, local API keys"
+      },
+      {
+        "url": "https://www.okx.com/en-us/learn/agent-trade-kit",
+        "checked": "2026-12-25",
+        "what": "what the kit covers, demo mode with simulated assets, order tools not registered for a key without trading permission"
+      }
+    ],
+    "notes": [
+      "The preset starts the server with --modules market,spot,account and --demo (simulated trading). The server has more modules (swap, futures, option, bots, earn, event, news, smartmoney, skills): their tools are not in this mapping and are refused (unmapped: deny), also if you widen --modules.",
+      "spot_place_order sizes an order with sz, read in base or quote currency by tgtCcy and ordType: a field that changes the unit of the amount (docs/SPEND_FIREWALL.md, unread_ok). Leeway cannot value these orders, so every order waits for you, and a held order counts at no value against your daily limit (docs/TRADING.md).",
+      "tdMode cash is a plain spot order; cross and isolated trade on margin. Read tdMode in every approval request.",
+      "To trade with real funds you replace --demo with --live in the entry. Use a dedicated sub-account and an API key with trade rights and no withdrawal rights; OKX registers no order tools for a key without trade rights.",
+      "API keys come from OKX_API_KEY, OKX_SECRET_KEY and OKX_PASSPHRASE (passed by name) or from ~/.okx/config.toml; give them to the gateway, never to the agent. An agent with the keys or its own OKX server is not covered (docs/WALLET_PRESETS.md, direct access).",
+      "The package has a postinstall script (scripts/postinstall.js in 1.5.3) that downloads a helper binary, okx-pilot, into ~/.okx/bin, which the server can use for its network route. Read it before you install."
+    ]
+  },
+  "connect": {
+    "stdio": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@okx_ai/okx-trade-mcp@1.5.3",
+        "--demo",
+        "--modules",
+        "market,spot,account"
+      ],
+      "env_from": [
+        "OKX_API_KEY",
+        "OKX_SECRET_KEY",
+        "OKX_PASSPHRASE"
+      ]
+    }
+  },
+  "match": {
+    "packages": [
+      "@okx_ai/okx-trade-mcp",
+      "okx-trade-mcp"
+    ],
+    "hosts": []
+  },
+  "trust_read_only_hint": false,
+  "unmapped": "deny",
+  "tools": {
+    "market_get_indicator": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_list_indicators": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_ticker": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_tickers": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_orderbook": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_candles": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_instruments": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_funding_rate": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_mark_price": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_trades": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_index_ticker": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_index_candles": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_price_limit": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_open_interest": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_stock_tokens": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_instruments_by_category": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_filter": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_oi_history": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_filter_oi_change": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "market_get_pair_spread": {
+      "class": "read",
+      "note": "public market data"
+    },
+    "account_get_balance": {
+      "class": "read",
+      "note": "a private read of the account"
+    },
+    "account_get_max_size": {
+      "class": "read",
+      "note": "a private read of the account"
+    },
+    "account_get_asset_balance": {
+      "class": "read",
+      "note": "a private read of the account"
+    },
+    "account_get_bills": {
+      "class": "read",
+      "note": "a private read of the account"
+    },
+    "account_get_positions_history": {
+      "class": "read",
+      "note": "a private read of the account"
+    },
+    "account_get_trade_fee": {
+      "class": "read",
+      "note": "a private read of the account"
+    },
+    "account_get_config": {
+      "class": "read",
+      "note": "a private read of the account"
+    },
+    "account_get_max_withdrawal": {
+      "class": "read",
+      "note": "a private read of the account"
+    },
+    "account_get_max_avail_size": {
+      "class": "read",
+      "note": "a private read of the account"
+    },
+    "account_get_positions": {
+      "class": "read",
+      "note": "a private read of the account"
+    },
+    "account_get_bills_archive": {
+      "class": "read",
+      "note": "a private read of the account"
+    },
+    "account_get_balance_all": {
+      "class": "read",
+      "note": "a private read of the account"
+    },
+    "trade_get_history": {
+      "class": "read",
+      "note": "reads the server's own local log of tool calls"
+    },
+    "spot_get_orders": {
+      "class": "read",
+      "note": "a private read of orders and fills"
+    },
+    "spot_get_algo_orders": {
+      "class": "read",
+      "note": "a private read of orders and fills"
+    },
+    "spot_get_fills": {
+      "class": "read",
+      "note": "a private read of orders and fills"
+    },
+    "spot_get_order": {
+      "class": "read",
+      "note": "a private read of orders and fills"
+    },
+    "spot_place_order": {
+      "class": "hold",
+      "note": "places a spot order sized in base or quote units (tgtCcy, ordType); tdMode cross or isolated trades on margin: Leeway cannot value it, every order waits for you"
+    },
+    "spot_place_algo_order": {
+      "class": "hold",
+      "note": "places a conditional spot order (take profit, stop loss, trailing): sized like spot_place_order, waits for you"
+    },
+    "spot_batch_orders": {
+      "class": "hold",
+      "note": "places, amends or cancels several spot orders in one call: waits for you whatever it does"
+    },
+    "spot_amend_order": {
+      "class": "hold",
+      "note": "changes the size or price of an open spot order: waits for you like an order"
+    },
+    "spot_amend_algo_order": {
+      "class": "hold",
+      "note": "changes the size or triggers of a conditional spot order: waits for you like an order"
+    },
+    "spot_batch_amend": {
+      "class": "hold",
+      "note": "changes several open spot orders in one call: waits for you"
+    },
+    "spot_cancel_order": {
+      "class": "hold",
+      "note": "cancels one spot order: moves no money, a write all the same (preset rule 1)"
+    },
+    "spot_cancel_algo_order": {
+      "class": "hold",
+      "note": "cancels conditional spot orders: a write that moves no money (preset rule 1)"
+    },
+    "spot_batch_cancel": {
+      "class": "hold",
+      "note": "cancels several spot orders: a write that moves no money (preset rule 1)"
+    },
+    "spot_set_leverage": {
+      "class": "deny",
+      "note": "changes the margin leverage of the account: an account risk setting (preset rule 4)"
+    },
+    "account_set_position_mode": {
+      "class": "deny",
+      "note": "switches the account position mode: an account risk setting (preset rule 4)"
+    },
+    "account_transfer": {
+      "class": "deny",
+      "note": "moves funds between the trading and funding accounts or to and from sub-accounts: a trading agent does not need it"
+    }
+  }
+}

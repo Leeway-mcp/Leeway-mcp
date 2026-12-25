@@ -35,7 +35,7 @@ let failed = 0, passed = 0;
 const check = (name, cond, extra = '') => { const x = String(extra).replace(/\s*\n\s*/g, ' | ').slice(0, 400); console.log(`${cond ? '✓' : '✕'} ${name}${x ? `  · ${x}` : ''}`); if (cond) passed++; else failed++; };
 const cli = (args, { env = {}, cwd = root } = {}) => spawnSync(process.execPath, [path.join(root, 'src', 'index.js'), 'policy', ...args], { cwd, encoding: 'utf8', env: { ...baseEnv, ...env }, timeout: 60000 });
 
-const NAMES = ['dex-trader', 'night-mode', 'read-only-research', 'robinhood-stock-trader', 'screening-strict', 'subscription-payments', 'team-budget', 'testnet-only', 'treasury-payouts', 'x402-api-consumer'];
+const NAMES = ['dex-trader', 'night-mode', 'read-only-research', 'robinhood-stock-trader', 'screening-strict', 'subscription-payments', 'team-budget', 'testnet-only', 'trading-guard', 'treasury-payouts', 'x402-api-consumer'];
 const doc = {}, cases = {};
 for (const n of NAMES) {
   doc[n] = loadPolicyFile(path.join(TPL, n, 'leeway.policy.json')).doc;
@@ -46,7 +46,7 @@ const decide = (n, input, { base = 'allow', history = [], d = doc[n] } = {}) => 
 /* ---------------- inventory and wording ---------------- */
 check('templatesDir() is the repository folder in a clone', path.resolve(templatesDir()) === TPL, templatesDir());
 const listed = listTemplates();
-check('the ten templates are listed, in order', JSON.stringify(listed.map((t) => t.name)) === JSON.stringify(NAMES), listed.map((t) => t.name).join(', '));
+check('the eleven templates are listed, in order', JSON.stringify(listed.map((t) => t.name)) === JSON.stringify(NAMES), listed.map((t) => t.name).join(', '));
 check('nothing else sits in the templates folder', fs.readdirSync(TPL).filter((f) => !NAMES.includes(f)).every((f) => f === 'README.md'), fs.readdirSync(TPL).join(', '));
 { // the README ships in the npm package, where docs/ is not: its links point outside only as absolute URLs (release review P3-10)
   const rel = (fs.readFileSync(path.join(TPL, 'README.md'), 'utf8').match(/\]\((?!https?:|#)[^)]*\)/g) ?? []).filter((l) => l.includes('../'));
@@ -233,6 +233,7 @@ is('a contract call at 06:30 London in winter (06:30 UTC)', 'night-mode', act('c
     'night-mode': [8, 1, 1], // daytime spends pass; the 22:00 swap asks; the $150 transfer at 23:30 is refused
     'screening-strict': [6, 3, 1], // the two calls with clean index facts and the four swaps pass (swaps are left to the environment); the three transfers ask; the call without facts is refused
     'testnet-only': [1, 0, 9], // only the Base Sepolia transfer
+    'trading-guard': [1, 0, 9], // the $40 USDC to WETH swap passes; the swap recorded before 0.9 is over the $150 all-swaps ceiling (the day's ledger already has $140 of swaps, the Robinhood ones included); the rest is not a Base swap
   };
   for (const n of NAMES) {
     const r = cli(['replay', '--policy', path.join(TPL, n, 'leeway.policy.json'), '--json'], { env: renv });
