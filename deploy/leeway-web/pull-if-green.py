@@ -12,8 +12,13 @@ Anything else waits; a later green commit (CI ran on the whole tree) deploys it.
 
 The tip is checked first, so the common case costs one API request. An overlapping run (cron fired while a
 slow run still holds the lock) exits at once. Set GITHUB_TOKEN to read the API authenticated (optional).
+
+Served copy (deploy/newhost/RUNBOOK.md, "Deploying the Mini App"): once the owner has made the dist folder
+(/opt/leeway/site-dist with the .site-dist marker that scripts/site-dist.mjs leaves), every run rebuilds it
+whenever the checkout is at a commit the dist was not built from yet (after a deploy, and again after a failed
+build). Without the marker nothing changes. A failed build writes nothing: the previous dist keeps being served.
 """
-import json, os, re, subprocess, sys, time, urllib.parse, urllib.request
+import json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request
 
 try:
     import fcntl
@@ -40,6 +45,14 @@ BOT_FILES = (
 )
 BOT_MAX_BYTES = 1 << 20
 DECIMAL = re.compile(r'[0-9]{1,40}(?:\.[0-9]{1,40})?\n?')
+
+# The served copy of site/ (scripts/site-dist.mjs): rebuilt only while DIST_OUT holds the marker site-dist writes.
+DIST_OUT = '/opt/leeway/site-dist'
+DIST_MARKER = '.site-dist'
+DIST_STAMP = None  # default: <REPO>/.git/leeway-site-dist.sha (the commit the dist was last built from)
+DIST_TIMEOUT = 300
+# Without node on the host: the crew service's pinned image (deploy/leeway-crew/docker-compose.yml), no network.
+NODE_IMAGE = 'node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c'
 
 
 def git(*args):
@@ -147,13 +160,54 @@ def acquire_lock():
     return fh
 
 
+def dist_cmd():
+    """The site-dist build of REPO/site into DIST_OUT: node on the host, else the pinned Node image."""
+    if shutil.which('node'):
+        return ['node', os.path.join(REPO, 'scripts', 'site-dist.mjs'), '--site', os.path.join(REPO, 'site'),
+                '--out', DIST_OUT]
+    user = f'{os.getuid()}:{os.getgid()}' if hasattr(os, 'getuid') else '1000:1000'
+    return ['docker', 'run', '--rm', '--network', 'none', '--read-only', '--user', user,
+            '-v', f'{REPO}:/repo:ro', '-v', f'{DIST_OUT}:/out', NODE_IMAGE,
+            'node', '/repo/scripts/site-dist.mjs', '--site', '/repo/site', '--out', '/out']
+
+
+def ensure_dist():
+    """Rebuild DIST_OUT when the checkout moved past the commit it was built from. 0 ok or nothing to do, 1 failed."""
+    if not os.path.isfile(os.path.join(DIST_OUT, DIST_MARKER)):
+        return 0  # the web container still serves repo/site: nothing to build
+    stamp = DIST_STAMP or os.path.join(REPO, '.git', 'leeway-site-dist.sha')
+    head = git('rev-parse', 'HEAD')
+    try:
+        with open(stamp, encoding='utf-8') as fh:
+            if fh.read().strip() == head:
+                return 0
+    except OSError:
+        pass
+    try:
+        r = subprocess.run(dist_cmd(), capture_output=True, text=True, encoding='utf-8', errors='replace',
+                           timeout=DIST_TIMEOUT)
+        code, out = r.returncode, (r.stdout or '') + (r.stderr or '')
+    except (OSError, subprocess.TimeoutExpired) as e:
+        code, out = None, str(e)
+    if code != 0:
+        lines = [l for l in out.splitlines() if l.strip()]
+        why = [l for l in lines if l.lstrip().startswith('✕')][:5] or lines[-3:]
+        log(f'dist failed for {head[:12]} (exit {code}); the previous dist is still served: ' + ' | '.join(why))
+        return 1
+    with open(stamp, 'w', encoding='utf-8') as fh:
+        fh.write(head + '\n')
+    log(f'dist built {head[:12]}')
+    return 0
+
+
 def main():
     lock = acquire_lock()
     if lock is None:
         log('skipped: another run is still in progress')
         return 0
     try:
-        return run()
+        code = run()
+        return ensure_dist() or code
     finally:
         lock.close()
 

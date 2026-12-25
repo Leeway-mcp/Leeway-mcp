@@ -2,7 +2,7 @@
 
 Run from the repository root:  python -I -m unittest discover -s deploy/leeway-web/test
 """
-import importlib.util, json, os, shutil, subprocess, tempfile, types, unittest
+import importlib.util, json, os, shutil, subprocess, sys, tempfile, types, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, '..', 'pull-if-green.py')
@@ -54,6 +54,7 @@ class GateTest(unittest.TestCase):
         self.logs, self.urls, self.runs, self.check_runs = [], [], {}, {}
         self.api_error = None
         self.gate.http_get_json = self.fake_api
+        self.gate.DIST_OUT = os.path.join(self.base, 'no-dist')  # never the real /opt/leeway/site-dist
 
     # fake GitHub REST API: workflow runs per head_sha; check runs too, so a gate that read them would be caught
     def fake_api(self, url):
@@ -291,6 +292,74 @@ class GateTest(unittest.TestCase):
             fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.assertFalse(self.deploy())
         self.assertTrue(self.deploy())
+
+    # --- the served dist (scripts/site-dist.mjs), opt-in by the marker in DIST_OUT --------------------------
+    def dist_setup(self, marker=True, script='pass'):
+        self.gate.DIST_OUT = os.path.join(self.base, 'site-dist')
+        if marker:
+            os.makedirs(self.gate.DIST_OUT, exist_ok=True)
+            with open(os.path.join(self.gate.DIST_OUT, '.site-dist'), 'w') as fh:
+                fh.write('made by scripts/site-dist.mjs\n')
+        self.dist_calls = []
+        self.dist_script = script
+
+        def cmd():
+            self.dist_calls.append(self.head())
+            return [sys.executable, '-I', '-c', self.dist_script]
+        self.gate.dist_cmd = cmd
+
+    def stamp(self):
+        with open(os.path.join(self.repo, '.git', 'leeway-site-dist.sha')) as fh:
+            return fh.read().strip()
+
+    def test_without_marker_no_dist_is_built(self):
+        self.dist_setup(marker=False)
+        c = self.commit('code', {'site/app.js': 'x'})
+        self.runs[c] = [wf_run(c)]
+        self.assertTrue(self.deploy())
+        self.assertEqual(self.dist_calls, [])
+        self.assertFalse(os.path.exists(os.path.join(self.repo, '.git', 'leeway-site-dist.sha')))
+
+    def test_marker_rebuilds_once_per_deployed_commit(self):
+        self.dist_setup()
+        c = self.commit('code', {'site/app.js': 'x'})
+        self.runs[c] = [wf_run(c)]
+        self.assertTrue(self.deploy())
+        self.assertEqual(self.dist_calls, [c])
+        self.assertEqual(self.stamp(), c)
+        self.assertTrue(any(m.startswith(f'dist built {c[:12]}') for m in self.logs))
+        self.assertFalse(self.deploy())  # nothing new: no rebuild
+        self.assertEqual(self.dist_calls, [c])
+
+    def test_first_run_after_the_switch_builds_the_current_checkout(self):
+        self.dist_setup()
+        self.assertFalse(self.deploy())  # origin/main did not move, but the dist was never built from HEAD
+        self.assertEqual(self.dist_calls, [self.head()])
+
+    def test_failed_build_keeps_the_checkout_logs_why_and_retries(self):
+        self.dist_setup(script="import sys; sys.stdout.buffer.write('\\u2715 app/release.json says 1.9.0\\n'.encode()); sys.exit(1)")
+        c = self.commit('code', {'site/app.js': 'x'})
+        self.runs[c] = [wf_run(c)]
+        self.assertEqual(self.gate.main(), 1)
+        self.assertEqual(self.head(), c)
+        self.assertTrue(any('dist failed' in m and 'release.json' in m for m in self.logs), self.logs)
+        self.dist_script = 'pass'
+        self.assertEqual(self.gate.main(), 0)
+        self.assertEqual(self.dist_calls, [c, c])
+        self.assertEqual(self.stamp(), c)
+
+    def test_dist_command_without_node_uses_the_pinned_image_offline(self):
+        orig = self.gate.shutil.which
+        self.gate.shutil.which = lambda name: None
+        self.addCleanup(setattr, self.gate.shutil, 'which', orig)
+        cmd = self.gate.dist_cmd()
+        self.assertEqual(cmd[:2], ['docker', 'run'])
+        self.assertIn('--network', cmd)
+        self.assertEqual(cmd[cmd.index('--network') + 1], 'none')
+        self.assertIn(f'{self.repo}:/repo:ro', cmd)
+        with open(os.path.join(HERE, '..', '..', 'leeway-crew', 'docker-compose.yml'), encoding='utf-8') as fh:
+            image = [l.split('image:', 1)[1].split('#')[0].strip() for l in fh if l.strip().startswith('image:')][0]
+        self.assertIn(image, cmd)  # the same pinned image as the crew service
 
 
 if __name__ == '__main__':
