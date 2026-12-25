@@ -196,6 +196,27 @@ const scripted = (answers) => { const q = [...answers], asked = []; return { ask
   check('doctor --client: a missing file, two entries without --entry, no Leeway entry, an unknown --entry: exit 1 with what to do', [r1, r2, r3, r4].every((r) => r === 1) && /does not exist/.test(errs[0]) && /2 Leeway entries \("a", "b"\): name one with --entry/.test(errs[1]) && /no server that runs leeway-mcp/.test(errs[2]) && /not "c"/.test(errs[3]), errs.join(' | '));
 }
 {
+  // hands-on review 1.10, F9: an unknown LEEWAY_* name in the MCP client env (a typo of a limit) is ignored by Leeway, so
+  // the default applies; doctor --client names it with "did you mean", from the central registry (configfile.js
+  // KNOWN_KEYS), and a plain doctor names it in the client config row. Offline: every RPC on a closed local port
+  const P9 = path.join(ROOT, 'proj-f9'), H9 = path.join(ROOT, 'home-f9');
+  for (const d of [P9, path.join(H9, 'AppData', 'Local'), path.join(H9, 'AppData', 'Roaming')]) fs.mkdirSync(d, { recursive: true });
+  const OFFRPC = { LEEWAY_RPC_BASE: 'http://127.0.0.1:9', LEEWAY_RPC_BASE_SEPOLIA: 'http://127.0.0.1:9', LEEWAY_RPC_ETHEREUM: 'http://127.0.0.1:9' };
+  const f9 = path.join(P9, '.mcp.json');
+  fs.writeFileSync(f9, JSON.stringify({ mcpServers: { leeway: { command: 'npx', args: ['-y', 'leeway-mcp'], env: { LEEWAY_PER_TX_LIMT_USD: '1', LEEWAY_BOGUS_KEY: 'secret-value-123', LEEWAY_DAILY_LIMIT_USD: '20', LEEWAY_CONFIG: 'none', ...OFFRPC } } } }));
+  const clean9 = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_')));
+  const env9 = { ...clean9, HOME: H9, USERPROFILE: H9, APPDATA: path.join(H9, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(H9, 'AppData', 'Local') };
+  const c9 = spawnSync(process.execPath, [path.resolve('src/index.js'), 'doctor', '--client', f9], { cwd: P9, encoding: 'utf8', timeout: 90000, env: env9 });
+  check('F9: doctor --client names an unknown LEEWAY_* name in the entry env, with "did you mean"', /! unknown settings\s+LEEWAY_BOGUS_KEY, LEEWAY_PER_TX_LIMT_USD \(did you mean LEEWAY_PER_TX_LIMIT_USD\?\) are in the environment but are no Leeway settings: Leeway ignores them, so the default applies/.test(c9.stdout), c9.stdout.split('\n').filter((l) => /unknown|LIMT/.test(l)).join(' | ') || c9.stdout.slice(-500));
+  check('F9: the names only: the value of an unknown key is never printed', !/secret-value-123/.test(c9.stdout + c9.stderr));
+  const d9 = spawnSync(process.execPath, [path.resolve('src/index.js'), 'doctor'], { cwd: P9, encoding: 'utf8', timeout: 90000, env: { ...env9, LEEWAY_CONFIG: 'none', ...OFFRPC } });
+  check('F9: a plain doctor names them in the client config row for that entry', /! client config\s+"leeway" in [^\n]*\.mcp\.json sets LEEWAY_BOGUS_KEY, LEEWAY_PER_TX_LIMT_USD \(did you mean LEEWAY_PER_TX_LIMIT_USD\?\): no Leeway setting, ignored/.test(d9.stdout), d9.stdout.split('\n').filter((l) => /client config|LIMT/.test(l)).join(' | ') || d9.stdout.slice(-500));
+  check('F9: a shell without unknown names gets no unknown settings row', !/unknown settings/.test(d9.stdout));
+  const CF = await import('../src/configfile.js');
+  const u = CF.unknownEnvKeys({ LEEWAY_PROFLE: 'x', LEEWAY_DAILY_LIMIT_USD: '1', LEEWAY_RPC_BASE: 'http://x', NOT_LEEWAY: '1', LEEWAY_SOMETHING_ELSE_ENTIRELY: '1' });
+  check('F9: unknownEnvKeys uses the registry: known settings (RPC overrides included) pass, a typo gets its suggestion, a far name none', u.length === 2 && u[0].key === 'LEEWAY_PROFLE' && u[0].suggest === 'LEEWAY_PROFILE' && u[1].key === 'LEEWAY_SOMETHING_ELSE_ENTIRELY' && u[1].suggest === null, JSON.stringify(u));
+}
+{
   // P2-1 (hands-on review 1.9.0 release, drv/g-planted.mjs): a project .mcp.json whose Leeway entry was planted with keys
   // that loosen or redirect (by an agent session, or a repository the person cloned). Setup names each one in a WARNING,
   // keeps it only when the person says so (the default removes it), shows the whole env block, and runs doctor with the

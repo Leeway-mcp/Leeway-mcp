@@ -111,9 +111,10 @@ From a timed fresh-user walkthrough on Windows and Linux (WSL): install, `setup`
 
 **Added**
 - **`leeway-mcp doctor --client <mcp config file> [--entry <name>]`** runs `doctor` with the environment that client entry starts Leeway with (the shell's `LEEWAY_*` left out). It refuses a missing file, a file with no Leeway entry, two entries without `--entry` and an unknown entry, each saying what to give it
+- **Unknown `LEEWAY_*` names in the environment** (hands-on review 1.10, F9): Leeway ignores a name that is no setting, so a typo in the MCP client env (`LEEWAY_PER_TX_LIMT_USD=1`, where `setup` puts the limits) left the default in force, where config.env refuses the same key. `doctor` (and so `doctor --client`, which runs it with the entry's env) shows an `unknown settings` warning row with the names and `did you mean LEEWAY_PER_TX_LIMIT_USD?`, from the central settings registry (`configfile.js` `KNOWN_KEYS`, `unknownEnvKeys`); a plain `doctor` names them in the `client config` row of each entry it reads. The names only, never their values
 - `setup` and `doctor` read `~/.claude.json`, which `claude mcp add` writes (local scope wins over the project's `.mcp.json`) and `setup` never writes. An entry there without the owner key pin, or with another one, gets a warning with the `claude mcp remove ... -s <scope>` line and the `claude mcp add` line that carries the pin. The file is only read; a file that is not JSON is skipped
 - `leeway-mcp --help` starts with a short "Start here" list (testnet first): `try`, `setup`, `init-wallet`, `doctor`, `approvals`, `watch` / `stop` / `resume`, `ledger verify`, `template list`
-- Tests: `test/setup.js` (the execution-off question, `~/.claude.json`, `doctor --client` and the client config row), `test/agent-templates.js` (the tool list note), `test/owner-probation-4.js` (the refusal text)
+- Tests: `test/setup.js` (the execution-off question, `~/.claude.json`, `doctor --client` and the client config row, unknown `LEEWAY_*` names (F9)), `test/agent-templates.js` (the tool list note), `test/owner-probation-4.js` (the refusal text)
 
 #### CLI: every command rejects an unknown option (exit 2)
 

@@ -27,7 +27,7 @@ import { checkDecisionPage } from './decisions.js';
 import { teamHostSetting } from './teamhttp.js';
 import { shownText } from './content.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
-import { loaded as configLoaded, readConfigFile, parseConfig } from './configfile.js';
+import { loaded as configLoaded, readConfigFile, parseConfig, unknownEnvKeys } from './configfile.js';
 import { clientEnvs, effectiveEnv, readSetting, showSetting } from './agenttemplates.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { approvePinsText } from './approvalpins.js';
@@ -371,6 +371,14 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     if (cf.ignored.length) warn('config file keys', `ignored: ${cf.ignored.map((x) => `${x.key} (${x.why})`).join('; ')}`, 'set these in the MCP client config env: the file can only make settings stricter, never looser, and cannot set channels, tokens or paths');
     for (const w of cf.warnings) warn('config file', w, 'keep the config file inside your user profile');
   }
+  // LEEWAY_* names in this environment that are no setting (the central registry, configfile.js KNOWN_KEYS): ignored, so a
+  // typo keeps the default. With `doctor --client` this environment is the client entry's env block (hands-on review
+  // 1.10, F9). The names only, never their values
+  const unknownText = (list) => list.map((x) => `${printable(x.key).slice(0, 60)}${x.suggest ? ` (did you mean ${x.suggest}?)` : ''}`).join(', ');
+  {
+    const u = unknownEnvKeys(env);
+    if (u.length) warn('unknown settings', `${unknownText(u)} ${u.length === 1 ? 'is' : 'are'} in the environment but ${u.length === 1 ? 'is no Leeway setting' : 'are no Leeway settings'}: Leeway ignores ${u.length === 1 ? 'it' : 'them'}, so the default applies`, 'rename each to the setting you meant (in the MCP client config env, where `leeway-mcp setup` puts the limits), or remove it');
+  }
   const tp = env === process.env ? activeTools : resolveTools(env);
   if (tp.errors.length) bad('tool profile', tp.errors.join('; '), `use LEEWAY_PROFILE=${Object.keys(PROFILES).join('|')} or a valid LEEWAY_TOOLS list; the server refuses to start until then`);
   else {
@@ -589,6 +597,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     try { const r = cf?.file ? readConfigFile(cf.file) : null; if (r?.text != null && !r.errors.length) values = parseConfig(r.text, cf.file).values; } catch { values = {}; }
     const shell = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('LEEWAY_')));
     for (const c of entries) {
+      // an unknown LEEWAY_* name in that entry's env block (F9): named here, as `doctor --client` names it
+      { const u = unknownEnvKeys(c.env ?? {}); if (u.length) warn('client config', `"${c.entry}" in ${c.file} sets ${unknownText(u)}: no Leeway setting, ignored (the default applies)`, `rename it in that file to the setting you meant, or remove it; \`leeway-mcp doctor --client ${c.file}\` shows the rows as that client starts Leeway`); }
       let mine;
       try { const m = effectiveEnv(c.env, values); if (m.status.errors.length) continue; mine = m.env; } catch { continue; }
       const diffs = [];

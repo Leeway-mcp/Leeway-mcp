@@ -370,6 +370,15 @@ export function suggestKey(key) {
   for (const k of KNOWN_KEYS) { const x = distance(key, k); if (x < bd) { bd = x; best = k; } }
   return best;
 }
+/**
+ * The LEEWAY_* names in an environment (an MCP client entry's env block, a shell) that are no setting of KNOWN_KEYS, each
+ * with the closest known one: Leeway ignores them, so a typo there (`LEEWAY_PER_TX_LIMT_USD=1`) leaves the default in
+ * force, where config.env refuses the same key (hands-on review 1.10, F9; doctor and `doctor --client` show them).
+ * @returns {{key: string, suggest: string|null}[]}
+ */
+export function unknownEnvKeys(env = {}) {
+  return Object.keys(env ?? {}).filter((k) => k.startsWith('LEEWAY_') && !KNOWN_KEYS.has(k)).sort().map((key) => ({ key, suggest: suggestKey(key) }));
+}
 const unknownKeyError = (k) => { const s = suggestKey(k); return `unknown setting ${k} in the config file${s ? `; did you mean ${s}?` : ''}`; };
 
 const isSet = (env, k) => env[k] != null && String(env[k]).trim() !== '';
