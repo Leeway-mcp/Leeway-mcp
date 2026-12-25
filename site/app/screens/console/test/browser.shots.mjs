@@ -153,8 +153,9 @@ try {
   check('detail: the CLI lines (Value, Chain, Why held, Expires)', await pg.until('[...document.querySelectorAll(".cn-line dt")].map((x) => x.textContent).join("|").match(/Value.*Chain.*Why held.*Expires/)'));
   await pg.shot('04-demo-detail');
   // hold to approve -> PIN
+  const holdAt = await pg.ev('(() => { const e = document.querySelector(".cn-hold"); if (!e) return null; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()');
   await pg.press('.cn-hold', 1100);
-  check('hold to approve opens the PIN pad', await pg.until('!!document.querySelector(".cn-sheet .cn-pin")'));
+  check('hold to approve opens the PIN pad', await pg.until('!!document.querySelector(".cn-sheet .cn-pin")'), await pg.ev(`(() => { const p = ${JSON.stringify(holdAt)}; const at = p && document.elementFromPoint(p.x, p.y); return JSON.stringify({ holdAt: p, at: at ? at.className || at.tagName : null, hold: !!document.querySelector('.cn-hold'), holdNow: (() => { const r = document.querySelector('.cn-hold')?.getBoundingClientRect(); return r ? [Math.round(r.top), Math.round(r.bottom)] : null; })(), sheets: document.querySelectorAll('.cn-sheet').length, toast: document.querySelector('.cn-toast')?.textContent || null, vh: innerHeight }); })()`));
   await pg.type('2468');
   await pg.shot('05-demo-pin');
   await pg.type('10');

@@ -97,18 +97,21 @@ export function holdable(btn, { ms = 900, onDone, haptic, voice } = {}) {
   // quarter and completion haptics itself, so they are not doubled here.
   let raf = 0, t0 = 0, done = false, ticks = 0, v = null;
   const set = (p) => btn.style.setProperty('--p', String(p));
-  const stop = () => {
+  const finish = () => {
+    done = true; raf = 0; set(1); btn.classList.remove('is-holding'); btn.classList.add('is-done');
+    if (v) { try { v.complete(); } catch { /* sound is optional */ } v = null; } else haptic?.('heavy');
+    onDone?.();
+  };
+  const stop = (e) => {
+    const held = raf && performance.now() - t0 >= ms; // released after the full time: it counts, even if no frame ran
     cancelAnimationFrame(raf); raf = 0;
+    if (held && !done && e && (e.type === 'pointerup' || e.type === 'keyup')) { finish(); return; }
     if (!done) { set(0); btn.classList.remove('is-holding'); try { v?.cancel(); } catch { /* sound is optional */ } v = null; }
   };
   const frame = (t) => {
     const p = Math.min(1, (t - t0) / ms); set(p);
     if (v) { try { v.progress(p); } catch { /* sound is optional */ } } else { const k = Math.floor(p * 4); if (k > ticks) { ticks = k; haptic?.('light'); } }
-    if (p >= 1) {
-      done = true; raf = 0; btn.classList.remove('is-holding'); btn.classList.add('is-done');
-      if (v) { try { v.complete(); } catch { /* sound is optional */ } v = null; } else haptic?.('heavy');
-      onDone?.(); return;
-    }
+    if (p >= 1) { finish(); return; }
     raf = requestAnimationFrame(frame);
   };
   const start = (e) => {
@@ -122,7 +125,7 @@ export function holdable(btn, { ms = 900, onDone, haptic, voice } = {}) {
   btn.addEventListener('pointerdown', start);
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) btn.addEventListener(ev, stop);
   btn.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) start(e); });
-  btn.addEventListener('keyup', (e) => { if (e.key === 'Enter' || e.key === ' ') stop(); });
+  btn.addEventListener('keyup', (e) => { if (e.key === 'Enter' || e.key === ' ') stop(e); });
   btn.addEventListener('contextmenu', (e) => e.preventDefault());
   return { reset() { done = false; btn.classList.remove('is-done'); set(0); } };
 }
