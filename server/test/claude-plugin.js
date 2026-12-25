@@ -142,7 +142,7 @@ const body = (text) => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '');
 // silently there, so a typo would quietly drop a setting: only known keys are allowed here.
 const SKILL_KEYS = ['name', 'description', 'when_to_use', 'argument-hint', 'arguments', 'disable-model-invocation', 'user-invocable', 'allowed-tools', 'disallowed-tools', 'model', 'effort', 'context', 'agent', 'background', 'hooks', 'paths', 'shell', 'metadata', 'license', 'compatibility'];
 // snake_case words in backticks that are not tool names: decision values, argument and field names the skills quote
-const NOT_TOOLS = new Set(['needs_approval', 'pending_approval', 'value_usd', 'policy_file', 'approval_id', 'environment_decision', 'rule_trace', 'per_tx_usd', 'daily_usd', 'contract_call', 'slippage_bps', 'utc_hours', 'x402_index', 'spends_only', 'max_rows', 'group_by', 'not_in', 'weekly_usd', 'monthly_usd']);
+const NOT_TOOLS = new Set(['needs_approval', 'pending_approval', 'value_usd', 'policy_file', 'approval_id', 'environment_decision', 'rule_trace', 'per_tx_usd', 'daily_usd', 'contract_call', 'slippage_bps', 'utc_hours', 'x402_index', 'http_method', 'spends_only', 'max_rows', 'group_by', 'not_in', 'weekly_usd', 'monthly_usd']);
 // tools outside readonly that a non-signing skill may name, only as "if the tool is available": status reads of the
 // payments and full profiles (approval status, wallet address). Never a signing or writing tool.
 const STATUS_ONLY = new Set(['approval_status', 'list_approvals', 'wallet_info']);

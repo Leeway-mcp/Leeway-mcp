@@ -50,6 +50,7 @@ Conditions in `when` (all must match; a list matches when any entry does; in ver
 | `usd` | `{ "min": ..., "max": ... }`, inclusive |
 | `slippage_bps` | `{ "min": ..., "max": ... }` |
 | `protocol` | `x402` or `mpp` (with `action: x402` only) |
+| `http_method` | version 2, leeway-mcp 1.10 and later: `GET` or `POST`, the HTTP method of an x402 payment (with `action: x402` only). A POST exists only with the `LEEWAY_X402_POST` preview on; an x402 payment that names no method is a GET. Not `method`, which is the contract method |
 | `recipient` | version 2, leeway-mcp 1.3.0 and later (preview): `"new"` (the counterparty, or an address the agent named that receives value, is not known to the owner) or `"known"`; the same test as `LEEWAY_NEW_RECIPIENT`, for `transfer`, `contract_call` and `x402` |
 | `utc_hours` | `{ "from": 0-23, "to": 1-24 }` in UTC, wraps past midnight |
 | `hours` | version 2: `{ "from": "HH:MM", "to": "HH:MM" }` local time in the rule's `tz` (default UTC), `to` exclusive, wraps past midnight |
