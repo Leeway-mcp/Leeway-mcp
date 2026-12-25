@@ -93,7 +93,13 @@ const brkOf = (f) => f.accepted?.limits?.breaker ?? null;
   check('fold: turning it on is taken (no owner needed)', brkOf(fOn)?.on === true && !fOn.ignored.length);
   const badRecs = [BRK({ denials: 1 }), BRK({ denials: 2.5 }), BRK({ outflowPct: 0 }), BRK({ signals: [] }), BRK({ signals: ['outflow', 'Bad Name'] }), BRK({ signals: ['outflow', 'outflow'] }), BRK({ on: false }), BRK({ 'bad key': 1 }), BRK({ denials: '5' }), 'on', null];
   const fBad = badRecs.map((b) => O.fold([a, rec('tightened', a.hash, st(KEYED, { breaker: b }))]));
-  check('fold: a breaker value Leeway never writes is set aside as invalid (out of range, a malformed or repeated signal, a malformed field name, a string count, not an object)', fBad.every((f) => f.ignored.length === 1 && f.ignored[0].invalid === true && brkOf(f)?.denials === 5), fBad.map((f) => f.ignored[0]?.why).join(' | '));
+  // red team 1.11 owner state round 2, G-1: such a record after the anchor is taken (as 1.10 takes it: the same head) and
+  // the field is read as the breaker in force; an anchor with one is still set aside
+  check('fold: a later record with a breaker value Leeway never writes (out of range, a malformed or repeated signal, a malformed field name, a string count, not an object) is taken with its own hash, the breaker in force kept (G-1)', fBad.every((f, i) => !f.ignored.length && brkOf(f)?.denials === 5 && f.acceptedHash === O.stateHash(st(KEYED, { breaker: badRecs[i] })) && /a circuit breaker value Leeway never writes is not read; kept: limits\.breaker/.test(f.history.at(-1).how)), fBad.map((f) => `${f.ignored[0]?.why ?? ''} ${f.history.at(-1)?.how}`).join(' | '));
+  const fBadOff = O.fold([anchor(off), rec('tightened', H(off), st(KEYED, { breaker: null }))]);
+  check('fold: ... where the breaker was off, it stays off (an invalid value never turns it on or off)', !fBadOff.ignored.length && brkOf(fBadOff) == null, fBadOff.ignored.map((x) => x.why));
+  const aBad = O.fold([anchor(st(KEYED, { breaker: BRK({ denials: 1 }) }))]);
+  check('fold: an anchor with a breaker value Leeway never writes is still set aside as invalid', !aBad.accepted && aBad.ignored[0]?.invalid === true, aBad.ignored.map((x) => x.why));
 
   // forward compatibility (red team 1.11 RT-7): a later version's field or signal is ignored here, never a reason to set
   // the record aside, and never makes the breaker looser
@@ -424,7 +430,48 @@ const DENY6 = `for (let i = 0; i < 6; i++) P.recordEvent('policy_denied', { coun
   const kc = script(K, KEYED, `${START}\n const C = await import('SRC/ownerconsole/core.js'); out.settings = C.stateShared().settings; console.log(JSON.stringify(out));`);
   const kd = apRow(cli(KEYED, 'doctor').stdout);
   check('Q3: with an owner key the allowlist-parties row is ✓ (no Telegram-only note)', /^✓ allowlist parties\s+in force: on \(anchored in the owner state\)/.test(kd) && !/Telegram owner chat only/.test(kd), kd);
-  check('Q3: with an owner key the console row says protected_by owner_key, and that the Telegram owner chat confirms it too (like a limit)', apOf(kc.settings)?.protected_by === 'owner_key' && apOf(kc.settings).owner_protected === true && /held until the owner key or the Telegram owner chat confirms it/.test(apOf(kc.settings).note ?? ''), JSON.stringify(kc.settings ?? kc.error).slice(0, 500));
+  check('Q3 / G-2: with an owner key the console row says protected_by owner_key, and that only the owner key turns it off', apOf(kc.settings)?.protected_by === 'owner_key' && apOf(kc.settings).owner_protected === true && /held until the owner key confirms it \(a Telegram button does not\)/.test(apOf(kc.settings).note ?? ''), JSON.stringify(kc.settings ?? kc.error).slice(0, 500));
+  // G-2 (red team 1.11 owner state round 2): with an owner key, turning the switch off is confirmed with the owner key only,
+  // as the breaker: the Telegram card has Keep only, a Confirm press and decideChange via Telegram are refused, and a
+  // Telegram proof made with the bot token (anything that reads the MCP client config can make one) keeps the switch on
+  fs.writeFileSync(K.cfg, `LEEWAY_ALLOWLIST=0x${'aa'.repeat(20)}\nLEEWAY_BREAKER=on\n`);
+  const FLAG = `const P = await import('SRC/policy.js'); out.flag = P.policy.allowlistParties === true;`;
+  const g2 = script(K, KEYED, `${START}\n ${FLAG}
+    const { ownerChangeMessage, handleCallback } = await import('SRC/telegram.js'); const { changeTag, decideChange, heldAdvice } = await import('SRC/ownerstate.js');
+    const h = ev.held.find((x) => x.flagKey); out.items = h?.items; out.advice = h && heldAdvice(h); const msg = h && ownerChangeMessage(h);
+    out.buttons = msg?.reply_markup.inline_keyboard.flat().map((b) => b.callback_data.split(':')[0]); out.text = msg?.text;
+    out.press = h && handleCallback({ data: 'oc:' + h.change + ':' + changeTag(h), message: { chat: { id: 4242 } }, from: { username: 'owner' } });
+    try { decideChange(h.change, { signer: 'telegram', by: 'telegram:x' }); out.direct = 'confirmed'; } catch (e) { out.direct = e.message; }
+    out.id = h?.change; console.log(JSON.stringify(out));`);
+  check('G-2: with an owner key the held "LEEWAY_ALLOWLIST_PARTIES on -> off" asks for the owner key (advice names `owner-key confirm`)', g2.flag === true && (g2.items ?? []).includes('LEEWAY_ALLOWLIST_PARTIES on -> off') && /only the owner key turns LEEWAY_ALLOWLIST_PARTIES off/.test(g2.advice ?? ''), JSON.stringify(g2).slice(0, 400));
+  check('G-2: the Telegram card has Keep only; a Confirm press and decideChange via Telegram are refused (T1 now refused)', JSON.stringify(g2.buttons) === '["ox"]' && /owner-key confirm C[0-9A-F]{16}<\/code> in your own terminal/.test(g2.text ?? '') && /^Turning LEEWAY_ALLOWLIST_PARTIES off is not confirmed in Telegram/.test(String(g2.press)) && /not confirmed in Telegram while an owner key is set/.test(String(g2.direct)) && !ledger(K).some((e) => e.kind === 'owner_change_confirmed'), `${g2.press} | ${g2.direct} | ${JSON.stringify(g2.buttons)}`);
+  // the agent forges the Telegram attestation itself (HMAC of the bot token, as telegram.js makes it)
+  const forged = script(K, KEYED, `const O = await import('SRC/ownerstate.js'); const fs = await import('node:fs'); const crypto = await import('node:crypto');
+    const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}' : JSON.stringify(v ?? null));
+    const k = crypto.createHmac('sha256', 'leeway-owner-telegram-v1').update(${JSON.stringify(TOKEN)}).digest(); const at = (p) => crypto.createHmac('sha256', k).update(canonical(p)).digest('base64');
+    const ev = O.evaluateOwnerState(); const h = O.heldChange(ev, ${JSON.stringify(g2.id ?? '')});
+    const proof = { via: 'telegram', sig: at(O.changePayload(h, 'confirm', 2)), sig3: at(O.changePayload(h, 'confirm', 3)), sig4: at(O.changePayload(h, 'confirm', 4)), sigShows: at(O.shownPayload(h, 'confirm')), sigBreaker: at(O.breakerPayload(h, 'confirm')) };
+    fs.appendFileSync(ev.file, JSON.stringify({ v: 1, at: new Date().toISOString(), kind: 'confirmed', change: h.change, nonce: h.nonce, from: h.from, to: h.to, state: h.state, knows: h.knows, shows: O.SHOWS, via: 'telegram', by: 'telegram:forged', proof }) + '\\n');
+    const f = O.fold(O.readRecords(ev.file).records); console.log(JSON.stringify({ ignored: f.ignored.length, ap: O.flagOn(f.accepted.limits, 'allowlistParties'), how: f.history.at(-1).how, hash: f.acceptedHash === h.to }));`);
+  const g2b = script(K, KEYED, `${START}\n ${FLAG} console.log(JSON.stringify(out));`);
+  check('G-2: a forged Telegram confirmation of turning it off (bot token): taken with its own hash, the switch stays on, and the next start keeps it on', forged.ignored === 0 && forged.ap === true && forged.hash === true && /confirmed in the Telegram owner chat while an owner key is anchored; kept: limits\.allowlistParties/.test(forged.how ?? '') && g2b.flag === true, JSON.stringify({ forged, g2b }).slice(0, 400));
+  const g2c = ttyCli(KEYED, `${PASS}\n`, 'owner-key', 'confirm', g2b.held?.[0]?.change ?? g2.id, '--key-file', kf);
+  const g2d = script(K, KEYED, `${START}\n ${FLAG} console.log(JSON.stringify(out));`);
+  check('G-2: the owner key confirms it (`owner-key confirm <id>`): the next start runs with the switch off', g2c.status === 0 && g2d.flag === false && !g2d.held.length, `${g2c.stdout}${g2c.stderr}`.trim().split('\n').at(-1) + ' · ' + JSON.stringify(g2d).slice(0, 200));
+}
+// G-3 (red team 1.11 owner state round 2): a strict install (no owner key, no Telegram owner chat) with both anchored on:
+// held, but nothing can confirm, so neither note claims owner protection while owner_protected is false
+{
+  const S = home('g3-strict');
+  const env = { ...S.env };
+  delete env.LEEWAY_TELEGRAM_BOT_TOKEN; delete env.LEEWAY_TELEGRAM_CHAT_ID;
+  fs.writeFileSync(S.cfg, `LEEWAY_ALLOWLIST_PARTIES=on\nLEEWAY_ALLOWLIST=0x${'aa'.repeat(20)}\nLEEWAY_BREAKER=on\n`);
+  const sc = script(S, env, `${START}\n const C = await import('SRC/ownerconsole/core.js'); out.settings = C.stateShared().settings; console.log(JSON.stringify(out));`);
+  const rowsOf = (id) => (sc.settings ?? []).find((r) => r.id === id);
+  const dd = cli(env, 'doctor').stdout;
+  const apD = (String(dd).split('\n').find((l) => /allowlist parties/.test(l)) ?? '').trim();
+  check('G-3: strict install, nothing anchored that can confirm: both console notes say nothing can confirm, none starts with "owner-protected:"', ['circuit_breaker', 'allowlist_parties'].every((id) => rowsOf(id)?.owner_protected === false && rowsOf(id).protected_by === null && !/^owner-protected:/.test(rowsOf(id).note ?? '') && /nothing can confirm it/.test(rowsOf(id).note ?? '')), JSON.stringify(sc.settings ?? sc.error).slice(0, 600));
+  check('G-3: ... and the doctor rows say so, without "owner-protected:"', /nothing can confirm it/.test(apD) && !/owner-protected:/.test(apD) && !/owner-protected:/.test(row(dd)) && /nothing can confirm it/.test(row(dd)), `${apD.slice(0, 200)} | ${row(dd).slice(0, 300)}`);
 }
 
 // RT-4: `ledger anchor --send` runs with the owner state in force (execution off there), not the agent's env
