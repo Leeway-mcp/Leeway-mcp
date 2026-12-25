@@ -23,7 +23,11 @@ every 402 is paid only if Leeway allows it. Leeway signs; the SDK's own signer n
    (a seller that changed its pay-to, a look-alike pay-to), pay-to reputation, recipient screening, the policy file,
    budget sessions, approvals, the hash-chained ledger and reservations. Intent mandates do not cover a payment from
    code. Its approvals are its own: an approval made for `x402_pay` never releases a header, and an approval made for
-   `x402_authorize` never pays through `x402_pay`. The approval card says the header is for your app's HTTP client.
+   `x402_authorize` never pays through `x402_pay`. The approval card says the header is for your app's HTTP client
+   and that Leeway does not see that request.
+   **Every payment from code asks the owner**, GET or POST, also inside the micro-allowance, a grant, a budget session
+   or a mandate, unless the owner's policy file has an `allow` rule that names `via: sdk` and the merchant
+   ([below](#letting-payments-from-code-go-without-the-owner)).
 5. Allowed: Leeway signs and returns the payment header (`PAYMENT-SIGNATURE` for x402 v2, `X-PAYMENT` for v1); the SDK
    retries your request with it. The spend is recorded when the header leaves Leeway, with `via: "sdk"` on the ledger
    row. Needs the owner: nothing is signed and your call rejects with `LeewayApprovalRequired`. Refused: nothing is
@@ -41,8 +45,32 @@ the caller says. Leeway treats it that way:
 - A policy file rule on `http_method` treats a payment from code as possibly either method: a `POST` rule (a deny,
   a hold or a budget) matches every payment from code, and so does a `GET` rule. A policy file can name these
   payments with the `via` condition: `sdk` (from code, this page), `mcp` (`x402_mcp_pay`) or `http` (`x402_pay`).
+- The owner hold does not follow the method either: a declared GET asks the owner like a POST (below).
 - The bare hook (`guard.hook` in an `x402HTTPClient` you build yourself) refuses a payment when it does not know the
   method of the request. `withLeeway` and `withLeewayAxios` pass the method.
+
+### Letting payments from code go without the owner
+
+Leeway does not see the request your app sends with the header: a payment declared GET can be sent as a POST with any
+body (or with an `X-HTTP-Method-Override` header). So every payment from code asks the owner, whatever method it
+declares, also inside the micro-allowance, a grant, a budget session or a mandate. The owner lifts that for the
+merchants they trust with an `allow` rule in the policy file that names `via: sdk` and a merchant list:
+
+```json
+{ "name": "reports-api", "effect": "allow",
+  "when": { "action": "x402", "via": "sdk", "merchant": "api.example.com" },
+  "budget": { "daily_usd": 5 } }
+```
+
+- The payments it matches then follow the environment's limits again (micro-allowance, daily limit, sessions), and the
+  rule's own budget if it has one. A payment it does not match (another merchant, above its `usd` range, past its
+  budget) asks the owner.
+- The rule may name `http_method`, but the method is only declared, so it lifts the hold only when POST is in its list:
+  `"http_method": "GET"` alone lifts nothing, and `"http_method": "POST"` lifts it for every payment from code to that
+  merchant, a declared GET included.
+- It is the one policy file rule that loosens ([POLICY.md](POLICY.md#why-the-file-can-only-restrict)): the validator
+  does not call it a no-op, `leeway-mcp doctor` counts it, and the policy-check action reports adding it as a
+  loosening and removing it as a tightening. Keep the policy file where the agent cannot write it.
 
 ## Two modes, and what each one protects
 
@@ -72,16 +100,46 @@ the caller says. Leeway treats it that way:
    in the owner's terminal.
 2. In your app, give the package the MCP endpoint and the **hook token**. Nothing else.
 
-The hook token (`LEEWAY_X402_CLIENT_TOKEN`, single-agent mode) reaches only `x402_authorize`,
-`x402_authorize_outcome` and `approval_status`: code in your app that reads it cannot call `x402_pay`,
-`send_transaction` or any other tool. The server refuses to start when the hook token equals the agent or admin token,
-is shorter than 16 characters, or is set while the preview is off. In multi-agent mode, register an agent for the app
-whose tools are those three.
+The hook token (`LEEWAY_X402_CLIENT_TOKEN`, single-agent mode) reaches only what the package needs:
+- the tools `x402_authorize`, `x402_authorize_outcome` and `approval_status`, never `x402_pay`, `send_transaction` or
+  any other tool;
+- no resource (not `leeway://policy` or `leeway://my-budget`);
+- its own idempotency keys: it cannot replay a header the agent's token obtained, or report that payment's outcome;
+- `approval_status` for `x402_authorize` approvals only, not the agent's other approvals.
 
-The `/mcp` endpoint also checks every request after the token. A request with an `Origin` header (a web page) is
-refused unless that origin is in `LEEWAY_HTTP_ALLOWED_ORIGINS`. On a loopback bind the `Host` header must name this
-machine (`localhost`, `127.0.0.1` or `[::1]`, on the server's port), so a DNS-rebinding page cannot reach it;
-`LEEWAY_HTTP_ALLOWED_HOSTS` sets the list yourself (on a container bind such as `0.0.0.0` it is the only Host check).
+The server refuses to start when the hook token equals the agent or admin token, is shorter than 16 characters, or is
+set while the preview is off. In multi-agent mode, register an agent for the app whose tools are those three.
+
+The `/mcp` endpoint also checks every request after the token, preview on or off:
+- A request with an `Origin` header (a web page) is refused unless that origin is in `LEEWAY_HTTP_ALLOWED_ORIGINS`.
+  There is no default list: Leeway sends no CORS headers, so a page on another origin could not send the token anyway.
+- On a loopback bind (`127.0.0.1`, `127.1`, `localhost`, `::1`) the `Host` header must name this machine (`localhost`,
+  `127.x`, `[::1]` and the usual hosts-file aliases, on the server's port), so a DNS-rebinding page cannot reach it.
+  `LEEWAY_HTTP_ALLOWED_HOSTS` (comma separated, `host` or `host:port`, `[v6]:port`; an entry with a port matches that
+  port only) replaces that list.
+- **Bound to `0.0.0.0` or `::` (Docker, a container) there is no Host check unless you set
+  `LEEWAY_HTTP_ALLOWED_HOSTS`**: set it to the names your clients use (the container name, `localhost:3333`). The
+  Origin check still holds there.
+- The first refusal of each kind is logged once to stderr, with the setting to use (never a token).
+
+### Behind a reverse proxy or a tunnel
+
+A proxy or tunnel in front of a loopback Leeway (for TLS, or to reach it from another machine) passes the public name
+in `Host`, which is not this machine: every request gets `403 Forbidden: the Host header does not name this machine`.
+Either list that name, or have the proxy send `localhost` as the Host:
+
+| In front of Leeway | What to do |
+|---|---|
+| Caddy (`reverse_proxy 127.0.0.1:3333`, passes the public Host) | `LEEWAY_HTTP_ALLOWED_HOSTS=leeway.example.com`, or `header_up Host {upstream_hostport}` |
+| nginx (`proxy_pass http://127.0.0.1:3333`) | nothing by default (nginx sends `127.0.0.1:3333`); with `proxy_set_header Host $host`, list the public name |
+| cloudflared (`cloudflared tunnel --url http://127.0.0.1:3333`) | `LEEWAY_HTTP_ALLOWED_HOSTS=<the tunnel hostname>`, or `--http-host-header localhost:3333` |
+| ngrok (`ngrok http 3333`) | `LEEWAY_HTTP_ALLOWED_HOSTS=<the ngrok hostname>`, or `ngrok http 3333 --host-header=rewrite` |
+
+The flags are those of the tools' current documentation; check your version's. When in doubt, read the first 403 in
+Leeway's stderr: it names the Host it received.
+
+Keep the agent token and the hook token secret either way: the Host check is depth against rebinding pages, not
+access control. A public tunnel exposes the endpoint to anyone who has a token.
 
 ### Local mode: not a boundary
 
@@ -100,7 +158,7 @@ import { withLeeway, LeewayApprovalRequired, LeewayPaymentDenied } from 'leeway-
 const pay = await withLeeway(fetch, {
   x402,
   url: 'http://127.0.0.1:3333/mcp',           // the Leeway server you started
-  token: process.env.LEEWAY_HTTP_TOKEN,         // its agent token
+  token: process.env.LEEWAY_X402_CLIENT_TOKEN,  // its hook token (reaches x402_authorize only)
   waitForApprovalMs: 120_000,                   // optional: wait up to 2 minutes for the owner
   onApprovalRequired: (e) => console.log(`waiting for the owner: approval ${e.approvalId}`),
 });
@@ -127,7 +185,7 @@ import { withLeewayAxios } from 'leeway-x402';
 const api = await withLeewayAxios(axios.create(), {
   x402,
   url: 'http://127.0.0.1:3333/mcp',
-  token: process.env.LEEWAY_HTTP_TOKEN,
+  token: process.env.LEEWAY_X402_CLIENT_TOKEN,
 });
 
 const res = await api.get('https://api.example.com/paid-endpoint', { leeway: { idempotencyKey: 'report-2026-12-25' } });
@@ -190,14 +248,8 @@ the caller's statement:
   (Leeway's own price check of a POST is a POST, without your body). Unlisted: refused before anything is sent, and
   the refusal is in the ledger (`outbound_refused`, guard `post_host`).
 - Nothing is sent while spending is stopped. No intent mandate covers it.
-- **A POST from code always asks the owner**, also inside the micro-allowance, a grant or a budget session, unless a
-  policy file `allow` rule names `via: sdk`, `http_method: POST` and the merchant host:
-
-  ```json
-  { "name": "reports-api", "effect": "allow",
-    "when": { "action": "x402", "via": "sdk", "http_method": "POST", "merchant": "api.example.com" } }
-  ```
-
+- A POST from code asks the owner like every payment from code, and the same `allow` rule (`via: sdk` and the
+  merchant) lifts that ([above](#letting-payments-from-code-go-without-the-owner)).
 - Leeway never sees your body, so it binds nothing about it: the approval card says "body sent by your app, not seen
   by Leeway", and the ledger row has `httpMethod: "POST"` and no body digest. (`x402_pay` with a POST body binds the
   body's SHA-256; its approvals never release a header here.)
@@ -209,7 +261,7 @@ the caller's statement:
 | Error | What happened | What to do |
 |---|---|---|
 | `LeewayApprovalRequired` | Leeway parked the payment for the owner. Nothing was signed | The owner approves; repeat with the same `idempotencyKey` and `approvalId` (or use `waitForApprovalMs`) |
-| `LeewayPaymentDenied` | Leeway refused (policy, a refused merchant, an unlisted host, above `maxUsd`, a 402 that differs from what Leeway saw, an option your client did not list, a key whose header expired). Nothing was signed | Read `e.reason` |
+| `LeewayPaymentDenied` | Leeway refused (policy, a refused merchant, an unlisted host, above `maxUsd`, a 402 that differs from what Leeway saw, an option your client did not list, a key whose header expired, an `approvalId` of another request). Nothing was signed | Read `e.reason` |
 | `LeewayUnavailable` | Leeway could not be reached. Nothing was paid | Fail closed: the request is not paid |
 | `LeewayOutcomeUnknown` | The answer from Leeway was lost. Leeway may have signed | Retry with the same `idempotencyKey`: you get the same header, never a second payment |
 
@@ -224,6 +276,14 @@ the caller's statement:
   its own, for one). A merchant can tell the two requests apart and show the probe another price than your app. Leeway pays
   only what the merchant quoted to its own probe and what your client also saw, so such a merchant gets a refusal,
   never a higher payment.
+- `x402_authorize_outcome` is your app's statement, like the method: Leeway cannot check what the merchant answered. A
+  failure reported for a payment that did settle is recorded as failed; reports are once per payment and cannot be
+  taken back. With the circuit breaker on (`LEEWAY_BREAKER`), its `failed_payments` signal counts these reports, so
+  code that reports failures it made up can trip the breaker, which stops spending for every agent until the owner
+  resumes. That fails safe (code can already stop spending with refusals or `stop_spending`), but it is a stop.
+- axios: an interceptor of your app registered **before** `withLeewayAxios` runs after Leeway's, and a request it fails
+  keeps its note; the next request to that URL within 120 s is refused (several pending notes). It fails closed. Add
+  your interceptors after `withLeewayAxios`, or use `api.leeway.run()`.
 - x402 only (no MPP on this path). Not wired into MCP Apps cards or elicitation yet.
 - With an agent registry (`LEEWAY_AGENTS`), the hook's token should be a registered agent whose tools are
   `x402_authorize`, `x402_authorize_outcome` and `approval_status`; not tested yet.

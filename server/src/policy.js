@@ -11,6 +11,7 @@ import { numEnv, configErrors, ledgerRotateSetting, normCounterparty, counterpar
 import { pinSpenders } from './approvalpins.js';
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
 export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
+import { liftsClientHold } from './policy-core.js';
 import { policyFileFromEnv, applyRules, matchRule, normAction, normIndexFacts, entryContext, stricter, rank, historyDays, SINGLE_AGENT } from './policyfile.js';
 import { withFileLock, lockHeartbeat } from './lockfile.js';
 import { screenReasons, screenReasonsDetail, screeningTag } from './sanctions.js';
@@ -218,24 +219,21 @@ configErrors.push(...policyFile.errors);
 /** The policy file in force: {file, doc, errors, warnings, mode} (file null when LEEWAY_POLICY_FILE is unset). */
 export const activePolicyFile = () => policyFile;
 /**
- * x402_authorize (red team 1.11 RT-5): whether the policy file explicitly lets a POST from the agent's own HTTP client go
- * without the owner: an `allow` rule whose `when` names `via: sdk`, `http_method: POST` and the merchant (in lists,
- * never only by "not_in"), and that matches this payment. Without one every such POST asks the owner: the body is the
- * agent's and Leeway never sees it. `action`: the policy action (execute.js x402Action), `merchant` the host.
+ * x402_authorize (red team 1.11 RT-5, N1): whether the policy file explicitly lets a payment from the agent's own HTTP
+ * client go without the owner: an `allow` rule that names `via: sdk` and a merchant list (policy-core liftsClientHold:
+ * never only by "not_in"; an `http_method` that leaves POST out lifts nothing, the method being only declared), and that
+ * matches this payment. Without one every payment from code asks the owner, whatever method it declares: Leeway never
+ * sees the request the header is sent with. `action`: the policy action (execute.js x402Action), `merchant` the host.
  */
-export function sdkPostAllowedByPolicy({ action, merchant, valueUsd = 0, agent = null, now = Date.now() } = {}) {
+export function sdkAllowedByPolicy({ action, merchant, valueUsd = 0, agent = null, now = Date.now() } = {}) {
   const doc = policyFile.doc;
   if (!doc || !Array.isArray(doc.rules)) return null;
-  const inList = (c, v) => Array.isArray(c) ? c.includes(v) : Array.isArray(c?.in) && c.in.includes(v);
   const multiAgent = policyMultiAgent();
   const who = multiAgent ? (agent == null || agent === '' ? null : String(agent)) : SINGLE_AGENT;
   const act = normAction(action ?? {});
   const input = { ...act, counterparty: merchant, parties: act.parties ?? [], ...(who && { agent: who }), valueUsd: Number(valueUsd) || 0, at: new Date(now).getTime() };
   for (const r of doc.rules) {
-    if (r?.effect !== 'allow' || !r.when) continue;
-    if (!inList(r.when.via, 'sdk') || !inList(r.when.http_method, 'POST')) continue;
-    const m = r.when.merchant;
-    if (!(Array.isArray(m) ? m.length : Array.isArray(m?.in) && m.in.length)) continue;
+    if (!liftsClientHold(r)) continue;
     if (matchRule(r, input).matched) return r.name;
   }
   return null;

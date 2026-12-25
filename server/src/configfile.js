@@ -104,9 +104,10 @@ export const ENV_ONLY = {
   // the agent's own stop tool (selfstop.js): it changes the tool list the client sees (on) and takes a tighten-only tool
   // away (off), so neither is a writable file's call
   LEEWAY_AGENT_SELF_STOP: 'the agent self-stop tool (stop_spending) is env-only: set LEEWAY_AGENT_SELF_STOP in the MCP client config env',
-  // LEEWAY_POLICY_FILE names the policy file (policyfile.js); it can only tighten anyway, but which reviewed file is in
-  // force is the owner's call, made in the client config env, never something a writable file can point elsewhere or
-  // switch off
+  // LEEWAY_POLICY_FILE names the policy file (policyfile.js). It mostly tightens, but one rule loosens: an allow rule that
+  // names via sdk and a merchant lifts the owner hold on payments from code (policy-core liftsClientHold, 1.11). Which
+  // reviewed file is in force is the owner's call, made in the client config env, never something a writable file can
+  // point elsewhere or switch off
   LEEWAY_POLICY_FILE: 'the policy file path is env-only: set it in the MCP client config env',
   // Leeway Verified (verified.js): where issued statements are kept. A writable file pointing it at another folder could
   // make the agent present an older (looser) statement the owner signed earlier

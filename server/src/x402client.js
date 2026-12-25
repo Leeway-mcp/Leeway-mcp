@@ -27,8 +27,8 @@
 //   3. The method is only the caller's statement (RT-1): Leeway never sees the request the header is sent with. So the
 //      merchant host must be listed in LEEWAY_X402_POST_HOSTS for every payment from code, the policy file's
 //      http_method reads it as either method (a POST rule matches every payment from code; `via: sdk` names them), no
-//      intent mandate covers it, and a declared POST always asks the owner (RT-5) unless an `allow` rule names
-//      `via: sdk`, `http_method: POST` and the merchant.
+//      intent mandate covers it, and every payment from code asks the owner (RT-5, red team 2 N1: a declared GET can be
+//      sent as a POST) unless an `allow` rule names `via: sdk` and the merchant.
 //
 // Nothing here signs: payX402 does, after the gate. The synthetic fetch below hands payX402 the challenge Leeway read
 // and captures the signed header instead of sending it anywhere.
@@ -37,8 +37,7 @@ import { clientPostRequest, CLIENT_BODY_TEXT } from './x402-post.js';
 import { merchantFetch } from './outbound.js';
 import { configErrors, normCounterparty } from './config.js';
 import { cleanText } from './mpp.js';
-import { sdkPostAllowedByPolicy } from './policy.js';
-import { approvalWaiting } from './approvals.js';
+import { sdkAllowedByPolicy } from './policy.js';
 
 const env = process.env;
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -131,17 +130,19 @@ export async function authorizeX402(ctx, { url, method = 'GET', accepts, maxUsd,
   };
   // RT-3: the option payX402 picked from the merchant's answer must be one the client saw
   const x402OptionRefusal = (option) => (theirs.has(optionKey(option)) ? null : `Leeway pays the option x402_pay would pay: the first payable one in ${host}'s answer (${cleanText(String(option?.scheme ?? ''), 20)} ${cleanText(String(option?.amount ?? option?.maxAmountRequired ?? ''), 40)} to ${cleanText(String(option?.payTo ?? ''), 42)}), and the client did not list it in accepts. The client's list can only confirm that option, never choose another one. ${NOT_SENT}`);
-  // RT-5: a declared POST from the agent's own client never goes without the owner (the body is the agent's, Leeway never
-  // sees it), unless the policy file has an allow rule that names via sdk, http_method POST and this merchant
-  const x402Hold = m !== 'POST' ? null : ({ option, usd }) => {
-    const rule = sdkPostAllowedByPolicy({ action: x402Action(option, clientPostRequest(), 'sdk'), merchant: normCounterparty(host), valueUsd: usd, agent: ctx.agent?.id ?? null });
-    return rule ? [] : [`POST from your app's own HTTP client: ${CLIENT_BODY_TEXT}. It needs the owner unless a policy file allow rule names via sdk, http_method POST and this merchant`];
+  // RT-5 / N1: a payment from the agent's own client never goes without the owner, whatever method it declares (Leeway
+  // never sees the request the header is sent with: a declared GET can be sent as a POST with any body). Not inside the
+  // micro-allowance, a grant, a budget session or a mandate either; only a policy file allow rule that names via sdk and
+  // this merchant lifts it (policy-core liftsClientHold)
+  const x402Hold = ({ option, usd }) => {
+    const rule = sdkAllowedByPolicy({ action: x402Action(option, m === 'POST' ? clientPostRequest() : null, 'sdk'), merchant: normCounterparty(host), valueUsd: usd, agent: ctx.agent?.id ?? null });
+    return rule ? [] : [`a payment from your app's own HTTP client: Leeway does not see the request your app sends with this header (its method, body and headers are your app's; it declared ${m})${m === 'POST' ? `, and ${CLIENT_BODY_TEXT}` : ''}. Every payment from code asks the owner unless a policy file allow rule names via sdk and this merchant`];
   };
 
-  let r = await payX402({ ...ctx, x402Via: 'sdk', x402OptionRefusal, ...(x402Hold && { x402Hold }) }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl: synthetic, ...(m === 'POST' && { clientRequest: clientPostRequest() }) });
+  let r = await payX402({ ...ctx, x402Via: 'sdk', x402OptionRefusal, x402Hold }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl: synthetic, ...(m === 'POST' && { clientRequest: clientPostRequest() }) });
   if (mismatch) return { status: 'blocked', reason: mismatch, merchant: host };
-  // an approval id presented before the owner decided: said in a field of its own, never only in a reason (RT-10)
-  if (r.status === 'blocked' && approvalId && approvalWaiting(approvalId)) r = { ...r, approval_pending: { approval_id: String(approvalId).toUpperCase() } };
+  // an approval id presented before the owner decided is said in a field of its own, never only in a reason (RT-10); payX402
+  // sets it only when that approval is this very request's (red team 2 N3), never for another request's pending approval
   if (r.status === 'paid' && captured) {
     const payload = unb64(captured.value);
     const validBefore = payload?.payload?.authorization?.validBefore ?? payload?.payload?.permit2Authorization?.deadline ?? null;

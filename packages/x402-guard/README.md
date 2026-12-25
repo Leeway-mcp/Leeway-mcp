@@ -14,12 +14,13 @@ No MCP client needed: your code keeps calling `fetch` or axios, and every paymen
 ### Remote mode (recommended): Leeway runs on its own, your process holds no key
 
 Run Leeway as a separate server, ideally isolated (Docker or another OS user, see
-[ISOLATION.md](../../docs/ISOLATION.md)), with `LEEWAY_X402_CLIENT=preview` and an agent token (`LEEWAY_HTTP_TOKEN`). Then:
+[ISOLATION.md](../../docs/ISOLATION.md)), with `LEEWAY_X402_CLIENT=preview` and a hook token for your app (`LEEWAY_X402_CLIENT_TOKEN`, besides the agent token
+`LEEWAY_HTTP_TOKEN`). Then:
 
 ```js
 import * as x402 from '@x402/fetch';
 import { withLeeway } from 'leeway-x402';
-const pay = await withLeeway(fetch, { x402, url: 'http://127.0.0.1:3333/mcp', token: process.env.LEEWAY_HTTP_TOKEN });
+const pay = await withLeeway(fetch, { x402, url: 'http://127.0.0.1:3333/mcp', token: process.env.LEEWAY_X402_CLIENT_TOKEN });
 
 const res = await pay('https://api.example.com/paid-endpoint'); // a 402 is paid only if Leeway allows it
 ```
@@ -45,7 +46,7 @@ in.
 import axios from 'axios';
 import * as x402 from '@x402/axios';
 import { withLeewayAxios } from 'leeway-x402';
-const api = await withLeewayAxios(axios.create(), { x402, url: 'http://127.0.0.1:3333/mcp', token: process.env.LEEWAY_HTTP_TOKEN });
+const api = await withLeewayAxios(axios.create(), { x402, url: 'http://127.0.0.1:3333/mcp', token: process.env.LEEWAY_X402_CLIENT_TOKEN });
 const res = await api.get('https://api.example.com/paid-endpoint');
 ```
 
@@ -63,7 +64,11 @@ const res = await api.get('https://api.example.com/paid-endpoint');
 4. Leeway runs the same checks as its own `x402_pay`: pinned USDC or USDG, schemes `exact` and `upto`, pay-to
    reputation and look-alikes, recipient screening, policy file, budget sessions, approvals, the ledger (the row says
    `via: "sdk"`; a policy file can match it with `via`). Its approvals are its own: an `x402_pay` approval never
-   releases a header, and the card says the header is for your app's HTTP client. Budgets are shared with your MCP
+   releases a header, and the card says the header is for your app's HTTP client and that Leeway does not see that
+   request. **Every payment from code asks the owner**, GET or POST, also inside the micro-allowance, a grant or a
+   budget session, unless the owner's policy file has an `allow` rule that names `via: sdk` and the merchant (it may
+   name `http_method`, but a rule that leaves POST out lifts nothing: the method is only declared). Details:
+   [docs/PAY-FROM-CODE.md](../../docs/PAY-FROM-CODE.md#letting-payments-from-code-go-without-the-owner). Budgets are shared with your MCP
    agents when they use the same Leeway.
 5. The outcome:
 
@@ -90,8 +95,8 @@ before selection. Leeway's limits apply instead. Pass `maxUsd` for a per-request
 ## POST endpoints
 
 Leeway's own price check of a POST is a POST without your body, and the merchant host must be listed in
-`LEEWAY_X402_POST_HOSTS` in Leeway's environment (unlisted: refused, nothing sent). A POST from code always asks the
-owner, unless a policy file `allow` rule names `via: sdk`, `http_method: POST` and the merchant. Leeway never sees your
+`LEEWAY_X402_POST_HOSTS` in Leeway's environment (unlisted: refused, nothing sent). A POST from code asks the
+owner like every payment from code (the same `allow` rule lifts it). Leeway never sees your
 body, so the approval and the ledger say POST and bind nothing about the body. Details:
 [docs/PAY-FROM-CODE.md](../../docs/PAY-FROM-CODE.md#post-endpoints).
 
@@ -134,8 +139,10 @@ nonce), never a second payment. Use one key per intended purchase.
 Options of `withLeeway` / `withLeewayAxios`: the `connect` options, or `leeway` (an existing connection), or `guard`;
 the guard options; `x402` (the SDK module; imported if omitted).
 
-Remote mode: give the package the hook token (`LEEWAY_X402_CLIENT_TOKEN` on the server), which reaches only
-`x402_authorize`, `x402_authorize_outcome` and `approval_status`, not the agent token.
+Remote mode: give the package the hook token (`LEEWAY_X402_CLIENT_TOKEN` on the server), not the agent token. It
+reaches only `x402_authorize`, `x402_authorize_outcome` and `approval_status` (for `x402_authorize` approvals), no
+resource, and keeps its own idempotency keys. Behind a reverse proxy or a tunnel, see
+[docs/PAY-FROM-CODE.md](../../docs/PAY-FROM-CODE.md#behind-a-reverse-proxy-or-a-tunnel).
 
 axios: the SDK's hook sees only the URL, so the guard notes each request's method and keys by URL, drops the note when
 the request finishes, and pairs a 402 with the one pending note for its URL. When several requests to one URL are in

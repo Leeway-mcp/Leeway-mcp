@@ -214,3 +214,35 @@ test('describeRule and the findings name the recipient condition', () => {
   const dropped = diffPolicies(base, canon({ version: 2, rules: [{ name: 'first-payments', when: { action: ['transfer', 'x402'] }, effect: 'deny' }] }));
   assert.ok(dropped.findings.some((f) => f.kind === 'tighten' && /condition removed: recipient new/.test(f.text)), JSON.stringify(dropped.findings));
 });
+
+test('the rule that lifts the owner hold on payments from code (via sdk + merchant) is a loosening, its removal a tightening (red team 2 N4)', () => {
+  const lift = { name: 'reports-api', effect: 'allow', when: { action: 'x402', via: 'sdk', http_method: 'POST', merchant: 'api.example.com' } };
+  const base = { name: 'cap', effect: 'deny', when: { usd: { min: 100 } } };
+  const added = diff2([base], [base, lift]);
+  assert.ok(added.loosens && has(added, 'loosen', 'reports-api', /lifts the owner hold/), JSON.stringify(added.findings));
+  assert.ok(!added.findings.some((f) => f.kind === 'info' && f.rule === 'reports-api'), JSON.stringify(added.findings));
+  const removed = diff2([base, lift], [base]);
+  assert.ok(removed.tightens && !removed.loosens && has(removed, 'tighten', 'reports-api', /ask the owner again/), JSON.stringify(removed.findings));
+  // without http_method it lifts the hold too; with a budget it still loosens (the budget bounds what it lifts)
+  const noMethod = { ...lift, when: { action: 'x402', via: 'sdk', merchant: 'api.example.com' } };
+  assert.ok(has(diff2([base], [base, noMethod]), 'loosen', 'reports-api', /lifts/));
+  assert.ok(has(diff2([base], [base, { ...noMethod, budget: { daily_usd: 5 } }]), 'loosen', 'reports-api', /up to its budget/));
+  // a GET-only rule lifts nothing (the method is only declared): still "changes nothing"
+  const getOnly = { ...lift, when: { ...lift.when, http_method: 'GET' } };
+  assert.ok(has(diff2([base], [base, getOnly]), 'info', 'reports-api', /changes nothing/));
+  // changing what it lifts (another merchant) is gated like a loosening; turning it into a no-op tightens
+  const other = { ...lift, when: { ...lift.when, merchant: ['api.example.com', 'api.other.com'] } };
+  const widened = diff2([lift], [other]);
+  assert.ok(widened.loosens && has(widened, 'review', 'reports-api', /still lifts/), JSON.stringify(widened.findings));
+  const dropped = diff2([lift], [{ ...lift, when: { ...lift.when, via: 'http' } }]);
+  assert.ok(dropped.tightens && !dropped.loosens && has(dropped, 'tighten', 'reports-api', /no longer lifts/), JSON.stringify(dropped.findings));
+  const made = diff2([{ ...lift, when: { ...lift.when, via: 'http' } }], [lift]);
+  assert.ok(made.loosens && has(made, 'loosen', 'reports-api', /now lifts/), JSON.stringify(made.findings));
+});
+
+test('the validator does not call the hold-lifting rule a no-op (red team 2 N4)', () => {
+  const warn = (rule) => validatePolicy({ version: 2, rules: [rule] }).warnings.join(' | ');
+  assert.doesNotMatch(warn({ name: 'r', effect: 'allow', when: { action: 'x402', via: 'sdk', merchant: 'api.example.com' } }), /changes nothing/);
+  assert.match(warn({ name: 'r', effect: 'allow', when: { action: 'x402', via: 'sdk', http_method: 'GET', merchant: 'api.example.com' } }), /changes nothing/);
+  assert.match(warn({ name: 'r', effect: 'allow', when: { action: 'x402', merchant: 'api.example.com' } }), /changes nothing/);
+});

@@ -96,7 +96,7 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
  * @param {object} o
  * @param {'remote'|'local'} [o.mode]  default: 'remote' when `url` is given, else 'local'
  * @param {string} [o.url]    remote: the Leeway MCP endpoint, e.g. http://127.0.0.1:3333/mcp (https, or http on loopback)
- * @param {string} [o.token]  remote: the agent token (LEEWAY_HTTP_TOKEN of that server, or the agent's own token)
+ * @param {string} [o.token]  remote: the hook token (LEEWAY_X402_CLIENT_TOKEN of that server; an agent token works too)
  * @param {object} [o.env]    local: extra environment for the child leeway-mcp (LEEWAY_X402_CLIENT=preview is added)
  * @param {Function} [o.connectLeeway]  inject leeway-mcp's connectLeeway (tests, bundlers); default: import('leeway-mcp/adapters')
  * @returns {Promise<{ leeway: { callTool: Function, close: Function }, mode: string, isolation: string, close(): Promise<void> }>}
@@ -278,7 +278,7 @@ async function guardOf(opts) {
 /**
  * @x402/fetch with Leeway as the payer. 3 lines:
  *   import * as x402 from '@x402/fetch';
- *   const pay = await withLeeway(fetch, { x402, url: 'http://127.0.0.1:3333/mcp', token: process.env.LEEWAY_HTTP_TOKEN });
+ *   const pay = await withLeeway(fetch, { x402, url: 'http://127.0.0.1:3333/mcp', token: process.env.LEEWAY_X402_CLIENT_TOKEN });
  *   const res = await pay('https://api.example.com/paid');
  * Per request: pay(url, { ...init, leeway: { idempotencyKey, approvalId } }).
  * Options: connect() options (mode, url, token, env) or `leeway` / `guard`, plus createX402Guard() options and `x402`.

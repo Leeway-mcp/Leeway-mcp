@@ -31,6 +31,11 @@ const { Client } = await import(sdkPath('@modelcontextprotocol/sdk/client/index.
 const { InMemoryTransport } = await import(sdkPath('@modelcontextprotocol/sdk/inMemory.js'));
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-x402guard-'));
+// every payment from code asks the owner (red team 2 N1) unless a policy allow rule names via sdk and the merchant: this
+// suite's owner lifts it for the test merchant up to $0.015, so a $0.01 payment from code goes inside the micro-allowance
+// and a $0.02 one (still inside it) asks the owner
+const POLICY = path.join(dir, 'leeway.policy.json');
+fs.writeFileSync(POLICY, JSON.stringify({ version: 2, description: 'x402 guard test', rules: [{ name: 'from-code-test-merchant', effect: 'allow', when: { action: 'x402', via: ['sdk'], merchant: ['127.0.0.1'], usd: { max: 0.015 } } }] }));
 const agentKey = generatePrivateKey();
 const AGENT = privateKeyToAccount(agentKey).address.toLowerCase();
 const stateEnv = (d) => ({
@@ -38,7 +43,7 @@ const stateEnv = (d) => ({
   // no owner key in this test: the CLI and decide() are the owner (the opt-out scripts/run-tests.mjs sets for every suite)
   LEEWAY_UNKEYED_OWNER: 'agent-can-approve',
   LEEWAY_LEDGER: path.join(d, 'ledger.json'), LEEWAY_LEDGER_LOG: path.join(d, 'ledger.jsonl'), LEEWAY_GRANTS: path.join(d, 'grants.json'), LEEWAY_SESSIONS: path.join(d, 'sessions.json'), LEEWAY_APPROVALS: path.join(d, 'approvals.json'), LEEWAY_INTENTS: path.join(d, 'intents.json'), LEEWAY_IDEMPOTENCY: path.join(d, 'idem'),
-  LEEWAY_OWNER_KEY_FILE: path.join(d, 'owner-key.json'), LEEWAY_OWNER_PUBKEY: '', LEEWAY_POLICY_FILE: '', LEEWAY_DECISION_SECRET_FILE: path.join(d, 'decision.key'), LEEWAY_VERIFIED_DIR: path.join(d, 'verified'), LEEWAY_SP_FILE: path.join(d, 'sp.json'),
+  LEEWAY_OWNER_KEY_FILE: path.join(d, 'owner-key.json'), LEEWAY_OWNER_PUBKEY: '', LEEWAY_POLICY_FILE: POLICY, LEEWAY_DECISION_SECRET_FILE: path.join(d, 'decision.key'), LEEWAY_VERIFIED_DIR: path.join(d, 'verified'), LEEWAY_SP_FILE: path.join(d, 'sp.json'),
   LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_PER_TX_LIMIT_USD: '25', LEEWAY_HARD_CAP_USD: '500', LEEWAY_MICRO_ALLOWANCE_USD: '0.05',
   LEEWAY_MAX_TX_PER_HOUR: '1000', LEEWAY_MAX_MICRO_PER_HOUR: '1000', LEEWAY_REQUIRE_APPROVAL: 'true',
   LEEWAY_ALLOWLIST: '', LEEWAY_DENYLIST: 'localhost', LEEWAY_COUNTERPARTY_LIMITS: '', LEEWAY_TELEGRAM_BOT_TOKEN: '', LEEWAY_TELEGRAM_CHAT_ID: '', LEEWAY_APPROVAL_WEBHOOK: '', LEEWAY_SLACK_WEBHOOK_URL: '', LEEWAY_DISCORD_WEBHOOK_URL: '', LEEWAY_SMTP_HOST: '',
@@ -150,7 +155,13 @@ try {
   check('a host not in LEEWAY_X402_POST_HOSTS: a POST and a GET from code are both refused, Leeway sent nothing (the merchant saw only the client\'s requests)', pu instanceof G.LeewayPaymentDenied && /LEEWAY_X402_POST_HOSTS/.test(pu.message) && gu instanceof G.LeewayPaymentDenied && /caller's statement/.test(gu.message) && m.log.length === postLog0 + 2, `${pu?.message} | ${gu?.message}`);
   check('...and the refusals are in the ledger (outbound_refused, guard post_host)', readLines(A_DIR).filter((e) => e.kind === 'outbound_refused' && e.guard === 'post_host').length >= 2);
   process.env.LEEWAY_X402_POST_HOSTS = LISTED;
-  // RT-5: a declared POST from code never goes without the owner (Leeway never sees its body)
+  // RT-5 / N1: a payment from code the policy file does not lift (here: above its $0.015) never goes without the owner,
+  // also inside the micro-allowance, whatever method it declares
+  m.state.amount = '20000';
+  let pg = null;
+  try { await pay(`${m.url}/v2/owner-hold`); } catch (e) { pg = e; }
+  const getCard = approvalsOf().find((a) => a.id === pg?.approvalId);
+  check('a $0.02 GET from code inside the $0.05 micro-allowance, not lifted by the policy file: parked for the owner (red team 2 N1), the card says Leeway does not see the request', pg instanceof G.LeewayApprovalRequired && pg.outcome?.reasons?.some((r) => /every payment from code asks the owner/i.test(r)) && /Leeway does not see that request/.test(getCard?.summary ?? ''), `${pg?.message} | ${getCard?.summary}`);
   const payP = await G.withLeeway(globalThis.fetch, { x402: fetchSdk, leeway });
   let pp = null;
   try { await payP(`${m.url}/post-only`, { method: 'POST', body: JSON.stringify({ q: 1 }), headers: { 'content-type': 'application/json' }, leeway: { idempotencyKey: 'post-1' } }); } catch (e) { pp = e; }
@@ -160,6 +171,7 @@ try {
   const r1c = await payP(`${m.url}/post-only`, { method: 'POST', body: JSON.stringify({ q: 1 }), headers: { 'content-type': 'application/json' }, leeway: { idempotencyKey: 'post-1', approvalId: pp.approvalId } });
   check('POST: Leeway repeats the POST (without the body) to read the price, and the approved paid POST goes through', r1c.status === 200 && m.log.filter((x) => x.path === '/post-only').every((x) => x.method === 'POST'), JSON.stringify(m.log.filter((x) => x.path === '/post-only')));
   const postRow = spends().at(-1);
+  m.state.amount = '10000';
   check('the POST row: httpMethod POST, via sdk, declared POST, no body digest (Leeway never saw the body)', postRow.httpMethod === 'POST' && postRow.via === 'sdk' && postRow.declaredMethod === 'POST' && !('bodyDigest' in postRow), JSON.stringify(postRow));
 
   const callsBefore = leeway.calls.length;
@@ -277,10 +289,12 @@ try {
   const ax1 = await api.get(`${m.url}/v2/axios`);
   check('@x402/axios: paid through Leeway', ax1.status === 200 && ax1.data.ok === true && settled() === sa + 1 && sdkSigned() === 0);
   let axp = null;
+  m.state.amount = '20000';
   try { await api.post(`${m.url}/post-only`, { q: 2 }, { leeway: { idempotencyKey: 'axios-post-1' } }); } catch (e) { axp = e; }
   check('@x402/axios POST: the method reaches Leeway, and a POST from code is parked for the owner', axp instanceof G.LeewayApprovalRequired && axp.outcome?.method === 'POST', axp?.message);
   decide(axp.approvalId, 'approve', 'test-owner');
   const ax2 = await api.post(`${m.url}/post-only`, { q: 2 }, { leeway: { idempotencyKey: 'axios-post-1', approvalId: axp.approvalId } });
+  m.state.amount = '10000';
   check('@x402/axios POST: approved, paid through Leeway (POST probe)', ax2.status === 200 && settled() === sa + 2);
   let ad = null;
   try { await api.get(`${m.url.replace('127.0.0.1', 'localhost')}/v2/axios`); } catch (e) { ad = e; }

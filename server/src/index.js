@@ -118,7 +118,7 @@ import './new-entry.js'; // `leeway-mcp new`: copy a starter template, offline, 
 import './merchant-entry.js'; // `leeway-mcp merchant`: a seller's key and signed statement, offline except verify <https URL> (merchant.js)
 import './load-config.js'; // first: the config file fills process.env before any module reads it
 import http from 'node:http';
-import { mcpRequestProblem, hookTokenSetting, HOOK_TOKEN_TOOLS } from './httpguard.js';
+import { mcpRequestProblem, hookTokenSetting, logFirstRefusal, HOOK_TOKEN_TOOLS } from './httpguard.js';
 import { x402ClientOn } from './x402client.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -2766,10 +2766,11 @@ async function serveHttp() {
         if (!agent) return send(res, 401, { jsonrpc: '2.0', error: { code: -32001, message: 'Unauthorized' }, id: null });
         // Origin and Host, even with a valid token (red team 1.11 RT-9, httpguard.js)
         const why = mcpRequestProblem(req, { bindHost: host, port: srv.address()?.port ?? port });
+        if (why) logFirstRefusal(req, why);
         if (why) return send(res, 403, { jsonrpc: '2.0', error: { code: -32001, message: `Forbidden: ${why}` }, id: null });
         if (req.method !== 'POST') return send(res, 405, { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed: stateless server, use POST' }, id: null });
         const payload = await body(req);
-        const server = createServer({ agent, ...(hookOnly && { tools: (agent.tools ?? []).filter((t) => HOOK_TOKEN_TOOLS.includes(t)) }) });
+        const server = createServer({ agent, ...(hookOnly && { hook: true, tools: (agent.tools ?? []).filter((t) => HOOK_TOKEN_TOOLS.includes(t)) }) });
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
         res.on('close', () => { transport.close(); server.close(); });
         await server.connect(transport);

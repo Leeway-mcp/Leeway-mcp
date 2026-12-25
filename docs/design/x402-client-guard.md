@@ -102,10 +102,12 @@ Input: `url`, `method` (GET or POST), `accepts` (the 402's options the client sa
 5. **POST (1.11, on the 1.10 x402 POST rules, x402-post.js).** Leeway's probe of a POST is itself a request with an
    effect, so it goes only to a host listed in `LEEWAY_X402_POST_HOSTS` (an unlisted host: refused before anything is
    sent, an `outbound_refused` entry with guard `post_host`), and never while spending is stopped. The policy action
-   carries `httpMethod: POST` (a policy file's `http_method` condition applies), and no intent mandate covers it. A
-   declared POST is never allowed without the owner (`ctx.x402Hold`: no micro-allowance, grant, session or intent,
-   RT-5) unless a policy file `allow` rule names `via: sdk`, `http_method: POST` and a `merchant` list that matches
-   (`sdkPostAllowedByPolicy`). The
+   carries `httpMethod: POST` (a policy file's `http_method` condition applies), and no intent mandate covers it. No
+   payment from code, GET or POST, is allowed without the owner (`ctx.x402Hold`: no micro-allowance, grant, session or
+   intent; RT-5, and red team 2 N1: a declared GET can be sent as a POST) unless a policy file `allow` rule names
+   `via: sdk` and a `merchant` list that matches (`sdkAllowedByPolicy`, policy-core `liftsClientHold`; an
+   `http_method` that leaves POST out lifts nothing). That rule is the policy file's one loosening: the validator,
+   the policy-check action and doctor treat it as such (N4). The
    body stays with the client and is never bound: payX402 takes a `clientRequest` (`clientPostRequest()`, only from
    this module, never from a tool's arguments) whose approval parameters are `{ method: 'POST', body: 'client' }` (so
    never the hash of an `x402_pay` POST, which binds the SHA-256 of the body it sends), whose ledger fields are
@@ -130,9 +132,13 @@ tested in this prototype.
 - `createX402Guard({ leeway, maxUsd, waitForApprovalMs, pollMs, onApprovalRequired })`: `authorize()`, `hook`, `run()`,
   `current()`, `reportOutcome()`. The bare `hook` refuses a request whose method is unknown.
 - Remote mode uses the hook token `LEEWAY_X402_CLIENT_TOKEN` (RT-9): a request with it sees only `x402_authorize`,
-  `x402_authorize_outcome` and `approval_status`. Every `/mcp` request, whatever its token, is checked for `Origin`
-  (refused unless in `LEEWAY_HTTP_ALLOWED_ORIGINS`) and, on a loopback bind, for a `Host` that names this machine
-  (`LEEWAY_HTTP_ALLOWED_HOSTS` replaces the list), server/src/httpguard.js.
+  `x402_authorize_outcome` and `approval_status` (`createServer({ hook: true })`: no resources, its own idempotency
+  scope `agent:…|hook`, approval_status only for approvals stored with `via: 'sdk'`; red team 2 K1-K3). Every `/mcp`
+  request, whatever its token, is checked for `Origin` (refused unless in `LEEWAY_HTTP_ALLOWED_ORIGINS`) and, on a
+  loopback bind (127.x short forms and the hosts-file aliases included, H2), for a `Host` that names this machine
+  (`LEEWAY_HTTP_ALLOWED_HOSTS` replaces the list; `_` in names, ports on IPv6 entries, H3/H4). On `0.0.0.0` the list
+  is the only Host check (H1, documented in ISOLATION.md). The first refusal of each kind goes to stderr once (R1),
+  server/src/httpguard.js.
 - Outcomes: header (allow); `LeewayApprovalRequired` (parked, `approvalId`; optional wait, then the approved retry under
   the same key); `LeewayPaymentDenied`; `LeewayUnavailable` (fail closed); `LeewayOutcomeUnknown` (Leeway may have
   signed: retry with the same key).

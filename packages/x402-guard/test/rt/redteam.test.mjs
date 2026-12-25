@@ -17,9 +17,15 @@ import { setup, startReplayMerchant, allowHost, usdcOption, PRELOAD, SERVER, SER
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const policyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-x402-rt-policy-'));
 const POLICY_FILE = path.join(policyDir, 'leeway.policy.json');
-// the owner's rule: every x402 POST to one merchant needs the owner (the docs: "A policy file can match http_method:
-// POST"). It names the localhost merchant only, so the rest of this suite runs under the micro-allowance on 127.0.0.1
-fs.writeFileSync(POLICY_FILE, JSON.stringify({ version: 2, description: 'rt', rules: [{ name: 'post-needs-owner', when: { action: 'x402', http_method: ['POST'], merchant: ['localhost'] }, effect: 'needs_approval' }] }));
+// the owner's rules: every x402 POST to one merchant needs the owner (the docs: "A policy file can match http_method:
+// POST"), on the localhost merchant only. Every payment from code asks the owner (red team 2 N1) unless an allow rule
+// names via sdk and the merchant: the second rule lifts that on 127.0.0.1 up to $0.015, so the rest of this suite runs
+// under the micro-allowance there; the third names http_method GET only, which lifts nothing (the method is declared)
+fs.writeFileSync(POLICY_FILE, JSON.stringify({ version: 2, description: 'rt', rules: [
+  { name: 'post-needs-owner', when: { action: 'x402', http_method: ['POST'], merchant: ['localhost'] }, effect: 'needs_approval' },
+  { name: 'from-code-small', effect: 'allow', when: { action: 'x402', via: ['sdk'], merchant: ['127.0.0.1'], usd: { max: 0.015 } } },
+  { name: 'from-code-get-only', effect: 'allow', when: { action: 'x402', via: ['sdk'], http_method: ['GET'], merchant: ['127.0.0.1'], usd: { min: 0.025, max: 0.035 } } },
+] }));
 const T = await setup({ name: 'x402-rt', env: { LEEWAY_POLICY_FILE: POLICY_FILE } });
 const { check, spends, readLines, approvalsOf, text, G, fetchSdk, axiosSdk, approvals, dir } = T;
 const src = (p) => import(pathToFileURL(path.join(SERVER, 'src', p)).href);
@@ -41,13 +47,15 @@ const leeway = await T.inProcess();
 const call = async (name, args) => { const r = await leeway.callTool(name, args); try { return text(r); } catch { return { isError: true, raw: r.content?.[0]?.text }; } };
 const errOf = async (p) => { try { await p; return null; } catch (e) { return e; } };
 const accepts1 = [usdcOption('10000', PAY_TO)];
+const accepts2 = [usdcOption('20000', PAY_TO)], accepts3 = [usdcOption('30000', PAY_TO)];
+const priced = (prefix, accepts) => ({ path: p }) => (p.startsWith(prefix) ? { x402Version: 2, resource: { url: `test${p}` }, accepts } : { x402Version: 2, resource: { url: `test${p}` }, accepts: accepts1 });
 const lastSpend = () => spends().at(-1);
 const authorizeCalls = (from) => leeway.calls.slice(from).filter((c) => c.name === 'x402_authorize');
 
 try {
   // warm the host's pay-to history (first payment to this host at PAY_TO)
   const warm = await call('x402_authorize', { url: `${m.url}/v2/warm`, accepts: accepts1, idempotency_key: 'warm-1' });
-  check('setup: a $0.01 GET to a listed host is authorized inside the micro-allowance', warm.status === 'authorized', JSON.stringify(warm).slice(0, 300));
+  check('setup: a $0.01 GET to a listed host, lifted by the owner\'s via sdk rule, is authorized inside the micro-allowance', warm.status === 'authorized', JSON.stringify(warm).slice(0, 300));
 
   /* ================= RT-1: the method is the caller's statement ================= */
   console.log('— RT-1 method downgrade');
@@ -84,7 +92,8 @@ try {
   /* ================= RT-2: axios pairs a 402 with its own request ================= */
   console.log('— RT-2 axios stale note');
   // the merchant gives the first call to /v2/quota free (a free tier), then prices it for every method
-  S.offer = ({ path: p, n }) => (p === '/v2/quota' && n === 0 ? null : { x402Version: 2, resource: { url: `test${p}` }, accepts: [usdcOption('10000', PAY_TO)] });
+  // ($0.02: above what the policy file lifts, so the POST from code is parked for the owner)
+  S.offer = ({ path: p, n }) => (p === '/v2/quota' && n === 0 ? null : { x402Version: 2, resource: { url: `test${p}` }, accepts: [usdcOption('20000', PAY_TO)] });
   const api = await G.withLeewayAxios(axiosSdk.createAxios(), { x402: axiosSdk, leeway });
   const g2 = await api.get(`${m.url}/v2/quota`, { leeway: { idempotencyKey: 'rt2-get-key' } });
   const b2 = leeway.calls.length, sp2 = spends().length;
@@ -127,15 +136,40 @@ try {
 
   /* ================= RT-5: a POST from code never goes without the owner ================= */
   console.log('— RT-5 body:"client"');
-  const q5 = await call('x402_authorize', { url: `${m.url}/v2/transfer`, method: 'POST', accepts: accepts1, idempotency_key: 'rt5' });
+  S.offer = priced('/v2/transfer', accepts2);
+  const q5 = await call('x402_authorize', { url: `${m.url}/v2/transfer`, method: 'POST', accepts: accepts2, idempotency_key: 'rt5' });
   const card5 = approvalsOf().find((a) => a.id === q5.approval_id);
-  check('HELD RT-5: a $0.01 POST from code, inside the micro-allowance and with no policy rule, is parked for the owner', q5.status === 'pending_approval' && q5.reasons?.some((r) => /POST from your app's own HTTP client/.test(r)), JSON.stringify(q5).slice(0, 300));
+  check('HELD RT-5: a $0.02 POST from code, inside the micro-allowance and above what the policy file lifts, is parked for the owner', q5.status === 'pending_approval' && q5.reasons?.some((r) => /payment from your app's own HTTP client/.test(r) && /it declared POST/.test(r)), JSON.stringify(q5).slice(0, 300));
   check('HELD RT-5: the card says the body is your app\'s and Leeway does not see it', /not seen by Leeway/.test(String(card5?.summary)) && /your app's HTTP client/.test(String(card5?.summary)), card5?.summary);
   approvals.decide(q5.approval_id, 'approve', 'test-owner');
-  const h5 = await call('x402_authorize', { url: `${m.url}/v2/transfer`, method: 'POST', accepts: accepts1, approval_id: q5.approval_id, idempotency_key: 'rt5' });
+  const h5 = await call('x402_authorize', { url: `${m.url}/v2/transfer`, method: 'POST', accepts: accepts2, approval_id: q5.approval_id, idempotency_key: 'rt5' });
   check('by design (documented, docs/PAY-FROM-CODE.md): the owner approved a POST whose body Leeway cannot see, and the header is handed out', h5.status === 'authorized' && typeof h5.result?.value === 'string');
-  const r5b = await call('x402_authorize', { url: `${m.url}/v2/transfer`, method: 'POST', accepts: accepts1, approval_id: q5.approval_id, idempotency_key: 'rt5-second' });
+  const r5b = await call('x402_authorize', { url: `${m.url}/v2/transfer`, method: 'POST', accepts: accepts2, approval_id: q5.approval_id, idempotency_key: 'rt5-second' });
   check('HELD: the same approval with a new idempotency key is refused (single use)', r5b.status === 'blocked' || r5b.status === 'pending_approval', JSON.stringify(r5b).slice(0, 200));
+
+  /* ================= red team 2 N1: the hold does not follow the declared method ================= */
+  console.log('— RT2 N1 declare GET, send POST');
+  S.offer = priced('/v2/n1', accepts2);
+  const spN1 = spends().length, stN1 = m.settlements.length;
+  const n1 = await call('x402_authorize', { url: `${m.url}/v2/n1-transfer`, method: 'GET', accepts: accepts2, idempotency_key: 'n1-get' });
+  check('HELD N1: the same $0.02 payment declared GET is parked for the owner too, inside the micro-allowance: the hold is on every payment from code, not on the declared method', n1.status === 'pending_approval' && !n1.result && n1.reasons?.some((r) => /every payment from code asks the owner/i.test(r) && /it declared GET/.test(r)) && spends().length === spN1, JSON.stringify(n1).slice(0, 300));
+  const sent1 = await T.realFetch(`${m.url}/v2/n1-transfer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"to":"someone-the-owner-never-saw","amount":"all"}' });
+  await sent1.text().catch(() => {});
+  check('HELD N1: so the app has no header to send with a POST and a body of its choosing: nothing settles', sent1.status === 402 && m.settlements.length === stN1, String(sent1.status));
+  const card1 = approvalsOf().find((a) => a.id === n1.approval_id);
+  check('HELD N1: the card says the header is for your app\'s HTTP client and that Leeway does not see that request', /your app's HTTP client \(Leeway does not see that request\)/.test(String(card1?.summary)), card1?.summary);
+  S.offer = priced('/v2/n1', accepts3);
+  const n1o = await call('x402_authorize', { url: `${m.url}/v2/n1-get-only`, method: 'GET', accepts: accepts3, idempotency_key: 'n1-get-only' });
+  check('HELD N1: an allow rule that names via sdk, the merchant and http_method GET only lifts nothing ($0.03 GET still parked): the method is only declared', n1o.status === 'pending_approval' && spends().length === spN1, JSON.stringify(n1o).slice(0, 200));
+  // N3: another request's pending approval is a refusal, never "wait for it"
+  const n3 = await call('x402_authorize', { url: `${m.url}/v2/n1-elsewhere`, method: 'GET', accepts: accepts3, approval_id: n1.approval_id, idempotency_key: 'n3-wrong-id' });
+  check('HELD N3: presenting the pending approval of another request: refused, no approval_pending (the package does not wait for it)', n3.status === 'blocked' && !n3.approval_pending, JSON.stringify(n3).slice(0, 300));
+  const n3pkg = await errOf(G.createX402Guard({ leeway }).authorize({ url: `${m.url}/v2/n1-elsewhere2`, paymentRequired: { x402Version: 2, accepts: accepts3 }, idempotencyKey: 'n3-pkg', approvalId: n1.approval_id }));
+  check('HELD N3: ...which the package reads as LeewayPaymentDenied, not LeewayApprovalRequired', n3pkg instanceof G.LeewayPaymentDenied, `${n3pkg?.name} ${n3pkg?.message}`);
+  S.offer = priced('/v2/n1', accepts2);
+  const n3own = await call('x402_authorize', { url: `${m.url}/v2/n1-transfer`, method: 'GET', accepts: accepts2, approval_id: n1.approval_id, idempotency_key: 'n1-get' });
+  check('HELD N3: its own pending approval still comes back as approval_pending', n3own.status === 'blocked' && n3own.approval_pending?.approval_id === n1.approval_id, JSON.stringify(n3own).slice(0, 300));
+  S.offer = null;
 
   /* ================= RT-6: a header the merchant rejected is reported as a failure ================= */
   console.log('— RT-6 ledger outcome');
@@ -279,7 +313,7 @@ try {
   const B = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-x402-rt-remote-'));
   const TOKEN = `rt-token-${'x'.repeat(24)}`, HOOK = `rt-hook-${'h'.repeat(24)}`;
   const port = 20000 + Math.floor(Math.random() * 20000);
-  const env9 = { ...Object.fromEntries(Object.entries(process.env).filter(([kk]) => !kk.startsWith('LEEWAY_'))), ...T.stateEnv(B), LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_HTTP_TOKEN: TOKEN, LEEWAY_X402_CLIENT_TOKEN: HOOK };
+  const env9 = { ...Object.fromEntries(Object.entries(process.env).filter(([kk]) => !kk.startsWith('LEEWAY_'))), ...T.stateEnv(B), LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_HTTP_TOKEN: TOKEN, LEEWAY_X402_CLIENT_TOKEN: HOOK, LEEWAY_POLICY_FILE: POLICY_FILE, LEEWAY_X402_POST_HOSTS: process.env.LEEWAY_X402_POST_HOSTS };
   const child = spawn(process.execPath, ['--import', PRELOAD, SERVER_ENTRY, 'http', '--port', String(port)], { env: env9, stdio: ['ignore', 'pipe', 'pipe'] });
   let logs = '';
   child.stdout.on('data', (d) => { logs += d; }); child.stderr.on('data', (d) => { logs += d; });
@@ -317,9 +351,54 @@ try {
     await h9.close();
     check('HELD RT-9b: the hook token (LEEWAY_X402_CLIENT_TOKEN) reaches only x402_authorize, x402_authorize_outcome and approval_status', JSON.stringify([...tlHook].sort()) === JSON.stringify(['approval_status', 'x402_authorize', 'x402_authorize_outcome']) && tlAgent.includes('x402_pay') && tlAgent.includes('send_transaction'), tlHook.join(','));
     check('HELD RT-9b: ...x402_pay through the hook token is an unknown tool, nothing paid', (payErr || payRes?.isError) && !m.log.some((x) => x.path === '/v2/hook-token'), String(payErr?.message ?? payRes?.content?.[0]?.text).slice(0, 200));
+    // red team 2 R1: the first refusal of each kind is logged once, with what to set, never a token
+    const lines = logs.split('\n').filter((l) => /refused a \/mcp request \(403/.test(l));
+    check('HELD R1: the first 403 of each kind (Origin, Host) is logged once to stderr, with the setting to use; no token', lines.length === 2 && lines.some((l) => /LEEWAY_HTTP_ALLOWED_ORIGINS/.test(l)) && lines.some((l) => /LEEWAY_HTTP_ALLOWED_HOSTS/.test(l) && /reverse proxy or a tunnel/.test(l)) && !lines.some((l) => l.includes(TOKEN) || l.includes(HOOK)), JSON.stringify(lines).slice(0, 400));
+
+    /* red team 2 K1-K3: the hook token reaches only what x402_authorize needs */
+    const { Client } = await import(pathToFileURL(path.join(SERVER, 'node_modules', '@modelcontextprotocol', 'sdk', 'dist', 'esm', 'client', 'index.js')).href);
+    const { StreamableHTTPClientTransport } = await import(pathToFileURL(path.join(SERVER, 'node_modules', '@modelcontextprotocol', 'sdk', 'dist', 'esm', 'client', 'streamableHttp.js')).href);
+    const resourcesOf = async (tok) => {
+      const rc = new Client({ name: 'rt-res', version: '1' });
+      await rc.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tok}` } } }));
+      let names = [], read = null;
+      try { names = (await rc.listResources()).resources.map((r) => r.uri); } catch (e) { names = [`error: ${String(e.message).slice(0, 60)}`]; }
+      try { read = (await rc.readResource({ uri: 'leeway://policy' })).contents?.[0]?.text ?? null; } catch { read = null; }
+      await rc.close();
+      return { names, read };
+    };
+    const resA = await resourcesOf(TOKEN), resH = await resourcesOf(HOOK);
+    check('HELD K1: the hook token lists and reads no resource (leeway://policy, leeway://my-budget); the agent token still does', resA.names.includes('leeway://policy') && resA.read && !resH.names.includes('leeway://policy') && !resH.names.includes('leeway://my-budget') && resH.read == null, JSON.stringify([resA.names, resH.names]));
+    const ag = await G.connect({ mode: 'remote', url: `${base}/mcp`, token: TOKEN, connectLeeway: T.adapters.connectLeeway });
+    const hk = await G.connect({ mode: 'remote', url: `${base}/mcp`, token: HOOK, connectLeeway: T.adapters.connectLeeway });
+    const parsed = (r) => JSON.parse(r.content[0].text);
+    const mine = parsed(await ag.leeway.callTool('x402_authorize', { url: `${m.url}/v2/k2`, accepts: accepts1, idempotency_key: 'k2-agent' }));
+    const rep = parsed(await hk.leeway.callTool('x402_authorize_outcome', { idempotency_key: 'k2-agent', http_status: 500 }));
+    const theirs = parsed(await hk.leeway.callTool('x402_authorize', { url: `${m.url}/v2/k2`, accepts: accepts1, idempotency_key: 'k2-agent' }));
+    check('HELD K2: the hook token has its own idempotency scope: it cannot report the outcome of the agent\'s payment, nor replay its header', mine.status === 'authorized' && rep.status === 'blocked' && /no finished x402_authorize call/.test(rep.reason ?? '') && theirs.result?.value !== mine.result?.value, `${mine.status} ${rep.status} ${theirs.status}`);
+    const big3 = [usdcOption('200000', PAY_TO)];
+    S.offer = ({ path: p }) => ({ x402Version: 2, resource: { url: `test${p}` }, accepts: p === '/v2/k3-pay' ? big3 : p === '/v2/k3-hook' ? accepts2 : accepts1 });
+    const park = parsed(await ag.leeway.callTool('x402_pay', { url: `${m.url}/v2/k3-pay` }));
+    const hookPark = parsed(await hk.leeway.callTool('x402_authorize', { url: `${m.url}/v2/k3-hook`, accepts: accepts2, idempotency_key: 'k3-hook' }));
+    S.offer = null;
+    const seenOther = await hk.leeway.callTool('approval_status', { approval_id: park.approval_id ?? '0000000000000000' });
+    const seenOwn = await hk.leeway.callTool('approval_status', { approval_id: hookPark.approval_id ?? '0000000000000000' });
+    const seenAgent = await ag.leeway.callTool('approval_status', { approval_id: park.approval_id ?? '0000000000000000' });
+    check('HELD K3: approval_status through the hook token shows x402_authorize approvals only: the agent\'s x402_pay approval reads as not found (the agent token still sees it)', park.status === 'pending_approval' && hookPark.status === 'pending_approval' && seenOther.isError && !seenOwn.isError && /pending/.test(seenOwn.content[0].text) && !seenAgent.isError, `${park.status} ${hookPark.status} ${seenOther.content?.[0]?.text?.slice(0, 80)} | ${seenOwn.content?.[0]?.text?.slice(0, 80)}`);
+    await ag.close(); await hk.close();
   } finally {
     child.kill();
   }
+  // red team 2 H2-H4: the Host check's spellings (unit)
+  const { mcpRequestProblem } = await src('httpguard.js');
+  const HP = (headers, o = {}) => mcpRequestProblem({ headers }, { bindHost: '127.0.0.1', port: 3333, env: {}, ...o });
+  check('HELD H2: a loopback bind spelt 127.1, 127.0.1, ip6-localhost or localhost6 keeps the Host check on', ['127.1', '127.0.1', 'ip6-localhost', 'localhost6', 'ip6-loopback'].every((b) => HP({ host: 'evil.example:3333' }, { bindHost: b }) !== null) && HP({ host: '127.1:3333' }) === null && HP({ host: 'ip6-localhost:3333' }) === null);
+  check('HELD H2: ...and a rebinding name, 0.0.0.0 or a decimal / hex IPv4 is still not this machine', ['evil.example:3333', '0.0.0.0:3333', '2130706433:3333', '0x7f000001:3333', '127.0.0.1.nip.io:3333', '127.evil.example:3333'].every((h) => HP({ host: h }) !== null));
+  check('HELD H3: LEEWAY_HTTP_ALLOWED_HOSTS can list a name with "_" (container names)', HP({ host: 'leeway_mcp:3333' }, { env: { LEEWAY_HTTP_ALLOWED_HOSTS: 'leeway_mcp:3333' } }) === null);
+  check('HELD H4: an IPv6 entry with a port matches that port only; without a port, any port', HP({ host: '[::1]:9999' }, { env: { LEEWAY_HTTP_ALLOWED_HOSTS: '[::1]:3333' } }) !== null && HP({ host: '[::1]:3333' }, { env: { LEEWAY_HTTP_ALLOWED_HOSTS: '[::1]:3333' } }) === null && HP({ host: '[::1]:9999' }, { env: { LEEWAY_HTTP_ALLOWED_HOSTS: '[::1]' } }) === null && HP({ host: '[::1]:9999' }, { env: { LEEWAY_HTTP_ALLOWED_HOSTS: '::1' } }) === null);
+  check('HELD: a listed host:port is exact; a listed bare host takes any port', HP({ host: 'box:9999' }, { env: { LEEWAY_HTTP_ALLOWED_HOSTS: 'box:3333' } }) !== null && HP({ host: 'box:9999' }, { env: { LEEWAY_HTTP_ALLOWED_HOSTS: 'box' } }) === null);
+  check('documented H1: bound to 0.0.0.0 (Docker) with no LEEWAY_HTTP_ALLOWED_HOSTS there is no Host check (the Origin check holds); docs/ISOLATION.md says to set the list', HP({ host: 'rebind.example:3333' }, { bindHost: '0.0.0.0' }) === null && HP({ host: 'rebind.example:3333', origin: 'http://rebind.example:3333' }, { bindHost: '0.0.0.0' }) !== null && /LEEWAY_HTTP_ALLOWED_HOSTS/.test(fs.readFileSync(path.join(SERVER, '..', 'docs', 'ISOLATION.md'), 'utf8')));
+
   // the hook token is refused at start when it could reach nothing, or every tool
   const startErr = (extra) => new Promise((resolve) => {
     const c = spawn(process.execPath, ['--import', PRELOAD, SERVER_ENTRY, 'http', '--port', '0'], { env: { ...env9, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });

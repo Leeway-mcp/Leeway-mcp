@@ -67,7 +67,7 @@ export interface ConnectOptions {
   mode?: 'remote' | 'local';
   /** remote: the Leeway MCP endpoint, e.g. http://127.0.0.1:3333/mcp (https, or plain http on loopback only). */
   url?: string;
-  /** remote: the agent token of that server. */
+  /** remote: the hook token of that server (LEEWAY_X402_CLIENT_TOKEN; an agent token works too). */
   token?: string;
   /** local: extra environment for the child leeway-mcp (LEEWAY_X402_CLIENT=preview is added). */
   env?: Record<string, string | undefined | null>;

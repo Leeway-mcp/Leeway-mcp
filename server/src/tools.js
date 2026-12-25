@@ -10,7 +10,7 @@ import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan, unsupp
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { activeSigner, signerConfigured, signerProblem } from './signers/index.js';
 import { executeTx, executeSwap, payX402, quoteX402, accountRefusal, revokeOnchainPermission } from './execute.js';
-import { getApproval, listApprovals, agentApprovalView } from './approvals.js';
+import { getApproval, getApprovalRecord, listApprovals, agentApprovalView } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
 import { contractCallCheck, accountTargets, knownTokenList, touchedOnlyTokenList } from './contracts.js';
 import { pinAllows } from './approvalpins.js';
@@ -159,7 +159,7 @@ const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancec
  *   the client (if it declared URL elicitation) to open the owner's decision page. The tool result is never changed.
  *   `log`: where the elicitation answers are logged (never the URL).
  */
-export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools, elicit = false, log = () => {} } = {}) {
+export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools, elicit = false, log = () => {}, hook = false } = {}) {
   const server = new McpServerImpl({ name: 'leeway-mcp', version: '1.9.1' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
@@ -175,7 +175,9 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   if (mandatesPreview()) publishPolicyDigest(bind);
   // multi-agent mode: views are scoped to this agent (its grants, sessions, approvals, spend), and every call checks
   // that the agent is still active, so disabling it or rotating its token stops a long-lived stdio session too
-  const mine = bind ? { agent: bind } : {};
+  // `hook`: a request with the hook token (LEEWAY_X402_CLIENT_TOKEN, httpguard.js): its own idempotency scope, no
+  // resources, and approval_status only for x402_authorize approvals (red team 2 K1-K3)
+  const mine = { ...(bind && { agent: bind }), ...(hook && { hook: true }) };
   const alive = (cb) => (bind ? async (...args) => (getAgent(bind) ? cb(...args) : fail(`agent ${bind} is no longer active (disabled, token rotated, or the registry or ledger needs the owner's attention)`)) : cb);
   // MCP Apps approval card (preview, card.js): only with LEEWAY_MCP_APPS=on. Card tools link ui://leeway/approval-card
   // and add the card data to their result `_meta` (the `content` text is unchanged); every tool that is not read-only
@@ -557,10 +559,11 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   }, safe(({ reason, for: dur }) => agentStopSpending({ reason, for: dur, agentId: agent?.id ?? null })));
 
   /* ---------------- resources ---------------- */
-  server.registerResource('policy', 'leeway://policy', { title: 'Active spending policy', mimeType: 'application/json' },
+  // none for the hook token: the app's hook needs no limits or budget to ask for a payment (red team 2 K1)
+  if (!hook) server.registerResource('policy', 'leeway://policy', { title: 'Active spending policy', mimeType: 'application/json' },
     async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(policy, null, 2) }] }));
   // the calling agent's remaining budget (the my_budget tool as a resource)
-  server.registerResource('my-budget', 'leeway://my-budget', { title: 'My remaining budget', mimeType: 'application/json' },
+  if (!hook) server.registerResource('my-budget', 'leeway://my-budget', { title: 'My remaining budget', mimeType: 'application/json' },
     async (uri) => {
       if (bind && !getAgent(bind)) throw new Error(`agent ${bind} is no longer active`);
       return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(agentBudget(bind), null, 2) }] };
@@ -605,7 +608,9 @@ const Decimal = z.string().regex(/^\d+(\.\d+)?$/, 'must be a decimal number');
 // is refused. The key is never part of the action (not hashed into an approval, not written with the spend).
 const IdempotencyKey = z.string().regex(KEY_RE, KEY_RULE).optional().describe('Optional idempotency key (1-128 characters: letters, digits, _ . : -). Repeating a call with the same key and the same arguments returns the recorded outcome (sent, failed, or pending_approval with the same approval_id) instead of running again, also after a restart: records last at least 24 hours after the call finished, 7 days with a transaction hash, and stay open while the call is running or parked; the same key with other arguments is refused. Use one key per intended action, and a new key for a new attempt.');
 /** Run a signing tool's executor once per idempotency key (idempotency.js); without a key, as before. */
-const idempotent = (mine, tool, args, run) => withIdempotency({ key: args.idempotency_key ?? null, scope: toolScope(mine.agent ?? null), tool, params: withoutKeys(args), approvalId: args.approval_id ?? null, agentId: mine.agent ?? null }, run);
+// a hook-token request keeps its own idempotency records: it neither replays nor reports the agent's own calls (red team 2 K2)
+const scopeOf = (mine) => `${toolScope(mine.agent ?? null)}${mine.hook ? '|hook' : ''}`;
+const idempotent = (mine, tool, args, run) => withIdempotency({ key: args.idempotency_key ?? null, scope: scopeOf(mine), tool, params: withoutKeys(args), approvalId: args.approval_id ?? null, agentId: mine.agent ?? null }, run);
 
 /* ---------------- Equity Rails (phase 4, read-only) ---------------- */
 const Ticker = z.string().regex(TICKER_RE, 'must be a stock ticker, e.g. "TSLA"').describe('US stock or ETF ticker, e.g. TSLA, AAPL, NVDA, SPY');
@@ -789,7 +794,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
         http_status: z.number().int().min(0).max(599).describe('The HTTP status the merchant answered the paid request with (0: no answer, the connection failed)'),
       },
       annotations: WRITE,
-    }, safe((args) => reportClientOutcome(ctx, { idempotencyKey: args.idempotency_key, httpStatus: args.http_status, scope: toolScope(mine.agent ?? null), flagRecordOnce, recordEvent })));
+    }, safe((args) => reportClientOutcome(ctx, { idempotencyKey: args.idempotency_key, httpStatus: args.http_status, scope: scopeOf(mine), flagRecordOnce, recordEvent })));
   }
 
   server.registerTool('list_allowances', {
@@ -854,7 +859,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
     description: 'Status of an approval request: pending, approved, used (approved and already used), denied or expired. Agents cannot approve; only the owner can (Telegram, a decision link from Slack / Discord / email, CLI or admin endpoint).',
     inputSchema: { approval_id: z.string().regex(/^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/) },
     annotations: { readOnlyHint: true },
-  }, async ({ approval_id }) => { try { const a = getApproval(approval_id, mine); return a ? ok(agentApprovalView(a)) : fail(`no approval with id ${approval_id}`); } catch (e) { return fail(e); } });
+  }, async ({ approval_id }) => { try { const a = !mine.hook || getApprovalRecord(approval_id)?.via === 'sdk' ? getApproval(approval_id, mine) : null; return a ? ok(agentApprovalView(a)) : fail(`no approval with id ${approval_id}`); } catch (e) { return fail(e); } });
 
   server.registerTool('list_approvals', {
     title: 'Recent approvals',

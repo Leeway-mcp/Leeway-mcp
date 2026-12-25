@@ -19,15 +19,26 @@ export const HOOK_TOKEN_ENV = 'LEEWAY_X402_CLIENT_TOKEN';
 
 const list = (v) => String(v ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 const unbracket = (h) => String(h).toLowerCase().replace(/^\[|\]$/g, '');
-export const loopbackName = (h) => { const x = unbracket(h); return x === 'localhost' || x === '::1' || /^127(\.\d{1,3}){3}$/.test(x); };
+// the names of this machine: localhost and the loopback aliases common hosts files carry, 127.x in its full and short
+// forms (127.1 is 127.0.0.1), ::1 (red team 2 H2: a loopback bind spelt 127.1 or ip6-localhost kept the check on)
+const LOOPBACK_NAMES = new Set(['localhost', 'ip6-localhost', 'ip6-loopback', 'localhost6', 'localhost.localdomain', 'localhost6.localdomain6', '::1']);
+export const loopbackName = (h) => {
+  const x = unbracket(h);
+  if (LOOPBACK_NAMES.has(x)) return true;
+  const m = /^127((?:\.\d{1,8}){1,3})$/.exec(x);
+  return Boolean(m && m[1].split('.').slice(1).every((p) => Number(p) <= 16777215));
+};
 
-/** Host header -> { name, port } (port null when the header names none), or null when it cannot be read. */
+/** Host header or list entry -> { name, port } (port null when it names none), or null when it cannot be read. */
 function hostOf(header) {
   const h = String(header ?? '').trim().toLowerCase();
   if (!h || h.length > 300) return null;
-  const m = /^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?$/.exec(h);
+  // names may carry "_" (container names, red team 2 H3)
+  const m = /^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::(\d{1,5}))?$/.exec(h);
   return m ? { name: unbracket(m[1]), port: m[2] ? Number(m[2]) : null } : null;
 }
+// a LEEWAY_HTTP_ALLOWED_HOSTS entry: "host", "host:port", "[v6]", "[v6]:port" or a bare IPv6 address (no port)
+const entryOf = (e) => (/^[0-9a-f]*:[0-9a-f]*:[0-9a-f:.]*$/.test(e) ? { name: e, port: null } : hostOf(e));
 
 /**
  * Why a request to /mcp is refused for its Origin or Host, or null. `bindHost`: the address the server listens on;
@@ -42,7 +53,8 @@ export function mcpRequestProblem(req, { bindHost = '127.0.0.1', port = null, en
   const hosts = list(env.LEEWAY_HTTP_ALLOWED_HOSTS);
   const h = hostOf(req.headers?.host);
   if (hosts.length) {
-    if (!h || !hosts.some((x) => x === (h.port != null ? `${h.name}:${h.port}` : h.name) || x === h.name || (x.startsWith('[') && unbracket(x.replace(/:\d+$/, '')) === h.name))) return 'the Host header is not listed in LEEWAY_HTTP_ALLOWED_HOSTS';
+    // an entry with a port matches that port only, IPv6 entries included (red team 2 H4); without one, any port
+    if (!h || !hosts.map(entryOf).some((x) => x && x.name === h.name && (x.port == null || x.port === h.port))) return 'the Host header is not listed in LEEWAY_HTTP_ALLOWED_HOSTS';
     return null;
   }
   if (!loopbackName(bindHost)) return null;
@@ -62,4 +74,20 @@ export function hookTokenSetting({ env = process.env, x402Client = false, multi 
   if (String(t).length < 16) return { error: `${HOOK_TOKEN_ENV} is shorter than 16 characters; use a long random token (openssl rand -hex 24)` };
   if (others.filter(Boolean).includes(t)) return { error: `${HOOK_TOKEN_ENV} must differ from LEEWAY_HTTP_TOKEN and LEEWAY_ADMIN_TOKEN, or the app's hook could reach every tool` };
   return { token: String(t) };
+}
+
+// The first refusal of each kind (Origin, Host) in a process is logged to stderr with what to set: a reverse proxy, a
+// tunnel or a browser client otherwise only sees a 403 (red team 2 R1). Only the Origin or Host shown, never a header
+// with a token in it.
+const logged = new Set();
+const shown = (v) => String(v ?? '').replace(/[^\x21-\x7e]/g, '?').slice(0, 100);
+export function logFirstRefusal(req, why, log = (line) => process.stderr.write(`${line}\n`)) {
+  const kind = /Origin/.test(why) && req?.headers?.origin ? 'origin' : 'host';
+  if (logged.has(kind)) return false;
+  logged.add(kind);
+  const hint = kind === 'origin'
+    ? `set LEEWAY_HTTP_ALLOWED_ORIGINS=${shown(req.headers.origin)} if that page is yours (a page needs a CORS-capable client; leeway-mcp sends no CORS headers)`
+    : `behind a reverse proxy or a tunnel (Caddy, nginx, cloudflared, ngrok), set LEEWAY_HTTP_ALLOWED_HOSTS to the name it passes (here "${shown(req?.headers?.host)}"), or have it rewrite Host to localhost`;
+  try { log(`leeway-mcp http: refused a /mcp request (403, logged once per process for each kind): ${why}. ${hint}`); } catch { /* logging never blocks */ }
+  return true;
 }

@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 import * as ledger from './policy.js';
 import { policy, report, verifyLedger, activePolicyFile } from './policy.js';
 import { describeRule } from './policyfile.js';
+import { liftsClientHold } from './policy-core.js';
 import { indexSetting, indexPubkey, loadIndex, STALE_MS } from './x402index.js';
 import { x402PostOn, postHosts, POST_BODY_MAX_BYTES } from './x402-post.js';
 import { listApprovals, approvalsFile } from './approvals.js';
@@ -517,7 +518,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const d = pf.doc;
     const effects = {};
     for (const r of d.rules) effects[r.effect] = (effects[r.effect] ?? 0) + 1;
-    ok('policy file', `${pf.file} · ${d.rules.length} rule${d.rules.length === 1 ? '' : 's'}${d.rules.length ? ` (${Object.entries(effects).map(([k, v]) => `${v} ${k}`).join(', ')})` : ''} · sha256 ${d.sha256.slice(0, 16)}… · can only restrict`);
+    ok('policy file', `${pf.file} · ${d.rules.length} rule${d.rules.length === 1 ? '' : 's'}${d.rules.length ? ` (${Object.entries(effects).map(([k, v]) => `${v} ${k}`).join(', ')})` : ''} · sha256 ${d.sha256.slice(0, 16)}… · can only restrict${((n) => (n ? `, except ${n} rule${n === 1 ? '' : 's'} lifting the owner hold on payments from code (via sdk)` : ''))(d.rules.filter(liftsClientHold).length)}`);
     for (const r of d.rules.slice(0, 5)) ok('  rule', describeRule(r));
     if (d.rules.length > 5) ok('  rules', `… ${d.rules.length - 5} more: \`leeway-mcp policy check\``);
     for (const w of pf.warnings) warn('policy file', w, 'see docs/POLICY.md');

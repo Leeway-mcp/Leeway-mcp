@@ -8,7 +8,10 @@
 //   - matching MORE actions (a condition removed, a list grown, a range widened, an allow-list shortened) tightens,
 //     matching FEWER loosens: a budget rule's budget then counts fewer spends, too;
 //   - a stricter effect (allow < needs_approval < deny) tightens; a budget lowered, added or made to refuse tightens;
-//   - an `allow` rule without a budget changes nothing, before or after.
+//   - an `allow` rule without a budget changes nothing, before or after;
+//   - except the one rule that loosens (1.11, "Pay from code"): an `allow` rule that names `via: sdk` and a merchant
+//     list lifts the owner hold on payments from the agent's own HTTP client for those merchants (liftsHold below, the
+//     engine's liftsClientHold). Adding one loosens, removing one tightens, changing one is gated like a loosening.
 // Each change becomes one finding: loosen, tighten, review (the direction depends on the actions: a time zone moved, a
 // calendar window made rolling; gated like a loosening) or info (no effect on any decision: a rename, a reorder, a
 // description). The comparison is per rule and conservative: another rule may already cover what one rule stopped
@@ -29,7 +32,21 @@ export function canonicalJson(v) {
 
 // $2, $1.20, $0.005 (the engine's format)
 export const usd = (n) => { const s = String(Number(Number(n).toFixed(6))); const [i, d] = s.split('.'); return '$' + (d == null ? i : `${i}.${d.padEnd(2, '0')}`); };
-const isNoop = (r) => r.effect === 'allow' && !r.budget;
+// policy-core.js liftsClientHold, on the canonical form (a plain list for `in`): an allow rule that names via sdk and a
+// merchant list, and whose http_method (if any) leaves POST in (the method of a payment from code is only declared)
+const parts = (c) => (Array.isArray(c) ? { in: c } : c && typeof c === 'object' ? c : typeof c === 'string' ? { in: [c] } : {});
+export function liftsHold(r) {
+  if (!r || r.effect !== 'allow' || !r.when) return false;
+  const via = parts(r.when.via), merchant = parts(r.when.merchant), low = (xs) => (Array.isArray(xs) ? xs.map((x) => String(x).toLowerCase()) : null);
+  if (!low(via.in)?.includes('sdk') || low(via.not_in)?.includes('sdk') || !Array.isArray(merchant.in) || !merchant.in.length) return false;
+  if (r.when.http_method != null) {
+    const hm = parts(r.when.http_method), up = (xs) => (Array.isArray(xs) ? xs.map((x) => String(x).toUpperCase()) : null);
+    if ((hm.in && !up(hm.in).includes('POST')) || up(hm.not_in)?.includes('POST')) return false;
+  }
+  return true;
+}
+const LIFTS = 'lifts the owner hold on payments from the agent\'s own HTTP client (via sdk)';
+const isNoop = (r) => r.effect === 'allow' && !r.budget && !liftsHold(r);
 const body = (r) => canonicalJson({ when: r.when ?? {}, effect: r.effect, budget: r.budget });
 const listParts = (c) => (Array.isArray(c) ? { in: c } : c ?? {});
 const list = (xs) => xs.join(', ');
@@ -220,9 +237,14 @@ function compareBudget(o, n, push) {
 function ruleChanges(o, n) {
   const out = [];
   const push = (kind, text) => out.push({ kind, text });
-  if (isNoop(o) && isNoop(n)) { push('info', 'conditions changed, but an allow rule without a budget changes nothing'); return out; }
-  if (isNoop(o)) { push('tighten', `now restricts (was allow without a budget): ${describeRule(n)}`); return out; }
-  if (isNoop(n)) { push('loosen', `no longer restricts (now allow without a budget; was ${describeRule(o)})`); return out; }
+  // the rule that loosens: a change to what it lifts is gated like a loosening, whatever the direction of each condition
+  if (liftsHold(o) && liftsHold(n)) { push('review', `still ${LIFTS}, for what it now matches: ${describeRule(n)} (was ${describeRule(o)})`); return out; }
+  if (liftsHold(o)) push('tighten', `no longer ${LIFTS}: those payments ask the owner again (was ${describeRule(o)})`);
+  if (liftsHold(n)) push('loosen', `now ${LIFTS}: ${describeRule(n)}`);
+  const free = (r) => r.effect === 'allow' && !r.budget; // restricts nothing (a no-op, or only lifts the hold)
+  if (free(o) && free(n)) { if (!out.length) push('info', 'conditions changed, but an allow rule without a budget changes nothing'); return out; }
+  if (free(o)) { push('tighten', `now restricts (was allow without a budget): ${describeRule(n)}`); return out; }
+  if (free(n)) { push('loosen', `no longer restricts (now allow without a budget; was ${describeRule(o)})`); return out; }
   if (RANK[n.effect] < RANK[o.effect]) push('loosen', `effect ${o.effect} → ${n.effect}`);
   if (RANK[n.effect] > RANK[o.effect]) push('tighten', `effect ${o.effect} → ${n.effect}`);
   compareBudget(o, n, push);
@@ -262,11 +284,13 @@ export function diffPolicies(base, head) {
     added = added.filter((x) => x !== twin);
   }
   for (const r of removed) {
-    if (isNoop(r)) add('info', r.name, `removed (an allow rule without a budget, it changed nothing): ${describeRule(r)}`);
+    if (liftsHold(r)) add('tighten', r.name, `removed: payments from code to its merchants ask the owner again (it ${LIFTS}): ${describeRule(r)}`);
+    else if (isNoop(r)) add('info', r.name, `removed (an allow rule without a budget, it changed nothing): ${describeRule(r)}`);
     else add('loosen', r.name, `${restrictLabel(r)} removed: ${describeRule(r)}`);
   }
   for (const r of added) {
-    if (isNoop(r)) add('info', r.name, `added, an allow rule without a budget (changes nothing): ${describeRule(r)}`);
+    if (liftsHold(r)) add('loosen', r.name, `added: ${LIFTS} for its merchants, so those payments no longer ask the owner${r.budget ? ' up to its budget' : ''}: ${describeRule(r)}`);
+    else if (isNoop(r)) add('info', r.name, `added, an allow rule without a budget (changes nothing): ${describeRule(r)}`);
     else add('tighten', r.name, `new ${restrictLabel(r)}: ${describeRule(r)}`);
   }
   for (const [o, n] of renames) add('info', n.name, `renamed from ${o.name} (same conditions, effect and budget; budgets keep counting, they match spends, not names)`);

@@ -10,7 +10,7 @@ import { signerFor, assertSignerReady, payerFor } from './signers/index.js';
 import { ownerKeyConfigured, unkeyedOwnerActions, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
 import { findTokenized, equityGuard } from './equities.js';
 import { onProbation } from './probation.js';
-import { createApproval, consume, checkApproval, approvalDrift } from './approvals.js';
+import { createApproval, consume, checkApproval, approvalDrift, approvalWaiting } from './approvals.js';
 import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
 import { decisionLinksEnabled } from './decisions.js';
@@ -103,6 +103,8 @@ const plannedAction = (chain, plan) => (!plan.token
     : { type: 'transfer', chain, contract: lc(plan.token), method: '0xa9059cbb', assets: [lc(plan.token)] });
 const plannedPayee = (chain, plan) => (!plan.token ? lc(plan.inner.to) : lc(plan.token) === ZERO_ADDRESS || knownToken(chain, plan.token) ? lc(plan.recipient) : lc(plan.token));
 /** Who approves: the owner, or in team mode the approvers (their quorum). */
+// gate(): set on a refusal whose presented approval is this request's own, still waiting for the owner (never serialized)
+const APPROVAL_WAITING = Symbol('approvalWaiting');
 export const approverWord = () => (linkCanApprove() ? 'the owner' : 'the approvers');
 export const howToApprove = (id) => (!linkCanApprove() ? [
   // team mode: one signed vote per approver until the quorum is met; a decision link (Slack, Discord, email) can only deny
@@ -441,7 +443,9 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
       if (why) {
         const late = /^spending is stopped/.test(why) ? spendStop() : null;
         if (late) denied({ ...policy, decision: 'deny', reasons: [why] }, meta, valueUsd);
-        return { ok: false, out: { status: 'blocked', reason: why, ...(late && { stopped: { since: late.since, by: late.by, ...(late.reason && { reason: late.reason }), until: late.until } }) } };
+        // a symbol key (never in a tool's JSON answer): the presented approval is this very request's, still undecided
+        // (x402_authorize says so in approval_pending, red team 1.11 RT-10 / N3)
+        return { ok: false, out: { status: 'blocked', reason: why, ...(late && { stopped: { since: late.since, by: late.by, ...(late.reason && { reason: late.reason }), until: late.until } }), ...(approvalWaiting(approvalId, params, bindId) && { [APPROVAL_WAITING]: true }) } };
       }
       // the signer's own stop check (stopguard.js) lets this one owner-approved revoke through, once
       if (ownerRevoke && revokeKind(params) === 'unknown' && params.kind === 'tx') passRevokeOnce(params.chain, params.to, params.data);
@@ -1545,8 +1549,8 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const gwMinDays = gw ? Math.round((gatewayRequiredValidity(option) / 86400) * 10) / 10 : 0;
   const what = upto ? `up to $${usd} ${sym} (upto, charged at the maximum)` : gw ? `$${usd} USDC from the Circle Gateway balance` : `$${usd} ${sym}`;
   const g = await gate({
-    kind: 'x402', params, summary: `Pay ${what} to ${merchant} for ${requestVerb(rq)}${summaryUrl(url)}${sdk ? ', the header for your app\'s HTTP client' : ''}${requestLabel(rq)}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
-    details: { ...requestDetails(rq), out: [{ amount: String(usd), symbol: sym, value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} ${sym} → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: [...(rq.client ? [`POST: ${CLIENT_BODY_TEXT}`] : rq.post ? [`POST: the body (Arguments) was written by the agent and is sent with the payment; sha256 ${rq.digest}`] : []), ...(upto ? ['upto: the merchant decides the final amount, up to this maximum'] : gw ? [`Circle Gateway: the authorization for exactly this amount stays valid ${gwDays} days (Gateway requires at least ${gwMinDays}) and is settled in a batch; it counts against the limits from now`] : [])], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
+    kind: 'x402', params, summary: `Pay ${what} to ${merchant} for ${requestVerb(rq)}${summaryUrl(url)}${sdk ? ', the header for your app\'s HTTP client (Leeway does not see that request)' : ''}${requestLabel(rq)}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
+    details: { ...requestDetails(rq), out: [{ amount: String(usd), symbol: sym, value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} ${sym} → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: [...(sdk ? [`Payment from code: Leeway does not see the request your app sends with this header; its method (declared ${rq.post ? 'POST' : 'GET'}), body and headers are your app's`] : []), ...(rq.client ? [`POST: ${CLIENT_BODY_TEXT}`] : rq.post ? [`POST: the body (Arguments) was written by the agent and is sent with the payment; sha256 ${rq.digest}`] : []), ...(upto ? ['upto: the merchant decides the final amount, up to this maximum'] : gw ? [`Circle Gateway: the authorization for exactly this amount stays valid ${gwDays} days (Gateway requires at least ${gwMinDays}) and is settled in a batch; it counts against the limits from now`] : [])], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
     grantable: false, sessionHost: held?.length ? null : x402Host, meta: x402Meta, agent: ctx.agent, fullArguments: requestKept(rq),
     // upto: the authorized maximum is held as a reservation in the ledger until the settlement is known
     ...(upto && { reserve: { protocol: 'x402-upto', ttlMs: Math.max(reservationTtlMs(), RESERVATION_MIN_MS) } }),
@@ -1560,7 +1564,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     // nor a payment for the agent's own client (via "sdk"): its method is only the caller's statement (red team 1.11 RT-1)
     intent: f || (ol && upto) || gw || held?.length || rq.post || sdk ? null : { action: 'x402', chain, host: x402Host, asset: lc(option.asset), scheme: option.scheme, valueUsd: usd, reputationUnavailable, via: ctx.x402Via === 'mcp' ? 'mcp' : 'http' },
   });
-  if (!g.ok) return { ...g.out, ...view };
+  if (!g.ok) return { ...g.out, ...(sdk && g.out[APPROVAL_WAITING] && { approval_pending: { approval_id: String(approvalId).toUpperCase() } }), ...view };
   let pull = null;
   if (funded) {
     // plan again right before pulling: the allowance may have changed since the gate

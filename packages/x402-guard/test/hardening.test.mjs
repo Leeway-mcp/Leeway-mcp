@@ -19,8 +19,8 @@
 //                  spend, the failure reported
 //   reservations   a signer failure after the reservation: failed, released (spent and reserved unchanged); parked,
 //                  denied and refused calls reserve nothing; a lost answer: one spend, the retry returns the same header
-//   POST           1.10 x402 POST rules: an unlisted host is refused; a declared POST always asks the owner (RT-5; the
-//                  policy rule here names via http, so it is not what parks it); the approval says the body was not
+//   POST           1.10 x402 POST rules: an unlisted host is refused; a payment from code above what the policy file
+//                  lifts asks the owner (RT-5, N1; the via-http rule is not what parks it); the approval says the body was not
 //                  seen and that the header is for your app's client; the row has httpMethod POST and no digest
 //   pay-to check   the 1.10 pay-to check runs on this path: a seller that changed its pay-to and a look-alike pay-to
 //                  are parked even under the micro-allowance (x402_pay decides the same); once approved, the new pay-to
@@ -34,11 +34,13 @@ import { fileURLToPath } from 'node:url';
 import { setup, startReplayMerchant, usdcOption, recorded, b64, unb64, SERVER, USDG } from './fixtures/harness.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-// a policy file whose one rule parks every x402 POST Leeway sends itself (via http): a payment from code is not one, and
-// its declared POST asks the owner anyway (the red-team suite tests a POST rule without via on payments from code)
+// a policy file whose first rule parks every x402 POST Leeway sends itself (via http): a payment from code is not one
+// (the red-team suite tests a POST rule without via on payments from code). Every payment from code asks the owner
+// (red team 2 N1) unless an allow rule names via sdk and the merchant: the second rule lifts that for the test merchants
+// up to $0.015 (a $0.01 payment goes inside the micro-allowance, a $0.02 one asks the owner)
 const policyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-x402-hardening-policy-'));
 const POLICY_FILE = path.join(policyDir, 'leeway.policy.json');
-fs.writeFileSync(POLICY_FILE, JSON.stringify({ version: 2, description: 'x402 hardening test', rules: [{ name: 'post-needs-owner', when: { action: 'x402', via: ['http'], http_method: ['POST'] }, effect: 'needs_approval' }] }));
+fs.writeFileSync(POLICY_FILE, JSON.stringify({ version: 2, description: 'x402 hardening test', rules: [{ name: 'post-needs-owner', when: { action: 'x402', via: ['http'], http_method: ['POST'] }, effect: 'needs_approval' }, { name: 'from-code-test-merchants', effect: 'allow', when: { action: 'x402', via: ['sdk'], merchant: ['127.0.0.1', 'localhost'], usd: { max: 0.015 } } }] }));
 const T = await setup({ name: 'x402-hardening', env: { LEEWAY_POLICY_FILE: POLICY_FILE } });
 const { check, spends, readLines, approvalsOf, text, G, fetchSdk, spyX402, sdkSigned, approvals, x402client, tools, AGENT } = T;
 
@@ -170,13 +172,15 @@ try {
   const pu = await errOf(pay(`${syn.url}/v2/post`, { method: 'POST', body: '{"q":1}', headers: { 'content-type': 'application/json' } }));
   check('POST to a host not in LEEWAY_X402_POST_HOSTS: refused, Leeway sent nothing', pu instanceof G.LeewayPaymentDenied && /LEEWAY_X402_POST_HOSTS/.test(pu.message) && syn.log.length === n7 + 1, pu?.message);
   process.env.LEEWAY_X402_POST_HOSTS = listedHosts;
+  S.amount = '20000'; // above what the policy file lifts ($0.015), inside the $0.05 micro-allowance
   const pp = await errOf(pay(`${syn.url}/v2/post`, { method: 'POST', body: '{"q":1}', headers: { 'content-type': 'application/json' } }));
-  check('listed host: a POST from code is parked at $0.01, inside the micro-allowance (red team 1.11 RT-5), not by the via-http rule', pp instanceof G.LeewayApprovalRequired && pp.reasons.some((r) => /POST from your app's own HTTP client/.test(r)) && !pp.reasons.some((r) => /post-needs-owner/.test(r)) && spends().length === sp7 && syn.settlements.length === st7, `${pp?.message} ${JSON.stringify(pp?.reasons)}`);
+  check('listed host: a POST from code is parked at $0.02, inside the micro-allowance (red team 1.11 RT-5, N1), not by the via-http rule', pp instanceof G.LeewayApprovalRequired && pp.reasons.some((r) => /payment from your app's own HTTP client/.test(r) && /it declared POST/.test(r) && /the body was sent by your own HTTP client/.test(r)) && !pp.reasons.some((r) => /post-needs-owner/.test(r)) && spends().length === sp7 && syn.settlements.length === st7, `${pp?.message} ${JSON.stringify(pp?.reasons)}`);
   const pa = approvalsOf().find((a) => a.id === pp?.approvalId);
-  check('the approval says POST, that the header is for your app\'s client and that Leeway did not see the body; its hash is neither an x402_pay POST hash nor a GET one', /for POST http/.test(pa?.summary ?? '') && /your app's HTTP client/.test(pa?.summary ?? '') && /not seen by Leeway/.test(pa?.summary ?? '') && pa?.paramsHash === approvals.hashParams({ kind: 'x402', url: `${syn.url}/v2/post`, payTo: PAY_TO, asset: '0x036cbd53842c5426634e7929541ec2318f3dcf7e', amount: '10000', network: 'base-sepolia', method: 'POST', body: 'client', via: 'sdk' }), `${pa?.summary} ${pa?.paramsHash}`);
+  check('the approval says POST, that the header is for your app\'s client and that Leeway did not see the body; its hash is neither an x402_pay POST hash nor a GET one', /for POST http/.test(pa?.summary ?? '') && /your app's HTTP client/.test(pa?.summary ?? '') && /not seen by Leeway/.test(pa?.summary ?? '') && pa?.paramsHash === approvals.hashParams({ kind: 'x402', url: `${syn.url}/v2/post`, payTo: PAY_TO, asset: '0x036cbd53842c5426634e7929541ec2318f3dcf7e', amount: '20000', network: 'base-sepolia', method: 'POST', body: 'client', via: 'sdk' }), `${pa?.summary} ${pa?.paramsHash}`);
   approvals.decide(pp.approvalId, 'approve', 'test-owner');
   const ppOk = await pay(`${syn.url}/v2/post`, { method: 'POST', body: '{"q":1}', headers: { 'content-type': 'application/json' }, leeway: { idempotencyKey: pp.idempotencyKey, approvalId: pp.approvalId } });
   const postRow = spends().at(-1);
+  S.amount = '10000';
   check('approved: paid once; the row has httpMethod POST, via sdk and no body digest', ppOk.status === 200 && syn.settlements.length === st7 + 1 && postRow.httpMethod === 'POST' && postRow.via === 'sdk' && !('bodyDigest' in postRow), JSON.stringify(postRow));
 
   /* ---------- a merchant that rejects the header ---------- */

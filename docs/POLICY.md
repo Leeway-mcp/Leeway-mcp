@@ -126,7 +126,7 @@ string is a one-entry list. Empty lists are refused (they would never match). Wi
 | `slippage_bps` | Swap slippage in basis points, `min` and / or `max` | `{ "min": 101 }` |
 | `protocol` | The wire protocol of an `x402` payment: `x402` (the x402 header or body) or `mpp` (an MPP `WWW-Authenticate: Payment` challenge, preview, see [MPP.md](MPP.md)). Applies to `action: x402` only; an x402-type action that does not state it fails closed against a `deny` or `needs_approval` rule | `["mpp"]` |
 | `http_method` | Version 2, 1.10. The HTTP method of an `x402` payment: `GET` or `POST` (any case; stored upper case). A POST sends a body the agent wrote with the payment ([X402_POST.md](X402_POST.md), preview). An x402 payment that names no method is a GET: every x402 payment before 1.10, and every MPP charge. Applies to `action: x402` only. Not `method`: that is the contract method (a selector), and a `method` rule never applies to x402 payments. A payment from code (`via: sdk`) states its method but Leeway does not see the request, so every `http_method` rule matches it, whichever method it names | `"POST"` |
-| `via` | Version 2, 1.11. Who sends the paid request of an `x402` payment: `http` (Leeway, `x402_pay`), `mcp` (a paid MCP tool call, `x402_mcp_pay`) or `sdk` (your app's own HTTP client with a header Leeway signed, `x402_authorize`, [PAY-FROM-CODE.md](PAY-FROM-CODE.md), preview). An x402 payment that names none is `http`. A POST from code asks the owner unless an `allow` rule names `via: sdk`, `http_method: POST` and a `merchant` list. Applies to `action: x402` only | `"sdk"` |
+| `via` | Version 2, 1.11. Who sends the paid request of an `x402` payment: `http` (Leeway, `x402_pay`), `mcp` (a paid MCP tool call, `x402_mcp_pay`) or `sdk` (your app's own HTTP client with a header Leeway signed, `x402_authorize`, [PAY-FROM-CODE.md](PAY-FROM-CODE.md), preview). An x402 payment that names none is `http`. Every payment from code asks the owner unless an `allow` rule names `via: sdk` and a `merchant` list ([the one exception](#why-the-file-can-only-restrict) to "the file can only restrict"; an `http_method` without POST in it lifts nothing). Applies to `action: x402` only | `"sdk"` |
 | `utc_hours` | UTC hour of the action, `from` (inclusive, 0-23) to `to` (exclusive, 1-24); wraps past midnight. Always UTC (with `tz`, use `hours`) | `{ "from": 22, "to": 7 }` |
 | `hours` | Version 2. Local time of the action in `tz` (default UTC), `"HH:MM"` or whole hours, `from` inclusive to `to` exclusive (`"24:00"` for midnight); wraps past midnight, never the whole day ([Time zones](#time-zones)) | `{ "from": "09:30", "to": "16:00" }` |
 | `tz` | Version 2. An IANA time zone name for `hours` and `days` in this rule (default UTC). Offsets such as `+02:00` are refused: they do not follow daylight saving time | `"America/New_York"` |
@@ -595,6 +595,15 @@ impact, positions and Parity Guard's band. Those stay in the environment, intent
   rules and actions).
 - **Loosening stays where it is visible and deliberate**: in the client config env, or in a grant or budget session
   the owner signs.
+
+**The one exception (1.11, pay from code preview).** A payment from your app's own HTTP client (`via: sdk`,
+[PAY-FROM-CODE.md](PAY-FROM-CODE.md)) always asks the owner, also inside the micro-allowance, a grant or a budget
+session, unless an `allow` rule names `via: sdk` and a `merchant` list. That rule lifts the owner hold for those
+merchants: the payments then follow the environment's limits again (micro-allowance, daily limit, sessions), never less
+than them. It may name `http_method`, but the method is only declared, so a rule that leaves POST out (`GET` alone)
+lifts nothing. The validator does not call it a no-op, and the policy-check action reports adding it as a loosening
+and removing it as a tightening. An agent that can write the file could add such a rule: keep the file where the
+agent's OS user cannot write it, as for every other rule.
 
 What the file cannot protect against: an agent that can write the file can delete its rules (back to the environment
 policy, never below it). Keep the file somewhere the agent's OS user cannot write (root-owned, or another user's)

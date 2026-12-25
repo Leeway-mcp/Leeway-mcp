@@ -415,7 +415,7 @@ export function createApproval({ kind, params, summary, valueUsd, reasons, count
   const need = teamEnabled() ? (roster ? mergeNeeds(rosterRequirement(), requirementFor({ kind, valueUsd: null, agentId: null, authority: true }).map((r) => ({ ...r, via: 'key' }))) : requirementFor({ kind, valueUsd, agentId: agentId || null, authority })) : null;
   const team = teamEnabled() ? { team: true, need, authority: Boolean(authority || roster), votes: [], useBy: new Date(now + (ttl + USE_MIN) * 60_000).toISOString() } : null;
   if (roster && !team) throw new Error('a roster change needs team approvals (a registry)');
-  const a = { ...team, ...roster, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), ...(chain && { chain }), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + ttl * 60_000).toISOString(), ...((d) => d && { details: d })(boundedDetails(details)), ...(agentId == null && agentLabel != null && String(agentLabel) !== '' && { agentLabel: cutText(agentLabel, 64) }), ...((kind === 'proxy_mcp' || kind === 'x402') && typeof fullArguments === 'string' && fullArguments !== '' && { argumentsFull: fullArguments.slice(0, ARGS_KEPT_MAX) }), ...(evaluated && typeof evaluated === 'object' && { evaluated: evaluatedOf(evaluated) }) };
+  const a = { ...team, ...roster, id: null, kind, summary, valueUsd, reasons, counterparty, ...(agentId != null && agentId !== '' && { agentId: String(agentId), agentName: String(agentName ?? agentId) }), ...(grantScope && { grantScope: String(grantScope) }), grantable: Boolean(grantable && counterparty && kind !== 'x402'), ...(kind === 'x402' && sessionHost && { sessionHost: String(sessionHost) }), paramsHash: hashParams(params), ...(kind === 'x402' && params?.via === 'sdk' && { via: 'sdk' }), ...(chain && { chain }), status: 'pending', used: false, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + ttl * 60_000).toISOString(), ...((d) => d && { details: d })(boundedDetails(details)), ...(agentId == null && agentLabel != null && String(agentLabel) !== '' && { agentLabel: cutText(agentLabel, 64) }), ...((kind === 'proxy_mcp' || kind === 'x402') && typeof fullArguments === 'string' && fullArguments !== '' && { argumentsFull: fullArguments.slice(0, ARGS_KEPT_MAX) }), ...(evaluated && typeof evaluated === 'object' && { evaluated: evaluatedOf(evaluated) }) };
   locked(() => {
     const db = read();
     const taken = new Set(db.items.map((x) => String(x?.id).toUpperCase()));
@@ -763,13 +763,16 @@ function proofProblem(a, hash, usd = undefined) {
 
 /**
  * Whether approval `id` is still waiting for the owner's decision (status pending: not decided, or in team mode its quorum
- * not met yet). For x402_authorize's structured `approval_pending` field (red team 1.11 RT-10): a client reads that field,
- * never a reason text, which can carry merchant-written words.
+ * not met yet), requested for exactly `params` by `agentId`. For x402_authorize's structured `approval_pending` field (red
+ * team 1.11 RT-10, N3): a client reads that field, never a reason text, which can carry merchant-written words.
  */
-export function approvalWaiting(id) {
+export function approvalWaiting(id, params, agentId = null) {
   try {
     const { a, error } = only(read().items, id);
-    return Boolean(!error && a && a.kind !== 'roster' && refresh({ ...a }).status === 'pending');
+    if (error || !a || a.kind === 'roster' || refresh({ ...a }).status !== 'pending') return false;
+    // red team 2 N3: only an approval requested for exactly this request by this agent is "waiting" for it; another
+    // request's pending approval is a refusal, never a reason to wait
+    return a.paramsHash === hashParams(params) && (a.agentId ?? null) === (agentId == null || agentId === '' ? null : String(agentId));
   } catch { return false; }
 }
 

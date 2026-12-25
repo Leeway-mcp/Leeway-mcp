@@ -183,6 +183,25 @@ export const HTTP_METHODS = ['GET', 'POST'];
 // the HTTP method is only the caller's statement (Leeway never sees the request it pays): its http_method is GET or POST,
 // so a rule that names either method matches it, and a POST rule matches every payment from code
 export const VIAS = ['http', 'mcp', 'sdk'];
+/**
+ * A payment from code (via "sdk") always asks the owner (red team 1.11 N1), unless an `allow` rule names `via: sdk` and a
+ * merchant list: this is the one rule of a policy file that loosens (it lifts that owner hold for the merchants it names).
+ * It may name `http_method` too, but the method is only declared, so a rule that leaves POST out lifts nothing.
+ * The validator, the policy-check action (actions/policy-check/src/diff.mjs) and policy.js sdkAllowedByPolicy use this.
+ */
+export function liftsClientHold(rule) {
+  if (!rule || rule.effect !== 'allow' || !rule.when) return false;
+  const parts = (c) => (Array.isArray(c) ? { in: c } : c && typeof c === 'object' ? c : typeof c === 'string' ? { in: [c] } : {});
+  const lower = (xs) => (Array.isArray(xs) ? xs.map((x) => String(x).toLowerCase()) : null);
+  const via = parts(rule.when.via), merchant = parts(rule.when.merchant);
+  if (!lower(via.in)?.includes('sdk') || lower(via.not_in)?.includes('sdk')) return false;
+  if (!Array.isArray(merchant.in) || !merchant.in.length) return false;
+  if (rule.when.http_method != null) {
+    const hm = parts(rule.when.http_method), up = (xs) => (Array.isArray(xs) ? xs.map((x) => String(x).toUpperCase()) : null);
+    if ((hm.in && !up(hm.in).includes('POST')) || up(hm.not_in)?.includes('POST')) return false;
+  }
+  return true;
+}
 const BUDGET_KEYS = ['per_tx_usd', 'daily_usd', 'weekly_usd', 'monthly_usd', 'window', 'per', 'tz', 'over'];
 // keys a version 1 file cannot use (they did not exist then): refused with the reason, never ignored
 const V2_WHEN = ['merchant', 'agent', 'hours', 'tz', 'recipient', 'http_method', 'via'];
@@ -793,7 +812,8 @@ export function createPolicyCore({ chains, lateChains = {}, canonCounterparty, c
       if (when.x402_index && r.effect === 'allow' && budget) errors.push(`${where}: an allow rule with a budget cannot test x402_index (it matches only known facts, so an unknown index would skip the budget); use effect needs_approval or deny, or a budget rule without x402_index`);
       if (errors.length > before) continue;
       const rule = { name: r.name, ...(r.description && { description: r.description }), when, effect: r.effect, ...(budget && { budget }) };
-      if (rule.effect === 'allow' && !budget) warnings.push(`rule "${r.name}": effect allow without a budget changes nothing (the policy file never loosens); it only shows up in the trace`);
+      // the one exception: an allow rule that names via sdk and a merchant lifts the owner hold on payments from code
+      if (rule.effect === 'allow' && !budget && !liftsClientHold(rule)) warnings.push(`rule "${r.name}": effect allow without a budget changes nothing (the policy file never loosens); it only shows up in the trace`);
       if (!Object.keys(when).length && rule.effect === 'deny') warnings.push(`rule "${r.name}": denies everything (no conditions)`);
       if (rule.effect === 'allow' && budget && LIST_CONDITIONS.some((k) => when[k]?.not_in)) warnings.push(`rule "${r.name}": an allow rule with a budget matches strictly, so "not_in" counts only actions known to be outside the list; to refuse what is not on a list, use a deny or needs_approval rule`);
       rules.push(rule);
