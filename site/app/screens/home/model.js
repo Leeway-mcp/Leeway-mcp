@@ -61,7 +61,7 @@ export function consoleCard(s, now) {
   const value = Number.isInteger(s.pending) ? String(s.pending) : null;
   return {
     id: 'console', icon: 'console', kicker: k, title: value === null ? 'Your Leeway' : (s.pending === 1 ? 'approval waiting' : 'approvals waiting'), value, badge,
-    sub: s.stopQueued ? 'STOP is on its way: your Leeway picks it up on its next poll.' : (s.lastStateAt ? `Last update ${ago(s.lastStateAt, now)} \u00b7 ${plural(s.paired, 'pairing')}` : `${plural(s.paired, 'pairing')} \u00b7 no update from your Leeway yet`),
+    sub: s.stopQueued ? 'STOP is on its way: your Leeway picks it up on its next poll.' : (s.pending > 0 && s.pendingWhere ? `${s.pendingWhere} \u00b7 ` : '') + (s.lastStateAt ? `Last update ${ago(s.lastStateAt, now)} \u00b7 ${plural(s.paired, 'pairing')}` : `${plural(s.paired, 'pairing')} \u00b7 no update from your Leeway yet`),
     tone: s.stopQueued || s.pending > 0 ? 'hold' : 'gold', rows: [], cta: { text: 'Open the console', route: '#/console' },
   };
 }

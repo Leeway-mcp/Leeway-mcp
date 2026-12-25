@@ -313,3 +313,36 @@
 .scr-console .cn-topfp { margin-top: 2px; font-size: 11px; letter-spacing: .08em; color: var(--c-fg2); }
 .scr-console .cn-fp { font-size: 12px; letter-spacing: .05em; word-break: break-all; color: var(--c-gold-hi); }
 .scr-console .cn-input--code { text-align: center; font-size: 22px; letter-spacing: .16em; text-transform: uppercase; }
+/* hands-on review v3: several machines (N1), the requests beyond the 50 shown (N2), the console beside a pairing (N3) */
+.scr-console .cn-mchip { flex-wrap: wrap; row-gap: 2px; border-radius: 16px; }
+.scr-console .cn-mchip code { letter-spacing: .04em; word-break: break-all; }
+.scr-console .cn-pill--stop { color: var(--c-stop); }
+.scr-console .cn-machines { display: flex; flex-direction: column; gap: 10px; }
+.scr-console .cn-mlist { display: flex; flex-direction: column; gap: 8px; }
+.scr-console .cn-mrow { display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-radius: 16px; border: 1px solid var(--c-line); background: rgba(255, 255, 255, .02); }
+.scr-console .cn-mrow.is-shown { border-color: rgba(231, 185, 79, .38); background: linear-gradient(180deg, rgba(231, 185, 79, .07), rgba(231, 185, 79, .015)); }
+.scr-console .cn-mrow__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.scr-console .cn-mrow__name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.scr-console .cn-mrow__name b { font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scr-console .cn-mrow__tag { flex: none; font-family: var(--c-mono); font-size: 9.5px; letter-spacing: .14em; text-transform: uppercase; color: #1a1206; background: var(--c-gold-grad); padding: 2px 6px; border-radius: 6px; }
+.scr-console .cn-mrow__fp { font-size: 10.5px; letter-spacing: .04em; color: var(--c-fg2); word-break: break-all; }
+.scr-console .cn-mrow__meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.scr-console .cn-mrow__meta .cn-pill { padding: 3px 8px 3px 7px; font-size: 11px; }
+.scr-console .cn-mrow__acts { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.scr-console .cn-mrow__show { min-height: 34px; padding: 0 12px; border-radius: 11px; font-size: 13px; font-weight: 600; color: var(--c-gold-hi); background: rgba(231, 185, 79, .08); border: 1px solid rgba(231, 185, 79, .35); }
+.scr-console .cn-mrow__stop { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 34px; padding: 0 11px; border-radius: 11px; font-size: 12px; font-weight: 700; letter-spacing: .12em; color: #ffd9cf; background: linear-gradient(160deg, rgba(255, 122, 92, .3), rgba(184, 30, 18, .35)); border: 1px solid rgba(255, 77, 58, .55); }
+.scr-console .cn-mrow__stop .cn-ico { width: 15px; height: 15px; stroke-width: 2.2; }
+.scr-console .cn-stopall { min-height: 44px; font-size: 14px; }
+.scr-console .cn-chipcol { display: flex; flex-direction: column; align-items: center; }
+.scr-console .cn-chipcol .cn-mchip { margin: 2px 0 4px; }
+.scr-console .cn-more { display: flex; gap: 12px; align-items: flex-start; padding: 13px 14px; border-radius: 18px; border: 1px dashed rgba(231, 185, 79, .4); background: rgba(231, 185, 79, .04); font-size: 13px; }
+.scr-console .cn-more > .cn-ico { color: var(--c-gold); margin-top: 1px; }
+.scr-console .cn-more b { display: block; font-size: 14px; margin-bottom: 2px; }
+.scr-console .cn-more p { margin: 0; color: var(--c-fg2); line-height: 1.45; }
+.scr-console .cn-pstrip { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 13px; border-radius: 16px; border: 1px solid var(--c-line2); background: var(--c-glass), rgba(12, 12, 19, .8); }
+.scr-console .cn-pstrip[hidden] { display: none; }
+.scr-console .cn-pstrip__txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 12px; color: var(--c-mute); }
+.scr-console .cn-pstrip__txt b { font-size: 13px; color: var(--c-fg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scr-console .cn-pstrip__stop { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 0 12px; border-radius: 12px; font-size: 12px; font-weight: 700; letter-spacing: .12em; color: #fff; background: linear-gradient(160deg, #ff7a5c, #b81e12); }
+.scr-console .cn-pstrip__stop .cn-ico { width: 15px; height: 15px; stroke-width: 2.2; }
+.scr-console .cn-switch { justify-content: flex-start; font-size: 14px; }

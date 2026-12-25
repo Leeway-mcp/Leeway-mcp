@@ -28,6 +28,8 @@ async function api(path, { method = 'GET', body } = {}) {
 const mem = new Map();
 const store = { get: (k, d = null) => (mem.has(k) ? mem.get(k) : d), set: (k, v) => mem.set(k, v), remove: (k) => mem.delete(k) };
 const sub = location.hash.replace(/^#\/?/, '').split('/').slice(1).filter(Boolean);
-const ctrl = mount(document.getElementById('root'), { api, tg, store, nav: () => {}, t: (k) => k, route: { id: 'console', sub } });
+// ?pairwait=<ms>: a shorter wait for Leeway's pairing nonce (the browser shots' timeout checks); the app uses 2 minutes
+const timing = Number(q.get('pairwait')) > 0 ? { pairNonceMs: Number(q.get('pairwait')) } : undefined;
+const ctrl = mount(document.getElementById('root'), { api, tg, store, nav: () => {}, t: (k) => k, route: { id: 'console', sub }, ...(timing && { timing }) });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && backFn) backFn(); });
 window.__console = { ctrl, calls, back: () => backFn?.() };

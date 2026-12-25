@@ -310,5 +310,48 @@ const runLink = async (o, ms = 400) => { const l = createRelayLink(o); l.start()
   demo.link.stop();
 }
 
+/* ---------- hands-on review v3: several machines (N1), every pending request (N2), pairing waits (N3), names (N4), copy (N5) ---------- */
+{
+  const M = await import(pathToFileURL(path.join(dir, 'machines.js')).href);
+  const a = { machineId: 'A', pairedAt: 1, activeAt: 50 }, b = { machineId: 'B', pairedAt: 2, activeAt: 90 }, c = { machineId: 'C', pairedAt: 3 };
+  check('N1: the console shows the machine chosen last (activeAt, kept in IndexedDB), whatever the key order', M.pickActive([a, b, c]) === b && M.pickActive([c, b, a]) === b);
+  check('N1: this session\'s choice comes first; without any choice, the machine paired last', M.pickActive([a, b], 'A') === a && M.pickActive([{ machineId: 'X', pairedAt: 1 }, c]) === c && M.pickActive([]) === null);
+  // a new session: the session store is gone, the records come back from IndexedDB (here: a structured clone) in key order
+  const reloaded = structuredClone([a, b, c]).sort((x, y) => (x.machineId < y.machineId ? -1 : 1));
+  check('N1: the choice survives a new session (no session store, records reloaded in key order)', M.pickActive(reloaded, null)?.machineId === 'B');
+  const t = (m) => new Date(Date.now() - m * 60_000).toISOString();
+  const xs = [{ id: 'a', value_usd: 5, created_at: t(1) }, { id: 'b', value_usd: null, created_at: t(1) }, { id: 'c', value_usd: 900, created_at: t(1) }, { id: 'd', value_usd: 5, created_at: t(9) }];
+  check('N2: the inbox order matches Leeway\'s: unknown value, then the largest, then the oldest', M.sortPending(xs).map((x) => x.id).join('') === 'bcda');
+  check('N2: the count is Leeway\'s pending_total (every pending request), never fewer than listed', M.pendingCount({ pending: [1, 2], pending_total: 57 }) === 57 && M.pendingCount({ pending: [1, 2, 3], pending_total: 1 }) === 3 && M.pendingCount({ pending: [1] }) === 1 && M.pendingCount(null) === 0);
+  const sum = M.summaryOf([{ name: 'Studio laptop', pending: 0 }, { name: 'Office mini', pending: 2 }, { name: 'Rack', pending: 5 }], 123);
+  check('N1/N2: Home\'s summary sums every machine and names the ones requests wait on (counts and names only)', sum.pending === 7 && sum.at === 123 && sum.machines.map((x) => `${x.name}:${x.pending}`).join(',') === 'Rack:5,Office mini:2' && Object.keys(sum).sort().join() === 'at,machines,pending');
+  const feed = await import(pathToFileURL(path.resolve(dir, '../home/feed.js')).href);
+  const ss = { v: JSON.stringify(sum), getItem() { return this.v; } };
+  check('N1: Home\'s console card reads the sum and says which machines ("5 on Rack · 2 on Office mini")', feed.readConsoleSummary(ss, 124) === 7 && feed.readConsoleWhere(ss, 124) === '5 on Rack \u00b7 2 on Office mini');
+  check('N1: an older summary without machines still gives the count (and no names)', feed.readConsoleSummary({ getItem: () => JSON.stringify({ pending: 3, at: 10 }) }, 11) === 3 && feed.readConsoleWhere({ getItem: () => JSON.stringify({ pending: 3, at: 10 }) }, 11) === null);
+  const fp = await P.fingerprintOf(machine.signPub);
+  check('N4: a machine goes by the label in its signed state, else the one kept with the pairing, else "Your Leeway"', M.machineName({ machineLabel: 'Old' }, { machine: { label: 'Studio laptop' } }) === 'Studio laptop' && M.machineName({ machineLabel: 'Office mini' }, null) === 'Office mini' && M.machineName({ machineLabel: '' }, null) === 'Your Leeway' && M.machineName({ machineFp: fp }, null, { many: true }) === `Leeway ${fp.slice(0, 5)}`);
+  check('N5: the fingerprint shown is all 8 bytes (64 bits), as the terminal prints it', M.fpShort(fp) === fp && fp.split(':').length === 8 && M.fpShort(fp, 4).split(':').length === 4);
+  check('N3: Leeway\'s nonce is waited for 2 minutes, its answer to the pair-confirm for 10', M.PAIR_NONCE_MS === 120_000 && M.PAIR_CONFIRM_MS === 600_000);
+  const src = fs.readFileSync(path.join(dir, 'index.js'), 'utf8');
+  check('N5: the code2 step says "Nobody will ever send you this code" and "Read it from your own terminal"', src.includes("'Nobody will ever send you this code'") && src.includes('Read it from your own terminal.'));
+  check('N5: no screen cuts the machine fingerprint to 4 bytes any more', !/machineFp\)?\.split\(':'\)\.slice\(0, 4\)/.test(src));
+  check('N4: the stored pairing keeps the machine\'s label from its signed state, and code2', /rec\.machineLabel = l/.test(src) && /rec\.code2 = /.test(src));
+  // the paced watch of a machine not shown (N1): no long-poll, a pause after each poll, pace() and poke()
+  const calls = [];
+  const fakeApi = async (u) => { calls.push({ u, at: Date.now() }); return u.includes('/outbox') ? { items: [], cursor: '', state_at: null, online: true } : { env: null, received_at: null, online: true }; };
+  const wrec = { mbox: 'W'.repeat(22), machine: parsedM.machine, device, pv: 3, confirmed: true };
+  const wl = createRelayLink({ api: fakeApi, rec: wrec, waitS: 0, pauseMs: 400, onEnv: () => {}, onStatus: () => {} });
+  wl.start();
+  await new Promise((r) => setTimeout(r, 1000));
+  const polls = calls.filter((x) => x.u.includes('/outbox'));
+  check('N1: a watched machine is polled without a long-poll (wait=0) and paced (one poll per pause)', polls.length >= 2 && polls.length <= 4 && polls.every((x) => x.u.includes('wait=0')), `${polls.length} polls`);
+  wl.pace({ pauseMs: 40 }); wl.poke();
+  await new Promise((r) => setTimeout(r, 500));
+  const polls2 = calls.filter((x) => x.u.includes('/outbox')).length - polls.length;
+  check('N1: pace() asks sooner (a STOP waiting for its answer), poke() ends the pause', polls2 >= 5, `${polls2} more polls`);
+  wl.stop();
+}
+
 console.log(`\nconsole screen: ${passed} passed, ${failed} failed`);
 process.exitCode = failed ? 1 : 0;

@@ -19,6 +19,10 @@ const BACKOFF = [1000, 2000, 4000, 8000, 15000, 30000];
  * @param {Function} o.onRefused  ({code, message}) => void   an envelope that failed the checks (shown, never used)
  * @param {Function} o.onGone     () => void   the relay no longer has this pairing (revoked or forgotten)
  * @param {Function} o.saveSeq    async (lastStateSeq) => void
+ * @param {number}   o.waitS      long-poll seconds (default POLL_WAIT_S); 0 asks the relay without waiting
+ * @param {number}   o.pauseMs    a pause after every poll (default 0): the paced watch of a machine this phone is a console
+ *                                of but does not show (hands-on review v3 N1), so several machines stay within the relay's
+ *                                per-account poll limits. poke() ends a pause; pace({waitS, pauseMs}) changes both
  * @param {boolean}  o.pairing    the link of a pairing in progress (exchange v3): only the machine nonce and the pairing
  *                                result answering this phone's own pair-confirm (ref = o.confirmN()) are handed on; no
  *                                state, no other result (hands-on review F1: a machine the owner did not confirm in his
@@ -33,17 +37,23 @@ export function createRelayLink(o) {
   const base = `/console/m/${rec.mbox}`;
   let cursor = o.cursor || '';
   let stateAt = 0, stopped = false, fails = 0, timer = null, wake = null;
+  let waitS = Number.isFinite(o.waitS) ? Math.max(0, Math.min(POLL_WAIT_S, o.waitS)) : POLL_WAIT_S;
+  let pauseMs = Math.max(0, Number(o.pauseMs) || 0);
   const pairing = { machine: rec.machine, device: rec.device };
   const status = (s) => o.onStatus?.(s);
   const live = rec.pv === PAIR_PV && rec.confirmed === true;
   const seenResults = new Set(Array.isArray(rec.seenResults) ? rec.seenResults : []);
 
   async function take(env, extra = {}) {
+    // a stopped link hands nothing on and marks nothing seen: when the console switches machines (hands-on review v3 N1),
+    // an answer still in flight on the old link is left for the link that follows it on that mailbox
+    if (stopped) return;
     // a nonce only means something during a pairing; while pairing, only results are read (no state before it is done)
     if (env?.kind === 'pair-nonce') { if (o.pairing && o.onPairNonce) await o.onPairNonce(env); return; }
     if (o.pairing && env?.kind !== 'result') return;
     try {
       const m = await openFromMachine(pairing, env, { lastStateSeq: rec.lastStateSeq || 0, now: o.now?.() });
+      if (stopped) return;
       if (m.kind === 'result') {
         if (seenResults.has(m.n)) return;
         if (o.pairing && !(m.body?.kind === 'pair' && typeof m.body.ref === 'string' && m.body.ref === o.confirmN?.())) return;
@@ -67,7 +77,7 @@ export function createRelayLink(o) {
     while (!stopped) {
       try {
         if (first) { const r = await fetchState(); status({ relay: 'ok', online: Boolean(r?.online), stateAt }); first = false; }
-        const q = `${base}/outbox?wait=${POLL_WAIT_S}&state_after=${stateAt}${cursor ? `&after=${encodeURIComponent(cursor)}` : ''}`;
+        const q = `${base}/outbox?wait=${waitS}&state_after=${stateAt}${cursor ? `&after=${encodeURIComponent(cursor)}` : ''}`;
         const r = await api(q);
         if (stopped) return;
         for (const it of Array.isArray(r?.items) ? r.items : []) await take(it.env);
@@ -75,6 +85,7 @@ export function createRelayLink(o) {
         if (Number(r?.state_at) > stateAt) await fetchState();
         fails = 0;
         status({ relay: 'ok', online: Boolean(r?.online), stateAt });
+        if (pauseMs > 0 && !stopped) await sleep(pauseMs);
       } catch (e) {
         if (stopped) return;
         if (e?.status === 404 && e?.code === 'pairing_gone') { stopped = true; o.onGone?.(); return; }
@@ -93,6 +104,8 @@ export function createRelayLink(o) {
     stop() { stopped = true; clearTimeout(timer); wake?.(); },
     /** Retry now (the "Try again" button, coming back online). */
     poke() { fails = 0; clearTimeout(timer); wake?.(); },
+    /** A paced watch: how long to wait per poll and to pause after it (a STOP sent from the watch asks for its answer sooner). */
+    pace(p = {}) { if (Number.isFinite(p.waitS)) waitS = Math.max(0, Math.min(POLL_WAIT_S, p.waitS)); if (Number.isFinite(p.pauseMs)) pauseMs = Math.max(0, p.pauseMs); },
     async send(env) { const r = await api(`${base}/send`, { method: 'POST', body: { env } }); return r; },
     async forget() { try { await api(base, { method: 'DELETE' }); } catch (e) { if (e?.status !== 404) throw e; } },
     async refresh() { return fetchState(); },
