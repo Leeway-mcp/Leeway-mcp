@@ -25,7 +25,7 @@ export function createDemoSession() {
     return async (rel, opts) => {
       if (rel === 'home') return demoHome(crew, daily);
       if (rel.startsWith('home/')) throw new ApiError('not_found', 'This alert is no longer here (alerts are kept 7 days).', 404);
-      if (rel.startsWith('crew/')) return crew(rel, opts);
+      if (rel.startsWith('crew/') || rel.startsWith('digest/')) return crew(rel, opts);
       if (rel.startsWith('radar/')) return radar(rel, opts);
       if (rel.startsWith('daily/')) return daily(`/app-api/${rel}`, opts);
       if (rel === 'check') {

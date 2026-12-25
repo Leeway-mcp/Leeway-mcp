@@ -1,0 +1,14 @@
+/* Settings screen (#/settings). Scoped under .scr-settings; the digest card brings its own digest-card.css. */
+.scr-settings .scr-settings__rules { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.scr-settings .scr-settings__rules li {
+  display: grid; grid-template-columns: 30px 1fr; gap: 10px; align-items: start; padding: 14px 16px;
+  border-radius: var(--lw-r-m, 16px); border: 1px solid var(--lw-line, rgba(255, 255, 255, .07));
+  background: var(--lw-glass, linear-gradient(180deg, rgba(255, 255, 255, .055), rgba(255, 255, 255, .018)));
+}
+.scr-settings .scr-settings__rules li > span:last-child { display: grid; gap: 3px; font-size: var(--lw-fs-small, 13px); line-height: 1.45; color: var(--lw-mute, #9b9aa8); }
+.scr-settings .scr-settings__rules b { color: var(--lw-fg, #f4f3f7); font-size: 14px; font-weight: 600; }
+.scr-settings .scr-settings__n { color: var(--lw-gold, #e7b94f); font-size: 12px; padding-top: 2px; }
+
+/* ── design pass (MIGRATION.md, integrated) ── the rules as flat rows on surface-1, numbers in the label voice. */
+.scr-settings .scr-settings__rules li { border-radius: var(--lw-r-m); background: var(--lw-surface-1); }
+.scr-settings .scr-settings__n { font: 500 12px/1.2 var(--lw-sans); letter-spacing: .005em; text-transform: none; color: var(--lw-mute); padding-top: 2px; }

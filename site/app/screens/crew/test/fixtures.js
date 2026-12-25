@@ -1,6 +1,7 @@
 // Dev and test fixtures for the Crew Pass screen: answers shaped exactly like /app-api/crew/* (community/crew/lib/miniapp/
 // crew.mjs). Values mirror community/crew/config.json (test/view.test.mjs fails if they drift). Dev only: the real
 // screen never reads this file.
+import { digestStub } from '../../settings/test/fixtures.js';
 
 export const PERKS = Object.freeze({ free: { wallets: 1, chains: 1 }, crew: { wallets: 10, chains: 2 }, chains: [{ key: 'base', name: 'Base' }, { key: 'robinhood', name: 'Robinhood Chain' }], profiles: 3 });
 export const CONFIG = Object.freeze({ threshold: '500,000', windowHours: 72, graceHours: 48, bot: 'LeewayProBot' });
@@ -72,6 +73,7 @@ export function stubCtx(scenario = 'active', { now = Date.now(), fail = new Set(
   const rec = { calls: [], opened: [], main: [], haptics: [], nav: [] };
   const data = { me: meFor(scenario, now), watches: watchesFor(scenario, now), alerts: alertsFor(scenario, now), profiles: profilesFor(scenario, now) };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const digest = digestStub(); // /app-api/digest/* (the weekly summary card in Alerts)
   const api = async (path, { method = 'GET', body } = {}) => {
     const p = String(path).replace(/^\/?(app-api\/)?/, '');
     rec.calls.push({ path: p, method, body });
@@ -91,6 +93,7 @@ export function stubCtx(scenario = 'active', { now = Date.now(), fail = new Set(
     if (del && method === 'DELETE') { data.watches = { ...data.watches, items: data.watches.items.filter((w) => String(w.id) !== del[1]) }; return { ok: true, removed: Number(del[1]) }; }
     if (p === 'crew/alerts') return data.alerts;
     if (p === 'crew/profiles') return data.profiles;
+    if (p.startsWith('digest/')) return digest.api(p, { method, body });
     if (p === 'crew/join') return { ok: true, url: 'https://leeway.icu/crew/join.html?c=AAAAAAAAAAAAAAAAAAAAAAAA', expiresAt: Date.now() + 10 * 60_000 };
     if (p === 'crew/claim') { if (body.code === 'C'.repeat(24)) return { ok: true, grant: { until: Date.now() + 30 * 24 * H } }; throw { code: 'claim_bad', message: 'That code does not work. Check it and try again.' }; }
     throw { code: 'not_found', message: 'Not found.' };

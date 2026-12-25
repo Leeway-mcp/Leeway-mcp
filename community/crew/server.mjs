@@ -68,6 +68,7 @@ import { createHomeModule } from './lib/miniapp/home.mjs';
 import { PARAMS as APP, appLinksFromEnv } from './lib/miniapp/links.mjs';
 import { createAllowancesModule } from './lib/miniapp/allowances.mjs';
 import { makeNotifier } from './lib/watch/notifier.mjs';
+import { createCrewDigest } from './lib/digest/index.mjs';
 import { tr } from '../probot/i18n.mjs';
 import { RELAY_PREFIX as CONSOLE_PREFIX, createConsoleRelay } from './lib/miniapp/console-relay.mjs';
 import { createRadarFromEnv } from './lib/miniapp/radar.mjs';
@@ -479,6 +480,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const daily = createDailyRoutes({ file: path.join(env.dataDir, 'daily.json'), secret: process.env.CREW_MINIAPP_SESSION_SECRET || '', saveDelayMs: 2000, warm: true, log: (m) => log(`daily: ${m}`) });
   const walletsFor = (sub) => { const m = store.getMemberByTg(sub); return m ? store.walletsOf(m.id).map((w) => w.address) : []; };
   let consoleRelay = null;
+  // Your Crew week, the weekly summary for Crew members (lib/digest): CREW_DIGEST=1, off by default. Its own paced sender (20 messages/s at most)
+  const digestOn = process.env.CREW_DIGEST === '1' && !!bot;
+  const digest = createCrewDigest({ store, cfg, daily, links: appLinks, log, env: { ...process.env, CREW_DIGEST: digestOn ? '1' : '0' }, send: digestOn ? makeNotifier({ token: env.botToken, globalGapMs: 50, log: (m) => log(`digest: ${m}`) }).send : undefined });
+  for (const e of digest.errors) console.warn(`[crew] ${e}`);
   const appLimits = { authGlobalMinute: envInt(process.env.CREW_APP_AUTH_GLOBAL_MINUTE, undefined), callsGlobalMinute: envInt(process.env.CREW_APP_CALLS_GLOBAL_MINUTE, undefined) };
   for (const k of Object.keys(appLimits)) if (appLimits[k] === undefined) delete appLimits[k];
   const miniapp = createMiniAppApi({ store, cfg, linker, botToken: env.botToken, sessionSecret: process.env.CREW_MINIAPP_SESSION_SECRET || '', launched, ownerId: env.ownerId, watch, alertsOn: !!alerts, publicUrl: env.publicUrl, log: (m) => log(`app-api: ${m}`), allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies, limits: appLimits,
@@ -490,6 +495,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       allowances: createAllowancesModule({ store, cfg, log: (m) => log(`allowances: ${m}`) }),
       // x402 Market (the UI name; code and env say radar: lib/miniapp/radar.mjs, CREW_X402_RADAR*)
       radar,
+      digest: digest.module,
     } });
   if (!miniapp.auth.enabled) log('Mini App API off: needs CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET (32+ characters)');
   // Owner Console relay: CREW_CONSOLE_RELAY=1. Devices sign in with the Mini App session (the same auth as /app-api/*:
@@ -593,6 +599,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (bot && buys) buys.run({ signal: ac.signal }).catch((e) => console.error(`[crew] buy feed stopped: ${e.message}`));
   if (radar.start()) log(`x402 Radar on: every ${Math.round(radar.cadenceMs / 60_000)} min, ${radar.targets.length} endpoints${radar.alertsOn ? ', Telegram alerts on' : ''}`);
   else log('x402 Radar off (CREW_X402_RADAR=1 turns it on)');
+  if (digest.start()) log(`weekly summary on: ${digest.config.day} ${String(digest.config.hour).padStart(2, '0')}:00 UTC + up to ${digest.config.jitterMin} min, ${digest.config.rate}/s`);
   if (watch) {
     watch.start();
     log(`Wallet Watch started: ${Object.values(watch.chains).map((c) => { const v = watch.coverage(c.key); return `${c.key} (${v.scope} scope${v.customRpc ? ', custom RPC' : ''})`; }).join(', ')}`);
@@ -604,7 +611,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const stop = () => {
     if (stopping) process.exit(1);
     stopping = true;
-    ac.abort(); watch?.stop(); radar.stop(); clearTimeout(recheckTimer); for (const j of jobs) j.stop();
+    ac.abort(); watch?.stop(); radar.stop(); digest.stop(); clearTimeout(recheckTimer); for (const j of jobs) j.stop();
     const hard = setTimeout(() => process.exit(1), envInt(process.env.CREW_SHUTDOWN_MS, 8000) + 4000); hard.unref();
     ops.shutdown({
       server, wakePolls: () => consoleRelay?.wakeAll(),

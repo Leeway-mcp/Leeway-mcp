@@ -12,7 +12,8 @@
 //   home__d__<YYYYMMDD>           one Daily Break day                       -> #/home/d/<YYYYMMDD>
 //   home__m__<host, "." as "_">   a merchant: its host, and "Check this merchant"  -> #/home/m/<host>
 //   crew | crew__pass | crew__watch | crew__alerts | crew__profiles
-//   console | check | daily | play | more | burns | receipts | about | policy | merchants | verify
+//   console | check | daily | play | more | burns | receipts | about | policy | merchants | verify | insights
+//                                 (insights: the owner's weekly digest button, server/src/digest.js)
 //   console__<anything>           an older Console link (console__approvals)  -> #/console
 //   game                          the old Break the Limit link              -> #/play
 //   lc2_<196 characters>          an Owner Console pairing string (v2)      -> #/console
@@ -26,7 +27,7 @@ const HEX16 = /^[0-9a-f]{16}$/;
 const HEX8 = /^[0-9a-f]{8}$/;
 const DAY = /^(\d{4})(\d{2})(\d{2})$/;
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const PLAIN = ['console', 'check', 'daily', 'play', 'more', 'burns', 'receipts', 'about', 'policy', 'merchants', 'verify'];
+const PLAIN = ['console', 'check', 'daily', 'play', 'more', 'burns', 'receipts', 'about', 'policy', 'merchants', 'verify', 'insights'];
 const OLD = new Map([['game', 'play']]);
 const CREW_SUB = ['pass', 'watch', 'alerts', 'profiles'];
 const ISLAND_SUB = ['console', 'watch', 'crew', 'ledger', 'daily', 'check']; // screens/island/model.js LIGHTHOUSES

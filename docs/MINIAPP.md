@@ -44,7 +44,7 @@ use `startapp=<id>__<sub>` (screens/home/deeplink.js checks them; anything else 
 
 The bottom bar has five tabs: **Home, Console, Check, Crew, More**. Home is the first screen. More holds the rest:
 Tools (Insights, Allowances, Policy Builder, Policy Lab, x402 Market, Verify, Agent Passport, Setup, Health), Play (Daily Break, Break the Limit), then Burns,
-Receipts and About. Check has two segments: Payment (the check before you pay) and Approvals (Allowance Guard,
+Receipts and About, and App (Settings, Replay the intro). Check has two segments: Payment (the check before you pay) and Approvals (Allowance Guard,
 screens/allowances: who can still spend your tokens, and the revoke handed to your own wallet; also `#/guard`). Screens
 other than Home's first paint load on first open (`lazyScreen` in screens/index.js). Home's hero is the island
 (screens/island, `mountHero`): six lighthouses with live windows, read from Home's own feed (no request of its own but
@@ -53,6 +53,10 @@ the crew routes when a feed section fails); the 2D sea draws first and three.js 
 Policy Lab (`#/lab`, `#/lab/<policy token>`; screens/lab, engine/replay-engine.js) replays a real payment history
 (Insights' source or a ledger file) under a draft policy, on the device: what would have passed, been held or refused,
 per day, with the rule that decided each change. Policy Builder's "Test this policy on my history" opens it.
+Settings (`#/settings`, screens/settings, needs nothing) holds Sound (effects, music, mood, in a sheet), "Weekly summary
+in the bot" (the Crew digest, community/crew/lib/digest, `CREW_DIGEST=1`, off by default; the same card is in Crew >
+Alerts; outside Telegram the card is replaced by a link to the bot) and the privacy link. `startapp=insights` opens
+`#/insights` (the owner digest's "Open in app" button).
 Agent Passport (`#/passport`; screens/passport) shows the passport kept on this device (the card the owner key signs:
 limits, wallets, expiry), its QR code and share link; Home shows a card while one is kept. `#/passport/verify?p=lp1_…`
 is the public check and works in any browser, outside Telegram too: the signature is verified on the device (WebCrypto

@@ -41,6 +41,7 @@ export const ICONS = Object.freeze({
   store: P('<path d="M4 9.5 5.5 4h13L20 9.5"/><path d="M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0"/><path d="M5.5 12v8h13v-8"/><path d="M10 20v-4.5h4V20"/>'),
   // Policy Lab (screens/lab): a flask, the same paths as the screen's meta.iconPaths
   flask: P('<path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/><path d="M7.5 15h9"/>'),
+  gear: P('<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>'),
   passport: P('<path d="M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><circle cx="12" cy="10.5" r="3"/><path d="M9 17h6"/>'),
   seal: P('<path d="M12 3 14 5.2l3-.4.6 3 2.6 1.6-1.3 2.6 1.3 2.6-2.6 1.6-.6 3-3-.4L12 21l-2-2.2-3 .4-.6-3-2.6-1.6L5.1 12 3.8 9.4l2.6-1.6.6-3 3 .4Z"/><path d="m9 12 2 2 4-4"/>'),
   x: P('<path d="M7 7l10 10"/><path d="M17 7 7 17"/>'),

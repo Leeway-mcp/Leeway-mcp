@@ -238,7 +238,9 @@ const AC = 'window.__acs[0] && window.__acs[0].state';
   await p.shot('app-01-more');
   await p.ev(`(location.hash = '#/play', true)`); await sleep(900); await p.shot('app-01b-play');
   await p.ev(`(location.hash = '#/more', true)`);
-  await p.until('Boolean(document.querySelector("[data-sound-settings]"))', 3000); await sleep(300);
+  check('app: More > App opens Settings, which holds the Sound row', await p.until('Boolean(document.querySelector(\'.scr-more [data-nav="#/settings"]\'))', 3000));
+  await p.ev(`(location.hash = '#/settings', true)`);
+  await p.until('Boolean(document.querySelector("[data-sound-settings]"))', 3000); await sleep(600);
   await p.tap('[data-sound-settings]');
   check('app: the Sound row opens a sheet with the mood picker', await p.until('document.querySelector(".lw-sheet .lw-sound-moods")', 2000));
   await sleep(700); // the sheet's 480 ms slide-in, so taps land where the cards end up

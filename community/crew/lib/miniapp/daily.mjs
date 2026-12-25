@@ -202,5 +202,30 @@ export function createDailyRoutes(o = {}) {
     }
     return err(404, 'not_found', 'Not found.');
   }
-  return { route, fields: { submit: ['day', 'moves'] }, ready: () => modelReady.then(() => Boolean(model)), flush, stats: () => ({ replayQueued: queued, replayRefusedBusy: refusedBusy, cached: cache.size }), get error() { return modelErr; } };
+  /**
+   * Read-only, for the weekly digest (lib/digest): what one player did on the `days` UTC days up to `at` (today
+   * included), from the boards this module keeps (DAILY_LIMITS.daysKept). Never writes, never needs the game model.
+   * -> { days: [{ day, rank, players, points, perfect }], played, bestRank, streak, streakCapped }
+   * streak: consecutive days played up to today, or up to yesterday while today is not played yet.
+   */
+  function statsFor(sub, { days = 7, at = now() } = {}) {
+    const me = String(sub ?? '');
+    const n = Math.max(1, Math.min(L.daysKept, Math.floor(days) || 7));
+    const key = (i) => new Date(at - i * DAY_MS).toISOString().slice(0, 10);
+    const list = [];
+    for (let i = n - 1; i >= 0; i--) {
+      const d = key(i);
+      const e = me && boards[d] ? boards[d][me] : null;
+      if (!e) continue;
+      const { rank, players } = rankIn(d, me);
+      list.push({ day: d, rank, players, points: e.points, perfect: !!e.perfect });
+    }
+    let streak = 0;
+    const playedOn = (d) => !!(me && boards[d] && boards[d][me]);
+    let i = playedOn(key(0)) ? 0 : 1;
+    while (i < L.daysKept && playedOn(key(i))) { streak++; i++; }
+    const ranks = list.map((x) => x.rank).filter((r) => Number.isInteger(r));
+    return { days: list, played: list.length, bestRank: ranks.length ? Math.min(...ranks) : null, streak, streakCapped: streak > 0 && i >= L.daysKept };
+  }
+  return { route, fields: { submit: ['day', 'moves'] }, ready: () => modelReady.then(() => Boolean(model)), flush, statsFor, stats: () => ({ replayQueued: queued, replayRefusedBusy: refusedBusy, cached: cache.size }), get error() { return modelErr; } };
 }
