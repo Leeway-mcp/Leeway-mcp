@@ -526,6 +526,9 @@ export function fold(records, { tgNow = telegramIdentity(), onTake = null } = {}
     if (!validState(s) || r.from !== accHash || stateHash(s) !== r.to) { ignored.push({ r, why: invalidWhy(s) ?? 'does not follow the anchored state', ...(invalidWhy(s) && { invalid: true }) }); continue; }
     const { state: m, fields } = readState(acc, s, r);
     const how = (x) => (fields.length ? `${x} (read as an older version reads it; kept: ${fields.join(', ')})` : x);
+    // limits.breaker (1.11): decided on the part this version knows (breaker.js breakerKnown); unknown fields in it are
+    // ignored and carried. RULE: never add a setting inside limits.breaker (breaker.js, breakerStateInvalid): a new
+    // breaker setting is its own owner state field with its own `knows` entry
     if (r.kind === 'tightened' && !looser(acc, m).length) take(r, m, how('tightened'), r.to);
     else if (r.kind === 'adopted' && adoptable(acc, m) && !looser(withOwner(acc, m.owner), m).length) take(r, m, how('adopted'), r.to);
     else if (r.kind === 'unprotected' && acc.owner.mode === 'opt-out' && m.owner.mode === 'opt-out') take(r, m, how('unprotected'), r.to);

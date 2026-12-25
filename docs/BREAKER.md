@@ -40,7 +40,8 @@ Not chosen, and why:
 ## What happens when it trips
 
 1. Right after the spend or refusal that crossed the threshold, in the same ledger lock (or, for spends and refusals
-   another process wrote, at the server's next check: every 15 seconds), Leeway writes a `spend_stop`
+   another process wrote, at the server's next check: when the ledger file changes, where the platform reports it, and
+   every 15 seconds), Leeway writes a `spend_stop`
    entry `by: "breaker"` with the reason (`circuit breaker: <what crossed which threshold>`) and
    `breaker: { signal, evidence }` (the ledger seq numbers that counted, up to ten). It is the stop switch's own entry:
    no new mechanism, nothing new to trust, and it is copied outside the state folder like any stop.
@@ -50,7 +51,8 @@ Not chosen, and why:
 3. The process that wrote the stop sends one message to every owner channel (the Telegram owner chat, Slack, Discord,
    email, the approval webhook with `type: "spend_stop"`, `by: "breaker"`): the reason, the signal, the evidence
    seqs and how to resume. After it, the Telegram owner chat also gets the stop card once
-   ([STOP.md](STOP.md#the-stop-card-1110)): the one-tap button to stop everything again after you resume.
+   ([STOP.md](STOP.md#the-stop-card-1110)): the one-tap button to stop everything again after you resume. At most 3
+   trips in any 10 minutes are told this way; the next message says how many were not.
 4. `leeway-mcp stop --status`, `doctor` (the ✗ stop switch row), Telegram `/status` and `my_budget.stopped` show it
    as a stop by `breaker`, its reason labelled `reason (from Leeway)`: the breaker is Leeway, so its words are not
    labelled as someone else's (a reason the agent wrote is labelled `[agent-written, not from Leeway]`, one given with
@@ -158,8 +160,7 @@ with an owner key anchored only when the owner key made it.
 
 A field or a signal of a later version inside `limits.breaker` is not a reason to set a record aside: this version
 ignores it for every decision (it compares only the thresholds and signals it knows, and a breaker whose signals are all
-unknown to it watches every signal it knows), and a start of this version keeps it in what it writes. A later version
-should still add a new setting as an owner state field of its own.
+unknown to it watches every signal it knows), and a start of this version keeps it in what it writes.
 
 Older versions on the same state folder fail closed:
 
@@ -173,8 +174,9 @@ Older versions on the same state folder fail closed:
   protection holds in the versions that have it. Pin the version in the MCP client config
   (`npx -y leeway-mcp@<version>`).
 - A server of this version on the same folder also checks the breaker over the spends and refusals other processes
-  write (every 15 seconds, and right after it starts), not only after its own: what an older version writes there trips
-  it, and every process then refuses every spend.
+  write (when the ledger file changes, every 15 seconds, and right after it starts), not only after its own: what an
+  older version writes there trips it, and every process then refuses every spend. Evidence written while a stop is in
+  force (a timed self-stop, for example) is checked once that stop ends.
 
 ## Limits
 
@@ -194,6 +196,20 @@ Older versions on the same state folder fail closed:
   parallel payments trips it after all N are signed. The daily limit (which counts open holds) still bounds the burst.
 - **Windows use the server clock.** Leeway versions without the breaker ignore it, and versions without the stop switch
   ignore the stop it writes ([STOP.md](STOP.md#limits)).
+
+## Maintainer notes
+
+- **Never add a setting inside `limits.breaker`.** Its shape is frozen as 1.11.0 writes it: `on`, the nine thresholds
+  and `signals`. Unknown fields there are carried forward by every 1.11 start, and anything running as the OS user can
+  put one into a tightening record (tightening needs no owner), so a later version that gave such a field a meaning
+  would read an agent-written value as one the owner set. A new breaker setting goes in an owner state field of its own
+  (for example `limits.breakerVelocity`) with its own `knows` entry, which every version already inherits, compares and
+  shows like any other owner state field.
+- The cross-process check (`breakerCheckNow`) runs on a ledger folder watch (debounced 250 ms, where the platform has
+  `fs.watch`), 1 second after start and every 15 seconds. While a stop is in force the evidence stays pending and is
+  checked once no stop is.
+- Post-trip owner messages (the breaker message and the stop card) are sent for at most 3 breaker trips in any 10
+  minutes, decided from the ledger, so every process agrees; the next message sent says how many were not.
 
 ## Owner decisions
 

@@ -130,9 +130,14 @@ export function breakerStateOf(cfg = breakerConfigured) {
  * Forward compatibility (red team 1.11 RT-7): a field or a signal this version does not know is not a reason to set the
  * record aside. It is ignored for every decision here (breakerKnown), so it never makes the breaker looser or stricter
  * than what this version can read, and the strictness it does know holds. A recording start carries such fields over
- * into what it writes (breakerCarry), so this version never drops a later version's setting. The shape of
- * `limits.breaker` is still meant to stay as it is: a later version that adds a threshold should add it as its own
- * owner state field with its own `knows` entry (ownerstate.js KNOWS), which every version already handles.
+ * into what it writes (breakerCarry), so this version never drops a later version's setting.
+ *
+ * RULE for every later version (red team 1.11 round 2): NEVER add a setting inside `limits.breaker`. Its shape is frozen
+ * as this version writes it (`on`, the thresholds of NUMS, `signals`). Unknown fields there are carried forward by
+ * breakerCarry, and anything running as the OS user can write one into a tightening record (it needs no owner), so a
+ * later version that gave such a field a meaning would read an agent-written value as one the owner set. A new breaker
+ * setting goes in its own owner state field (e.g. `limits.breakerVelocity`) with its own `knows` entry (ownerstate.js
+ * KNOWS), which every version already handles: inherited, compared and shown as the owner state does for every field.
  */
 const SIGNAL_NAME_RE = /^[a-z][a-z0-9_]{0,39}$/;
 const FIELD_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;

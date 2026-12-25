@@ -957,7 +957,8 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
       else if (OWNER_TRUST_KINDS.has(e.kind)) noteOwnerTrust(c, e);
       // the loss-rate circuit breaker's rolling windows (breaker.js): spends and refusals of the verified chain, every
       // process's, each folded once here; nothing is kept while the breaker is off
-      if (breakerConfig.enabled) { breakerFold(c.brk, e); c.brkEv = e.seq; }
+      // `brkEv`: the last entry that can change a trip (a spend, a refusal, a resume), for breakerCheckNow
+      if (breakerConfig.enabled) { breakerFold(c.brk, e); if (e.kind === 'policy_denied' || e.kind === 'spend_resume' || ((!e.kind || e.kind === 'mandate_used') && typeof e.valueUsd === 'number')) c.brkEv = e.seq; }
     }
   }
   if (mark && c.lines === mark.seq) c.hashAtMark = e?.hash;
@@ -2824,9 +2825,13 @@ function stopLocked({ by = 'cli', reason = '', minutes = null, tg = null, tgKind
  */
 let brkChecked = 0;
 function breakerEval(c, now) {
+  // while a stop is in force (any: the owner's, a timed self-stop, the breaker's) nothing is written and the evidence is
+  // not marked checked: it is checked again once no stop is in force, so a stop that ends by itself (a timed self-stop)
+  // or a resume that keeps the evidence does not leave it untripped until the next entry (red team 1.11 round 2, N1)
+  if (stopIn(c, now)) return null;
   brkChecked = Math.max(brkChecked, c.brkEv ?? 0);
   const trip = breakerTrip(c.brk, { now, cutoff: resumeCutoff(c), dailyLimitUsd: policy.dailyLimitUsd, known: (cp) => configCpSet().has(normCounterparty(cp)), perAgent: policyMultiAgent() });
-  if (!trip || stopIn(c, now)) return null;
+  if (!trip) return null;
   return stopLocked({ by: 'breaker', reason: `circuit breaker: ${trip.text}`, breaker: { signal: trip.signal, evidence: trip.seqs, ...(trip.agent && { agent: trip.agent }) } }, now);
 }
 function breakerAfter(c, entry) {
@@ -2844,10 +2849,31 @@ export function breakerCheckNow(now = Date.now()) {
   if (!breakerConfig.enabled) return null;
   try {
     const c0 = sync();
-    if (!c0?.chainOk || !((c0.brkEv ?? 0) > brkChecked)) return null;
-    if (stopIn(c0, now)) { brkChecked = Math.max(brkChecked, c0.brkEv ?? 0); return null; }
+    // nothing new, or a stop in force (the evidence stays pending: breakerEval): no lock taken
+    if (!c0?.chainOk || !((c0.brkEv ?? 0) > brkChecked) || stopIn(c0, now)) return null;
     return withLock(() => { const c = sync(); return c?.chainOk ? breakerEval(c, now) : null; });
   } catch { return null; }
+}
+/**
+ * Whether the owner is told about breaker stop `seq` (breakeralert.js), decided from the ledger so every process agrees:
+ * at most BREAKER_ALERT_MAX breaker stops are told in any BREAKER_ALERT_WINDOW_MS, as the CLI's stop notifications
+ * (red team 1.11 round 2, N3: a trip / resume loop must not flood the owner chat). {notify, suppressed}: `suppressed`
+ * is how many breaker stops since the last one told were not (the next message says so).
+ */
+export const BREAKER_ALERT_MAX = 3;
+export const BREAKER_ALERT_WINDOW_MS = 10 * 60_000;
+export function breakerAlertPlan(seq) {
+  let c;
+  try { c = readLog(); } catch { return { notify: true, suppressed: 0 }; }
+  const told = [];
+  let skipped = 0;
+  for (const s of c.stops.filter((x) => x.by === 'breaker' && x.seq <= seq).sort((a, b) => a.seq - b.seq)) {
+    const t = Date.parse(s.at);
+    const notify = told.filter((x) => t >= x && t - x < BREAKER_ALERT_WINDOW_MS).length < BREAKER_ALERT_MAX;
+    if (s.seq === seq) return { notify, suppressed: notify ? skipped : 0 };
+    if (notify) { told.push(t); skipped = 0; } else skipped++;
+  }
+  return { notify: true, suppressed: 0 };
 }
 // The breaker's evidence cutoff: the seq of the latest resume that verifies and lifted a breaker stop (0: none). A resume
 // of another stop (the CLI's, Telegram's, the agent's own) leaves it where it was: the evidence the owner saw when lifting

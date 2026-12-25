@@ -19,7 +19,10 @@
 //      (RT-1), spends and refusals another process wrote trip it (RT-2), Telegram-only protection is a `!` row (RT-3),
 //      `ledger anchor --send` runs with the owner state in force (RT-4), the stop card works wherever /stop does and
 //      records who pressed it (RT-5, RT-6), a later version's breaker field is ignored but never loosens it (RT-7), an
-//      invalid anchored value fails closed to Leeway's defaults (RT-8), and a trip sends the stop card once.
+//      invalid anchored value fails closed to Leeway's defaults (RT-8), and a trip sends the stop card once;
+//   6. round 2: evidence written under a stop is checked once the stop ends (N1), a ledger watch trips on another
+//      process's burst well before the 15 s tick (N2), and post-trip messages are told at most 3 trips in 10 minutes,
+//      the next one saying how many were not (N3).
 // Offline; every case has its own scratch HOME.
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -435,6 +438,69 @@ const DENY6 = `for (let i = 0; i < 6; i++) P.recordEvent('policy_denied', { coun
   const H8 = home('rt8');
   const I8 = script(H8, { ...H8.env, LEEWAY_CONFIG: 'none', LEEWAY_BREAKER: 'on', LEEWAY_BREAKER_DENIALS: '2000', LEEWAY_BREAKER_DENIALS_MIN: '1', LEEWAY_BREAKER_SIGNALS: 'failed_payments' }, `import { applyBreakerState, breakerConfig } from 'SRC/breaker.js'; applyBreakerState({ on: true, denials: 'x' }); console.log(JSON.stringify({ d: breakerConfig.denials, m: breakerConfig.denialsMin, s: breakerConfig.signals }));`);
   check('RT-8: an anchored value Leeway never writes, under 2000 refusals in 1 min and one signal here: the breaker runs at the defaults (15 in 10 min, every signal)', I8.d === 15 && I8.m === 10 && I8.s?.length === 4, JSON.stringify(I8));
+}
+
+/* ---------- 6. red team 1.11 round 2 ---------- */
+const writerOf = (X, body) => {
+  const f = path.join(X.h, `w${Math.random().toString(36).slice(2)}.mjs`);
+  fs.writeFileSync(f, `const P = await import(${JSON.stringify(pathToFileURL(path.join(SRC, 'policy.js')).href)}); const B = await import(${JSON.stringify(pathToFileURL(path.join(SRC, 'breaker.js')).href)}); const out = { on: B.breakerConfig.enabled }; ${body} console.log(JSON.stringify(out));`);
+  return f;
+};
+// the other process: its own settings (breaker off), no owner state applied, as an older Leeway
+const WRITER_RUN = (f) => `spawnSync(process.execPath, ['--import', ${JSON.stringify(MOCK)}, ${JSON.stringify(f)}], { env: { ...process.env, LEEWAY_BREAKER: 'off', LEEWAY_CONFIG: 'none' }, encoding: 'utf8' })`;
+
+// N1: refusals by another process, then a timed self-stop: checked while it holds, the evidence stays pending; once it
+// ends, the next check trips
+{
+  const N = home('n1-selfstop');
+  fs.writeFileSync(N.cfg, 'LEEWAY_BREAKER=on\nLEEWAY_BREAKER_DENIALS=5\n');
+  startOf(N, N.env);
+  const w = writerOf(N, `${DENY6} P.selfStopSpending({ reason: 'pause', minutes: 1 }); out.stop = P.spendStop()?.by ?? null;`);
+  const n1 = script(N, N.env, `${START}
+    const P = await import('SRC/policy.js'); const { spawnSync } = await import('node:child_process');
+    out.idle = P.breakerCheckNow(); const r = ${WRITER_RUN(w)}; try { out.writer = JSON.parse(r.stdout.trim().split('\\n').at(-1)); } catch { out.writer = { error: (r.stdout + r.stderr).slice(-300) }; }
+    out.during = P.breakerCheckNow()?.by ?? null; out.during2 = P.breakerCheckNow()?.by ?? null;
+    out.after = P.breakerCheckNow(Date.now() + 61_000)?.by ?? null; console.log(JSON.stringify(out));`);
+  check('N1: while another process\'s timed self-stop holds, the check writes nothing and keeps the evidence pending; once it ends, the check trips (no new entry needed)', n1.writer?.on === false && n1.writer.stop && n1.writer.stop !== 'breaker' && n1.idle === null && n1.during === null && n1.during2 === null && n1.after === 'breaker' && ledger(N).filter((e) => e.kind === 'spend_stop' && e.by === 'breaker').length === 1, JSON.stringify(n1).slice(0, 400));
+}
+
+// N2: the ledger watch: a burst by another process trips the idle server well before the 15 s tick
+{
+  const W2 = home('n2-watch');
+  fs.writeFileSync(W2.cfg, 'LEEWAY_BREAKER=on\nLEEWAY_BREAKER_DENIALS=5\n');
+  startOf(W2, W2.env);
+  const w = writerOf(W2, `${DENY6}`);
+  const n2 = script(W2, W2.env, `${START}
+    const P = await import('SRC/policy.js'); const A = await import('SRC/breakeralert.js'); const { spawnSync } = await import('node:child_process');
+    const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    out.started = A.startBreakerAlerts({ send: async () => {}, sendCard: async () => {} }); out.watching = A.breakerWatching();
+    const t0 = Date.now(); await sleep(2500);
+    ${WRITER_RUN(w)}; const tw = Date.now();
+    let s = null; while (!(s = P.spendStop()) && Date.now() - tw < 12000) await sleep(50);
+    out.by = s?.by ?? null; out.lagMs = s ? Date.now() - tw : null; out.fromStartMs = Date.now() - t0; console.log(JSON.stringify(out)); process.exit(0);`);
+  check('N2: with the ledger watch, another process\'s burst trips the idle server well before the 15 s tick', n2.started === true && n2.watching === true && n2.by === 'breaker' && n2.lagMs < 5000 && n2.fromStartMs < 14000, JSON.stringify(n2));
+  const O2 = home('n2-off');
+  const off2 = script(O2, { ...O2.env, LEEWAY_CONFIG: 'none' }, `${START}
+    const A = await import('SRC/breakeralert.js'); out.started = A.startBreakerAlerts(); out.watching = A.breakerWatching(); console.log(JSON.stringify(out)); process.exit(0);`);
+  check('N2: with the breaker off nothing is started (no message, no timer, no watch)', off2.started === false && off2.watching === false, JSON.stringify(off2).slice(0, 200));
+}
+
+// N3: post-trip messages: at most 3 breaker trips told in any 10 minutes; the next one told says how many were not
+{
+  const M3 = home('n3-rate');
+  fs.writeFileSync(M3.cfg, 'LEEWAY_BREAKER=on\n');
+  startOf(M3, M3.env);
+  const n3 = script(M3, M3.env, `${START}
+    const P = await import('SRC/policy.js'); const A = await import('SRC/breakeralert.js');
+    const sent = []; let cards = 0;
+    A.startBreakerAlerts({ send: async (m) => { sent.push(m); }, sendCard: async () => { cards++; }, checkMs: 0, watch: false });
+    const t0 = Date.now() - 30 * 60_000;
+    for (let i = 0; i < 5; i++) P.stopSpending({ by: 'breaker', reason: 'circuit breaker: test ' + i }, t0 + i * 1000);
+    P.stopSpending({ by: 'breaker', reason: 'circuit breaker: test now' });
+    await new Promise((ok) => setTimeout(ok, 800));
+    out.n = sent.length; out.cards = cards; out.last = sent.at(-1)?.html ?? ''; out.suppressed = sent.at(-1)?.webhook?.suppressed ?? null;
+    console.log(JSON.stringify(out)); process.exit(0);`);
+  check('N3: 6 breaker trips (5 within a minute, one 30 min later): 4 messages and 4 stop cards; the last says 2 trips were not sent', n3.n === 4 && n3.cards === 4 && n3.suppressed === 2 && /2 circuit breaker trips since the last message were not sent to you \(at most 3 in 10 minutes\)/.test(n3.last), JSON.stringify(n3).slice(0, 400));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
