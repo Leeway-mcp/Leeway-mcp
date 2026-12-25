@@ -142,7 +142,8 @@ async function onchainSection(disclose, now = Date.now()) {
   return { section, note: null };
 }
 
-async function agentWallets() {
+/** The agent wallet addresses (lower case): the local or smart account, or the pluggable signer's account and sender. */
+export async function agentWallets() {
   const out = [];
   const within8 = (p) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 8000))]);
   // a pluggable signer that is not the local key (signers/): the account whose funds move (the Privy or Turnkey wallet,

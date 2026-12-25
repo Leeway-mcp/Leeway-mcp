@@ -28,7 +28,7 @@ import { screenCallsDetail, revokesConfirmed, confirmRevoke } from './sanctions.
 import { coverByMandate, txFact } from './intents.js';
 import { coverByPortableMandate } from './mandates.js';
 import { randomBytes } from 'node:crypto';
-import { configErrors, unattendedSetting, UNATTENDED_REASON } from './config.js';
+import { configErrors, unattendedSetting, UNATTENDED_REASON, passportHeaderSetting } from './config.js';
 import { isAddress, getAddress, parseSignature, encodeFunctionData, decodeFunctionData, keccak256, toBytes, domainSeparator } from 'viem';
 import { merchantFetch, merchantUrlVerdict, redirectOwnerText } from './outbound.js';
 import { mppOn, MPP_DISABLED, MAX_CHALLENGES, readPaymentChallenges, checkChallenge, nonceFor, credentialFor, credentialHeader, readReceipt, problemTypeOf, merchantUrlProblem, cleanText, challengeRef } from './mpp.js';
@@ -1642,7 +1642,10 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
       spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`, usd, true);
       return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, ...common };
     };
-    try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
+    // opt-in, LEEWAY_PASSPORT_HEADER=on (docs/PASSPORT.md): the stored Agent Passport rides on the paid request only, and
+    // only while it verifies here (owner key in force, not expired, the policy it names still in force); never blocks a payment
+    const passport = passportHeaderSetting().mode === 'on' ? await import('./passport.js').then((m) => m.passportHeaderFor(g.agent ?? null)).catch(() => null) : null;
+    try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers, ...(passport && { 'X-Leeway-Passport': passport }) }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
       // redirect: 'error' makes fetch throw on a 3xx: not followed, nothing went to the redirect target
       if (isRedirectError(e)) { guardRefused(ctx, 'x402', url, guardOf(e) ?? { cls: 'redirect', reason: redirectOwnerText(new URL(url).host) }); return redirectedPaid('merchant redirected the paid request; redirects are not followed'); }
       // the name now resolves to a refused address (it moved since the first request): the owner sees the refusal

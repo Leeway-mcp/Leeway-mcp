@@ -169,7 +169,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | try --gateway [--fast] [--json] [--keep] | setup [--project <dir>] | init [--template <name> [--dry-run] [--yes]] | template list [--json]|show <name> [--json]|apply <name> [--dry-run] [--yes] [--loosen] [--json] | init-wallet | key status [--json]|import --from-file <path> [--delete-source]|export --to-file <path>|remove | approvals [<id>] | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | stop [--reason <text>] [--for 30m|2h|1d]|--status [--json] | resume | watch [--json] [--since 2h|today|all] [--no-color] [--no-follow] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|accept-reset [--key-file <file>]|acknowledge-setup [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|rotate [--json]|join --out <file> [--force] [--json]|anchor [--seq N] [--chain <name>] [--to 0x..] [--record|--tx <hash>|--send [--mainnet] [--approval <id>]] [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | gateway | upstream list [--json]|add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--no-pin] [--replace]|remove <name>|adopt [<name>...]|test [<name>] [--json] [--stderr] [--accept-schema]|presets [list|show <name>|apply <name> [--name <upstream>] [--via stdio|http] [--replace [--confirm-unverified]]]|report [--days N] [--json] | doctor [--health] | isolate [--mode docker|user] [--client claude-code|cursor|vscode|windsurf] [--config <file>] [--name <entry>] [--port 3333] [--dir <dir>] [--image <ref>|--build [--i-know]] [--package <npm spec>] [--node <path>] [--carry-owner] [--force] [--dry-run] [--yes] | isolate --undo [--dry-run] [--yes] [--force] | allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]... [--max-requests 200] [--json] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | merchant init|sign|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | try --gateway [--fast] [--json] [--keep] | setup [--project <dir>] | init [--template <name> [--dry-run] [--yes]] | template list [--json]|show <name> [--json]|apply <name> [--dry-run] [--yes] [--loosen] [--json] | init-wallet | key status [--json]|import --from-file <path> [--delete-source]|export --to-file <path>|remove | approvals [<id>] | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | stop [--reason <text>] [--for 30m|2h|1d]|--status [--json] | resume | watch [--json] [--since 2h|today|all] [--no-color] [--no-follow] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|accept-reset [--key-file <file>]|acknowledge-setup [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|rotate [--json]|join --out <file> [--force] [--json]|anchor [--seq N] [--chain <name>] [--to 0x..] [--record|--tx <hash>|--send [--mainnet] [--approval <id>]] [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | gateway | upstream list [--json]|add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--no-pin] [--replace]|remove <name>|adopt [<name>...]|test [<name>] [--json] [--stderr] [--accept-schema]|presets [list|show <name>|apply <name> [--name <upstream>] [--via stdio|http] [--replace [--confirm-unverified]]]|report [--days N] [--json] | doctor [--health] | isolate [--mode docker|user] [--client claude-code|cursor|vscode|windsurf] [--config <file>] [--name <entry>] [--port 3333] [--dir <dir>] [--image <ref>|--build [--i-know]] [--package <npm spec>] [--node <path>] [--carry-owner] [--force] [--dry-run] [--yes] | isolate --undo [--dry-run] [--yes] [--force] | allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]... [--max-requests 200] [--json] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | passport issue [--days 7] [--label <text>] [--agent <id>] [--out <file>]|show [--agent <id>] [--json] [--link]|verify <file|link|token> [--key <fingerprint>] [--local] [--json] | merchant init|sign|keys|verify | --version]';
 const TEAM_SIGN_USAGE = [
   'usage: leeway-mcp team sign [--entry <ledger entry>]',
   '  owner only, in your own terminal: when the team roster chain does not verify (`leeway-mcp team log`, `doctor`), records',
@@ -209,7 +209,7 @@ const sessionUsage = () => [
   ...(teamGrantsEnabled() ? TEAM_GRANT_USAGE.session.split(' | ').map((a) => `       leeway-mcp ${a}`) : []),
   `merchant: api.example.com, api.example.com:8443 or *.api.example.com; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.sessionMaxHours}h`,
 ].join('\n');
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'template', 'init-wallet', 'key', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'isolate', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'template', 'init-wallet', 'key', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'passport', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'isolate', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(1);
@@ -224,7 +224,7 @@ const log = (...a) => console.error('[leeway-mcp]', ...a);
 // `verified verify` checks someone else's statement and needs no local configuration at all
 // `ledger verify-export` checks an export someone else made (an auditor's machine): no local configuration either
 // `mandate verify` checks an owner-signed mandate someone shows (a merchant's or auditor's machine): no configuration either
-const verifyOnly = (cmd === 'verified' && argv[1] === 'verify') || (cmd === 'ledger' && argv[1] === 'verify-export') || (cmd === 'mandate' && argv[1] === 'verify');
+const verifyOnly = (cmd === 'verified' && argv[1] === 'verify') || (cmd === 'passport' && argv[1] === 'verify' && !argv.includes('--local')) || (cmd === 'ledger' && argv[1] === 'verify-export') || (cmd === 'mandate' && argv[1] === 'verify');
 // `approvers` and `approver-key` manage the team registry itself: they run while it is missing or cannot meet the quorum yet
 // `stop` (and `stop --status`) too: an agent that can write config.env must not be able to disable the owner's emergency
 // stop with one bad line (red team R1 P2-3); the errors are printed after the stop is written. `resume` still refuses
@@ -242,7 +242,7 @@ const SERVER_CMDS = ['stdio', 'http', 'proxy', 'firewall', 'gateway'];
 // `mandate` (issue signs, revoke takes authority away; `mandate verify` stays verifyOnly) and `upstream` (add and remove sign
 // upstreams.json) sign with the owner key: the anchored one, like the other owner commands
 // `key` (export and remove ask the owner: the anchored owner key)
-const OWNER_STATE_CLI = ['key', 'approve', 'deny', 'approvals', 'grant', 'grants', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'team', 'ledger', 'passkey', 'verified', 'owner-key', 'decisions', 'mandate', 'mandates', 'upstream', 'stop', 'resume'];
+const OWNER_STATE_CLI = ['key', 'approve', 'deny', 'approvals', 'grant', 'grants', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'team', 'ledger', 'passkey', 'verified', 'passport', 'owner-key', 'decisions', 'mandate', 'mandates', 'upstream', 'stop', 'resume'];
 let ownerEval = null;
 if (SERVER_CMDS.includes(cmd)) {
   // read only here: a server that then refuses to start on its own settings writes nothing (hands-on re-review P3-3);
@@ -1883,6 +1883,68 @@ switch (cmd) {
         }
       } else throw new Error('usage: leeway-mcp verified issue [--expires 7d] [--disclose onchain,policy,lists,wallet] [--agent <id>] | show [--agent <id>] [--json] | attest <seq> [--expires 30d] [--disclose counterparty] [--agent <id>] [--json] | issuer init|rotate|revoke <fp>|show | keys [--json] | keys sign | verify <file|url> [--key K] [--keys F] [--ledger F] [--statement F] [--wallet 0x..] [--rpc URL] [--offline] [--json]');
     } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
+  case 'passport': {
+    // Agent Passport (passport.js, docs/PASSPORT.md): issue is owner-only (owner key, passphrase from a terminal, like
+    // `verified issue`); show and verify only read. A passport says what the owner configured and signed, nothing more.
+    const sub = argv[1] || 'show';
+    const P = await import('./passport.js');
+    const C = P.core;
+    const mark = (st) => ({ pass: '✓', fail: '✗', warn: '!', skip: '·' }[st] ?? '·');
+    const printChecks = (r) => { for (const c of r.checks) console.log(`  ${mark(c.status)} ${c.id.padEnd(13)} ${printable(c.detail)}`); };
+    const printCard = (p) => { for (const x of [...C.setupRows(p), ...C.limitRows(p.limits)]) console.log(`  ${x.label.padEnd(22)} ${printable(x.value)}`); };
+    const printHonesty = () => {
+      console.log('  What this proves:'); for (const l of C.PROVEN) console.log(`    + ${l}`);
+      console.log('  What it does not prove:'); for (const l of C.NOT_PROVEN) console.log(`    - ${l}`);
+    };
+    const result = (r) => {
+      console.log(printable(C.verdictLine(r)));
+      if (r.fingerprint) console.log(`  owner key ${r.fingerprint}`);
+      printChecks(r);
+      if (r.payload) printCard(r.payload);
+      printHonesty();
+    };
+    try {
+      if (sub === 'issue') {
+        const days = P.parseDays(opt('days', String(C.DEFAULT_DAYS)));
+        if (!ownerKeyConfigured()) throw new Error('an Agent Passport needs an owner key: run `leeway-mcp owner-key init` first (the passport is signed with it)');
+        const label = argv.includes('--label') ? opt('label', '') : null;
+        // the owner sees what will be signed before typing the passphrase
+        const built = await P.buildPassport({ agent: opt('agent'), days, label });
+        const p = built.payload;
+        console.log(`About to sign an Agent Passport for ${p.agent.label ?? p.agent.id}, valid ${days} day${days === 1 ? '' : 's'} (until ${p.expires_at}):`);
+        printCard(p);
+        for (const n of built.notes) console.log(`  note: ${printable(n)}`);
+        console.log('  It shows anyone you give it to what you configured, signed with your owner key. It does not prove that the');
+        console.log('  limits hold against an agent that runs as your OS user (docs/AGENT_PROOF.md).');
+        const signer = unlockOwnerKey(await promptPassphrase('Owner passphrase (signs this passport): '));
+        const r = await P.issuePassport({ signer, built, out: opt('out') ?? null });
+        console.log(`Issued ${r.envelope.passport.id}: ${r.file}${r.out ? ` (and ${r.out})` : ''}`);
+        console.log(`  recorded in the ledger: entry ${r.ledgerEntry} (passport_issued)`);
+        console.log(`  owner key fingerprint ${ownerKeyFingerprint(r.envelope.passport.owner.public_key)} (give it to whoever checks the passport, out of band)`);
+        console.log(`  link (QR in the Mini App, verifies in any browser): ${r.link}`);
+        console.log(`  verify: npx leeway-mcp passport verify ${r.file} --key ${ownerKeyFingerprint(r.envelope.passport.owner.public_key).replace(/:/g, '')}`);
+      } else if (sub === 'show') {
+        const s = await P.showPassport({ agent: opt('agent') });
+        if (argv.includes('--json')) console.log(JSON.stringify(s.present ? { verdict: s.verdict, checks: s.checks, passport: s.payload, token: s.token, link: s.link, file: s.file } : s, null, 2));
+        else if (!s.present) console.log(s.note);
+        else if (argv.includes('--link')) console.log(s.link ?? '');
+        else { result(s); if (s.link) console.log(`  link: ${s.link}`); }
+        process.exitCode = s.present && s.verdict !== 'valid' ? 1 : 0;
+      } else if (sub === 'verify') {
+        const what = argv[2];
+        if (!what || what.startsWith('--')) throw new Error('usage: leeway-mcp passport verify <file|link|token> [--key <fingerprint>] [--local] [--json]');
+        let input = what;
+        if (!what.startsWith(C.TOKEN_PREFIX) && !/^https?:/i.test(what)) {
+          try { if (fs.statSync(what).size > 64 * 1024) throw new Error(`${what} is too large to be a passport`); input = fs.readFileSync(what, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+        }
+        const r = await P.verifyInput(input, { key: opt('key') ?? null, local: argv.includes('--local') });
+        if (argv.includes('--json')) console.log(JSON.stringify({ verdict: r.verdict, ok: r.ok, fingerprint: r.fingerprint, checks: r.checks, passport: r.payload, proven: r.proven, not_proven: r.not_proven }, null, 2));
+        else { result(r); if (!opt('key') && r.payload) console.log('  no --key given: compare the fingerprint above with one the owner gave you directly'); }
+        process.exitCode = r.verdict === 'valid' ? 0 : 1;
+      } else throw new Error('usage: leeway-mcp passport issue [--days 7] [--label <text>] [--agent <id>] [--out <file>] | show [--agent <id>] [--json] [--link] | verify <file|link|token> [--key <fingerprint>] [--local] [--json]');
+    } catch (e) { console.error(printable(e.message)); process.exit(1); }
     break;
   }
   case 'approver-key': {
