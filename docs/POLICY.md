@@ -192,6 +192,27 @@ An action that does not say enough (no counterparty, no assets, unknown chain, u
 `deny` or `needs_approval` rule matches it like any other unknown field. An `allow` rule with a budget matches
 strictly, so `policy check` warns that `not_in` there counts only actions known to be outside the list.
 
+### Only listed parties receive value
+
+`LEEWAY_ALLOWLIST` (and an agent's own `allowlist`) checks the counterparty only: the merchant host, the called
+contract, or the payee of a plain ERC-20 `transfer` / `transferFrom` of a curated or known token; a swap counts as its
+aggregator (`kyberswap`). The other parties of the same spend are not compared with it: the x402 / MPP pay-to, the
+recipients the simulation traces behind a contract call, allowance spenders, the payee of an MCP gateway call. The
+denylist, recipient screening and `LEEWAY_COUNTERPARTY_LIMITS` do check every party.
+
+To let value reach only the parties you list, add a `deny` rule on `counterparty` with `not_in`. It matches when any
+party of the spend is not listed, so list the hosts you pay and the addresses they pay to:
+
+```json
+{ "name": "listed-parties-only", "when": { "counterparty": { "not_in": ["api.example.com", "0x1111…1111", "0x2222…2222"] } }, "effect": "deny" }
+```
+
+With this rule, an x402 payment to `api.example.com` whose pay-to is not `0x1111…1111` or `0x2222…2222` is refused,
+and so is a contract call to a listed address that moves value to an unlisted one. A merchant that changes its pay-to
+is refused until you add the new address. A swap's routers and pools are parties too, so this rule refuses swaps: when the agent also swaps,
+scope the rule with `action` (for example `"action": { "in": ["transfer", "contract_call", "x402"] }`), and the
+swap's parties are then left to the denylist, screening and the counterparty budgets.
+
 ### Agents
 
 Version 2. `agent` matches the acting agent:
@@ -564,7 +585,7 @@ any rule changes at least one decision.
 | `dex-trader` (v2) | A trading agent on Base | Swaps only, on Base, between listed tokens only (by address: ETH, USDC, WETH, cbBTC; anything else, stock tokens included, refused); slippage above 1% refused, 0.5-1% asks; $100 a trade and $500 a day, above $500 a trade or $1,000 a day refused; stand-alone allowances, other contract calls and permits ask | Price impact limits |
 | `robinhood-stock-trader` | An agent trading Robinhood Chain stock tokens | Swaps only, on Robinhood Chain; stock tokens 15:00-20:00 UTC on weekdays only; slippage above 0.5% refused; $100 a trade and $500 a day, above $500 a stock trade or $1,000 a day refused | Parity Guard's band, holidays and half days, position caps, the token-to-share ratio: they stay in the environment (`LEEWAY_EQ_*`) |
 | `treasury-payouts` (v2) | Stablecoin payouts a person or team approves | Payouts only, stablecoins, Base and Ethereum; only to the listed recipients (any other address, also inside a batch, refused); every payout to the approvers; each vendor refused beyond $5,000 a payout or $10,000 a day; $25,000 a payout and $50,000 a day ceilings; business hours on weekdays | How many approvers (`LEEWAY_QUORUM`) |
-| `subscription-payments` (v2) | One recurring charge to a fixed vendor | Transfers only, USDC on Base; the vendor $50 a charge and $50 a calendar month, all transfers $60 a day and $120 a month, refused beyond | Refuse other recipients (pair it with `LEEWAY_ALLOWLIST`, or add a `not_in` rule) |
+| `subscription-payments` (v2) | One recurring charge to a fixed vendor | Transfers only, USDC on Base; the vendor $50 a charge and $50 a calendar month, all transfers $60 a day and $120 a month, refused beyond | Refuse other recipients (pair it with `LEEWAY_ALLOWLIST`, or add a `not_in` rule: [Only listed parties receive value](#only-listed-parties-receive-value)) |
 | `read-only-research` | An agent that never spends | Every action type that moves value or grants access refused, and anything with a USD value; a zero-value revoke stays possible | Hide tools (use `LEEWAY_PROFILE=readonly`) |
 | `team-budget` (v2) | Several agents on one wallet | The team's $50 an action and $200 a day, $100 a day per agent, ceilings of $500 a day and $250 an action, x402 and swap pools; only the buyer agent pays APIs, only the trader swaps, the research agent never spends; Base and testnets; contract calls and permits ask; signatures refused | Tools and allow-lists per agent (the agent registry) |
 | `night-mode` (v2) | An overlay for unattended hours | 22:00-07:00 and weekends in Europe/London (set your zone; DST included): no contract calls, permits or signatures, nothing of $100 or more, transfers and swaps ask, a small x402 budget per London day; weekends: $1 or more asks, no contract calls | One budget across midnight |

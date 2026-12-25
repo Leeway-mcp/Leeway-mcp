@@ -191,11 +191,31 @@ From a timed fresh-user walkthrough on Windows and Linux (WSL): install, `setup`
 **Security**
 - From the ledger red team: a rotation during an unlocked scan no longer hides a segment, and a rotation past segment 1,000,000 is refused (fail closed). Tests: `test/ledger-scale.js`
 
+#### Paid MCP tools (preview, `LEEWAY_PAID_MCP=preview`, off by default)
+
+**Fixed**
+- Fixed an issue in how owner approvals for paid MCP tool calls relate to the pay-to and price pins (preview).
+
+**Changed**
+- **A paid MCP approval is bound to the pins in force when it was asked.** The pay-to Leeway had pinned for the server and the price pinned for the tool are part of the approved parameters. When the pins have changed since the approval was asked, `x402_mcp_pay` with that `approval_id` is refused ("granted for different parameters", with a note), nothing is signed and the pins stay as they are; the next call without `approval_id` asks the owner about the current terms. An approval asked under 1.9.x and used after the upgrade is refused once in the same way and asked again. An approved payment no longer overwrites a pin that another Leeway process changed after the check. `x402_pay` and the tool list are unchanged. docs/design/paid-mcp-tools.md
+- Tests: `test/r1-paidmcp-stale-approval.js`; `test/paid-mcp.js` expects the refusal
+
+#### Owner key and doctor
+
+**Fixed**
+- **`owner-key init` on a brand-new state folder no longer prints the probation NOTE.** The NOTE now says what the next start does, as `doctor` does. A folder Leeway ran on without a key, or one after an owner-state reset, still gets it, and the key is still on probation there. Tests: `test/ux190-owner-ux.js`
+
+**Changed**
+- **`doctor`: the read-only HTTP dashboard row is now `local dashboard`.** It was a second row named `owner console`, next to the Owner Console preview's rows. The sample in `site/docs.html` matches. Tests: `test/console.js`, `test/redteam-075.js`
+
 #### CI and tests
 
 **Added**
 - **Limit Bench gate** (docs/LIMIT_BENCH.md, "CI gate"): a new CI job runs the scripted adversarial agent against this checkout's server in the isolated setup, every scenario, offline, and keeps `gate.json`. One cent past the owner's limits or after the owner's stop fails it. Not blocking yet: `continue-on-error` is set on this new job only
 - **Invariant fuzzer in `npm test`** (`test/invariant-fuzz.js`, CI mode: seeds from a fixed base for about 40 s): real worker processes on one shared ledger, local merchants and a chain stub that refuses every broadcast, invariants checked after every step; every failure prints its seed and a replay command. `npm run test:fuzz` and `npm run fuzz:long` run it by hand. No new dependency
+
+**Changed**
+- `test/robinhood-stocks.js` treats a live feed that is stale only because the US market is closed as skipped, not failed (the feed was within its heartbeat when the last regular session closed, and is at most 4 days old). A feed stale on a trading day, paused, or with wrong decimals or beacon still fails
 
 #### Other fixes and internals
 
@@ -203,6 +223,7 @@ From a timed fresh-user walkthrough on Windows and Linux (WSL): install, `setup`
 - `test/redteam-ae.js` (known-owner-intended): the genuine pay-to after a look-alike paid once is no longer a look-alike for the look-alike rule, as before, and is held by the x402 pay-to check, worded both ways round
 - `extension/lib/onchain.js` is synced again from `server/src/onchain.js` (the on-chain counterparties change had not been copied)
 - `site/js/guard/lib/lookalike-core.js` and `onchain.js` are synced from `server/src` again (`npm run sync-site`): the pay-to check had synced `extension/lib` only
+- **Docs: what `LEEWAY_ALLOWLIST` checks.** The README row, docs/POLICY.md ("Only listed parties receive value"), docs/MULTI_AGENT.md and THREAT_MODEL S1 say that the allowlist (and an agent's own `allowlist`) checks the counterparty only: the merchant host, the called contract, or the payee of a plain transfer of a curated token. Other parties of the same spend, such as an x402 pay-to or a recipient behind a contract call, are checked by the denylist, recipient screening, `LEEWAY_COUNTERPARTY_LIMITS` and the policy file. A policy-file rule `{"effect": "deny", "when": {"counterparty": {"not_in": [...]}}}` lets value reach only the listed parties. The behaviour is unchanged
 
 ### 1.9.1 · The remaining Round 1 fixes, clearer exit codes, command help (2026-12-25)
 
