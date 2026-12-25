@@ -4,8 +4,8 @@
   "rules": [
     {
       "name": "testnets-only",
-      "description": "Anything on a mainnet is refused: Base Sepolia, Sepolia and Polygon Amoy only",
-      "when": { "chain": ["ethereum", "base", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "gnosis", "celo", "mode"] },
+      "description": "Anything on a mainnet is refused: Base Sepolia, Sepolia, Polygon Amoy and Elysium testnet only",
+      "when": { "chain": ["ethereum", "base", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood", "gnosis", "celo", "mode", "hyperevm", "elysium"] },
       "effect": "deny"
     },
     {

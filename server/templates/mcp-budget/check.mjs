@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** Testnets Leeway knows. Any other chain name counts as a mainnet: this project never sets one. */
-export const TESTNETS = Object.freeze(['base-sepolia', 'sepolia', 'polygon-amoy']);
+export const TESTNETS = Object.freeze(['base-sepolia', 'sepolia', 'polygon-amoy', 'elysium-testnet']);
 /** The client configs: file in the project (and its name inside the leeway-mcp package), and where the servers live. */
 export const CLIENTS = Object.freeze([
   { client: 'Claude Code', file: '.mcp.json', shipped: '_mcp.json', key: 'mcpServers' },

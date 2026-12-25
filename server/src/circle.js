@@ -86,8 +86,8 @@ export const GATEWAY_MAX_VALIDITY_S = 8 * 24 * 3600;
 // contract addresses", GatewayWallet: the same address on every EVM testnet, another on every EVM mainnet). Pinned per
 // Leeway chain; the option's extra.verifyingContract must equal the pin. Chains Gateway supports for USDC nanopayments:
 // https://developers.circle.com/gateway/references/supported-blockchains.md ("Gateway supports USDC nanopayments on all
-// blockchains except Solana"); listed here are those Leeway also knows (bsc, gnosis, celo, mode and robinhood are not
-// Gateway chains).
+// blockchains except Solana"); listed here are those Leeway also knows (bsc, gnosis, celo, mode, robinhood and elysium are not
+// Gateway chains; hyperevm is not pinned here).
 const GW_TESTNET = '0x0077777d7EBA4688BDeF3E311b846F25870A19B9';
 const GW_MAINNET = '0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE';
 export const GATEWAY_WALLETS = Object.freeze({

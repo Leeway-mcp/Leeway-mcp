@@ -466,6 +466,8 @@ export async function wizardMain({ stdin = process.stdin, stdout = process.stdou
     console.error([
       'leeway-mcp init is interactive and needs a terminal (stdin/stdout are not a TTY).',
       'Run it yourself in a terminal: npx -y leeway-mcp init',
+      'Or start from a template for your kind of agent (it shows the change and only tightens): npx -y leeway-mcp init --template read-only',
+      '  (the templates: npx -y leeway-mcp template list; docs/TEMPLATES.md)',
       `Or write ${configFilePath() || DEFAULT_CONFIG_FILE} by hand (KEY=VALUE lines, LEEWAY_* only), for example:`,
       '  LEEWAY_PROFILE=readonly',
       '  LEEWAY_EXECUTION=off',

@@ -75,7 +75,7 @@ const oneClick = block ? JSON.parse(block).mcpServers?.leeway : null;
 check('the entry runs what the README one-click config and the install links run (command, args, the same env keys plus three more limits)', Boolean(oneClick) && entry?.command === oneClick.command && JSON.stringify(entry.args) === JSON.stringify(oneClick.args) && JSON.stringify(Object.keys(entry)) === JSON.stringify(Object.keys(oneClick)) && Object.keys(oneClick.env).every((k) => k in entry.env), JSON.stringify(oneClick));
 const e = entry?.env ?? {};
 check('payments profile instead of readonly; approvals on', e.LEEWAY_PROFILE === 'payments' && e.LEEWAY_REQUIRE_APPROVAL === 'true');
-const TESTNETS = ['base-sepolia', 'sepolia', 'polygon-amoy'];
+const TESTNETS = ['base-sepolia', 'sepolia', 'polygon-amoy', 'elysium-testnet'];
 check('signing on Base Sepolia only (testnet)', e.LEEWAY_EXECUTION === 'on' && e.LEEWAY_EXECUTION_CHAINS === 'base-sepolia' && TESTNETS.includes(e.LEEWAY_EXECUTION_CHAINS));
 check('limits tighter than Leeway\'s defaults ($50/day, $25/tx, $500 hard cap, $1 micro) and nothing passes without you or a session', Number(e.LEEWAY_DAILY_LIMIT_USD) <= 50 && Number(e.LEEWAY_PER_TX_LIMIT_USD) <= 25 && Number(e.LEEWAY_HARD_CAP_USD) <= 500 && Number(e.LEEWAY_MICRO_ALLOWANCE_USD) === 0 && Number(e.LEEWAY_PER_TX_LIMIT_USD) <= Number(e.LEEWAY_HARD_CAP_USD));
 const tools = catalogue(e).profiles.payments;

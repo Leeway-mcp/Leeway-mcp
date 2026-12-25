@@ -26,6 +26,9 @@ import { loaded as configLoaded } from './configfile.js';
 import { otelEvalStart, otelNoteEvaluation, otelNoteLedger } from './otel.js';
 import { readAnchors, writeHwm, anchorFiles, writeStopCopies, readStopCopies, stopCopyFiles } from './anchorstore.js';
 import { forEachLedgerLine } from './ledgerscan.js';
+import { entryHash, badAmount, canonicalLine, MAX_LINE, overlong } from './ledgerhash.js';
+import { createVerifier, PARALLEL_MIN_BYTES } from './ledgerverify.js';
+import { ledgerSegments, ROTATED_KIND, segmentName, segmentPath, segmentsDirOf, MAX_SEGMENTS } from './ledgersegments.js';
 import { onProbation, probationBinds, probationTeamProblem, PROBATION_RESUME, PROBATION_HOW } from './probation.js';
 import { breakerConfig, newBreakerState, breakerFold, breakerTrip } from './breaker.js';
 import { isSolanaAddress } from './hosts-core.js';
@@ -243,6 +246,10 @@ const ledgerFile = env.LEEWAY_LEDGER || path.join(os.homedir(), '.leeway-mcp', '
 const logFile = env.LEEWAY_LEDGER_LOG || path.join(path.dirname(ledgerFile), path.basename(ledgerFile, path.extname(ledgerFile)) + '.jsonl');
 /** The ledger files of this process (leeway-mcp watch): the hash-chained log and the pre-0.6 daily ledger it imports once. */
 export const ledgerPaths = () => ({ log: logFile, legacy: ledgerFile });
+// LEEWAY_LEDGER_ROTATE_MB (ledgersegments.js, docs/LEDGER-SCALE.md): when the active ledger file reaches this size after an
+// append, it is sealed into the next segment (off the request path: the append that crosses it schedules the rotation).
+// 0 or unset: never (the default). `leeway-mcp ledger rotate` rotates at once.
+const ROTATE_BYTES = Math.round(numEnv('LEEWAY_LEDGER_ROTATE_MB', 0, { min: 0, max: 1 << 20, failClosed: 0 }) * 2 ** 20);
 const GENESIS = '0'.repeat(64);
 const HOUR_MS = 60 * 60 * 1000;
 const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
@@ -289,24 +296,21 @@ export const fitsBudget = (spent, add, limit) => {
 };
 
 // Canonical JSON: keys sorted, no whitespace. The hash covers every field except `hash`.
-const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v)
-  ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}`
-  : JSON.stringify(v));
-const hashOf = ({ hash, ...rest }) => createHash('sha256').update(canonical(rest)).digest('hex');
+// (ledgerhash.js: the same bytes as `({ hash, ...rest }) => sha256(canonical(rest))`, faster; docs/LEDGER-SCALE.md)
+const hashOf = entryHash;
 // A ledger line must be exactly what JSON.stringify wrote (the entry's own key order, no whitespace): a line with
 // duplicate keys, or reformatted, is not the entry that was hashed, whatever a lenient parser makes of it. A trailing
 // CR (a file converted to CRLF) and blank lines are tolerated: readLines drops blank lines, and the CR is trimmed here.
 // An amount Leeway never writes: a spend's valueUsd below 0 or not finite (a negative "spend" in a well-chained line
 // would raise the remaining budget; the chain is unkeyed, so anyone who can write the file can append one), or any other
 // non-finite amount. Such a line fails verification like an edited one, and is never counted (ingest).
-const badAmount = (e) => (typeof e.valueUsd === 'number' && !(Number.isFinite(e.valueUsd) && e.valueUsd >= 0)) || (typeof e.usd === 'number' && !Number.isFinite(e.usd));
-const canonicalLine = (e, line) => JSON.stringify(e) === line.trim() && !badAmount(e);
+// (badAmount and canonicalLine live in ledgerhash.js: the parallel verifier, ledgerverify.js, applies the same checks)
 // The longest ledger line read: a longer one is never parsed and breaks the chain at that line. The same rule holds in
 // the incremental verifier (ingest), verifyLedger and ledgerSnapshot, so verify_ledger and decisions always agree; and
 // appendEntry never writes a longer line (fitEntry). A complete line is measured in characters (UTF-16 code units of the
 // decoded text); a line still being written (no newline yet) is measured in bytes, as read. A character is at least one
 // byte and fitEntry keeps every line it writes to MAX_LINE bytes, so no line Leeway writes is ever refused.
-const MAX_LINE = 1 << 20;
+// (MAX_LINE and overlong: ledgerhash.js)
 // wrong passphrases and codes on decision links the ledger cache keeps (the newest; far more than any guess budget counts)
 const LINK_FAILS_KEPT = 5000;
 const LINK_FAIL_SKEW_MS = 5 * 60_000; // a link_auth_failed entry dated further ahead than this is not counted
@@ -322,11 +326,10 @@ export const OUTBOUND_REFUSED_MAX_PER_HOUR = 20;
 const CHAT_LINK = 'passphrase:chat-link'; // decisions.js: the `by` of a wrong passphrase on a chat-client link
 const OVERLONG = `a line longer than ${MAX_LINE} characters`;
 const UNENDED = `an unterminated line longer than ${MAX_LINE} bytes (or one that never ends)`;
-const overlong = (line) => line.length > MAX_LINE;
 // The hash and canonical checks of a line read back. A line nested deeper than the stack allows (well-formed JSON under
 // MAX_LINE that the recursive hash or JSON.stringify cannot walk; no entry Leeway writes is nested more than a few
 // levels) is a line whose hash does not match, never an exception: verify_ledger names its entry, and the cache is never
-// left half-updated by a throw in ingest (1.9.1; red team pkg07 B-1, rt-ledger F2)
+// left half-updated by a throw in ingest (red team pkg07 B-1, rt-ledger F2)
 const hashMatches = (e) => { try { return e.hash === hashOf(e); } catch { return false; } };
 const canonicalOk = (e, line) => { try { return canonicalLine(e, line); } catch { return false; } };
 const lineProblem = (e, line, seq, prev) => (overlong(line) ? OVERLONG
@@ -336,17 +339,68 @@ const lineProblem = (e, line, seq, prev) => (overlong(line) ? OVERLONG
   : !hashMatches(e) ? 'hash does not match the entry'
   : badAmount(e) ? 'an amount is negative or not a finite number (Leeway never writes one)'
   : !canonicalOk(e, line) ? 'line is not the canonical JSON of the entry (duplicate keys or reformatted)'
+  : e.kind === ROTATED_KIND && !rotationFits(e) ? ROTATION_MISFIT
   : null);
+// A rotation entry (ledgersegments.js) describes the entries before it: the segment it sealed ends with the previous
+// entry (its seq and hash) and starts at or before it. Its size is checked against the segment file when the segments are
+// found (ledgerSegments). An entry that says otherwise breaks the chain here, as any malformed line does.
+const ROTATION_MISFIT = 'a ledger_rotated entry that does not describe the entries before it (its segment range or last hash)';
+const rotationFits = (e) => { const s = e.segment; return !!s && typeof s === 'object' && s.lastSeq === e.seq - 1 && s.lastHash === e.prev && Number.isSafeInteger(s.firstSeq) && s.firstSeq >= 1 && s.firstSeq <= s.lastSeq && Number.isSafeInteger(s.bytes) && s.bytes > 0; };
 
 // The whole ledger, as lines. A missing file is an empty ledger; any other read error throws (red team AB-5: an unreadable
 // ledger is never reported as an empty one). The bytes the cache already ingested are checked against its running digest
 // on the way (red team AB-1): verify_ledger, the snapshot and the export never vouch for a file the cache has not seen,
 // and a mismatch makes the cache start over (chain and rewind checks) at once.
-function readLines() {
-  let buf;
-  try { buf = fs.readFileSync(logFile); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+// A rotated ledger (ledgersegments.js) is read as the bytes of its sealed segments followed by the active file: the same
+// bytes, in the same order, as one ledger.jsonl. A missing or resized segment is reported by readLedgerBytes as
+// `problem` and fails verification at entry 1 (segmentProblem). Lines are decoded one by one (a line feed byte never
+// occurs inside a UTF-8 sequence, so they are the lines a decode of the whole buffer split at '\n' gives): a ledger larger
+// than the longest string V8 can hold (about 512 MiB) is still read (docs/LEDGER-SCALE.md).
+function readLines() { return readLinesP().lines; }
+function readLinesP() {
+  const { buf, problem } = readLedgerBytes();
   crossCheck(buf);
-  return buf.toString('utf8').split('\n').filter((s) => s.trim());
+  return { lines: splitLines(buf), problem };
+}
+// Whether every byte cache `c` ingested is still on disk unchanged: all of them re-read (in chunks) and hashed against its
+// running digest, as crossCheck does for a full read, so the chain checks made when each line was ingested hold for the
+// file as it is now. A mismatch makes the cache start over at once (red team AB-1). False on a read error.
+function bytesStillVerified(c) {
+  if (!c || !c.size || c.invalid) return false;
+  let L;
+  try { L = openLedger(c, { strict: true }); } catch { return false; }
+  if (!L) return false;
+  const h = createHash('sha256');
+  let pos = 0;
+  try {
+    if (!L.segs.length) { L.close(); const b = fs.readFileSync(logFile); pos = Math.min(b.length, c.size); h.update(b.subarray(0, pos)); } // as a full read always was
+    else { const b = Buffer.allocUnsafe(Math.min(INGEST_CHUNK, c.size)); while (pos < c.size) { const n = L.readInto(b, pos, Math.min(b.length, c.size - pos)); if (!n) break; h.update(b.subarray(0, n)); pos += n; } }
+  } catch { return false; } finally { L.close(); }
+  if (pos === c.size && h.digest('hex') === c.digest.copy().digest('hex')) return true;
+  if (cache === c) { c.invalid = true; try { sync(); } catch { /* the next call re-reads */ } }
+  return false;
+}
+function splitLines(buf, end = buf.length) {
+  const out = [];
+  for (let p = 0; p < end;) {
+    let q = buf.indexOf(0x0a, p);
+    if (q < 0 || q > end) q = end;
+    const s = buf.toString('utf8', p, q);
+    if (s.trim()) out.push(s);
+    p = q + 1;
+  }
+  return out;
+}
+// The logical ledger's bytes (every segment, then the active file) and the segment problem, if any. A missing active
+// file is an empty ledger; any other read error throws. A ledger that was never rotated is read in one fs.readFileSync,
+// as before segments existed.
+function readLedgerBytes(c = cache) {
+  const L = openLedger(c, { strict: true });
+  if (!L) return { buf: Buffer.alloc(0), problem: null };
+  try {
+    if (!L.segs.length && !L.problem) { L.close(); return { buf: fs.readFileSync(logFile), problem: null }; }
+    return { buf: L.readAt(0, L.size), problem: L.problem };
+  } finally { L.close(); }
 }
 // Returns the digest it computed ({ bytes, hex }: SHA-256 of buf's first `bytes` bytes, whether they matched or not) or
 // null, so a caller that needs the same digest of the same buffer (ledgerPasskeys) does not hash those bytes twice.
@@ -390,7 +444,7 @@ let cache = null, cacheGen = 0;
 // agent id the ledger cache keeps for an approval_used entry (agent ids are 1-32 characters; LEEWAY_AGENT_ID labels are short)
 const LEDGER_APPROVAL_ID_RE = /^(?:[0-9A-F]{16}|[0-9A-F]{6})$/i;
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState() });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -729,7 +783,9 @@ function noteOwnerTrust(c, e) {
 }
 // a team entry kept for the live roster check; teamTip (the last one's ledger hash) keys team.js's verdict memo
 function teamPush(c, e, kept) { c.teamLog.push(kept); c.teamTip = typeof e.hash === 'string' ? e.hash : `seq:${e.seq}`; }
-function ingest(c, line, off = 0, end = 0) {
+// `checked`: the parallel verifier (ledgerverify.js) found this line's hash and canonical form correct (the same checks as
+// below, made by a worker); anything else is checked here
+function ingest(c, line, off = 0, end = 0, checked = false) {
   c.lines++;
   let e = null;
   c.lastHash = undefined; // the last line's own `hash` (rewindOf), never its text
@@ -738,7 +794,7 @@ function ingest(c, line, off = 0, end = 0) {
   if (e && typeof e === 'object') c.lastHash = e.hash;
   c.tip = tipAfter(c, e);
   if (c.chainOk) {
-    if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || !hashMatches(e) || !canonicalOk(e, line)) { c.chainOk = false; c.bad = { seq: c.lines, error: lineProblem(e, line, c.lines, c.prevHash) }; }
+    if (!e || typeof e !== 'object' || e.seq !== c.lines || e.prev !== c.prevHash || (!checked && (!hashMatches(e) || !canonicalOk(e, line))) || (e.kind === ROTATED_KIND && !rotationFits(e))) { c.chainOk = false; c.bad = { seq: c.lines, error: lineProblem(e, line, c.lines, c.prevHash) }; }
     else {
       c.prevHash = e.hash; pushVerified(c, e.hash, off); c.vEnd = end;
       // the first verified approval_decided of each id (ledgerDecisionsOf)
@@ -877,6 +933,8 @@ function ingest(c, line, off = 0, end = 0) {
   if (e?.kind === 'mandate_revoked' && typeof e.mandate === 'string') { c.mandateEnded.add(e.mandate); mandateEndedSeen.add(e.mandate); c.valid++; c.last = e; return; }
   // a ledger head anchor (anchor.js): not a spend
   if (e?.kind === 'ledger_anchor') { c.valid++; c.last = e; return; }
+  // a rotation (ledgersegments.js: the first entry of the active file names the segment it sealed): not a spend
+  if (e?.kind === ROTATED_KIND) { c.valid++; c.last = e; return; }
   // agent registry events (agents.js, owner CLI): not spends. A disabled agent or a revoked token stays refused
   // whatever the registry file says later (restoring an older signed copy of it does not revive either)
   if (e?.kind === 'agent_added' && typeof e.agentId === 'string') { c.agentsAdded++; c.agentSetup++; c.valid++; c.last = e; return; }
@@ -930,64 +988,250 @@ function ingest(c, line, off = 0, end = 0) {
   }
   if (c.chainOk) rememberCounterparty(c, e);
 }
-function readAt(fd, pos, len) { const b = Buffer.alloc(len); return b.subarray(0, fs.readSync(fd, b, 0, len, pos)); }
+function readAt(fd, pos, len) {
+  const b = Buffer.alloc(len);
+  let got = 0;
+  while (got < len) { const n = fs.readSync(fd, b, got, len - got, pos + got); if (!n) break; got += n; }
+  return b.subarray(0, got);
+}
 // The file's identity as sync() compares it (bigint stat: exact inode numbers and nanosecond times). The birth time
 // counts where the OS reports a real one (Windows, macOS); elsewhere libuv may report ctime in its place.
 const REAL_BIRTHTIME = process.platform === 'win32' || process.platform === 'darwin';
 const identityOf = (st) => ({ size: st.size, mtimeNs: st.mtimeNs, ctimeNs: st.ctimeNs, birthNs: REAL_BIRTHTIME ? st.birthtimeNs : 0n, ino: st.ino, dev: st.dev });
+const sameFile = (st, s) => Boolean(st && s) && st.ino === s.ino && st.dev === s.dev && (!REAL_BIRTHTIME || st.birthtimeNs === s.birthNs);
+const sameIdentity = (st, s) => sameFile(st, s) && st.size === s.size && st.mtimeNs === s.mtimeNs && st.ctimeNs === s.ctimeNs;
+const statOrNull = (f) => { try { return fs.statSync(f, { bigint: true }); } catch { return null; } };
+// What a missing or resized segment does to the chain (ledgersegments.js): the ledger fails verification at entry 1
+const segmentProblem = (p) => (p.want != null
+  ? `ledger segment ${p.name} has ${p.bytes} bytes, but entry ${p.namedBy} recorded ${p.want} when it was sealed: the segment was cut, extended or replaced`
+  : `ledger segment ${p.name} is missing (entry ${p.namedBy} names it): the entries it held are gone`);
+
+// The logical ledger as one read sees it: the sealed segments (ledgersegments.js), in order, then the active file, opened
+// once (its identity from the open file, so a rotation between a stat and a read is never mixed up), read as one stream of
+// bytes. `c`: the cache, whose segment list is reused while the active file is the one it ingested (no first-line read per
+// call; each segment is still stat'ed, so a sealed segment edited, replaced or deleted is noticed on the next call as an
+// edit of ledger.jsonl is). Null when there is no active file (an empty ledger); with `strict`, a read error other than a
+// missing file throws (as fs.readFileSync did), otherwise it is an empty ledger too (as the stat in sync() was).
+function openLedger(c, { strict = false } = {}) {
+  let fd;
+  try { fd = fs.openSync(logFile, 'r'); } catch (e) { if (strict && e.code !== 'ENOENT') throw e; return null; }
+  const fds = [];
+  try {
+    const st = fs.fstatSync(fd, { bigint: true });
+    let segs, problem = null;
+    if (c && !c.invalid && sameFile(st, c.seen)) { segs = c.segs.map((x) => ({ n: x.n, file: x.file, link: x.link, st: statOrNull(x.file) })); problem = c.segProblem ?? null; }
+    else {
+      const f = ledgerSegments(logFile, { fd });
+      segs = f.segments.map((x) => ({ n: x.n, file: x.file, link: x.link, st: statOrNull(x.file) }));
+      problem = f.missing ?? f.mismatch;
+    }
+    let base = 0;
+    for (const x of segs) {
+      x.base = base; x.size = x.st ? Number(x.st.size) : 0; base += x.size;
+      if (!x.st && !problem) problem = { name: x.link.name, n: x.n, namedBy: x.link.seq }; // deleted after it was found
+    }
+    const files = [...segs.map((x) => ({ file: x.file, base: x.base, size: x.size, fd: null })), { file: logFile, base, size: Number(st.size), fd }];
+    const fdOf = (f) => { if (f.fd == null) { f.fd = fs.openSync(f.file, 'r'); fds.push(f.fd); } return f.fd; };
+    // bytes [pos, pos + len) of the logical ledger (fewer at its end)
+    const readLogical = (pos, len) => {
+      const parts = [];
+      for (const f of files) {
+        if (len <= 0) break;
+        if (pos >= f.base + f.size) continue;
+        const from = Math.max(0, pos - f.base), n = Math.min(f.size - from, len);
+        const b = readAt(fdOf(f), from, n);
+        parts.push(b);
+        pos += b.length; len -= b.length;
+        if (b.length < n) break; // a file shorter than its stat: stop there
+      }
+      return parts.length === 1 ? parts[0] : Buffer.concat(parts);
+    };
+    // the same into `target` (from its start): the bytes read
+    const readInto = (target, pos, len) => {
+      let got = 0;
+      for (const f of files) {
+        if (len - got <= 0) break;
+        if (pos + got >= f.base + f.size) continue;
+        const from = Math.max(0, pos + got - f.base), n = Math.min(f.size - from, len - got);
+        let k = 0;
+        while (k < n) { const r = fs.readSync(fdOf(f), target, got + k, n - k, from + k); if (!r) break; k += r; }
+        got += k;
+        if (k < n) break;
+      }
+      return got;
+    };
+    let closed = false;
+    return { st, segs, base, size: base + Number(st.size), problem, readAt: readLogical, readInto, close: () => { if (closed) return; closed = true; for (const x of [fd, ...fds]) { try { fs.closeSync(x); } catch { /* closed */ } } } };
+  } catch (e) {
+    for (const x of [fd, ...fds]) { try { fs.closeSync(x); } catch { /* closed */ } }
+    if (strict) throw e;
+    return null;
+  }
+}
 // Why the bytes already ingested may no longer be the bytes on disk, or null. Every call compares the last bytes ingested
 // (the head record): TAIL_SETTLED of them when nothing changed, TAIL_BYTES after a change or within SETTLE_MS of one. On
 // Windows the file's owner can set every NTFS time back, ChangeTime included (red team AB-1), so file times alone never
-// vouch for the bytes.
-function rewriteReason(c, st, open) {
-  const s = c.seen;
+// vouch for the bytes. A sealed segment must be exactly the one ingested (same file, size and times); 'rotated' is the
+// active file replaced by a rotation (continueRotation decides whether it is one).
+function rewriteReason(c, L) {
+  const s = c.seen, st = L.st;
   if (!s) return 'unknown';
-  if (st.ino !== s.ino || st.dev !== s.dev || (REAL_BIRTHTIME && st.birthtimeNs !== s.birthNs)) return 'replaced';
-  if (st.size < BigInt(c.size + c.pend)) return 'truncated';
+  for (let i = 0; i < c.segs.length; i++) {
+    const a = L.segs[i]?.st, b = c.segs[i].id; // both null: still missing (already a break in the chain), not a new change
+    if (!L.segs[i] || L.segs[i].n !== c.segs[i].n || ((a || b) && !sameIdentity(a, b))) return 'a sealed segment changed';
+  }
+  if (!sameFile(st, s)) return L.segs.length === c.segs.length + 1 ? 'rotated' : 'replaced';
+  if (L.segs.length !== c.segs.length) return 'replaced';
+  if (L.size < c.size + c.pend) return 'truncated';
   const timesChanged = st.mtimeNs !== s.mtimeNs || st.ctimeNs !== s.ctimeNs;
   if (st.size === s.size && timesChanged) return 'rewritten in place';
   const n = st.size !== s.size || timesChanged || c.unsettled ? c.tail.length : Math.min(c.tail.length, TAIL_SETTLED);
-  if (!readAt(open(), c.size - n, n).equals(c.tail.subarray(c.tail.length - n))) return 'earlier bytes rewritten';
+  if (!L.readAt(c.size - n, n).equals(c.tail.subarray(c.tail.length - n))) return 'earlier bytes rewritten';
   return null;
 }
-function sync() {
-  let st, fd = null;
-  try { st = fs.statSync(logFile, { bigint: true }); } catch { return (cache = emptyCache()); }
-  const open = () => (fd ??= fs.openSync(logFile, 'r'));
+// A rotation seen by a process that had ingested the active file (this one or another, ledgersegments.js): the newest
+// segment must be a byte copy of exactly what this cache ingested from the active file (its size, and the SHA-256 of the
+// active file's ingested bytes), with nothing half-read. Then the logical ledger is the same bytes plus whatever the new
+// active file holds, and ingesting continues from where it was (no re-read of the history). Otherwise the cache starts
+// over (re-read and re-verified from the first byte), as for any rewrite.
+// The SHA-256 of what the cache ingested from the active file: the active digest while one is kept, else (no segments,
+// so the active file is the whole ledger) the running digest of every ingested byte; null if neither applies.
+function activeDigest(c) {
+  if (c.adigest) return c.adigest.copy().digest('hex');
+  return c.base === 0 ? c.digest.copy().digest('hex') : null;
+}
+function continueRotation(c, L) {
+  const seg = L.segs.at(-1);
+  if (c.pend || c.overlong || !seg?.st || seg.size !== c.size - c.base || L.base !== c.size) return false;
+  const h = createHash('sha256');
+  let fd;
   try {
-    if (cache && (cache.invalid || (cache.size + cache.pend && rewriteReason(cache, st, open)))) cache = null;
+    fd = fs.openSync(seg.file, 'r');
+    const buf = Buffer.alloc(Math.min(REVERIFY_CHUNK, Math.max(1, seg.size)));
+    for (let pos = 0; pos < seg.size;) { const n = fs.readSync(fd, buf, 0, Math.min(buf.length, seg.size - pos), pos); if (!n) return false; h.update(buf.subarray(0, n)); pos += n; }
+  } catch { return false; } finally { if (fd != null) fs.closeSync(fd); }
+  const want = activeDigest(c);
+  if (!want || h.digest('hex') !== want) return false;
+  c.segs = L.segs.map((x) => ({ n: x.n, file: x.file, link: x.link, id: identityOf(x.st) }));
+  c.base = c.size;
+  c.adigest = createHash('sha256');
+  return true;
+}
+// Fresh ingests read at most this many bytes at once (a large ledger is never held in memory whole while it is verified)
+const INGEST_CHUNK = 16 << 20;
+// The complete lines buf[0, end) at the cache's end, line by line, each decoded on its own with its byte offsets
+// (pushVerified); a line feed byte never occurs inside a UTF-8 sequence, so these are the lines a decode of the whole
+// chunk split at '\n' gives. `parts`: what the parallel verifier found for ranges of buf (ledgerverify.js), or none.
+function ingestChunk(c, buf, end, parts = null) {
+  const chunk = buf.subarray(0, end);
+  let pi = 0, k = 0; // the range of `parts` the line is in, and the line's index in it
+  for (let p = 0; p < end;) {
+    const q = chunk.indexOf(0x0a, p);
+    const s = chunk.toString('utf8', p, q);
+    if (parts) while (pi < parts.length && p >= parts[pi].to) { pi++; k = 0; }
+    if (s.trim()) {
+      const r = parts?.[pi];
+      ingest(c, s, c.size + p, c.size + q + 1, Boolean(r?.ok && p >= r.from && k < r.lines && k !== r.firstBad && (r.firstBad < 0 || k < r.firstBad)));
+      k++;
+    }
+    p = q + 1;
+  }
+  c.digest.update(chunk);
+  if (c.adigest && c.size + end > c.base) c.adigest.update(chunk.subarray(Math.max(0, c.base - c.size)));
+  c.size += end;
+  c.tail = Buffer.from(chunk.length >= TAIL_BYTES ? chunk.subarray(chunk.length - TAIL_BYTES) : Buffer.concat([c.tail, chunk]).subarray(-TAIL_BYTES));
+}
+// A large read from the cache's end (a fresh start on a big ledger): windows of the ledger are copied into shared memory,
+// worker threads check each line's hash and canonical form (ledgerverify.js) while the main thread ingests the window
+// before, in order. Stops before a window with no line break (the caller's loop handles a long or unended last line).
+// Without workers (LEEWAY_LEDGER_VERIFY_THREADS=0, a single CPU, workers that do not start) it does nothing.
+let verifierOff = false;
+function parallelIngest(c, L, size) {
+  if (verifierOff) return;
+  const V = createVerifier();
+  if (!V) { verifierOff = true; return; }
+  try {
+    const load = (s, from) => {
+      const want = Math.min(V.window, size - from);
+      if (want <= 0) return null;
+      const got = L.readInto(V.view(s), from, want);
+      const end = V.view(s).subarray(0, got).lastIndexOf(0x0a) + 1;
+      if (!end) return null;
+      return { s, from, end, parts: V.dispatch(s, end) };
+    };
+    let cur = load(0, c.size);
+    while (cur && c.size === cur.from) {
+      const next = V.usable ? load(1 - cur.s, cur.from + cur.end) : null; // checked by the workers while this one is ingested
+      const parts = V.collect(cur.s, cur.parts);
+      ingestChunk(c, V.view(cur.s), cur.end, parts);
+      if (!V.usable) { if (next) V.collect(next.s, next.parts, 1); break; }
+      cur = next;
+    }
+  } finally { V.close(); }
+}
+// A large read from the cache's end, through one reusable buffer (a buffer per chunk is external memory the GC has to
+// account for: on a 1M-entry ledger the start cost much more CPU in collections): the complete lines, chunk by chunk,
+// the part of a line at a chunk's end moved to the buffer's start. Leaves the last partial line, and anything without a
+// line break in a whole chunk (longer than any line Leeway writes), to the byte-exact loop in sync().
+function bulkIngest(c, L, size) {
+  const buf = Buffer.allocUnsafe(INGEST_CHUNK);
+  let carry = 0;
+  while (c.size + carry < size) {
+    const n = L.readInto(buf.subarray(carry), c.size + carry, Math.min(buf.length - carry, size - c.size - carry));
+    if (!n) break;
+    const avail = carry + n, end = buf.subarray(0, avail).lastIndexOf(0x0a) + 1;
+    if (!end) break;
+    ingestChunk(c, buf, end);
+    carry = avail - end;
+    if (carry) buf.copyWithin(0, end, avail);
+  }
+}
+function sync() {
+  const L = openLedger(cache);
+  if (!L) return (cache = emptyCache());
+  try {
+    if (cache && cache.invalid) cache = null;
+    else if (cache && cache.size + cache.pend) {
+      const why = rewriteReason(cache, L);
+      if (why && !(why === 'rotated' && continueRotation(cache, L))) cache = null;
+    }
     const fresh = !cache;
-    cache ??= emptyCache();
-    const size = Number(st.size), scanned = cache.size + cache.pend;
-    if (size > scanned) {
+    if (fresh) {
+      cache = emptyCache();
+      cache.segs = L.segs.map((x) => ({ n: x.n, file: x.file, link: x.link, id: x.st ? identityOf(x.st) : null }));
+      cache.base = L.base;
+      // the SHA-256 of what was ingested from the active file (a rotation checks its copy with it): only while segments
+      // exist or this process rotates (otherwise a rotation seen later is checked against the running digest instead)
+      cache.adigest = L.segs.length || ROTATE_BYTES ? createHash('sha256') : null;
+      cache.segProblem = L.problem; // kept: later reads reuse this segment list and must report the same problem
+      if (L.problem) brokenAt(cache, 1, segmentProblem(L.problem));
+    }
+    const size = L.size;
+    if (size - cache.size >= PARALLEL_MIN_BYTES && !cache.pend && !cache.overlong) parallelIngest(cache, L, size);
+    if (size - cache.size > INGEST_CHUNK && !cache.pend && !cache.overlong) bulkIngest(cache, L, size);
+    for (;;) {
+      const scanned = cache.size + cache.pend;
+      if (size <= scanned) break;
       // only the bytes not scanned yet (red team AB-4): an unterminated tail is never re-read whole on every call
-      const more = readAt(open(), scanned, size - scanned);
+      const more = L.readAt(scanned, Math.min(size - scanned, INGEST_CHUNK));
+      if (!more.length) break;
       if (more.indexOf(0x0a) < 0) {
         cache.pend += more.length; // a half-written line waits
         if (cache.pend > MAX_LINE && !cache.overlong) { cache.overlong = true; brokenAt(cache, cache.lines + 1, UNENDED); }
-      } else if (cache.overlong) {
-        cache.invalid = true; // the overlong line ended: start over (the full read marks it broken)
-        if (fd != null) { fs.closeSync(fd); fd = null; }
-        return sync();
-      } else {
-        const buf = cache.pend ? readAt(open(), cache.size, size - cache.size) : more;
-        const end = buf.lastIndexOf(0x0a) + 1; // complete lines only
-        const chunk = buf.subarray(0, end);
-        // line by line, each decoded on its own with its byte offsets (pushVerified); a line feed byte never occurs inside a
-        // UTF-8 sequence, so these are the lines a decode of the whole chunk split at '\n' gives
-        for (let p = 0; p < end;) {
-          const q = chunk.indexOf(0x0a, p);
-          const s = chunk.toString('utf8', p, q);
-          if (s.trim()) ingest(cache, s, cache.size + p, cache.size + q + 1);
-          p = q + 1;
-        }
-        cache.digest.update(chunk);
-        cache.size += end;
-        cache.pend = buf.length - end;
-        cache.tail = Buffer.from(chunk.length >= TAIL_BYTES ? chunk.subarray(chunk.length - TAIL_BYTES) : Buffer.concat([cache.tail, chunk]).subarray(-TAIL_BYTES));
-        if (cache.pend > MAX_LINE) { cache.overlong = true; brokenAt(cache, cache.lines + 1, UNENDED); }
+        continue;
       }
+      if (cache.overlong) {
+        cache.invalid = true; // the overlong line ended: start over (the full read marks it broken)
+        L.close();
+        return sync();
+      }
+      const buf = cache.pend ? L.readAt(cache.size, cache.pend + more.length) : more;
+      const end = buf.lastIndexOf(0x0a) + 1; // complete lines only
+      ingestChunk(cache, buf, end);
+      cache.pend = buf.length - end;
+      if (cache.pend > MAX_LINE) { cache.overlong = true; brokenAt(cache, cache.lines + 1, UNENDED); }
     }
+    const st = L.st;
     cache.seen = identityOf(st);
     cache.mtimeMs = Number(st.mtimeMs);
     // the last change, by mtime or ctime: a clock behind the file's counts as recent
@@ -1001,7 +1245,7 @@ function sync() {
     }
     if (cache.chainOk && cache.lines && (!mark || cache.lines >= mark.seq)) mark = { seq: cache.lines, hash: cache.prevHash };
     return cache;
-  } finally { if (fd != null) fs.closeSync(fd); }
+  } finally { L.close(); }
 }
 function brokenAt(c, seq, error) { if (c.chainOk) c.bad = { seq, error }; c.chainOk = false; }
 
@@ -1035,6 +1279,35 @@ export function _assumeSameTickForTest({ settled = true } = {}) {
 // were all put back, red team AB-1)
 let settleSkew = 0;
 export function _settleClockForTest(ms = 0) { settleSkew = ms; }
+/**
+ * Tests only (test/ledger-scale.js): a SHA-256 over everything the ledger cache derived from the ledger (every field
+ * but the file's identity and times, the running digests and closures), to compare caches built different ways (with
+ * and without the parallel verifier, fresh and continued after a rotation).
+ */
+export function _cacheSummaryForTest({ raw = false } = {}) {
+  const c = readLog();
+  const skip = new Set(['gen', 'seen', 'mtimeMs', 'unsettled', 'digest', 'adigest', 'segs', 'base', 'tail', 'known']);
+  const SLOT_KEYS = ['list', 'pmax', 'sum', 'byCp', 'mono'];
+  const ser = (v) => {
+    if (v instanceof Map) return { map: [...v].map(([k, x]) => [ser(k), ser(x)]) };
+    if (v instanceof Set) return { set: [...v].map(ser) };
+    if (Buffer.isBuffer(v)) return { buf: v.toString('hex') };
+    if (ArrayBuffer.isView(v)) return { view: Array.from(v) };
+    if (typeof v === 'function') return '[fn]';
+    if (Array.isArray(v)) return v.map(ser);
+    // a day slot (newDaySlot): what the ledger put in it; the rest are memos built on first use (microPrefix and the like)
+    if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).filter((k) => !('pmax' in v) || SLOT_KEYS.includes(k)).sort().map((k) => [k, ser(v[k])]));
+    return v;
+  };
+  const out = {};
+  for (const k of Object.keys(c).sort()) {
+    if (skip.has(k)) continue;
+    if (k === 'vHash') out[k] = c.vHash.subarray(0, c.vN * 32).toString('hex');
+    else if (k === 'vOff') out[k] = Array.from(c.vOff.subarray(0, c.vN));
+    else out[k] = ser(c[k]);
+  }
+  return raw ? out : createHash('sha256').update(JSON.stringify(out)).digest('hex');
+}
 /** Calls `fn()` when the background re-hash found ingested bytes changed (radar.js: alert without waiting a minute). */
 export function onLedgerReverifyFailed(fn) { rv.listeners.add(fn); return () => rv.listeners.delete(fn); }
 /**
@@ -1048,9 +1321,10 @@ export function reverifyLedger() {
     const started = Date.now();
     rv.lastStart = started;
     if (!c || !c.size || c.invalid) return { skipped: 'nothing ingested' };
-    const len = c.size, want = c.digest.copy().digest('hex'), id = c.seen;
+    const len = c.size, want = c.digest.copy().digest('hex'), id = c.seen, segs = c.segs.slice(), base = c.base;
     const h = createHash('sha256');
     let pos = 0, fh;
+    const sfh = []; // the sealed segments' handles (ledgersegments.js), opened before anything is read
     // a read that fails for any other reason than a missing or replaced file (a byte-range lock held by another process,
     // an I/O error) is a failed check (red team AB-5): reported to the listeners (radar), counted against the ledger
     // (ledgerDistrust, ledgerLive) and retried soon, until a re-hash completes
@@ -1064,14 +1338,25 @@ export function reverifyLedger() {
     try {
       const st = await fh.stat({ bigint: true });
       if (!id || st.ino !== id.ino || st.dev !== id.dev) return { skipped: 'file replaced' }; // sync() sees that itself
-      const buf = Buffer.alloc(Math.min(REVERIFY_CHUNK, len));
-      while (pos < len) {
-        const { bytesRead } = await fh.read(buf, 0, Math.min(buf.length, len - pos), pos);
-        if (!bytesRead) break;
-        h.update(buf.subarray(0, bytesRead));
-        pos += bytesRead;
+      // the bytes [0, len): every sealed segment (a segment replaced or deleted is seen by sync() itself, by its identity),
+      // then the active file from its start (logical offset `base`)
+      for (const x of segs) {
+        let f;
+        try { f = await fs.promises.open(x.file, 'r'); } catch (e) { if (e?.code === 'ENOENT') return { skipped: 'segment missing' }; throw e; }
+        sfh.push(f);
+        if (!x.id || !sameFile(await f.stat({ bigint: true }), x.id)) return { skipped: 'segment replaced' };
       }
-    } catch (e) { return failed(e); } finally { await fh.close().catch(() => {}); }
+      const buf = Buffer.alloc(Math.min(REVERIFY_CHUNK, Math.max(1, len)));
+      const parts = [...segs.map((x, i) => ({ f: sfh[i], from: 0, to: Number(x.id.size) })), { f: fh, from: 0, to: Math.max(0, len - base) }];
+      for (const part of parts) {
+        for (let p = part.from; p < part.to && pos < len;) {
+          const { bytesRead } = await part.f.read(buf, 0, Math.min(buf.length, part.to - p, len - pos), p);
+          if (!bytesRead) break;
+          h.update(buf.subarray(0, bytesRead));
+          pos += bytesRead; p += bytesRead;
+        }
+      }
+    } catch (e) { return failed(e); } finally { await fh.close().catch(() => {}); for (const f of sfh) await f.close().catch(() => {}); }
     rv.failed = null;
     const ok = pos === len && h.digest('hex') === want;
     if (!ok && cache === c) {
@@ -1172,6 +1457,7 @@ function appendEntry(body) {
     if (HWM_ON) writeHwm(logFile, { seq: entry.seq, hash: entry.hash, at: entry.at });
   }
   const after = sync();
+  scheduleRotation(after);
   // a spend this process wrote counts in the day's high-water mark at once (red team AB-2, stateSeen)
   if (typeof entry.valueUsd === 'number' && !badAmount(entry)) { const t = Date.parse(entry.at); if (Number.isFinite(t)) for (const a of new Set([undefined, entry.agentId ?? null])) stateSeen(after, t, [], a); }
   for (const fn of appendListeners) { try { fn(entry); } catch { /* a listener never breaks a write */ } }
@@ -1190,15 +1476,162 @@ function writeMark(m) {
   fs.writeFileSync(tmp, JSON.stringify(m));
   try { renameRetry(tmp, headFile); } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; }
 }
-// renameSync, retried while Windows refuses it for a moment (MARK_RETRY: a reader holding the target open)
-function renameRetry(from, to) {
+// renameSync, retried while Windows refuses it for a moment (MARK_RETRY: a reader holding the target open). The head
+// marker and the claims file use the defaults; a rotation (rotateLedger, joinLedger) waits longer, since a scanner may
+// hold a whole segment or the active file open
+function renameRetry(from, to, tries = 50, waitMs = 5) {
   for (let i = 0; ; i++) {
     try { fs.renameSync(from, to); return; } catch (e) {
-      if (!MARK_RETRY.has(e.code) || i >= 50) throw e;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); // Windows: a reader holding it a moment
+      if (!MARK_RETRY.has(e.code) || i >= tries) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs); // Windows: a reader or a scanner holding it a moment
     }
   }
 }
+/* ---------------- ledger rotation (opt-in; ledgersegments.js, docs/LEDGER-SCALE.md) ---------------- */
+// (LEEWAY_LEDGER_ROTATE_MB: ROTATE_BYTES, next to the ledger paths)
+/** The rotation threshold in bytes (0: off). */
+export const ledgerRotateBytes = () => ROTATE_BYTES;
+const ROTATE_RENAME_TRIES = 100, ROTATE_RENAME_WAIT_MS = 10; // renameRetry for the segment, the active file swap and join
+// index of the first verified entry at or after logical byte `off` (the first entry of the active file)
+function firstEntryAt(c, off) {
+  let a = 0, b = c.vN;
+  while (a < b) { const m = (a + b) >> 1; if (c.vOff[m] < off) a = m + 1; else b = m; }
+  return a;
+}
+let rotateWarned = false, rotateScheduled = false;
+/**
+ * Seals the active ledger file into the next segment and starts a new active file with one `ledger_rotated` entry that
+ * names it (ledgersegments.js): the chain goes on unchanged (that entry is chained to the last one like any append).
+ * Under the ledger lock. Only a ledger whose chain verifies to its last line, that did not go backwards and ends in a
+ * whole line is rotated; anything else throws and nothing is moved. Returns the entry, or null when the active file
+ * holds no entry yet.
+ * Crash safety: the segment is written to a temporary file, flushed and renamed into place first, and its bytes are
+ * checked against what the cache verified; the active file is replaced in one rename after that. A crash before the
+ * replace leaves a segment no entry names (not part of the ledger; the next rotation overwrites it) and the active file
+ * as it was; a crash after it leaves the head marker one entry behind, as a crash after any append does.
+ */
+export function rotateLedger({ by = 'cli', now = Date.now(), swapTries = 300 } = {}) {
+  return withLock(() => {
+    let c = sync();
+    if (c.lines && cutoverDue(c)) { appendEntry(cutoverBody(c, new Date(now).toISOString())); c = sync(); }
+    if (!c.chainOk) throw new Error(`the ledger fails verification${c.bad ? ` at entry ${c.bad.seq} (${c.bad.error})` : ''}: it is not rotated (run \`leeway-mcp ledger verify\`)`);
+    if (c.pend) throw new Error('the ledger ends in a line that is not complete (a writer was interrupted): it is not rotated until the next write ends that line');
+    const rw = rewindOf(c, readMark());
+    if (rw.rewound) throw new Error(`the ledger went backwards (${rw.detail}): it is not rotated`);
+    const bytes = c.size - c.base;
+    if (bytes <= 0 || !c.lines || c.vN !== c.lines) return null;
+    const firstSeq = firstEntryAt(c, c.base) + 1, lastSeq = c.lines, lastHash = c.prevHash;
+    // nothing since the last rotation: the active file holds only the entry that records it
+    if (firstSeq > lastSeq || (c.base > 0 && firstSeq === lastSeq)) return null;
+    const n = (c.segs.at(-1)?.n ?? 0) + 1, name = segmentName(logFile, n), file = segmentPath(logFile, n), tmp = `${file}.${process.pid}.tmp`;
+    // a reader follows rotation entries up to segment MAX_SEGMENTS only (ledgersegments.js rotationLink): a rotation past it
+    // would leave a ledger that no longer verifies from entry 1 (spending stopped for good). Refused, nothing moved
+    if (n > MAX_SEGMENTS) throw new Error(`the ledger has reached the last segment number (${MAX_SEGMENTS}): it is not rotated again. Appends go on in ${path.basename(logFile)}; raise LEEWAY_LEDGER_ROTATE_MB or unset it to stop rotating`);
+    fs.mkdirSync(segmentsDirOf(logFile), { recursive: true });
+    // a byte copy of exactly what was ingested from the active file: it must hash to what the cache verified
+    const h = createHash('sha256');
+    const src = fs.openSync(logFile, 'r');
+    try {
+      if (!sameFile(fs.fstatSync(src, { bigint: true }), c.seen)) throw new Error('the active ledger file was replaced while it was rotated: nothing was rotated, try again');
+      const out = fs.openSync(tmp, 'w');
+      try {
+        const buf = Buffer.alloc(Math.min(INGEST_CHUNK, bytes));
+        for (let pos = 0; pos < bytes;) {
+          const k = fs.readSync(src, buf, 0, Math.min(buf.length, bytes - pos), pos);
+          if (!k) throw new Error('the active ledger file is shorter than what was verified: nothing was rotated');
+          h.update(buf.subarray(0, k));
+          for (let w = 0; w < k;) w += fs.writeSync(out, buf, w, k - w);
+          pos += k;
+        }
+        fs.fsyncSync(out);
+      } finally { fs.closeSync(out); }
+    } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; } finally { fs.closeSync(src); }
+    const sha256 = h.digest('hex');
+    if (sha256 !== activeDigest(c)) { fs.rmSync(tmp, { force: true }); throw new Error('the active ledger file is not the one verified (its bytes changed): nothing was rotated'); }
+    renameRetry(tmp, file, ROTATE_RENAME_TRIES, ROTATE_RENAME_WAIT_MS);
+    const at = new Date(now).toISOString();
+    const entry = { seq: lastSeq + 1, at, day: dayOf(at), kind: ROTATED_KIND, segment: { n, name, firstSeq, lastSeq, bytes, sha256, lastHash }, by: String(by).slice(0, 48), prev: lastHash };
+    entry.hash = hashOf(entry);
+    const next = `${logFile}.rotate.${process.pid}.tmp`;
+    const fd = fs.openSync(next, 'w');
+    try { fs.writeSync(fd, JSON.stringify(entry) + '\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    // Windows: a file another process (or a scanner) holds open cannot be replaced; then nothing is rotated: the new
+    // active file and the sealed copy no entry names yet are removed, and the ledger is exactly as it was
+    try { renameRetry(next, logFile, swapTries, ROTATE_RENAME_WAIT_MS); } catch (e) {
+      for (const x of [next, file]) { try { fs.rmSync(x, { force: true }); } catch { /* none */ } }
+      throw new Error(`the active ledger file could not be replaced (${e.code ?? e.message}; another program may hold it open): nothing was rotated`);
+    }
+    // the head marker and the copies outside the state folder move forward, as after an append (never while rewound:
+    // refused above)
+    const m = readMark();
+    if (!(m?.seq >= entry.seq)) {
+      try { writeMark({ seq: entry.seq, hash: entry.hash, at }); } catch (e) {
+        if (!markWarned) { markWarned = true; console.error(`[leeway-mcp] warning: ${headFile} could not be written (${e.code ?? e.message}); the head marker lags behind the ledger until a later write succeeds`); }
+      }
+      if (HWM_ON) writeHwm(logFile, { seq: entry.seq, hash: entry.hash, at });
+    }
+    sync();
+    for (const fn of appendListeners) { try { fn(entry); } catch { /* a listener never breaks a write */ } }
+    otelNoteLedger(entry);
+    return entry;
+  });
+}
+/**
+ * `leeway-mcp ledger join --out <file>`: the logical ledger (every sealed segment, then the active file) written as one
+ * file, byte for byte: what a ledger that was never rotated holds. Its rotation entries stay in it as ordinary chained
+ * entries. For going back to a version before rotation existed (docs/LEDGER-SCALE.md): stop the server, join, put the
+ * file in place of ledger.jsonl and move ledger.segments away. Only a ledger that verifies and did not go backwards is
+ * joined; the copy must hash to what was verified. Never touches the ledger itself. Returns { file, entries, bytes, segments }.
+ */
+export function joinLedger(out, { force = false } = {}) {
+  return withLock(() => {
+    const c = sync();
+    if (!c.chainOk) throw new Error(`the ledger fails verification${c.bad ? ` at entry ${c.bad.seq} (${c.bad.error})` : ''}: it is not joined (run \`leeway-mcp ledger verify\`)`);
+    const rw = rewindOf(c, readMark());
+    if (rw.rewound) throw new Error(`the ledger went backwards (${rw.detail}): it is not joined`);
+    const target = path.resolve(out);
+    for (const f of [logFile, ...c.segs.map((x) => x.file)]) if (path.resolve(f) === target) throw new Error('--out is a file of the ledger itself: give another path');
+    if (!force && fs.existsSync(target)) throw new Error(`${target} exists: give --force to replace it`);
+    const bytes = c.size, tmp = `${target}.${process.pid}.tmp`, h = createHash('sha256');
+    if (!bytes) throw new Error('the ledger is empty: nothing to join');
+    const L = openLedger(c, { strict: true });
+    if (!L) throw new Error(`${logFile} is missing: nothing to join`);
+    try {
+      if (L.problem) throw new Error(`${segmentProblem(L.problem)}: it is not joined`);
+      const fd = fs.openSync(tmp, 'w');
+      try {
+        const buf = Buffer.allocUnsafe(Math.min(INGEST_CHUNK, bytes));
+        for (let pos = 0; pos < bytes;) {
+          const n = L.readInto(buf, pos, Math.min(buf.length, bytes - pos));
+          if (!n) throw new Error('the ledger is shorter than what was verified: it is not joined');
+          h.update(buf.subarray(0, n));
+          for (let w = 0; w < n;) w += fs.writeSync(fd, buf, w, n - w);
+          pos += n;
+        }
+        fs.fsyncSync(fd);
+      } finally { fs.closeSync(fd); }
+    } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; } finally { L.close(); }
+    if (h.digest('hex') !== c.digest.copy().digest('hex')) { fs.rmSync(tmp, { force: true }); throw new Error('the ledger changed while it was joined (its bytes are not the ones verified): nothing was written'); }
+    renameRetry(tmp, target, ROTATE_RENAME_TRIES, ROTATE_RENAME_WAIT_MS);
+    return { file: target, entries: c.lines, bytes, segments: c.segs.length };
+  });
+}
+// after an append that took the active file past LEEWAY_LEDGER_ROTATE_MB: a rotation soon, off the request path (a busy
+// lock or any other failure leaves it for the next append; said once per process)
+function scheduleRotation(c) {
+  if (!ROTATE_BYTES || rotateScheduled || c.size - c.base < ROTATE_BYTES) return;
+  rotateScheduled = true;
+  const t = setTimeout(function attempt() {
+    // never while this process's background re-hash holds the active file open (it could not be replaced on Windows)
+    if (rv.running) { const again = () => { const t2 = setTimeout(attempt, 0); t2.unref?.(); }; rv.running.then(again, again); return; }
+    rotateScheduled = false;
+    try { rotateLedger({ by: 'auto', swapTries: 20 }); } catch (e) {
+      if (!rotateWarned) { rotateWarned = true; console.error(`[leeway-mcp] warning: the ledger could not be rotated (${e.message}); the next append tries again`); }
+    }
+  }, 0);
+  t.unref?.();
+}
+
 // The ledger's high-water mark outside the state folder (anchorstore.js, 1.5.2, red team F2a): only for the default ledger
 // (no LEEWAY_LEDGER / LEEWAY_LEDGER_LOG). A restart no longer forgets the head this or another process wrote: a ledger
 // truncated or rebuilt together with ledger.head.json reads as a rewind at the next start. Defense in depth, not a
@@ -1277,7 +1710,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(reservation_opened|reservation_released|rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|upstream_changed|upstreams_adopted|vote_refused|radar_pause|spend_stop|spend_resume|stop_revoke|resume_announced|policy_denied|x402_unsupported|x402_mcp_refused|outbound_refused|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+)$/;
+export const MARKER_ERA_KINDS = /^(reservation_opened|reservation_released|rewind_acknowledged|verified_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|upstream_changed|upstreams_adopted|vote_refused|radar_pause|spend_stop|spend_resume|stop_revoke|resume_announced|policy_denied|x402_unsupported|x402_mcp_refused|outbound_refused|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+|ledger_rotated)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -1843,8 +2276,21 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
  * @returns {{ok: boolean, entries: object[], count: number, head: string, file: string, firstBadSeq?: number, error?: string, rewind: {rewound: boolean, detail?: string}}}
  */
 export function ledgerSnapshot({ readOnly = false } = {}) {
-  let lines;
-  try { lines = readLines(); } catch (e) { return { ...unreadable(e), entries: [], count: 0, unreadable: true, rewind: { rewound: false } }; }
+  // the incremental verifier's entries when it covers the whole file (as verifyLedger): every line was chain-checked when
+  // it was ingested, and the bytes read again now must hash to what was ingested (liveEntries); fresh objects (callers may
+  // change them). Otherwise the line-by-line read below decides
+  try {
+    const c = sync(); // never readLog() here: it may import a pre-0.6 ledger (a write), which this read never does
+    if (c.lines && c.chainOk && !c.pend && c.vN === c.lines) {
+      const entries = liveEntries(c, 0, c.vN, c.vEnd, c.size, c.digest.copy().digest('hex'), { fresh: true });
+      let rewind = { rewound: false };
+      try { rewind = readOnly ? rewindOf(sync(), readMark()) : ledgerRewind(); } catch { /* best effort */ }
+      return { ok: true, entries, count: c.lines, head: c.prevHash, file: logFile, rewind };
+    }
+  } catch { /* changed meanwhile, or unreadable: the full read below reports it */ }
+  let lines, problem;
+  try { ({ lines, problem } = readLinesP()); } catch (e) { return { ...unreadable(e), entries: [], count: 0, unreadable: true, rewind: { rewound: false } }; }
+  if (problem) return { ok: false, entries: [], count: lines.length, firstBadSeq: 1, error: segmentProblem(problem), head: GENESIS, file: logFile, rewind: { rewound: false } };
   // read-only callers (`session suggest`): an empty log next to a pre-0.6 ledger.json is reported, never imported (the
   // import is a write), and the rewind check reads the cache as it is (readLog would import it too)
   if (readOnly && !lines.length && legacyEntries().length) return { ok: false, legacyOnly: true, entries: [], count: 0, head: GENESIS, file: logFile, error: 'only a pre-0.6 ledger.json', rewind: { rewound: false } };
@@ -1916,7 +2362,7 @@ export function ledgerLive() {
 // and the chain hash the cache recorded for it (hashOf over the entry read). Fail closed: any other content, a short read
 // or a different line count throws, and the cache starts over at once (the next sync() re-reads and re-verifies the file,
 // and the background re-hash listeners, the radar, are told). A spend comes back as the object the day totals hold.
-function liveEntries(c, from, n, end, size, digest) {
+function liveEntries(c, from, n, end, size, digest, { fresh = false } = {}) {
   if (from >= n) return [];
   const fail = (why) => {
     if (cache === c) {
@@ -1927,29 +2373,52 @@ function liveEntries(c, from, n, end, size, digest) {
     throw Object.assign(new Error(`the ledger changed after it was verified (${why}): it is read and verified again`), { code: 'ELEDGERCHANGED' });
   };
   const start = from === 0 ? 0 : c.vOff[from], stop = from === 0 ? size : end;
-  let buf;
-  try {
-    const fd = fs.openSync(logFile, 'r');
-    try { buf = readAt(fd, start, stop - start); } finally { fs.closeSync(fd); }
-  } catch (e) { return fail(`read failed: ${e?.code ?? e?.message}`); }
-  if (buf.length !== stop - start) return fail('shorter than what was verified');
   const whole = from === 0;
-  if (whole && createHash('sha256').update(buf).digest('hex') !== digest) return fail('bytes differ from the ones verified');
-  const out = [], limit = end - start;
-  for (let p = 0, k = from; p < limit;) {
-    const q = buf.indexOf(0x0a, p);
-    if (q < 0 || q >= limit) return fail('a verified line is not where it was');
-    const line = buf.toString('utf8', p, q);
-    p = q + 1;
-    if (!line.trim()) continue;
-    if (k >= n) return fail('more lines than were verified');
-    let e = null;
-    try { if (!overlong(line)) e = JSON.parse(line); } catch { /* below */ }
-    // the whole-prefix digest matched: these are the verified lines themselves; otherwise each is checked against its hash
-    if (!e || typeof e !== 'object' || e.seq !== k + 1 || e.hash !== verifiedHash(c, k) || (!whole && (!hashMatches(e) || !canonicalOk(e, line)))) return fail(`entry ${k + 1}`);
-    out.push(spendObject(c, e) ?? e);
-    k++;
-  }
+  // read in chunks (a large ledger is never held whole, docs/LEDGER-SCALE.md), the logical ledger (segments, then the
+  // active file); the whole-prefix digest is compared once every byte was read, and nothing is returned before
+  let L;
+  try { L = openLedger(c, { strict: true }); } catch (e) { return fail(`read failed: ${e?.code ?? e?.message}`); }
+  if (!L) return fail('read failed: ENOENT');
+  const h = whole ? createHash('sha256') : null;
+  const out = [], limit = end - start, total = stop - start;
+  // one buffer for the whole read (a buffer per chunk is external memory the GC has to account for: on a large ledger
+  // that made the read cost twice the CPU); the part of a line left at its end is moved to its start
+  const buf = Buffer.allocUnsafe(Math.max(1, Math.min(total, INGEST_CHUNK)));
+  let k = from, got = 0, carry = 0;
+  try {
+    while (got < total) {
+      let read;
+      try { read = L.readInto(buf.subarray(carry), start + got, Math.min(buf.length - carry, total - got)); } catch (e) { return fail(`read failed: ${e?.code ?? e?.message}`); }
+      if (!read) break;
+      h?.update(buf.subarray(carry, carry + read));
+      const bufStart = got - carry; // offset (from `start`) of the first byte of buf
+      const avail = carry + read;
+      got += read;
+      let p = 0;
+      for (;;) {
+        if (bufStart + p >= limit) { p = avail; break; }
+        const q = buf.indexOf(0x0a, p);
+        if (q < 0 || q >= avail) break;
+        if (bufStart + q >= limit) return fail('a verified line is not where it was');
+        const line = buf.toString('utf8', p, q);
+        p = q + 1;
+        if (!line.trim()) continue;
+        if (k >= n) return fail('more lines than were verified');
+        let e = null;
+        try { if (!overlong(line)) e = JSON.parse(line); } catch { /* below */ }
+        // the whole-prefix digest is checked below: these are the verified lines themselves; otherwise each is checked against its hash
+        if (!e || typeof e !== 'object' || e.seq !== k + 1 || e.hash !== verifiedHash(c, k) || (!whole && (!hashMatches(e) || !canonicalOk(e, line)))) return fail(`entry ${k + 1}`);
+        out.push(fresh ? e : spendObject(c, e) ?? e);
+        k++;
+      }
+      carry = avail - p;
+      if ((carry > MAX_LINE + 1 || carry === buf.length) && bufStart + p < limit) return fail('a verified line is not where it was');
+      if (carry) buf.copyWithin(0, p, avail);
+    }
+  } finally { L.close(); }
+  if (got !== total) return fail('shorter than what was verified');
+  if (carry && got - carry < limit) return fail('a verified line is not where it was');
+  if (whole && h.digest('hex') !== digest) return fail('bytes differ from the ones verified');
   if (from + out.length !== n) return fail('fewer lines than were verified');
   return out;
 }
@@ -2537,7 +3006,8 @@ export function ledgerPasskeys({ only = null } = {}) {
   // the same reading and per-line checks as ledgerSnapshot (readLines, lineProblem): a ledger that fails verification or
   // went backwards gives null (fail closed)
   let buf;
-  try { buf = fs.readFileSync(logFile); } catch (e) { if (e.code !== 'ENOENT') return null; buf = Buffer.alloc(0); }
+  // (the logical ledger: every sealed segment, then the active file; a missing segment fails the line checks at entry 1)
+  try { const r = readLedgerBytes(); if (r.problem) return null; buf = r.buf; } catch { return null; }
   // the cache's cross-check hashes the bytes it ingested; when that is the length needed here, its digest is reused
   const known = buf.length ? crossCheck(buf) : null;
   const digestOf = (n) => (known && known.bytes === n ? known.hex : createHash('sha256').update(buf.subarray(0, n)).digest('hex'));
@@ -3718,8 +4188,44 @@ export function journalStatus() {
  * @returns {{ok: boolean, entries: number, firstBadSeq?: number, error?: string, head: string, file: string}} head = hash of the last valid entry
  */
 export function verifyLedger() {
-  let lines;
-  try { lines = readLines(); } catch (e) { return unreadable(e); }
+  const v = verifyChain();
+  if (!v.ok) return v;
+  const sg = segmentChecksums();
+  if (!sg) return v;
+  if (sg.problem) return { ...v, ok: false, firstBadSeq: sg.problem.seq, error: sg.problem.error, segments: sg.count };
+  return { ...v, segments: sg.count };
+}
+// A rotated ledger (ledgersegments.js): every sealed segment hashes to the SHA-256 its rotation entry records (the chain
+// already binds every entry in it; this checks the files byte for byte, as an auditor would). Null when not rotated.
+function segmentChecksums() {
+  let found;
+  try { found = ledgerSegments(logFile); } catch (e) { return { count: 0, problem: { seq: 1, error: `a ledger segment cannot be read (${e.code ?? e.message})` } }; }
+  if (!found.segments.length && !found.missing && !found.mismatch) return null;
+  if (found.missing || found.mismatch) return { count: found.segments.length, problem: { seq: 1, error: segmentProblem(found.missing ?? found.mismatch) } };
+  const buf = Buffer.alloc(REVERIFY_CHUNK);
+  for (const x of found.segments) {
+    const h = createHash('sha256');
+    let fd;
+    try {
+      fd = fs.openSync(x.file, 'r');
+      for (let pos = 0; ;) { const n = fs.readSync(fd, buf, 0, buf.length, pos); if (!n) break; h.update(buf.subarray(0, n)); pos += n; }
+    } catch (e) { return { count: found.segments.length, problem: { seq: x.link.seq, error: `ledger segment ${x.name} cannot be read (${e.code ?? e.message})` } }; } finally { if (fd != null) fs.closeSync(fd); }
+    if (h.digest('hex') !== x.link.sha256) return { count: found.segments.length, problem: { seq: x.link.seq, error: `ledger segment ${x.name} does not match the SHA-256 its rotation entry (entry ${x.link.seq}) records` } };
+  }
+  return { count: found.segments.length, problem: null };
+}
+function verifyChain() {
+  // the incremental verifier's result when it covers the whole file (docs/LEDGER-SCALE.md): every line was chain-checked
+  // when it was ingested (the same checks as below, lineProblem), and every byte is re-read now and must hash to what was
+  // ingested; one pass over the bytes instead of a parse and hash of every line. Otherwise (a chain that fails, a last
+  // line without a line break, bytes that changed) the line-by-line check below decides, with its own report.
+  try {
+    const c = sync();
+    if (c.lines && c.chainOk && !c.pend && c.vN === c.lines && bytesStillVerified(c)) return { ok: true, entries: c.lines, head: c.prevHash, file: logFile };
+  } catch { /* the full check below reports it */ }
+  let lines, problem;
+  try { ({ lines, problem } = readLinesP()); } catch (e) { return unreadable(e); }
+  if (problem) return { ok: false, entries: lines.length, firstBadSeq: 1, error: segmentProblem(problem), head: GENESIS, file: logFile };
   let prev = GENESIS;
   for (let i = 0; i < lines.length; i++) {
     let e = null;

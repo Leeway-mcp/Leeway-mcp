@@ -25,7 +25,7 @@ To analyse a request, the extension sends the minimum data needed directly from 
 
 | Service | What is sent | Why |
 |---|---|---|
-| PublicNode RPC (`*.publicnode.com`) | The transaction you are about to sign (from, to, value, calldata) and the chain | Simulate it on current chain state to show asset changes, approvals and reverts |
+| PublicNode RPC (`*.publicnode.com`); on HyperEVM and Elysium the chains' own public RPCs (`rpc.hyperliquid.xyz`, `rpc.elysium.kinetiq.xyz`, `testnet-rpc.elysium.kinetiq.xyz`) | The transaction you are about to sign (from, to, value, calldata) and the chain | Simulate it on current chain state to show asset changes, approvals and reverts |
 | GoPlus Security (`api.gopluslabs.io`) | Token and counterparty addresses involved in the request, or the address you chose to scan | Risk score and phishing / drainer / sanctions reputation |
 | DefiLlama · CoinGecko (`coins.llama.fi` · `api.coingecko.com`) | Token contract addresses and the chain | USD prices for the amounts shown |
 

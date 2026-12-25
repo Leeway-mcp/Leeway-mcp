@@ -14,12 +14,13 @@ export const NATIVE = '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 export const SYSTEM_7708 = '0xfffffffffffffffffffffffffffffffffffffffe';
 export const ADDRESS_RE = /^0x[a-fA-F0-9]{40}$/;
 
-const KYBER_SLUG = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avalanche', robinhood: 'robinhood' };
-const CG_PLATFORM = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum-one', optimism: 'optimistic-ethereum', polygon: 'polygon-pos', bsc: 'binance-smart-chain', avalanche: 'avalanche', robinhood: 'robinhood', gnosis: 'xdai', celo: 'celo', mode: 'mode' };
-const LLAMA_CHAIN = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avax', gnosis: 'xdai', celo: 'celo', mode: 'mode' };
+const KYBER_SLUG = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avalanche', robinhood: 'robinhood', hyperevm: 'hyperevm' };
+const CG_PLATFORM = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum-one', optimism: 'optimistic-ethereum', polygon: 'polygon-pos', bsc: 'binance-smart-chain', avalanche: 'avalanche', robinhood: 'robinhood', gnosis: 'xdai', celo: 'celo', mode: 'mode', hyperevm: 'hyperevm', elysium: 'elysium-kinetiq' };
+const LLAMA_CHAIN = { ethereum: 'ethereum', base: 'base', arbitrum: 'arbitrum', optimism: 'optimism', polygon: 'polygon', bsc: 'bsc', avalanche: 'avax', gnosis: 'xdai', celo: 'celo', mode: 'mode', hyperevm: 'hyperliquid' };
 const KYBER_HEADERS = { 'x-client-id': 'leeway-mcp' };
 // KyberSwap MetaAggregationRouterV2: the only contract a swap route may call. Same address on every
-// supported chain (KyberSwap docs; bytecode and the routes API's routerAddress checked on each chain 2026-12-04).
+// supported chain (KyberSwap docs; bytecode and the routes API's routerAddress checked on each chain 2026-12-04; on
+// hyperevm, routes API slug "hyperevm" and bytecode at the router checked 2026-12-23).
 const KYBER_ROUTER = Object.fromEntries(Object.keys(KYBER_SLUG).map((c) => [c, '0x6131b5fae19ea4f9d964eac0408e4408b66337b5']));
 
 // Third-party coverage gaps, checked live on 2026-12-03. Tools report these as
@@ -29,6 +30,21 @@ const UNSUPPORTED = {
   robinhood: {
     defillama_prices: 'DefiLlama has no price index for Robinhood Chain tokens; ERC-20 prices come from CoinGecko (platform "robinhood") only',
     goplus_approvals: 'the GoPlus approval index does not cover chain 4663 ("Main chain does not exist"); pass `pairs` to read allowances on-chain',
+  },
+  // HyperEVM (999) and Elysium (99901), checked live on 2026-12-23: GoPlus answers "The main chain is not supported" for
+  // both, so scan_token gives the limited on-chain scan. HyperEVM is covered by KyberSwap (slug "hyperevm"), CoinGecko
+  // (platform "hyperevm", chain_identifier 999) and DefiLlama ("hyperliquid"); Elysium by CoinGecko only (platform
+  // "elysium-kinetiq", chain_identifier 99901). DefiLlama's "elysium" key is not used: CoinGecko's "elysium" is another
+  // chain (1339), so the name alone does not say which chain DefiLlama means.
+  hyperevm: {
+    goplus_tokens: 'GoPlus token security does not cover chain 999 ("The main chain is not supported"); scan_token reads on-chain facts only',
+    goplus_approvals: 'the GoPlus approval index does not cover chain 999; pass `pairs` to read allowances on-chain',
+  },
+  elysium: {
+    goplus_tokens: 'GoPlus token security does not cover chain 99901 ("The main chain is not supported"); scan_token reads on-chain facts only',
+    goplus_approvals: 'the GoPlus approval index does not cover chain 99901; pass `pairs` to read allowances on-chain',
+    defillama_prices: 'DefiLlama is not used for Elysium tokens; ERC-20 prices come from CoinGecko (platform "elysium-kinetiq") only',
+    kyberswap: 'KyberSwap has no route API for Elysium',
   },
 };
 export function unsupported(chain, source) {
@@ -57,7 +73,58 @@ const SELECTORS = {
   '0x3593564c': 'execute(bytes,bytes[],uint256) · Uniswap Universal Router', '0xe21fd0e9': 'swap(...) · KyberSwap router',
   '0x12aa3caf': 'swap(...) · 1inch router', '0x42842e0e': 'safeTransferFrom(address,address,uint256)', '0x617ba037': 'supply(...) · Aave v3',
   '0x82ad56cb': 'aggregate3((address,bool,bytes)[]) · Multicall3', '0x6a761202': 'execTransaction(...) · Safe',
+  '0x17938e13': 'sendRawAction(bytes) · HyperCore CoreWriter',
 };
+
+// HyperEVM's CoreWriter (Hyperliquid docs, "Interacting with HyperCore"): sendRawAction(bytes) on 0x3333…3333 emits
+// RawAction(user, data), and HyperCore then runs the action for the HyperCore account of the caller: orders, vault and
+// staking moves, a spot send to any address, a USD class transfer, a new API wallet that trades the account. None of it
+// moves an EVM balance, so a simulation measures $0 for a call that can send every HyperCore balance of the account away
+// (red team rt-hyperevm H-1). Such a call is held for a human whatever its USD value and whatever allowlist names
+// CoreWriter (one method carries every action, so a method pin cannot tell an order from a spot send), no grant, session
+// or intent mandate covers it, and on probation it counts as unpriced (execute.js gate, simulationHolds).
+export const HYPERCORE_WRITER = Object.freeze({ hyperevm: '0x3333333333333333333333333333333333333333' });
+const CORE_ACTIONS = { 1: 'limit order', 2: 'vault transfer', 3: 'token delegate', 4: 'staking deposit', 5: 'staking withdraw', 6: 'spot send', 7: 'USD class transfer', 8: 'finalize EVM contract', 9: 'add API wallet', 10: 'cancel order by oid', 11: 'cancel order by cloid', 12: 'approve builder fee', 13: 'send asset', 14: 'reflect EVM supply change', 15: 'borrow / lend' };
+/** The HyperCore action a sendRawAction(bytes) payload names ("spot send", "action 42"), or why it cannot be read. */
+export function coreActionName(rawHex) {
+  const h = lc(rawHex || '').replace(/^0x/, '');
+  if (h.length < 8 || !/^[0-9a-f]*$/.test(h)) return 'an action that cannot be decoded';
+  const id = parseInt(h.slice(2, 8), 16);
+  return CORE_ACTIONS[id] ? `${CORE_ACTIONS[id]} (action ${id})` : `action ${id}`;
+}
+// the bytes argument of sendRawAction(bytes) calldata, or null
+const rawActionArg = (data) => {
+  const d = lc(data || '0x');
+  if (!d.startsWith('0x17938e13') || d.length < 10 + 128) return null;
+  try {
+    const off = Number(BigInt('0x' + d.slice(10, 74))), at = 10 + off * 2;
+    const len = Number(BigInt('0x' + d.slice(at, at + 64)));
+    const body = d.slice(at + 64, at + 64 + len * 2);
+    return body.length === len * 2 ? '0x' + body : null;
+  } catch { return null; }
+};
+/**
+ * HyperCore actions a transaction asks for on `chain`, for an account it moves: every call to CoreWriter in `calls`
+ * (the agent's own steps) and every CoreWriter log in `logs` whose user is the sender or a measured account (a call an
+ * account or contract makes on the agent's behalf); a log that names no user counts too. [] on any other chain.
+ * @returns {string[]} what each action is, for the warning and the reason
+ */
+export function hyperCoreActions(chain, { calls = [], logs = [], accounts = new Set() } = {}) {
+  const writer = HYPERCORE_WRITER[chain];
+  if (!writer) return [];
+  const out = [];
+  for (const x of calls) if (lc(x.to) === writer) out.push(lc(x.data || '0x') === '0x' ? 'a plain transfer to CoreWriter' : coreActionName(rawActionArg(x.data)));
+  for (const l of logs) {
+    if (lc(l?.address) !== writer) continue;
+    const t1 = l.topics?.[1];
+    const user = typeof t1 === 'string' && /^0x[0-9a-fA-F]{64}$/.test(t1) ? '0x' + lc(t1).slice(26) : null;
+    if (user && !accounts.has(user)) continue;
+    let raw = null;
+    try { const d = lc(l.data || '0x').slice(2); const len = Number(BigInt('0x' + d.slice(64, 128))); raw = '0x' + d.slice(128, 128 + len * 2); } catch { /* undecodable */ }
+    out.push(coreActionName(raw));
+  }
+  return [...new Set(out)];
+}
 
 const T_TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const T_APPROVAL = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
@@ -1639,6 +1706,9 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const nativeTraced = (i) => (sim.all?.[i]?.logs || []).some((l) => lc(l.address) === NATIVE);
   const untracedValue = method === 'eth_simulateV1' && status === 'success' && !plainTransfer && all.some((x, i) => BigInt(x.value) > 0n && !nativeTraced(i));
   if (untracedValue) warn('medium', 'the call sends native value, but the node returned no traced native transfer for it (traceTransfers): the simulation is untraced');
+  // H-1: HyperCore actions (CoreWriter on hyperevm) move funds this simulation cannot see: held for a human, never priced
+  const coreActions = hyperCoreActions(chain, { calls: all, logs, accounts: measured });
+  if (coreActions.length) warn('medium', `HyperCore ${coreActions.join(', ')} through CoreWriter: it runs on HyperCore for the account and can move its HyperCore balances (a spot send to any address, a USD class transfer, an API wallet), none of which this simulation can see. The USD value shown here does not bound it`);
   // An allowance moves nothing when signed, so it is worth $0 at signing time, yet the spender can take up
   // to the approved amount (or the NFTs) later. Any allowance a call grants needs a human, whatever its
   // size; no micro-allowance or spend grant covers it. Only approvals the caller planned itself are
@@ -1689,7 +1759,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
       .map((x) => ctx.contractCallCheck(chain, x.to, x.data, { from, rpc: ctx.rpc })))).filter(Boolean))]
     : [];
   const reputationUnavailable = rep.unavailable.length > 0;
-  const unknownOutflow = unmeasuredBlocks || unattributed.length > 0 || untracedValue;
+  const unknownOutflow = unmeasuredBlocks || unattributed.length > 0 || untracedValue || coreActions.length > 0;
   // The counterparty the allowlist, counterparty budgets and grants are evaluated against: the merchant the caller names,
   // else, for a plain ERC-20 transfer / transferFrom of a curated or host-known token, the decoded recipient (tokenPayee),
   // else the called address
@@ -1784,6 +1854,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   if (unmeasuredBlocks) park(`could not measure account balances (${unmeasured.join('; ')}): what leaves the sender and the accounts it reaches is unknown, so a human decides`);
   if (unattributed.length) park(`a measured balance dropped by more than the traced transfers explain (${unattributed.map(([o, t]) => `${symOf(t)} of ${o === from ? 'the sender' : o}`).join(', ')}): no recipient can be attributed, so a human decides`);
   if (untracedValue) park('the call sends native value but the node did not trace it (no traceTransfers log): the simulation is untraced, so a human decides');
+  if (coreActions.length) park(`HyperCore ${coreActions.join(', ')} through CoreWriter: it can move the account's HyperCore balances, which Leeway cannot measure, so a human decides whatever its USD value (an allowlist entry for CoreWriter does not cover it)`);
   // missing reputation data is never read as "not flagged": a human decides (also when ctx.evaluate ignores it)
   if (reputationUnavailable && policy.decision === 'allow') park('counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute');
   if (approving && policy.decision !== 'deny') {
@@ -1803,7 +1874,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // that only the simulation can know. Every park() above that is not a policy rule has its kind here.
   const simulationHolds = [
     dirty.length && 'dirty_address_args', untracedAccount && 'untraced_account', unmeasuredBlocks && 'unmeasured_balances',
-    unattributed.length && 'unattributed_balance_drop', untracedValue && 'untraced_value', unpriced && 'unpriced', reputationUnavailable && 'reputation_unavailable',
+    unattributed.length && 'unattributed_balance_drop', untracedValue && 'untraced_value', coreActions.length && 'hypercore_action', unpriced && 'unpriced', reputationUnavailable && 'reputation_unavailable',
   ].filter(Boolean);
   if (simulationHolds.length && policy.decision !== 'deny') policy = { ...policy, simulationHolds };
 
@@ -1906,7 +1977,7 @@ const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
  */
 export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 50, sender, fundSender = false, includeTx = false, fundingCalls = [], funding = null }) {
   const slug = KYBER_SLUG[chain];
-  if (!slug) throw new Error(`swaps are not supported on "${chain}"`);
+  if (!slug) throw new Error(`swaps are not supported on "${chain}"${UNSUPPORTED[chain]?.kyberswap ? `: ${UNSUPPORTED[chain].kyberswap}` : ''}`);
   const [tin, tout] = await Promise.all([resolveToken(ctx, chain, sell), resolveToken(ctx, chain, buy)]);
   if (lc(tin.address) === lc(tout.address)) throw new Error('sell and buy tokens are the same');
   const amountIn = parseUnits(amount, tin.decimals);

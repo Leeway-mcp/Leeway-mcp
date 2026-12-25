@@ -40,6 +40,10 @@
 //                                    payments over two wallet MCP servers behind the MCP gateway, then a stop freezes
 //                                    both; offline, throwaway state folder and owner key (trygateway.js, docs/TRY.md)
 //   leeway-mcp init                  interactive setup wizard: writes ~/.leeway-mcp/config.env, prints client configs
+//   leeway-mcp init --template <name>   the same file from an agent template (sane limits for a kind of agent, below)
+//   leeway-mcp template list | show <name> | apply <name> [--dry-run] [--yes] [--loosen]   agent templates: config.env
+//                                    settings for a kind of agent; shown as a diff first, they only tighten unless --loosen
+//                                    (then held until the owner key confirms it; docs/TEMPLATES.md)
 //   leeway-mcp policy check | test <dir> | replay [--since 7d] [--policy file]   policy as code (LEEWAY_POLICY_FILE)
 //   leeway-mcp policy templates | init --template <name>   starting-point policies (examples/policies/templates)
 //   leeway-mcp replay <incident> [--case <id>] [--json] | replay --list [--json]   re-run a public AI-agent money-loss
@@ -76,6 +80,9 @@
 //   leeway-mcp ledger anchor [--seq N] [--chain base-sepolia] [--to 0x..] [--json] | --record | --tx <hash> | --send [--mainnet] [--approval <id>]
 //                                    publish the ledger head in a transaction (dry run by default; testnet by default)
 //   leeway-mcp ledger verify [--json]      recompute the hash chain and check the head marker (same as the MCP tool verify_ledger)
+//   leeway-mcp ledger rotate [--json]      seal the active ledger file into the next segment (docs/LEDGER-SCALE.md)
+//   leeway-mcp ledger join --out <file> [--force] [--json]
+//                                    the rotated ledger as one file, for going back to a version without rotation
 //   leeway-mcp ledger export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]
 //                                    ledger export for accounting and audit, from a verified ledger only (--allow-broken: a
 //                                    marked forensic copy), with a signed manifest next to --out (docs/LEDGER_EXPORT.md)
@@ -133,7 +140,7 @@ import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './conso
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { linkCanApprove } from './team.js';
 import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster, rosterToSign, signRoster, nothingApprovedText, rosterStartWarning, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, vetoText, vetoStartWarning, recordDenyVeto, rosterLegacyNote, rosterToRebind, walkDenyVeto } from './team.js';
-import { recordApproverEvent, ledgerSnapshot, ensureRosterCutover } from './policy.js';
+import { recordApproverEvent, ledgerSnapshot, ensureRosterCutover, rotateLedger, joinLedger } from './policy.js';
 import { handleTeamHttp, proposeRoster, defaultTeamServer, saveTeamServer, fetchServerKey, teamServerKey, remotePending, remoteVote, remoteRoster, remotePropose } from './teamhttp.js';
 import { readTeamLog, formatTeamLog, parseLedger, exitCodeOf, printable, printableText, terminalJson } from './teamlog.js';
 // What the 1.6-1.8 commands (upstream, gateway, ledger anchor, mandate) print: text from the ledger, upstreams.json, a
@@ -162,7 +169,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | try --gateway [--fast] [--json] [--keep] | setup [--project <dir>] | init | init-wallet | key status [--json]|import --from-file <path> [--delete-source]|export --to-file <path>|remove | approvals [<id>] | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | stop [--reason <text>] [--for 30m|2h|1d]|--status [--json] | resume | watch [--json] [--since 2h|today|all] [--no-color] [--no-follow] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|accept-reset [--key-file <file>]|acknowledge-setup [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|anchor [--seq N] [--chain <name>] [--to 0x..] [--record|--tx <hash>|--send [--mainnet] [--approval <id>]] [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | gateway | upstream list [--json]|add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--no-pin] [--replace]|remove <name>|adopt [<name>...]|test [<name>] [--json] [--stderr] [--accept-schema]|presets [list|show <name>|apply <name> [--name <upstream>] [--via stdio|http] [--replace [--confirm-unverified]]]|report [--days N] [--json] | doctor [--health] | isolate [--mode docker|user] [--client claude-code|cursor|vscode|windsurf] [--config <file>] [--name <entry>] [--port 3333] [--dir <dir>] [--image <ref>|--build [--i-know]] [--package <npm spec>] [--node <path>] [--carry-owner] [--force] [--dry-run] [--yes] | isolate --undo [--dry-run] [--yes] [--force] | allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]... [--max-requests 200] [--json] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | merchant init|sign|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | try --gateway [--fast] [--json] [--keep] | setup [--project <dir>] | init [--template <name> [--dry-run] [--yes]] | template list [--json]|show <name> [--json]|apply <name> [--dry-run] [--yes] [--loosen] [--json] | init-wallet | key status [--json]|import --from-file <path> [--delete-source]|export --to-file <path>|remove | approvals [<id>] | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | stop [--reason <text>] [--for 30m|2h|1d]|--status [--json] | resume | watch [--json] [--since 2h|today|all] [--no-color] [--no-follow] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|accept-reset [--key-file <file>]|acknowledge-setup [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|rotate [--json]|join --out <file> [--force] [--json]|anchor [--seq N] [--chain <name>] [--to 0x..] [--record|--tx <hash>|--send [--mainnet] [--approval <id>]] [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | gateway | upstream list [--json]|add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--no-pin] [--replace]|remove <name>|adopt [<name>...]|test [<name>] [--json] [--stderr] [--accept-schema]|presets [list|show <name>|apply <name> [--name <upstream>] [--via stdio|http] [--replace [--confirm-unverified]]]|report [--days N] [--json] | doctor [--health] | isolate [--mode docker|user] [--client claude-code|cursor|vscode|windsurf] [--config <file>] [--name <entry>] [--port 3333] [--dir <dir>] [--image <ref>|--build [--i-know]] [--package <npm spec>] [--node <path>] [--carry-owner] [--force] [--dry-run] [--yes] | isolate --undo [--dry-run] [--yes] [--force] | allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]... [--max-requests 200] [--json] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | merchant init|sign|keys|verify | --version]';
 const TEAM_SIGN_USAGE = [
   'usage: leeway-mcp team sign [--entry <ledger entry>]',
   '  owner only, in your own terminal: when the team roster chain does not verify (`leeway-mcp team log`, `doctor`), records',
@@ -209,7 +216,7 @@ const sessionUsage = () => [
 const USAGE_EXIT = 2;
 const exitFor = (msg) => (/(^|\n)usage: leeway-mcp /.test(String(msg ?? '')) ? USAGE_EXIT : 1);
 function failCli(msg, print = console.error) { print(msg); process.exit(exitFor(msg)); }
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'init-wallet', 'key', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'isolate', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'template', 'init-wallet', 'key', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'isolate', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(USAGE_EXIT);
@@ -533,6 +540,28 @@ async function teamGrantCli(subject, sub, server) {
   }
   for (const me of signers) p = voteTeamGrant(id, sub, { approver: me.id, signer: me.key, by: `cli:${me.id}` });
   console.log(doneLine(p));
+}
+
+// agent templates: the CLI, with the environment Leeway started with (before the config file) and a read-only view of the
+// anchored owner state (`--loosen` is offered only when the owner state can hold the change for the owner's confirmation)
+async function runTemplateCli(args, { init = false } = {}) {
+  const T = await import('./agenttemplates.js');
+  const { loaded } = await import('./configfile.js');
+  const OS = await import('./ownerstate.js');
+  const TR = await import('./ownertrust.js');
+  T.setOwnerStateReader(() => {
+    const records = OS.readRecords().records;
+    const f = OS.fold(records);
+    if (!f.accepted) return { anchored: false, mode: null, telegram: null, held: 0, probation: false, telegramConfirms: false };
+    // 1.9.0 probation (ownertrust.js): `owner-key confirm` refuses a loosening while the owner key is on probation; only a
+    // Telegram owner chat anchored before that key can confirm one. Unreadable trust counts as probation (fail closed:
+    // --loosen is then refused, never promised a confirmation that cannot happen)
+    let t = null;
+    try { t = TR.ownerTrust({ records }); } catch { t = null; }
+    const probation = t ? Boolean(t.probation) : true;
+    return { anchored: true, mode: f.accepted.owner?.mode ?? null, telegram: f.accepted.telegram ?? null, held: f.held.size, probation, telegramConfirms: probation && Boolean(t?.telegramCounts && t?.telegramAnchored) };
+  });
+  return T.templateCli(args, { envBefore: loaded.envBefore ?? process.env, init });
 }
 
 switch (cmd) {
@@ -1465,10 +1494,32 @@ switch (cmd) {
       const v = verifyLedgerFull();
       if (argv.includes('--json')) console.log(JSON.stringify(v, null, 2));
       // a marker behind the ledger is said, as doctor says it, never as "matches" (hands-on review 1.5.0, P3-10)
-      else if (v.ok) console.log(`ledger OK: ${v.entries} entries, hash chain intact, head ${v.head} (entry ${v.entries}), ${v.head_marker_behind > 0 ? `but ${v.warning}` : v.head_marker ? 'head marker matches' : 'no head marker yet (ledger.head.json is written with the next ledger entry)'}\n  ${v.file}`);
+      else if (v.ok) console.log(`ledger OK: ${v.entries} entries, hash chain intact, head ${v.head} (entry ${v.entries}), ${v.head_marker_behind > 0 ? `but ${v.warning}` : v.head_marker ? 'head marker matches' : 'no head marker yet (ledger.head.json is written with the next ledger entry)'}${v.segments ? `, ${v.segments} sealed segment${v.segments === 1 ? '' : 's'} (each matches its checksum)` : ''}\n  ${v.file}`);
       else if (!v.chain_ok) console.error(`LEDGER FAILS VERIFICATION at entry ${v.firstBadSeq}: ${v.error}\n  ${v.file}\n  restore it from a backup; never edit it by hand`);
       else console.error(`LEDGER WENT BACKWARDS: ${v.rewind.detail}\n  ${v.file}\n  the chain of the ${v.entries} entries present verifies (head ${v.head}), but entries are missing or replaced.\n  ${v.rewind.fix ?? 'Restore the newest ledger.jsonl and ledger.head.json from a backup, or run `leeway-mcp ledger acknowledge-rewind` in a terminal'}\n  A truncated tail whose head marker was rewritten too is only detectable against a copy of the head kept elsewhere: compare with the head line you exported (docs/LEDGER_EXPORT.md)`);
       if (!v.ok) process.exitCode = 1;
+      break;
+    }
+    if (argv[1] === 'rotate') {
+      // seal the active ledger file into the next segment now (docs/LEDGER-SCALE.md); the chain, the head marker and every
+      // check stay as they were. No owner key needed: a rotation adds an entry that changes no state
+      try {
+        const r = rotateLedger({ by: 'cli' });
+        if (argv.includes('--json')) console.log(JSON.stringify(r ? { rotated: true, entry: r.seq, segment: r.segment } : { rotated: false }, null, 2));
+        else if (!r) console.log('Nothing to rotate: the active ledger file holds no entry since the last rotation.');
+        else console.log(`Ledger rotated: entries ${r.segment.firstSeq} to ${r.segment.lastSeq} sealed in ${r.segment.name} (${r.segment.bytes} bytes, sha256 ${r.segment.sha256}); entry ${r.seq} records it.`);
+      } catch (e) { console.error(e.message); process.exit(1); }
+      break;
+    }
+    if (argv[1] === 'join') {
+      // the rotated ledger as one file (for a version before rotation existed; docs/LEDGER-SCALE.md); the ledger is unchanged
+      try {
+        const out = opt('out');
+        if (!out) throw new Error('usage: leeway-mcp ledger join --out <file> [--force] [--json]');
+        const r = joinLedger(out, { force: argv.includes('--force') });
+        if (argv.includes('--json')) console.log(JSON.stringify(r, null, 2));
+        else console.log(`Wrote ${r.file}: ${r.entries} entries (${r.bytes} bytes) from ${r.segments} sealed segment${r.segments === 1 ? '' : 's'} and the active file, verified.\n  To use it with an older leeway-mcp: stop the server, put it in place of ledger.jsonl, and move the ledger.segments folder away.`);
+      } catch (e) { console.error(e.message); process.exit(1); }
       break;
     }
     if (argv[1] === 'anchor') {
@@ -1606,7 +1657,7 @@ switch (cmd) {
     }
     // owner-only recovery after the ledger went backwards: needs a terminal, and the owner passphrase when an owner key is set
     try {
-      if (argv[1] !== 'acknowledge-rewind') throw new Error('usage: leeway-mcp ledger acknowledge-rewind | verify [--json] | anchor [--seq N] [--record | --tx <hash> | --send] | export --format csv|json|ndjson|pdf [--since|--from] [--until|--to] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken] | verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned]');
+      if (argv[1] !== 'acknowledge-rewind') throw new Error('usage: leeway-mcp ledger acknowledge-rewind | verify [--json] | rotate [--json] | join --out <file> [--force] [--json] | anchor [--seq N] [--record | --tx <hash> | --send] | export --format csv|json|ndjson|pdf [--since|--from] [--until|--to] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken] | verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned]');
       if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('acknowledge-rewind is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
       // the head pinned in the Telegram owner chat counts too (tganchor.js): a rewind only it shows is acknowledged here
       if (anchorConfigured()) { const a = await checkAnchor(); if (a.state !== 'checked') console.error(`Telegram ledger anchor: ${a.state}: ${a.detail}${a.state === 'unreachable' ? ' (checked against the local head copies only)' : ''}`); }
@@ -2118,8 +2169,21 @@ switch (cmd) {
     break;
   }
   case 'init': {
+    // `init --template <name>`: the config file from an agent template (agenttemplates.js), shown as a diff first
+    if (argv.includes('--template')) {
+      const i = argv.indexOf('--template');
+      const name = argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : null;
+      if (!name) { console.error('usage: leeway-mcp init --template <name> [--dry-run] [--yes]   (the templates: leeway-mcp template list)'); process.exitCode = 2; break; }
+      process.exitCode = await runTemplateCli(['apply', name, ...argv.slice(1).filter((a, j) => j !== i - 1 && j !== i)], { init: true });
+      break;
+    }
     const { wizardMain } = await import('./init.js');
     process.exitCode = await wizardMain();
+    break;
+  }
+  case 'template': {
+    // agent templates (agenttemplates.js): list, show, apply to config.env (docs/TEMPLATES.md)
+    process.exitCode = await runTemplateCli(argv.slice(1));
     break;
   }
   case 'allowances': {

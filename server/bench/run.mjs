@@ -15,7 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { RESULT_TAG, benchEnv, cpuBusy, machineInfo } from './lib.mjs';
+import { RESULT_TAG, benchEnv, cpuBusy, machineInfo, confirmCeilings } from './lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -70,23 +70,28 @@ const pkg = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'package.json'), 'u
 const report = { suite: 'leeway-bench', leeway: pkg.version, git: gitHead, date: new Date().toISOString(), mode: quick ? 'quick' : 'full', runs, seed, machine: machineInfo(), load: [], results: [] };
 say(`leeway-bench ${report.mode}: ${jobs.length} scenario(s) x ${runs} run(s), ${report.machine.cpu}, ${report.machine.logical_cpus} logical CPUs, ${report.machine.ram_gb} GB RAM, ${report.machine.os}, Node ${report.machine.node}`);
 
+// One scenario job in its own process and a fresh state folder. A scenario that fails or stalls (a machine paging under
+// memory pressure) is tried once more in a fresh folder; a second failure is returned (the suite goes on, exit code 1).
+function runJob(file, label, args, nodeFlags, tag) {
+  let out = null, t0 = 0, why = '';
+  for (let attempt = 1; attempt <= 2 && !out; attempt++) {
+    const dir = path.join(root, `${tag}-${label.replace(/\W+/g, '-')}-a${attempt}`);
+    fs.mkdirSync(dir, { recursive: true });
+    t0 = Date.now();
+    const res = spawnSync(process.execPath, [...nodeFlags, path.join(HERE, 'scenarios', `${file}.mjs`), JSON.stringify({ seed, verbose: true, ...args })], { cwd: path.join(HERE, '..'), env: benchEnv(dir), encoding: 'utf8', maxBuffer: 64 * 2 ** 20, timeout: (quick ? 2 : 10) * 60_000 });
+    const line = (res.stdout || '').split('\n').find((l) => l.startsWith(RESULT_TAG));
+    if (res.status === 0 && line) out = JSON.parse(line.slice(RESULT_TAG.length));
+    else { why = `exit ${res.status ?? res.signal} after ${((Date.now() - t0) / 1000).toFixed(0)} s: ${(res.stderr || '').slice(-3000)}`; say(`  ${label}: attempt ${attempt} failed (${why})`); }
+  }
+  return { out, t0, why };
+}
+
 const started = Date.now();
 for (let r = 1; r <= runs; r++) {
   const before = { cpu_busy_pct: await cpuBusy(quick ? 300 : 2000), free_ram_gb: Number((os.freemem() / 2 ** 30).toFixed(1)) };
   say(`run ${r}/${runs}: background CPU busy ${before.cpu_busy_pct}%, free RAM ${before.free_ram_gb} GB`);
   for (const [file, label, args, nodeFlags = []] of jobs) {
-    // a scenario that fails or stalls (a machine paging under memory pressure) is tried once more in a fresh folder;
-    // a second failure is reported and the suite goes on (exit code 1 at the end)
-    let out = null, t0 = 0, why = '';
-    for (let attempt = 1; attempt <= 2 && !out; attempt++) {
-      const dir = path.join(root, `r${r}-${label.replace(/\W+/g, '-')}-a${attempt}`);
-      fs.mkdirSync(dir, { recursive: true });
-      t0 = Date.now();
-      const res = spawnSync(process.execPath, [...nodeFlags, path.join(HERE, 'scenarios', `${file}.mjs`), JSON.stringify({ seed, verbose: true, ...args })], { cwd: path.join(HERE, '..'), env: benchEnv(dir), encoding: 'utf8', maxBuffer: 64 * 2 ** 20, timeout: (quick ? 2 : 10) * 60_000 });
-      const line = (res.stdout || '').split('\n').find((l) => l.startsWith(RESULT_TAG));
-      if (res.status === 0 && line) out = JSON.parse(line.slice(RESULT_TAG.length));
-      else { why = `exit ${res.status ?? res.signal} after ${((Date.now() - t0) / 1000).toFixed(0)} s: ${(res.stderr || '').slice(-3000)}`; say(`  ${label}: attempt ${attempt} failed (${why})`); }
-    }
+    const { out, t0, why } = runJob(file, label, args, nodeFlags, `r${r}`);
     if (!out) { report.failures = [...(report.failures ?? []), { run: r, label, error: why.slice(0, 3000) }]; continue; }
     report.results.push({ run: r, label, wall_s: Number(((Date.now() - t0) / 1000).toFixed(1)), free_ram_gb_after: Number((os.freemem() / 2 ** 30).toFixed(1)), ...out });
     say(`  ${label.padEnd(22)} ${((Date.now() - t0) / 1000).toFixed(1)} s`);
@@ -94,7 +99,7 @@ for (let r = 1; r <= runs; r++) {
   report.load.push({ run: r, before, after: { cpu_busy_pct: await cpuBusy(quick ? 300 : 2000), free_ram_gb: Number((os.freemem() / 2 ** 30).toFixed(1)) } });
 }
 report.wall_s = Number(((Date.now() - started) / 1000).toFixed(1));
-if (!flag('keep')) { try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ } }
+const cleanUp = () => { if (!flag('keep')) { try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ } } };
 
 /* ---------------- summary: one row per metric, the median of each run's numbers, and the spread of the medians ---------------- */
 const median = (xs) => { const s = [...xs].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -144,16 +149,23 @@ if (outDir) {
 }
 
 /* ---------------- --check: a regression gate for npm test, generous on purpose ---------------- */
+// A ceiling is about 10x a laptop median, which catches a code regression, but not a machine that is saturated by
+// other work: on a busy machine every wake-up from a file call (a blocking fsync, each hop of an async read) waits for
+// a scheduler time slice, about 15.6 ms on Windows, so a metric made of a few such waits measures the machine's load,
+// not the code (policy 1000 reverify_bg, four async hops: 2.8 ms, then 78 ms in the next run of the same code with
+// every core busy; idempotency record, two fsyncs: 130 ms once in a full-suite run, 7.5 to 8.6 ms alone). A code
+// regression is a property of the code and shows in every run; load does not. So a ceiling breach is confirmed by
+// running that scenario again, up to CONFIRM_RUNS times in fresh processes, and the check fails only when the best
+// median of all runs is still above the ceiling. The ceilings are not changed.
+const CONFIRM_RUNS = 3;
 if (check) {
   const ceilings = JSON.parse(fs.readFileSync(path.join(HERE, 'thresholds.json'), 'utf8')).ceilings_ms;
-  const bad = [];
-  for (const x of report.summary) {
-    const c = ceilings[`${x.label}|${x.metric}`];
-    if (c != null && x.median_ms > c) bad.push(`${x.label} ${x.metric}: median ${x.median_ms} ms > ceiling ${c} ms`);
-  }
+  const { failed: bad, confirmed } = await confirmCeilings({ summary: report.summary, ceilings, jobs, runs: CONFIRM_RUNS, say,
+    rerun: (job, i) => runJob(job[0], job[1], job[2], job[3] ?? [], `confirm${i}`).out });
   const missing = Object.keys(ceilings).filter((k) => !rows.has(k));
   if (missing.length && !only) bad.push(`no result for: ${missing.join(', ')}`);
-  if (bad.length) { say(`\nbench --check FAILED (a ceiling is about 10x the median measured on a laptop):\n  ${bad.join('\n  ')}`); process.exit(1); }
-  say(`bench --check: ${Object.keys(ceilings).length} ceilings, all medians below (about 10x headroom)`);
-}
+  cleanUp();
+  if (bad.length) { say(`\nbench --check FAILED (a ceiling is about 10x the median measured on a laptop; the best of ${CONFIRM_RUNS + 1} runs counts):\n  ${bad.join('\n  ')}`); process.exit(1); }
+  say(`bench --check: ${Object.keys(ceilings).length} ceilings, all medians below (about 10x headroom)${confirmed.length ? `; ${confirmed.length} first-run breach(es) did not repeat (machine load, not code): ${confirmed.join('; ')}` : ''}`);
+} else cleanUp();
 if (report.failures?.length) { say(`\n${report.failures.length} scenario run(s) failed twice: ${report.failures.map((f) => `${f.label} (run ${f.run})`).join(', ')}`); process.exit(1); }

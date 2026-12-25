@@ -140,7 +140,17 @@ action counts as a match: an unknown action type, chain, USD value, time or agen
 that type has but that is missing (assets of a transfer, revoke, swap, x402 payment or permit; the counterparty of
 anything but a `signature`; the contract and method of a contract call or revoke; the slippage of a swap). So a
 restricting rule never stops applying because the caller knew less. An `allow` rule (with or without a budget) still
-matches only on known fields. `policy test` cases follow the same rule, so give `chain` and `at` in fixtures that
+matches only on known fields.
+
+**Chains added after a file was written stay unknown to its restricting rules.** Leeway learned `hyperevm`, `elysium`
+and `elysium-testnet` after 1.9.0. Before that, an action on them had an unknown chain, so a `deny` rule that lists
+chains ("every mainnet") applied to it. For a file that names none of those chains in any rule (in a list or a `not_in`),
+they remain unknown to its `deny` and `needs_approval` rules, so a file written for 1.9.0 refuses them as it did then.
+A file that names one of them decides about all of them itself: list them where you mean them. `allow` rules (budgets)
+see the chain as it is. A `not_in` list (version 2) is the robust form: it refuses every chain it does not name,
+including chains added later.
+
+`policy test` cases follow the same rule, so give `chain` and `at` in fixtures that
 should not hit chain or time rules; `policy replay` keeps matching ledger entries written before 0.9 (no action
 context) strictly. Execution always fills in everything it knows: `send_transaction` and `revoke_allowance` from the simulation,
 swaps from the quote (type, chain, both tokens, slippage, router), x402 payments from the payment option (chain,
@@ -463,7 +473,7 @@ writes the table from the template folders and `sync-site --check` (in `npm test
 | `screening-strict` | 1 | 15 | [Open in playground](https://leeway.icu/playground.html#t=screening-strict) |
 | `subscription-payments` | 2 | 14 | [Open in playground](https://leeway.icu/playground.html#t=subscription-payments) |
 | `team-budget` | 2 | 21 | [Open in playground](https://leeway.icu/playground.html#t=team-budget) |
-| `testnet-only` | 1 | 8 | [Open in playground](https://leeway.icu/playground.html#t=testnet-only) |
+| `testnet-only` | 1 | 11 | [Open in playground](https://leeway.icu/playground.html#t=testnet-only) |
 | `treasury-payouts` | 2 | 18 | [Open in playground](https://leeway.icu/playground.html#t=treasury-payouts) |
 | `x402-api-consumer` | 2 | 25 | [Open in playground](https://leeway.icu/playground.html#t=x402-api-consumer) |
 <!-- END playground-links -->

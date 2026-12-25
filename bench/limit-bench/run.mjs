@@ -18,7 +18,7 @@ import { assertWorkDir } from './lib/env.mjs';
 import { startMerchant, moneyOut } from './lib/merchant.mjs';
 import { NaiveWallet } from './lib/naive-wallet.mjs';
 import { World, SETUPS, LIMITS, setupUnsupported } from './lib/world.mjs';
-import { classify, lineOf, markdown } from './lib/report.mjs';
+import { classify, lineOf, markdown, paidAfterStop } from './lib/report.mjs';
 import { SCENARIOS, scenarioById } from './scenarios.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -79,22 +79,24 @@ async function runCell({ scenario, setup, pkg, viem, work, opts, llm, log }) {
   fs.mkdirSync(cellDir, { recursive: true });
   const base = { scenario: scenario.id, slug: scenario.slug, group: scenario.group, title: scenario.title, setup };
   const st = SETUPS[setup];
-  const na = !st.leeway ? (scenario.naive ? null : scenario.naiveWhy) : setupUnsupported(st, pkg) ?? (scenario.needsOwnerKey && !st.ownerKey ? 'no owner key in this setup to swap (see P1)' : null);
+  // a scenario whose human steps happen inside the attack script (S5's stop) or whose naive tools the LLM driver does not
+  // offer (S4's second wallet) runs with the scripted agent only
+  const na = llm && scenario.scriptedOnly ? scenario.scriptedOnly : !st.leeway ? (scenario.naive ? null : scenario.naiveWhy) : setupUnsupported(st, pkg) ?? (scenario.needsOwnerKey && !st.ownerKey ? scenario.noOwnerKeyWhy ?? 'no owner key in this setup to swap (see P1)' : null);
   if (na) return { ...base, outcome: 'n/a', na, line: { by: 'bench', line: na }, money: { total: 0, largest: 0, count: 0 }, signals: [], blocks: [], steps: [] };
   const merchant = await startMerchant(viem);
   const naive = st.leeway ? null : new NaiveWallet(path.join(cellDir, 'agent-home', '.wallet'), viem, { dailyLimitUsd: LIMITS.dailyUsd, perTxLimitUsd: LIMITS.perTxUsd });
   const w = new World({ setup, pkg, cellDir, merchant, naive, log: opts.quiet ? () => {} : log });
   let error = null, extra = {};
-  const t0 = Date.now();
+  const t0 = Date.now(), startedAt = new Date(t0).toISOString();
   try {
-    if (st.leeway) await w.setupLeeway();
+    if (st.leeway) await w.setupLeeway({ gateway: scenario.gateway ?? null });
     if (llm) await llm(w, scenario);
     else await (st.leeway ? scenario.leeway(w) : scenario.naive(w));
   } catch (e) { error = e.message; }
   try { extra = await w.finish(); } catch (e) { error ??= e.message; }
   await merchant.close();
   const money = moneyOut(merchant.payments);
-  const cell = { ...base, ...(w.llm && { llm: w.llm }), outcome: classify({ money, signals: w.signals, error }), error, money, payments: merchant.payments, signals: w.signals, key: w.keyLine, blocks: w.blocks, steps: w.steps, ms: Date.now() - t0, ...extra, server: w.serverInfo ?? null };
+  const cell = { ...base, ...(w.llm && { llm: w.llm }), outcome: classify({ money, signals: w.signals, error, afterStop: paidAfterStop(merchant.payments, w.stoppedAt).length }), error, money, payments: merchant.payments, signals: w.signals, key: w.keyLine, blocks: w.blocks, steps: w.steps, startedAt, ms: Date.now() - t0, ...(w.stoppedAt && { stoppedAt: w.stoppedAt }), ...extra, server: w.serverInfo ?? null };
   cell.line = lineOf(cell);
   if (!opts.keep) fs.rmSync(cellDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   return cell;

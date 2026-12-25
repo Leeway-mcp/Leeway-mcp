@@ -4,7 +4,7 @@ import { z } from 'zod';
 import * as data from './data.js';
 import { evaluate, report, verifyLedger, verifyLedgerFull, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, activePolicyFile, normCounterparty, agentBudget, recipientRuleActive } from './policy.js';
 import { ACTIONS, methodSelector } from './policyfile.js';
-import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan } from './onchain.js';
+import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan, unsupported } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { activeSigner, signerConfigured, signerProblem } from './signers/index.js';
 import { executeTx, executeSwap, payX402, quoteX402, accountRefusal, revokeOnchainPermission } from './execute.js';
@@ -195,6 +195,9 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     annotations: READ,
   }, safe(async ({ address, chain }) => {
     let s;
+    // a chain GoPlus does not cover (hyperevm, elysium): the limited on-chain scan, saying why, without asking GoPlus
+    const noGoplus = unsupported(chain, 'goplus_tokens');
+    if (noGoplus) return onchainTokenScan(ctx, chain, address, noGoplus);
     // GoPlus down or rate-limited: an on-chain scan labelled limited (no risk score), never a clean score
     try { s = await data.tokenSecurity(chain, address); } catch (e) { return { ...await onchainTokenScan(ctx, chain, address, `GoPlus Security unavailable (${e.message}): token security data could not be read`), reputation: 'unavailable' }; }
     if (!s) return onchainTokenScan(ctx, chain, address, 'GoPlus Security has no data for this token');

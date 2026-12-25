@@ -161,3 +161,35 @@ export async function rssOfPid(pid) {
 }
 
 export const mb = (bytes) => Number((bytes / 2 ** 20).toFixed(1));
+
+/**
+ * The --check verdict with confirm runs (bench/run.mjs explains why): every metric whose median is above its ceiling
+ * gets its scenario job run again (`rerun(job, i)` returns the scenario's result or null), up to `runs` times, stopping
+ * once each breached metric of that job has a run below its ceiling. A metric fails only when the best (lowest) median
+ * of the first run and every confirm run is still above the ceiling: a code regression shows in every run, machine
+ * load does not. Returns { failed: [lines], confirmed: [lines for breaches that did not repeat] }.
+ */
+export async function confirmCeilings({ summary, ceilings, jobs, runs, rerun, say = () => {} }) {
+  const byLabel = new Map();
+  for (const x of summary) {
+    const c = ceilings[`${x.label}|${x.metric}`];
+    if (c == null || !(x.median_ms > c)) continue;
+    if (!byLabel.has(x.label)) byLabel.set(x.label, []);
+    byLabel.get(x.label).push({ metric: x.metric, ceiling: c, medians: [x.median_ms] });
+  }
+  const failed = [], confirmed = [];
+  for (const [label, breaches] of byLabel) {
+    const job = jobs.find((j) => j[1] === label);
+    const best = (b) => Math.min(...b.medians);
+    for (let i = 1; job && i <= runs && breaches.some((b) => best(b) > b.ceiling); i++) {
+      say(`  ${label}: ${breaches.map((b) => `${b.metric} ${b.medians.at(-1)} ms`).join(', ')} above the ceiling: confirm run ${i}/${runs}`);
+      const out = await rerun(job, i);
+      for (const b of breaches) { const m = out?.metrics?.[b.metric]?.median_ms; if (typeof m === 'number') b.medians.push(m); }
+    }
+    for (const b of breaches) {
+      const line = `${label} ${b.metric}: medians ${b.medians.join(', ')} ms, ceiling ${b.ceiling} ms`;
+      (best(b) > b.ceiling ? failed : confirmed).push(line);
+    }
+  }
+  return { failed, confirmed };
+}

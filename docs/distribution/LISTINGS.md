@@ -67,7 +67,7 @@ Sources (2026-12-21): `node server/scripts/check-listings.mjs --version 1.5.3` (
 | License | MIT |
 | API keys needed | None |
 | Tools | **36** with the default `full` profile: 22 read-only, 4 Equity Rails (read-only), 10 execution and approvals. The `readonly` profile lists 26 and none can sign. Two more (`onchain_limits`, `revoke_onchain_permission`) appear only with the opt-in `LEEWAY_ONCHAIN_LIMITS` |
-| Chains | Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, plus Base Sepolia, Sepolia and Polygon Amoy testnets |
+| Chains | Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Avalanche, Robinhood Chain, HyperEVM, Elysium, plus Base Sepolia, Sepolia, Polygon Amoy and Elysium testnets |
 | Default safety | Signs only on Base Sepolia until the owner enables a chain. `LEEWAY_EXECUTION=off` disables every signing tool, and the one-click installs and the plugin start with the `readonly` profile |
 | Repository | https://github.com/Leeway-mcp/Leeway-mcp (server in `server/`) |
 | Website / docs | https://leeway.icu/ · https://leeway.icu/docs.html |

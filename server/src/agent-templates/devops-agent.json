@@ -1,0 +1,77 @@
+{
+  "schema": "leeway-agent-template/v1",
+  "name": "devops-agent",
+  "title": "DevOps agent: capped cloud and API spend, a budget per provider",
+  "for": "An agent that pays for cloud and API usage (compute, build minutes, paid APIs) over x402, with a daily budget per provider, and that may loop: retries and runaway jobs stop early.",
+  "settings": {
+    "LEEWAY_PROFILE": {
+      "value": "payments",
+      "why": "The read-only tools plus x402_pay and the approval status tools. No send_transaction or execute_swap: the agent pays providers, it does not move tokens."
+    },
+    "LEEWAY_MICRO_ALLOWANCE_USD": {
+      "value": "0.25",
+      "why": "A charge of up to 25 cents is paid without asking you; anything above it waits for your approval (LEEWAY_REQUIRE_APPROVAL is on by default) or a budget session you started."
+    },
+    "LEEWAY_MICRO_DAILY_USD": {
+      "value": "2",
+      "why": "At most $2 a UTC day of those unattended charges."
+    },
+    "LEEWAY_PER_TX_LIMIT_USD": {
+      "value": "10",
+      "why": "A charge above $10 is over the per-transaction limit and asks you; a budget session or grant you start can cover it."
+    },
+    "LEEWAY_DAILY_LIMIT_USD": {
+      "value": "25",
+      "why": "Everything together, $25 a UTC day; above it, you decide. The caps for grants, budget sessions and intent mandates follow it."
+    },
+    "LEEWAY_HARD_CAP_USD": {
+      "value": "50",
+      "why": "A single charge above $50 is refused outright, even with an approval."
+    },
+    "LEEWAY_MAX_TX_PER_HOUR": {
+      "value": "10",
+      "why": "More than 10 payments in an hour surface to you: a retry loop stops instead of paying again and again."
+    },
+    "LEEWAY_MAX_MICRO_PER_HOUR": {
+      "value": "6",
+      "why": "More than 6 micro-payments in an hour surface to you too."
+    },
+    "LEEWAY_NEW_RECIPIENT": {
+      "value": "approve",
+      "why": "The first payment to a provider or pay-to address you never dealt with is parked for you, whatever its size; a budget session or grant never covers it."
+    },
+    "LEEWAY_RADAR_PAUSE_ON": {
+      "value": "spend_spike,denial_burst",
+      "why": "When the spend radar sees a spike or a burst of refusals (a job hammering a paid endpoint), every payment that would pass asks you for an hour instead."
+    },
+    "LEEWAY_GRANT_MAX_HOURS": {
+      "value": "8",
+      "why": "A spend grant lasts a working day at most."
+    },
+    "LEEWAY_SESSION_MAX_HOURS": {
+      "value": "8",
+      "why": "A budget session lasts a working day at most."
+    }
+  },
+  "prompts": [
+    {
+      "key": "LEEWAY_COUNTERPARTY_LIMITS",
+      "flag": "providers",
+      "kind": "budgets",
+      "question": "A daily budget per provider: host=USD (api.cloud.example=10), comma-separated; Enter for none",
+      "why": "Each provider gets its own daily budget; a payment above what is left of it asks you.",
+      "required": false
+    }
+  ],
+  "companions": [
+    {
+      "kind": "policy-template",
+      "name": "x402-api-consumer",
+      "why": "Optional: a policy file that refuses everything but x402, allows only the provider hosts you list and gives each a per-call and daily budget. Replace its placeholder hosts first."
+    }
+  ],
+  "not_covered": [
+    "Cloud bills paid outside Leeway (a card on file at the provider): Leeway only limits what the agent pays through it.",
+    "Signing on Base mainnet: a config file can only narrow LEEWAY_EXECUTION_CHAINS (base-sepolia by default). Add LEEWAY_EXECUTION_CHAINS=base to the MCP client config env yourself; once Leeway has started, that change is held until you confirm it with your owner key."
+  ]
+}

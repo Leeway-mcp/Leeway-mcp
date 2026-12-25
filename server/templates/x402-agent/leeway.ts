@@ -24,7 +24,7 @@ import { CHAIN, ALLOW_MAINNET, OWNER_PUBKEY } from './settings.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** Testnets Leeway knows. Any other chain name counts as a mainnet. */
-export const TESTNETS: readonly string[] = Object.freeze(['base-sepolia', 'sepolia', 'polygon-amoy']);
+export const TESTNETS: readonly string[] = Object.freeze(['base-sepolia', 'sepolia', 'polygon-amoy', 'elysium-testnet']);
 
 /** Refuses a mainnet chain unless settings.ts says ALLOW_MAINNET = true (exactly true). */
 export function assertChain(chain: unknown = CHAIN, allowMainnet: unknown = ALLOW_MAINNET): string {

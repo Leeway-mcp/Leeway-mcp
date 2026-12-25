@@ -42,7 +42,7 @@ they point at leeway.icu (the page is part of the 1.2.0 site; from a checkout, s
 | `screening-strict` | 1 | 15 | [Open in playground](https://leeway.icu/playground.html#t=screening-strict) |
 | `subscription-payments` | 2 | 14 | [Open in playground](https://leeway.icu/playground.html#t=subscription-payments) |
 | `team-budget` | 2 | 21 | [Open in playground](https://leeway.icu/playground.html#t=team-budget) |
-| `testnet-only` | 1 | 8 | [Open in playground](https://leeway.icu/playground.html#t=testnet-only) |
+| `testnet-only` | 1 | 11 | [Open in playground](https://leeway.icu/playground.html#t=testnet-only) |
 | `treasury-payouts` | 2 | 18 | [Open in playground](https://leeway.icu/playground.html#t=treasury-payouts) |
 | `x402-api-consumer` | 2 | 25 | [Open in playground](https://leeway.icu/playground.html#t=x402-api-consumer) |
 <!-- END playground-links -->
@@ -142,7 +142,7 @@ For several agents sharing one wallet in multi-agent mode (`LEEWAY_AGENTS_FILE`)
 - Who does what (replace the ids with your registry's): only `buyer` pays APIs, only `trader` swaps, `research` never
   spends anything with a USD value. An action whose agent is unknown is refused by these rules (fail closed).
 - Pools: x402 payments $25 a day, swaps $80 a day across all agents, then the owner decides.
-- Base and the testnets only; contract calls and permits ask; signatures refused.
+- Base, Base Sepolia, Sepolia and Polygon Amoy only; contract calls and permits ask; signatures refused.
 - In single-agent mode the acting agent is `_single`, so x402 and swaps are refused there: this template is for
   multi-agent mode. The registry's per-agent limits, tools and allow-lists still apply on top
   ([MULTI_AGENT.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/MULTI_AGENT.md)).
@@ -183,5 +183,5 @@ For owners who want unknown counterparties kept out.
 For building and testing an agent.
 
 - Every mainnet refused, whoever approves; an action whose chain is not stated is refused.
-- On Base Sepolia, Sepolia and Polygon Amoy: $5 an action and $20 a UTC day, then the owner decides (test ETH counts at
+- On Base Sepolia, Sepolia, Polygon Amoy and Elysium testnet: $5 an action and $20 a UTC day, then the owner decides (test ETH counts at
   the USD value of ETH).

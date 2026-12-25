@@ -1,0 +1,44 @@
+{
+  "schema": "leeway-agent-template/v1",
+  "name": "read-only",
+  "title": "Read-only: the agent can look, never spend",
+  "for": "An agent that only reads: prices, balances, risk scans, swap quotes, simulations and policy checks. It never pays, signs or approves anything. The safest first install, and the template `leeway-mcp init` suggests.",
+  "settings": {
+    "LEEWAY_PROFILE": {
+      "value": "readonly",
+      "why": "Hides every tool that can spend or sign (x402_pay, send_transaction, execute_swap, revoke_allowance). The agent sees the read-only tools only."
+    },
+    "LEEWAY_EXECUTION": {
+      "value": "off",
+      "why": "Turns signing off as well, so even a tool list widened by mistake cannot sign a transaction."
+    },
+    "LEEWAY_DAILY_LIMIT_USD": {
+      "value": "0",
+      "why": "A third layer: if a profile is widened later, a daily budget of $0 means any spend with a USD value is over the limit."
+    },
+    "LEEWAY_PER_TX_LIMIT_USD": {
+      "value": "0",
+      "why": "No single spend fits under the per-transaction limit."
+    },
+    "LEEWAY_HARD_CAP_USD": {
+      "value": "0",
+      "why": "Any spend above $0 is refused outright, even with an approval: nobody can approve a payment by mistake."
+    },
+    "LEEWAY_MICRO_ALLOWANCE_USD": {
+      "value": "0",
+      "why": "No micro-payment passes without a human, and the allow-lists have no micro exception."
+    }
+  },
+  "prompts": [],
+  "companions": [
+    {
+      "kind": "policy-template",
+      "name": "read-only-research",
+      "why": "Optional second layer in the policy file: refuses every transfer, swap, x402 payment, contract call, permit and signature by rule, whoever approves."
+    }
+  ],
+  "not_covered": [
+    "Reads still reach the public RPCs and APIs Leeway uses for prices and risk scans.",
+    "To let the agent pay later, apply another template (or change the settings yourself): raising a limit after Leeway's first start is held until you confirm it with your owner key."
+  ]
+}

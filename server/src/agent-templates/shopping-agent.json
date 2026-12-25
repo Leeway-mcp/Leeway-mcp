@@ -1,0 +1,60 @@
+{
+  "schema": "leeway-agent-template/v1",
+  "name": "shopping-agent",
+  "title": "Shopping agent: listed merchants only, you approve each purchase",
+  "for": "An agent that buys from a few merchants you name (x402 checkouts and paid APIs). Every purchase asks you unless a budget session you started covers it; anything large is refused.",
+  "settings": {
+    "LEEWAY_PROFILE": {
+      "value": "payments",
+      "why": "The read-only tools plus x402_pay and the approval status tools. No send_transaction or execute_swap: the agent pays merchants, it does not move tokens."
+    },
+    "LEEWAY_MICRO_ALLOWANCE_USD": {
+      "value": "0",
+      "why": "No purchase passes without a human (or a budget session you started), and the merchant allowlist has no micro-payment exception: a payment to a merchant that is not listed is refused at any size."
+    },
+    "LEEWAY_PER_TX_LIMIT_USD": {
+      "value": "20",
+      "why": "A purchase above $20 is over the per-transaction limit and asks you; a budget session or grant you start can cover it, within its own caps."
+    },
+    "LEEWAY_DAILY_LIMIT_USD": {
+      "value": "40",
+      "why": "Everything together, $40 a UTC day; above it, you decide. The caps for grants, budget sessions and intent mandates follow it."
+    },
+    "LEEWAY_HARD_CAP_USD": {
+      "value": "100",
+      "why": "A single purchase above $100 is refused outright, even with an approval."
+    },
+    "LEEWAY_NEW_RECIPIENT": {
+      "value": "approve",
+      "why": "The first payment to a pay-to address or merchant you never dealt with is parked for you, whatever its size; a budget session or grant never covers it."
+    },
+    "LEEWAY_MAX_TX_PER_HOUR": {
+      "value": "10",
+      "why": "More than 10 payments in an hour surface to you instead of going through: a checkout loop stops early."
+    },
+    "LEEWAY_SESSION_MAX_HOURS": {
+      "value": "12",
+      "why": "A budget session (approve once for a merchant) lasts half a day at most."
+    },
+    "LEEWAY_GRANT_MAX_HOURS": {
+      "value": "12",
+      "why": "A spend grant lasts half a day at most."
+    }
+  },
+  "prompts": [
+    {
+      "key": "LEEWAY_ALLOWLIST",
+      "flag": "merchants",
+      "kind": "counterparties",
+      "question": "Merchants the agent may pay: host names (shop.example.com) or 0x addresses, comma-separated",
+      "why": "The merchant allowlist: a payment that moves value to anyone not on it is refused, whoever approves; a call that moves no value is parked for you.",
+      "required": true
+    }
+  ],
+  "companions": [],
+  "not_covered": [
+    "Card or bank checkouts that do not go through Leeway: the agent must pay through x402_pay (or the MCP spend firewall in front of a payments MCP server).",
+    "Signing on Base mainnet: a config file can only narrow LEEWAY_EXECUTION_CHAINS (base-sepolia by default). Add LEEWAY_EXECUTION_CHAINS=base to the MCP client config env yourself; once Leeway has started, that change is held until you confirm it with your owner key.",
+    "Whether a merchant is honest: the allowlist says who may be paid, not what they deliver."
+  ]
+}

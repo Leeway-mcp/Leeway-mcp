@@ -52,3 +52,6 @@ __pycache__/
 
 # GeoIP databases (DB-IP lite, ~18 MB): downloaded on the host by deploy/newhost/geoip-update.sh, never committed
 *.mmdb
+
+# Limit Bench CI gate: local output of bench/limit-bench/gate.mjs (CI keeps it as an artifact)
+bench/limit-bench/results/gate/

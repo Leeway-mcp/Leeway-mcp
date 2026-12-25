@@ -37,7 +37,7 @@
 // sha256, node:url hosts and the vendored Public Suffix List) and adds what only the server does: reading the file.
 import crypto from 'node:crypto';
 import { toFunctionSelector } from 'viem';
-import { CHAINS } from './data.js';
+import { CHAINS, LATE_CHAINS } from './data.js';
 import { canonCounterparty, counterpartyEntryError } from './config.js';
 import { normSessionMerchant, sessionMerchantMatches } from './hosts.js';
 import { readConfigFile, MAX_CONFIG_BYTES } from './configfile.js';
@@ -50,11 +50,11 @@ export {
 } from './policy-core.js';
 
 const core = createPolicyCore({
-  chains: Object.keys(CHAINS), canonCounterparty, counterpartyEntryError, normSessionMerchant, sessionMerchantMatches, toFunctionSelector,
+  chains: Object.keys(CHAINS), lateChains: LATE_CHAINS, canonCounterparty, counterpartyEntryError, normSessionMerchant, sessionMerchantMatches, toFunctionSelector,
   sha256Hex: (text) => crypto.createHash('sha256').update(text).digest('hex'), maxBytes: MAX_CONFIG_BYTES,
 });
 /** validatePolicy, parsePolicy, normAction, matchRule, applyRules, entryContext, methodSelector: see policy-core.js. */
-export const { validatePolicy, parsePolicy, normAction, matchRule, applyRules, entryContext, methodSelector, fixtureInput, checkCase } = core;
+export const { validatePolicy, parsePolicy, normAction, matchRule, applyRules, entryContext, methodSelector, fixtureInput, checkCase, unknownLateChains } = core;
 
 /**
  * Reads and validates a policy file with the config file's safety checks. A path that does not exist is an error:

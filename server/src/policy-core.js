@@ -586,9 +586,25 @@ const CASE_KEYS = ['name', 'description', 'input', 'base', 'history', 'expect'];
  * The engine over one platform (see the top of this file). The server builds one in policyfile.js; the playground one
  * in site/js/policy-browser.js.
  */
-export function createPolicyCore({ chains, canonCounterparty, counterpartyEntryError, normSessionMerchant, sessionMerchantMatches, toFunctionSelector, sha256Hex = null, maxBytes = 64 * 1024 }) {
+export function createPolicyCore({ chains, lateChains = {}, canonCounterparty, counterpartyEntryError, normSessionMerchant, sessionMerchantMatches, toFunctionSelector, sha256Hex = null, maxBytes = 64 * 1024 }) {
   // only the names are read: Object.hasOwn(CHAINS, name) and Object.keys(CHAINS)
   const CHAINS = Object.freeze(Object.fromEntries([...chains].map((c) => [String(c), true])));
+  // Chains added after policy files existed ({ name: generation }, data.js LATE_CHAINS; red team rt-hyperevm H-2). Before
+  // a chain was known, an action on it had an unknown chain, so every deny and needs_approval rule that tests the chain
+  // applied to it (fail closed). Once known, a file written before it ("deny chain: [every mainnet of the day]") would
+  // let it through. So for the restricting rules of a file that names no chain of that generation or a later one, the
+  // chain stays unknown, as when the file was written. A file that names one (in any rule, in or not_in) decides itself.
+  const LATE = Object.freeze(Object.fromEntries(Object.entries(lateChains).filter(([c, g]) => Object.hasOwn(CHAINS, c) && Number.isInteger(g) && g > 0)));
+  const genKnown = new WeakMap(); // doc or rule -> the latest generation of late chains it names (0: none)
+  const chainsOf = (rule) => { const c = rule?.when?.chain; if (!c) return []; const { in: inc, not_in: exc } = listParts(c); return [...(inc ?? []), ...(exc ?? [])]; };
+  const knownGenOf = (x, rules) => {
+    if (!x || typeof x !== 'object') return 0;
+    let g = genKnown.get(x);
+    if (g == null) { g = 0; for (const r of rules) for (const c of chainsOf(r)) if (Object.hasOwn(LATE, c)) g = Math.max(g, LATE[c]); genKnown.set(x, g); }
+    return g;
+  };
+  /** The late chains (by name) a policy file treats as unknown in its restricting rules: those of a later generation than any it names. */
+  const unknownLateChains = (doc) => { const g = knownGenOf(doc, doc?.rules ?? []); return Object.keys(LATE).filter((c) => LATE[c] > g); };
 
   const normCounterpartyPattern = (x, bad) => {
     const s = x.toLowerCase();
@@ -840,8 +856,10 @@ export function createPolicyCore({ chains, canonCounterparty, counterpartyEntryE
    * an x402 payment). So a restricting rule never fails to apply only because the caller knew less.
    * @returns {{matched: boolean, failed: string|null}}
    */
-  function matchRule(rule, input, { unknownMatches = false, failClosed = false } = {}) {
+  function matchRule(rule, input, { unknownMatches = false, failClosed = false, knownGen = null } = {}) {
     const w = rule.when;
+    // a restricting rule of a file written before this chain was known: the chain is unknown to it (see LATE above)
+    if (failClosed && w.chain && input?.chain && Object.hasOwn(LATE, input.chain) && LATE[input.chain] > (knownGen ?? knownGenOf(rule, [rule]))) input = { ...input, chain: undefined };
     const type = ACTIONS.includes(input.type) ? input.type : null;
     let unknownFields = null; // fields the rule tests that the input does not know, matched only to fail closed
     for (const [name, value, test] of CONDITIONS) {
@@ -937,11 +955,12 @@ export function createPolicyCore({ chains, canonCounterparty, counterpartyEntryE
     let decision = base;
     const matched = [], trace = [], reasons = [];
     if (!doc) return { decision, matched, trace, reasons };
+    const knownGen = knownGenOf(doc, doc.rules);
     let scan = null;
     try {
       for (const rule of doc.rules) {
         // a deny or needs_approval rule fails closed on unknown fields; an allow rule (a no-op, or a budget) matches strictly
-        const m = matchRule(rule, input, { failClosed: failClosed && rule.effect !== 'allow' });
+        const m = matchRule(rule, input, { failClosed: failClosed && rule.effect !== 'allow', knownGen });
         if (!m.matched) { trace.push({ rule: rule.name, matched: false, failed: m.failed }); continue; }
         let effect = rule.effect;
         const why = [];
@@ -1068,5 +1087,5 @@ export function createPolicyCore({ chains, canonCounterparty, counterpartyEntryE
   }
 
   // the platform-free helpers too, so one object is the whole engine
-  return { validatePolicy, parsePolicy, normAction, matchRule, applyRules, entryContext, methodSelector, fixtureInput, checkCase, parseStrictJson, canonicalJson, describeRule, normAgentId, historyDays };
+  return { validatePolicy, parsePolicy, normAction, matchRule, applyRules, entryContext, methodSelector, fixtureInput, checkCase, parseStrictJson, canonicalJson, describeRule, normAgentId, historyDays, unknownLateChains };
 }
