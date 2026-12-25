@@ -30,7 +30,7 @@ The week is the 7 whole UTC days before the send day. With the default Monday, t
 
 ## Privacy
 
-The digest is composed on your machine, from your ledger, and sent by your own bot to your owner chat (the anchored chat that gets approval cards). Nothing goes to a Leeway service. It shows amounts, counts, counterparties in short form (an address as `0x1234…abcd`, a host cut to 40 characters, both as code so Telegram does not make them links), reason categories, and the ledger head. It never shows a URL, a memo, a request body, a full address, a key or a token.
+The digest is composed on your machine, from your ledger, and sent by your own bot to your owner chat (the anchored chat that gets approval cards). Nothing goes to a Leeway service. It shows amounts, counts, counterparties in short form (the first 4 and last 4 characters of an address in its own family: `0x1234…abcd` for EVM, `7EcD…FLtV` for Solana, `GABC…WXYZ` for Stellar, the same for an id inside a longer name; a host cut to 40 characters; all as code so Telegram does not make them links), reason categories, and the ledger head. It never shows a URL, a memo, a request body, a full address, a key or a token.
 
 ## The "Open in app" button
 

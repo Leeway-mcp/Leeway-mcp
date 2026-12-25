@@ -189,7 +189,19 @@ check('app button: none for a web app URL in a group chat (Telegram refuses web_
   check('with a button the call to action points at it', /<i>Open the app for the whole week 👇<\/i>$/.test(h.html) && h.keyboard[0][0].url.endsWith('?startapp=insights'));
 }
 check('labels: a week across months and years', R.rangeLabel('2026-11-30', '2026-12-06') === '30 Nov – 6 Dec 2026' && R.rangeLabel('2026-12-28', '2027-01-03') === '28 Dec 2026 – 3 Jan 2027' && R.rangeLabel('2026-12-14', '2026-12-20') === '14–20 Dec 2026');
-check('short form: an address as 0x1234…5678, a long host cut to 40', R.shortParty(ADDR) === '0x1234…5678' && R.shortParty('a'.repeat(60) + '.example').length === 40);
+check('short form: an address as 0x1234…5678, a long host cut to 40', R.shortParty(ADDR) === '0x1234…5678' && R.shortParty(`${'abc.'.repeat(15)}example`).length === 40);
+// hands-on review 1.10, F6: per address family, first 4 and last 4 (Stellar: the type letter, then 4); never most of an id
+{
+  const SOL = '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV', SOL32 = '11111111111111111111111111111111';
+  const GST = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H', CST = 'CA3D5KRYM6CB7OWQ6TWYRR3Z4T7GNZLKERYNZGGA5SOAOPIFY6YQGAXE';
+  check('F6: a Solana id is shown as its first 4 and last 4 (was 39 of 43 characters)', R.shortParty(SOL) === '7EcD…FLtV' && R.shortParty(SOL32) === '1111…1111', R.shortParty(SOL));
+  check('F6: a Stellar account or contract id as G or C, 4, …, 4', R.shortParty(GST) === 'GBRPY…OX2H' && R.shortParty(CST) === 'CA3D5…GAXE', `${R.shortParty(GST)} ${R.shortParty(CST)}`);
+  check('F6: an EVM address in lower or upper case, as 0x + 4 … 4', R.shortParty(ADDR.toLowerCase()) === R.shortParty(ADDR) && R.shortParty('0x' + 'AB'.repeat(20)) === '0xABAB…ABAB');
+  check('F6: an id inside a longer counterparty (kyberswap:<chain>:<token>) is shortened too', R.shortParty('kyberswap:base:0x4200000000000000000000000000000000000006') === 'kyberswap:base:0x4200…0006');
+  check('F6: hosts keep their words', R.shortParty('api.example.com') === 'api.example.com' && R.shortParty('merchant.example.com:8443') === 'merchant.example.com:8443');
+  const most = [SOL, SOL32, GST, CST, ADDR, '0x' + 'ab'.repeat(20), 'x'.repeat(30)].map((x) => [x, R.shortParty(x)]).filter(([x, y]) => y.replace('…', '').length > 10);
+  check('F6: no id keeps more than 9 of its characters', most.length === 0, JSON.stringify(most));
+}
 check('reason categories', [['exceeds hard cap of $500', 'hard cap'], ['spending is stopped by the owner', 'spending stopped'], ['policy rule "night": no payments at night', 'policy file rule'], ['counterparty 0xab… is a look-alike of 0xab…', 'look-alike address'], ['exceeds the per-transaction limit of $25', 'per-transaction limit'], ['recipient is LISTED (OFAC SDN)', 'sanctions screening'], ['', 'other']].every(([r, c]) => R.reasonCategory(r) === c));
 
 // the radar items: "unusual hours" is left out of the weekly message; a cost-per-call change is never called a price

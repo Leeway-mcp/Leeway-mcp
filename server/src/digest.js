@@ -38,6 +38,7 @@ import { analyze, detect, radarConfig } from './radar.js';
 import { withFileLock } from './lockfile.js';
 import { telegramEnabled, telegramChatIsPrivate, sendOwnerCard, escapeTelegramText } from './telegram.js';
 import { ownerTrustNow } from './probation.js';
+import { familyOf } from './lookalike-core.js';
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, WEEK = 7 * DAY;
 /** The message title ("Leeway Week" is the channel's Sunday post; this is the owner's own summary). */
@@ -136,13 +137,22 @@ const dayLabel = (day) => { const t = Date.parse(`${day}T00:00:00Z`); const x = 
 const money = (n) => `$${(Number(n) || 0).toFixed(2)}`;
 const count = (n) => Number(n || 0).toLocaleString('en-US');
 const plural = (n, one, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
-/** The usual short form: an address as 0x1234…abcd, anything else cut to 40 characters. Never the full address. */
+/**
+ * The short form of a counterparty, per address family (lookalike-core.js familyOf; hands-on review 1.10, F6: a 43-character
+ * Solana id was shown with 39 of its characters): EVM `0x1234…abcd`, Solana `7EcD…FLtV`, Stellar `GABC…WXYZ` (the type
+ * letter, then 4), each the first 4 and the last 4 characters. Anything else (a merchant host, `kyberswap:<chain>:<token>`)
+ * keeps its words, with every run of 20 or more letters and digits in it (an id inside it) shortened the same way, and is
+ * cut to 40 characters. Never the full address, nor most of one.
+ */
 export function shortParty(v) {
   const s = String(v ?? '').trim();
   if (!s) return 'unknown';
-  if (/^0x[0-9a-fA-F]{40}$/.test(s)) return `${s.slice(0, 6)}…${s.slice(-4)}`;
-  if (/^0x[0-9a-fA-F]{12,}$/.test(s)) return `${s.slice(0, 6)}…${s.slice(-4)}`;
-  return s.length > 40 ? `${s.slice(0, 39)}…` : s;
+  const fam = familyOf(s);
+  if (fam === 'evm' || /^0x[0-9a-fA-F]{12,}$/.test(s)) return `${s.slice(0, 6)}…${s.slice(-4)}`;
+  if (fam === 'stellar') return `${s.slice(0, 5)}…${s.slice(-4)}`;
+  if (fam === 'solana') return `${s.slice(0, 4)}…${s.slice(-4)}`;
+  const t = s.replace(/(0x)?[A-Za-z0-9]{20,}/g, (m) => (m.startsWith('0x') ? `${m.slice(0, 6)}…${m.slice(-4)}` : `${m.slice(0, 4)}…${m.slice(-4)}`));
+  return t.length > 40 ? `${t.slice(0, 39)}…` : t;
 }
 const eventCount = (e) => (e.aggregate ? 0 : 1) + (Number.isInteger(e.dropped) && e.dropped > 0 ? e.dropped : 0);
 

@@ -95,6 +95,7 @@ Not on npm yet. New settings are off by default, except the x402 pay-to check (`
 - Once a week across processes and restarts (`digest.json` next to the ledger, claimed under a lock); a failed send is retried 15 minutes later, at most 3 times; a missed send time catches up within 48 hours, never later
 - A week with ledger entries but no message recorded as sent (an earlier week was) is named at the top of the next message
 - `doctor`: a **weekly digest** row (off, or the send time, the next one, the last week sent, a failed week, the button). Config file: the digest can only be turned on, its day and hour fill in, the Mini App URL is env-only
+- **Short counterparties per address family** (hands-on review 1.10, F6): a Solana id was shown with 39 of its 43 characters (anything not 0x was cut to 39), against "never a full address". Now EVM, Solana and Stellar ids are each the first 4 and last 4 characters (`0x1234…abcd`, `7EcD…FLtV`, `GABC…WXYZ`), and an id inside a longer counterparty (`kyberswap:base:0x4200…0006`) is shortened the same way; hosts keep their words
 - Tests: `test/digest.js` (offline: fixture ledgers with real hash chains against `ledger export` in another process, week boundaries in UTC, once per week with three processes racing, retries, the Telegram mock with a made-up token, the config file rules, the doctor row, rendering snapshots in `test/fixtures/digest/`)
 
 #### First hour (developer experience)
