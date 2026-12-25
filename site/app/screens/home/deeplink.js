@@ -29,6 +29,7 @@ const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const PLAIN = ['console', 'check', 'daily', 'play', 'more', 'burns', 'receipts', 'about', 'policy', 'merchants', 'verify'];
 const OLD = new Map([['game', 'play']]);
 const CREW_SUB = ['pass', 'watch', 'alerts', 'profiles'];
+const ISLAND_SUB = ['console', 'watch', 'crew', 'ledger', 'daily', 'check']; // screens/island/model.js LIGHTHOUSES
 export const FIRST_DAY = '20261224'; // Daily Break #1 (screens/daily/model.js EPOCH_DAY)
 
 /** 'api.example.com' -> 'api_example_com' (a startapp-safe segment), or null for anything that is not a public host. */
@@ -76,6 +77,7 @@ export function parseStart(param, { now = Date.now() } = {}) {
   if (id === 'console') return { id, sub: [] };
   if (OLD.has(id)) return sub.length === 0 ? { id: OLD.get(id), sub: [] } : null;
   if (PLAIN.includes(id)) return sub.length === 0 ? { id, sub: [] } : null;
+  if (id === 'island') return sub.length === 1 && ISLAND_SUB.includes(sub[0]) ? { id, sub } : null;
   if (id === 'crew') return sub.length === 0 ? { id, sub: [] } : (sub.length === 1 && CREW_SUB.includes(sub[0]) ? { id, sub } : null);
   if (id !== 'home') return null;
   if (sub.length === 0) return { id, sub: [] };

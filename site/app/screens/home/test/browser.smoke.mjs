@@ -220,7 +220,9 @@ try {
   await p.shot('02b-telegram-feed-full', true);
   const islandEvent = await p.ev(`new Promise((r) => { const root = document.querySelector('.scr-home'); root.addEventListener('lw:home-feed', (e) => r(e.detail && e.detail.v === 1 && e.detail.alerts.count === 4), { once: true }); root.querySelector('.hm-refresh').click(); setTimeout(() => r(false), 4000); })`);
   check('island hook: refresh dispatches lw:home-feed on the screen root with the feed (v 1)', islandEvent);
-  check('island hook: an empty .hm-hero slot is there and takes no room', await p.ev(`!!${q('.hm-hero[data-island-slot]')} && ${q('.hm-hero')}.getBoundingClientRect().height === 0`));
+  // the island (screens/island mountHero) is Home's hero: mounted into the slot, fed by this feed, no list of its own
+  check('island hero: the sea is mounted in the .hm-hero slot, above the cards, without its own lighthouse list', await p.until(`!!${q('.hm-hero[data-island-slot] .isl-hero')} && ${q('.hm-hero')}.getBoundingClientRect().height > 300 && !${q('.hm-hero .isl-list')} && ${q('.hm-hero')}.getBoundingClientRect().top < ${q('.hm-card')}.getBoundingClientRect().top`, 6000));
+  check('island hero: its windows read this feed (4 alerts this week), with no API call of its own', await p.until(`${q('.hm-hero')}.__island?.data?.home?.watch?.alerts7d === 4`, 4000));
 
   // a row opens its alert page; Back (in-page) returns home
   await p.ev(click('[data-card="alerts"] .hm-row'));

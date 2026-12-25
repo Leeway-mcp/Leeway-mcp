@@ -2,14 +2,20 @@
 // screen lifecycle, Back (in-page and Telegram's), sheets, toasts, the main button (Telegram's and the in-page one),
 // sign-in through a fake /app-api (initData to /app-api/auth only, Bearer after), the gate states, the styleguide,
 // first paint, and no request off the page's origin outside Telegram.
-// Run: LEEWAY_CHROME=<chrome or chrome-headless-shell> node site/app/shell/test/shell.smoke.mjs [--shots <dir>]
+// Run: LEEWAY_CHROME=<chrome or chrome-headless-shell> node site/app/shell/test/shell.smoke.mjs [--shots <dir>] [--dist <dir>]
+// --dist <dir>: serve that dist copy of site/ (node scripts/site-dist.mjs --out <dir>) instead of site/: the dev pages
+// are not there, so the styleguide part is skipped; it also checks that ?demo=1 is the plain app there and that a
+// test file is not served.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer, launchChrome, openPage, pageErrors, fakeTelegram, sleep } from './_browser.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const siteDir = path.resolve(here, '../../..');
+const distAt = process.argv.indexOf('--dist');
+const dist = distAt > 0 ? path.resolve(process.argv[distAt + 1]) : null;
+const siteDir = dist || path.resolve(here, '../../..');
+if (dist && !fs.existsSync(path.join(dist, 'app', 'index.html'))) { console.error(`--dist: no app/index.html in ${dist}`); process.exit(2); }
 const chrome = process.env.LEEWAY_CHROME;
 const shotsAt = process.argv.indexOf('--shots');
 const shots = shotsAt > 0 ? path.resolve(process.argv[shotsAt + 1]) : null;
@@ -214,6 +220,7 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
   await p.ev('location.hash = "#/crew"'); await sleep(1300); await p.shot('desktop-02-crew', 0);
   await p.ev('location.hash = "#/more"'); await sleep(1300); await p.shot('desktop-03-more', 0);
   check('desktop: no error, no CSP violation', (await pageErrors(p)).length === 0, (await pageErrors(p)).join(' | '));
+  if (dist) { await p.close(); } else {
   await p.go(`${origin}/app/dev/styleguide.html`);
   check('styleguide: renders every section', await p.until('document.querySelectorAll(".sg-sec").length >= 11'), String(await p.ev('document.querySelectorAll(".sg-sec").length')));
   await p.ev(tap('.sg-sec#feedback .lw-btn.is-primary'));
@@ -231,6 +238,23 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
   await m.cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 2400, deviceScaleFactor: 2, mobile: true });
   await sleep(500); await m.shot('phone-12-styleguide', 0);
   await m.close();
+  }
+}
+
+// 5. the dist copy: ?demo=1 is the plain app (its fixtures are not served), tests and dev pages are not there
+if (dist) {
+  const p = await openPage(browser, { width: 390, height: 844, mobile: true, scale: 2, shots });
+  await p.go(`${origin}/app/?demo=1#/home`);
+  check('dist: ?demo=1 on loopback opens the plain app (no Demo tag), Home or the intro', await p.until(`!document.querySelector('.lw-demo-tag') && (${SCREEN} === "home" || !document.querySelector("#intro").hidden)`, 6000));
+  await p.ev('document.querySelector("#intro") && !document.querySelector("#intro").hidden && document.querySelector("#intro").click()');
+  check('dist: ?demo=1 Home shows its normal signed-out cards', await p.until(`${SCREEN} === "home" && /Open in Telegram/.test(document.querySelector('.scr-home')?.textContent || '')`, 6000));
+  await p.ev('location.hash = "#/crew"'); await sleep(900);
+  await p.ev('location.hash = "#/check"'); await sleep(900);
+  check('dist: ?demo=1 asks for no test fixture and logs no error', !p.requests.some((u) => /\/(?:test|dev)\//.test(u)) && (await pageErrors(p)).length === 0, [...p.requests.filter((u) => /\/(?:test|dev)\//.test(u)), ...(await pageErrors(p))].join(' | '));
+  await p.shot('dist-01-demo-is-plain', 0);
+  await p.close();
+  const st = async (u) => (await fetch(`${origin}${u}`)).status;
+  check('dist: test files, dev pages and build inputs are not served', (await st('/app/core/test/sound.test.mjs')) === 404 && (await st('/app/dev/styleguide.html')) === 404 && (await st('/app/core/sound/dev/index.html')) === 404 && (await st('/app/engine/build.mjs')) === 404 && (await st('/app/index.html')) === 200);
 }
 
 await browser.close(); srv.close();

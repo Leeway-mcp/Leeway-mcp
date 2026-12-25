@@ -32,6 +32,14 @@ export function mount(root, ctx) {
   const mute = ctx?.sound ? muteButton(ctx.sound) : null;
   const wrap = h('div.hm', {}, [hero, body]);
   root.replaceChildren(wrap);
+  // the island (screens/island, mountHero): loaded after Home's first paint, its 2D sea first and three.js only on
+  // capable devices; it reads this feed (feed() and the lw:home-feed event), never the API itself
+  let island = null;
+  import('../island/index.js').then((m) => {
+    if (ac.signal.aborted || typeof m.mountHero !== 'function') return;
+    island = m.mountHero(hero, { ...ctx, route: null }, { feed: () => feed, source: root });
+    if (root.hidden || sub.length) island.hide?.();
+  }).catch(() => { /* Home works without its hero */ });
 
   let feed = null, loading = null, loadedAt = 0, sub = [...(ctx?.route?.sub || [])];
   const go = (route) => { haptic('light'); if (!ctx?.nav?.(route)) location.hash = route; };
@@ -228,6 +236,9 @@ export function mount(root, ctx) {
 
   function onRoute(route) {
     sub = [...(route?.sub || [])];
+    // a detail page (alert, check, day, merchant) shows without the sea above it
+    hero.hidden = sub.length > 0;
+    if (sub.length) island?.hide?.(); else if (!root.hidden) island?.show?.();
     const [k, v] = sub;
     if (k === 'a' && /^[0-9a-f]{16}$/.test(v || '')) showAlert(v);
     else if (k === 'c' && /^[0-9a-f]{8}$/.test(v || '')) showCheck(v);
@@ -240,9 +251,10 @@ export function mount(root, ctx) {
   if (sub.length) refresh(false);
   return {
     onRoute,
-    show() { if (sub.length === 0 && Date.now() - loadedAt > REFRESH_MS) refresh(false); },
+    show() { if (sub.length === 0) island?.show?.(); if (sub.length === 0 && Date.now() - loadedAt > REFRESH_MS) refresh(false); },
+    hide() { island?.hide?.(); },
     feed: () => feed,
     hero,
-    unmount() { ac.abort(); clearInterval(tick); clearInterval(auto); mute?.destroy?.(); tg.backButton?.(null); },
+    unmount() { ac.abort(); island?.unmount?.(); island = null; clearInterval(tick); clearInterval(auto); mute?.destroy?.(); tg.backButton?.(null); },
   };
 }

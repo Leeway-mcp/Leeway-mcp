@@ -16,7 +16,7 @@ const LC1 = 'lc1_' + 'A'.repeat(100) + '_-' + 'z9'.repeat(58);
 const good = {
   home: ['home', []], home__a__0123456789abcdef: ['home', ['a', '0123456789abcdef']], home__c__deadbeef: ['home', ['c', 'deadbeef']],
   home__d__20261224: ['home', ['d', '20261224']], home__d__20270110: ['home', ['d', '20270110']], home__m__api_merchant_dev: ['home', ['m', 'api_merchant_dev']],
-  crew: ['crew', []], crew__pass: ['crew', ['pass']], crew__watch: ['crew', ['watch']], crew__alerts: ['crew', ['alerts']], crew__profiles: ['crew', ['profiles']],
+  crew: ['crew', []], crew__pass: ['crew', ['pass']], crew__watch: ['crew', ['watch']], crew__alerts: ['crew', ['alerts']], crew__profiles: ['crew', ['profiles']], island__console: ['island', ['console']], island__ledger: ['island', ['ledger']],
   console: ['console', []], check: ['check', []], daily: ['daily', []], play: ['play', []], burns: ['burns', []], more: ['more', []], about: ['about', []], receipts: ['receipts', []],
 };
 for (const [p, [id, sub]] of Object.entries(good)) {
@@ -30,7 +30,7 @@ const bad = [
   '', 'x', 'Home', 'home__', '__home', 'home__a', 'home__a__0123456789ABCDEF', 'home__a__0123456789abcde', 'home__a__0123456789abcdef0', 'home__a__0123456789abcdeg',
   'home__a__0123456789abcdef__x', 'home__c__deadbee', 'home__c__DEADBEEF', 'home__x__1', 'home__d__20261223', 'home__d__20270230', 'home__d__20270112', 'home__d__2027011',
   'home__m__localhost', 'home__m__127_0_0_1', 'home__m__10_0_0_1', 'home__m__com', 'home__m__a__b', 'home__m__a-_b_com', 'home__m__x_onion', 'home__m__printer_local', 'home__m__x_example',
-  'crew__vault', 'crew__pass__x', 'check__x', 'daily__20270110', '__proto__', 'constructor', 'toString', 'hasOwnProperty', 'crew__constructor', 'home__a____proto__',
+  'crew__vault', 'crew__pass__x', 'island', 'island__nope', 'island__console__x', 'check__x', 'daily__20270110', '__proto__', 'constructor', 'toString', 'hasOwnProperty', 'crew__constructor', 'home__a____proto__',
   'a'.repeat(65), 'home a', 'home/a', 'home%2Fa', 'lc1_short', 'lc1_' + 'A'.repeat(219), 'lc1_' + 'A'.repeat(217) + '.',
 ];
 for (const p of bad) check(`refused: ${J(p).slice(0, 60)}`, parseStart(p, { now: NOW }) === null);

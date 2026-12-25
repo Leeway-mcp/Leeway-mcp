@@ -11,6 +11,7 @@
 //   build-only          app/engine/build.mjs, app/engine/stubs/, app/screens/verify/build.mjs, app/screens/verify/stubs/
 //                       (the generated bundles leeway-engine.js and ledger-tools.js ship; their inputs do not)
 // Kept on purpose: app/screens/allowances/wallet/ (the wallet hand-off page) when it exists.
+// Changed in the copy: app/shell/dist.js says DIST = true (the local demo stays off in the dist).
 //
 // It fails (exit 1) when:
 //   - a file that matches an exclusion would still ship (or is found in the output after a copy);
@@ -37,6 +38,11 @@ export const KEEP_DIRS = Object.freeze(['app/screens/allowances/wallet/']);
 // on 127.0.0.1 / localhost) answers from the screens' test fixtures; served from the dist it never runs (a deployed
 // host is not loopback), so its fixtures are not needed there. A static import from these files still fails.
 export const LOCAL_ONLY = Object.freeze(['app/shell/demo.js']);
+// The dist copy says it is one: app/shell/dist.js is `DIST = false` in site/ and is written `DIST = true` in the output,
+// so the demo stays off there (?demo=1 is the plain app) instead of asking for fixtures that are not served.
+export const DIST_FLAG = 'app/shell/dist.js';
+const DIST_FALSE = /^export const DIST = false;$/m;
+export const DIST_TRUE = '// written by scripts/site-dist.mjs: this is the dist copy (shell/demo.js stays off)\nexport const DIST = true;\n';
 
 /** Why `rel` (posix, relative to site/) is left out, or null when it ships. */
 export function excludedBy(rel) {
@@ -117,6 +123,12 @@ export function plan(siteDir) {
     if (has && !ship.some((r) => r.startsWith(d))) problems.push(`${d} must ship (kept on purpose) but nothing in it would`);
   }
   for (const rel of ship) if (excludedBy(rel)) problems.push(`${rel} would ship but matches ${excludedBy(rel)}`);
+  // the demo's fixtures are left out, so the dist must turn the demo off (only where the demo exists)
+  if (ship.includes(LOCAL_ONLY[0])) {
+    let flag = null;
+    try { flag = fs.readFileSync(path.join(siteDir, DIST_FLAG), 'utf8'); } catch { /* missing */ }
+    if (flag == null || !DIST_FALSE.test(flag)) problems.push(`${DIST_FLAG} must exist with \`export const DIST = false;\` (the dist copy gets DIST = true)`);
+  }
   return { ship, left, problems, localOnly };
 }
 
@@ -132,11 +144,13 @@ export function writeDist(siteDir, outDir, p) {
   for (const rel of p.ship) {
     const to = path.join(outDir, ...rel.split('/'));
     fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.copyFileSync(path.join(siteDir, ...rel.split('/')), to);
+    if (rel === DIST_FLAG) fs.writeFileSync(to, DIST_TRUE);
+    else fs.copyFileSync(path.join(siteDir, ...rel.split('/')), to);
   }
   fs.writeFileSync(path.join(outDir, MARKER), 'made by scripts/site-dist.mjs; safe to delete\n');
   const after = [];
   for (const rel of walk(outDir)) if (rel !== MARKER && excludedBy(rel)) after.push(`${rel} is in the output but matches ${excludedBy(rel)}`);
+  if (p.ship.includes(DIST_FLAG) && fs.readFileSync(path.join(outDir, ...DIST_FLAG.split('/')), 'utf8') !== DIST_TRUE) after.push(`${DIST_FLAG} in the output does not say DIST = true`);
   for (const d of KEEP_DIRS) if (p.ship.some((r) => r.startsWith(d)) && !fs.existsSync(path.join(outDir, ...d.split('/')))) after.push(`${d} is missing from the output`);
   return after;
 }

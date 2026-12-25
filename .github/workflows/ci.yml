@@ -90,6 +90,8 @@ jobs:
         run: |
           node site/app/screens/insights/test/model.test.mjs
           node site/app/screens/insights/test/live.test.mjs
+      - name: "Mini App Home island: lighthouse windows from live data only, tiers, adaptive quality, simulation (offline)"
+        run: node site/app/screens/island/test/model.test.mjs
       - name: "Extension unit tests (offline: screening, wrapped calls, EIP-7702 and EIP-5792)"
         run: |
           node extension/test/poison.test.mjs

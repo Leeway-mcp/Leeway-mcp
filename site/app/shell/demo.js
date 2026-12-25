@@ -3,11 +3,13 @@
 // own test fixtures (crew, daily) or, for Check, from the real check engine's recorded answers to the example inputs
 // (screens/check/test/make-demo-samples.mjs). The Owner Console runs its own built-in demo. A "Demo" tag is shown.
 import { ApiError } from './ctx.js';
+import { DIST } from './dist.js';
 
 const LOOPBACK = /^(127\.0\.0\.1|localhost|\[::1\])$/;
 
-/** True for ?demo=1 on a loopback host. */
-export function demoMode(loc = globalThis.location) {
+/** True for ?demo=1 on a loopback host, in site/ itself (the dist copy has no fixtures: there ?demo=1 is the plain app). */
+export function demoMode(loc = globalThis.location, { dist = DIST } = {}) {
+  if (dist) return false;
   try { return LOOPBACK.test(loc.hostname) && new URLSearchParams(loc.search).get('demo') === '1'; } catch { return false; }
 }
 

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { excludedBy, referencesOf, resolveRef, plan, writeDist } from '../site-dist.mjs';
+import { excludedBy, referencesOf, resolveRef, plan, writeDist, DIST_TRUE } from '../site-dist.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const made = [];
@@ -50,11 +50,24 @@ test('fails: a shipped file that imports, loads or links a left-out file', () =>
   assert.ok(p.problems.some((x) => /index\.html:1 loads .*daily\/dev\.html/.test(x)));
 });
 
+const FLAG = { 'app/shell/dist.js': 'export const DIST = false;\n' };
 test('loopback-only: shell/demo.js may import() test fixtures, but not import them statically', () => {
-  const ok = plan(site({ 'app/shell/demo.js': "export const f = () => import('../screens/crew/test/fixtures.js');", 'app/screens/crew/test/fixtures.js': '' }).dir);
+  const ok = plan(site({ ...FLAG, 'app/shell/demo.js': "export const f = () => import('../screens/crew/test/fixtures.js');", 'app/screens/crew/test/fixtures.js': '' }).dir);
   assert.equal(ok.problems.length, 0); assert.equal(ok.localOnly.length, 1);
-  const bad = plan(site({ 'app/shell/demo.js': "import { s } from '../screens/crew/test/fixtures.js';", 'app/screens/crew/test/fixtures.js': '' }).dir);
+  const bad = plan(site({ ...FLAG, 'app/shell/demo.js': "import { s } from '../screens/crew/test/fixtures.js';", 'app/screens/crew/test/fixtures.js': '' }).dir);
   assert.equal(bad.problems.length, 1);
+});
+
+test('the dist turns the demo off: shell/dist.js must say DIST = false in site/ and says DIST = true in the output', () => {
+  const none = plan(site({ 'app/shell/demo.js': '' }).dir);
+  assert.ok(none.problems.some((x) => /shell\/dist\.js must exist/.test(x)));
+  const s = site({ ...FLAG, 'app/shell/demo.js': "import { DIST } from './dist.js';" });
+  const p = plan(s.dir);
+  assert.deepEqual(p.problems, []);
+  const out = path.join(s.root, 'dist');
+  assert.deepEqual(writeDist(s.dir, out, p), []);
+  assert.equal(fs.readFileSync(path.join(out, 'app', 'shell', 'dist.js'), 'utf8'), DIST_TRUE);
+  assert.equal(fs.readFileSync(path.join(s.dir, 'app', 'shell', 'dist.js'), 'utf8'), FLAG['app/shell/dist.js'], 'site/ is never changed');
 });
 
 test('copy: the output has every shipped file, none left out, the wallet page; a folder it did not make is never emptied', () => {

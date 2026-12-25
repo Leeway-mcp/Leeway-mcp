@@ -44,7 +44,10 @@ use `startapp=<id>__<sub>` (screens/home/deeplink.js checks them; anything else 
 
 The bottom bar has five tabs: **Home, Console, Check, Crew, More**. Home is the first screen. More holds the rest:
 Tools (Policy Builder, Merchants, Verify), Play (Daily Break, Break the Limit), then Burns, Receipts and About. Screens
-other than Home's first paint load on first open (`lazyScreen` in screens/index.js).
+other than Home's first paint load on first open (`lazyScreen` in screens/index.js). Home's hero is the island
+(screens/island, `mountHero`): six lighthouses with live windows, read from Home's own feed (no request of its own but
+the crew routes when a feed section fails); the 2D sea draws first and three.js loads only on capable devices.
+`#/island/<lighthouse>` (`startapp=island__<lighthouse>`) opens one window, as a screen under Home.
 
 Sound (`core/sound/`, Web Audio synthesis, no audio files): main.js makes one `createSound({ win, tg })` and hands it to
 the shell (`ctx.sound`; a silent stand-in without one). Tab, back and sheet sounds come from the shell; screens play
