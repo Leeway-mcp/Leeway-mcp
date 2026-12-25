@@ -360,7 +360,7 @@ check('B-7: the throttle covers the dashboard for wrong tokens', (await hit('/da
 check('C-4: the right token is never throttled (no lockout of the owner by a local process)', (await hit('/approvals', ADMIN)) === 200 && (await hit('/dashboard/data', ADMIN)) === 200);
 srv.kill();
 const m7 = cli(['doctor'], { LEEWAY_ADMIN_TOKEN: 'Zq9short-tok', LEEWAY_HTTP_TOKEN: 'Yx7also-short' });
-check('B-7: doctor fully masks tokens under 16 characters', !/Zq9s|Yx7a/.test(m7.stdout) && /owner token|owner console/.test(m7.stdout), m7.stdout.split('\n').filter((l) => /token/.test(l)).join(' / '));
+check('B-7: doctor fully masks tokens under 16 characters', !/Zq9s|Yx7a/.test(m7.stdout) && /owner token|local dashboard/.test(m7.stdout), m7.stdout.split('\n').filter((l) => /token/.test(l)).join(' / '));
 
 // A-F3: the payment path checks the head marker like ledgerRewind does
 const canon = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}` : JSON.stringify(v));

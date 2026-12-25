@@ -54,7 +54,7 @@ check('doctor: node, limits, velocity and budgets reported', ['node', 'policy li
 check('doctor: wallet address shown, key never printed', line(good.out, '✓', 'wallet')?.includes(agent) && !good.out.includes(key.slice(2)) && !good.out.includes(key.slice(10, 30)), line(good.out, '✓', 'wallet')?.trim());
 check('doctor: ledger verified with today\'s spend', /chain intact/.test(line(good.out, '✓', 'ledger') || '') && /\$3\.50 of \$50\.00/.test(line(good.out, '✓', 'today') || ''));
 check('doctor: approvals store with pending count', /1 pending/.test(line(good.out, '✓', 'approvals store') || ''));
-check('doctor: owner console URL with masked token', /\/dashboard\?token=<LEEWAY_ADMIN_TOKEN> · token owne…/.test(line(good.out, '✓', 'owner console') || ''));
+check('doctor: local dashboard URL with masked token', /\/dashboard\?token=<LEEWAY_ADMIN_TOKEN> · token owne…/.test(line(good.out, '✓', 'local dashboard') || ''));
 check('doctor: tokens masked to 4 chars', !good.out.includes(agentToken) && !good.out.includes(ownerToken) && good.out.includes('agen…'));
 check('doctor: CLI-only approvals is a warning with a fix', Boolean(line(good.out, '!', 'approval channel')) && /fix: (?:run `leeway-mcp owner-key init`[^\n]*and )?set LEEWAY_TELEGRAM_BOT_TOKEN/.test(good.out));
 // no owner key and no opt-out: the CLI refuses to approve, so "CLI only" alone would promise a channel that does not work

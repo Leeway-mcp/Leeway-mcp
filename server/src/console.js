@@ -1093,9 +1093,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (open && !ownerT && iso.container) warn('http bind', `${h} inside the container (reachable wherever the port is published) and no owner token is set`, 'publish the port on 127.0.0.1 only (compose: "127.0.0.1:3333:3333") or set LEEWAY_ADMIN_TOKEN, and put TLS in front');
   else if (open && !ownerT) warn('http bind', `${h} is reachable from the network and no owner token is set`, 'bind to 127.0.0.1 (LEEWAY_HTTP_HOST) or set LEEWAY_ADMIN_TOKEN, and put TLS in front');
   if (ownerT && agentT && ownerT === agentT) bad('owner token', 'LEEWAY_ADMIN_TOKEN equals LEEWAY_HTTP_TOKEN', 'use a different token, or the agent could approve its own spends');
-  else if (!ownerT) warn('owner console', 'dashboard disabled: no owner token', 'set LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) and run `leeway-mcp http`');
+  else if (!ownerT) warn('local dashboard', 'dashboard disabled: no owner token', 'set LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) and run `leeway-mcp http`');
   else if (ownerT.length < 16) bad('owner token', `LEEWAY_ADMIN_TOKEN ${mask(ownerT)} is shorter than 16 chars: \`leeway-mcp http\` refuses to start`, 'use a long random token: LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24)');
-  else ok('owner console', `http://${open ? '127.0.0.1' : h}:${prt}/dashboard?token=<LEEWAY_ADMIN_TOKEN> · token ${mask(ownerT)}`);
+  else ok('local dashboard', `http://${open ? '127.0.0.1' : h}:${prt}/dashboard?token=<LEEWAY_ADMIN_TOKEN> · token ${mask(ownerT)}`);
 
   // Leeway Firewall (`leeway-mcp proxy`): settings from the environment, and whether one answers on its port
   const fw = proxySettings(env);

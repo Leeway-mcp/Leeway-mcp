@@ -1423,7 +1423,7 @@ npx leeway-mcp http --port 3333
 <span class="c">#   ✓ execution            base-sepolia (testnet only)</span>
 <span class="c">#   ✓ rpc base-sepolia     chainId 84532 · 210 ms</span>
 <span class="c">#   ✓ ledger               ~/.leeway-mcp/ledger.jsonl · 12 entries · chain intact · head 3f9a1c0e7b2d…</span>
-<span class="c">#   ! owner console        dashboard disabled: no owner token</span>
+<span class="c">#   ! local dashboard      dashboard disabled: no owner token</span>
 <span class="c">#       fix: set LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) and run `leeway-mcp http`</span></code></pre></div>
         <p>When <code>LEEWAY_ADMIN_TOKEN</code> is set, the HTTP transport also serves a read-only dashboard. Open <code>http://127.0.0.1:3333/dashboard?token=&lt;owner token&gt;</code>. The page keeps the token in the tab's <code>sessionStorage</code>, removes it from the address bar and refreshes every 10 s. It shows today's spend against the limit, counterparty budgets, last-hour velocity, 30-day history, ledger integrity, pending and recent approvals, the wallet and enabled chains, and spend grants.</p>
         <table class="params"><thead><tr><th>Endpoint</th><th>Auth</th><th>Purpose</th></tr></thead><tbody>

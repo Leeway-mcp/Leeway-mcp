@@ -11,6 +11,7 @@
 //   P4-2  watch labels an agent's reason as stop --status and doctor do
 //   P4-6  doctor on probation: one owner row (owner trust), no "(ownertrust.js)"
 //   P4-7  doc nits (KEYSTORE.md, the Oak preset wording)
+// L1 of the hands-on release review of 1.10.0 (owner-key init and doctor agree on probation) is at the end.
 // (P4-1 is in agent-self-stop.js, P4-3 in isolate.js.) Offline; every run has its own scratch HOME and state folder. The
 // suite imports modules by namespace, so on a build without a fix each check fails on its own.
 import { spawn, spawnSync } from 'node:child_process';
@@ -282,6 +283,40 @@ console.log('-- P4-6: doctor on probation');
   const d2 = cli(H.env, 'doctor');
   const rows2 = d2.stdout.split('\n').filter((l) => /^\s+[!✗] owner (state|trust)\b/.test(l));
   check('P4-6: after the adopting start, still the one owner trust row', rows2.length === 1 && /owner trust/.test(rows2[0] ?? ''), rows2.join(' | '));
+}
+
+/* ---------------- hands-on review 1.10.0, L1: owner-key init and doctor agree on probation ---------------- */
+console.log('-- L1: the probation NOTE of owner-key init only when the next start puts the key on probation');
+{
+  const initKey = (H) => ttyRun(['owner-key', 'init'], H.env, [[/passphrase[^\n]*: ?$/m, PASS], [/Repeat it: ?$/m, PASS]]);
+  const keyOf = (r) => /public key (\S+)/.exec(r.stdout)?.[1] ?? '';
+  const trustRow = (H, pub) => cli({ ...H.env, LEEWAY_OWNER_PUBKEY: pub }, 'doctor').stdout.split('\n').find((l) => /^\s+[✓!✗] owner trust\b/.test(l)) ?? '';
+  // a brand-new state folder (nothing ran on it): the first start anchors this key, confirmed
+  const F = scratch('l1fresh');
+  const fi = await initKey(F);
+  check('L1: owner-key init on a brand-new state folder prints no probation NOTE', /Owner key created/.test(fi.stdout) && !/NOTE: probation/.test(fi.stdout) && !/Leeway already ran on this state folder/.test(fi.stdout), `${fi.stdout.slice(-400)} ${fi.stderr.slice(-200)}`);
+  check('L1: the init wrote only the key into the state folder (no owner state, no ledger)', JSON.stringify(fs.readdirSync(F.d)) === JSON.stringify(['owner-key.json']), fs.readdirSync(F.d).join(', '));
+  const fr = trustRow(F, keyOf(fi));
+  check('L1: and doctor (key pinned) says the same: owner trust confirmed (first start)', /✓ owner trust\s+confirmed \(first start\)/.test(fr), fr);
+  // a stop written before the first start (the panic button needs nothing): no server ran, so still a new folder
+  const S2 = scratch('l1stop');
+  const st = cli(S2.env, 'stop', '--reason', 'before setup');
+  const si = await initKey(S2);
+  const sr = trustRow(S2, keyOf(si));
+  check('L1: a stop before the first start: no NOTE, and doctor says confirmed (first start)', st.status === 0 && /Owner key created/.test(si.stdout) && !/NOTE: probation/.test(si.stdout) && /✓ owner trust\s+confirmed \(first start\)/.test(sr), `${st.status} · ${si.stdout.slice(-300)} · ${sr}`);
+  // Leeway really ran on the folder without a key: the NOTE, and doctor says probation (the security meaning is kept)
+  const R = scratch('l1ran');
+  await serve(R.env);
+  const ri = await initKey(R);
+  const rr = trustRow(R, keyOf(ri));
+  check('L1: after a server start without a key: the probation NOTE, and doctor says unconfirmed (probation)', /NOTE: probation/.test(ri.stdout) && /! owner trust\s+unconfirmed \(probation\)/.test(rr), `${ri.stdout.slice(-300)} · ${rr}`);
+  // an owner-state reset (nothing anchored now, but the ledger records the reset): the next start puts the key on probation
+  const X = scratch('l1reset');
+  await serve(X.env);
+  const rs = await ttyRun(['owner-state', 'reset'], X.env, [[/Type "reset owner state" to go on: ?$/m, 'reset owner state']]);
+  const xi = await initKey(X);
+  const xr = trustRow(X, keyOf(xi));
+  check('L1: after an owner-state reset: the probation NOTE, and doctor says unconfirmed (probation)', rs.status === 0 && /Reset: ledger entry/.test(rs.stdout) && /NOTE: probation/.test(xi.stdout) && /! owner trust\s+unconfirmed \(probation\)/.test(xr), `${rs.status} ${rs.stdout.slice(-200)} ${rs.stderr.slice(-200)} · ${xi.stdout.slice(-200)} · ${xr}`);
 }
 
 /* ---------------- P4-7: doc nits ---------------- */
