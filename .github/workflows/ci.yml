@@ -104,6 +104,9 @@ jobs:
           node scripts/passport-vectors.mjs --check
           node test/passport.js
           node test/passport-header.js
+      - name: "Documented ecosystem LEEWAY_* names are up to date (doctor does not call them unknown settings)"
+        working-directory: server
+        run: node scripts/ecosystem-names.mjs --check
       - name: "Weekly owner digest (offline: fixture ledgers vs ledger export, UTC week boundaries, once per week across processes, Telegram mock with a made-up token)"
         working-directory: server
         env:

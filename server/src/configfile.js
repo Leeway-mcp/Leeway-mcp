@@ -57,6 +57,7 @@ import { normCounterparty, counterpartyEntryError, parseContractAllowlist, forma
 // signers/keys.js, not signers/config.js: that one loads data.js, whose chain tables must see the file applied first
 import { SIGNER_ENV_KEYS } from './signers/keys.js';
 import { RPC_ENV } from './rpcenv.js';
+import { ECOSYSTEM_NAMES } from './ecosystem-names.js';
 // LEEWAY_QUORUM rule syntax, defined here because this module merges the config file before any other module reads the
 // environment; team.js parses the rules with the same expression: key=N[@role][ via:key]
 export const QUORUM_RULE_RE = /^(default|authority|over:(\d+(?:\.\d+)?)|agent:([a-z0-9][a-z0-9_-]{0,31})|kind:([a-z0-9_-]{1,32}))\s*=\s*(\d{1,2})(?:@([a-z0-9][a-z0-9_-]{0,31}))?(?:\s+via:(key))?$/;
@@ -364,6 +365,14 @@ function distance(a, b) {
   for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
   return d[a.length][b.length];
 }
+export const keyDistance = distance;
+/**
+ * The LEEWAY_* names the docs and compose files use for something other than the server (the adapters' MCP URL, the
+ * compose key folder, the maintainers' end-to-end runs; ecosystem-names.js, generated from
+ * those files by scripts/ecosystem-names.mjs): not settings, and not typos of one (re-review 1.10, R2). What reads it,
+ * or null for any other name.
+ */
+export const ecosystemName = (key) => (ECOSYSTEM_NAMES.has(key) ? ECOSYSTEM_NAMES.get(key) : null);
 /** The known setting closest to `key` (at most 3 edits away), or null. */
 export function suggestKey(key) {
   let best = null, bd = 4;
@@ -377,9 +386,15 @@ export function suggestKey(key) {
  * @returns {{key: string, suggest: string|null}[]}
  */
 export function unknownEnvKeys(env = {}) {
-  return Object.keys(env ?? {}).filter((k) => k.startsWith('LEEWAY_') && !KNOWN_KEYS.has(k)).sort().map((key) => ({ key, suggest: suggestKey(key) }));
+  // the documented names of the adapters, compose and maintainer runs are not settings, and not typos either (R2)
+  return Object.keys(env ?? {}).filter((k) => k.startsWith('LEEWAY_') && !KNOWN_KEYS.has(k) && !ECOSYSTEM_NAMES.has(k)).sort().map((key) => ({ key, suggest: suggestKey(key) }));
 }
-const unknownKeyError = (k) => { const s = suggestKey(k); return `unknown setting ${k} in the config file${s ? `; did you mean ${s}?` : ''}`; };
+const unknownKeyError = (k) => {
+  const eco = ecosystemName(k);
+  if (eco) return `${k} in the config file is not a Leeway server setting: it is read outside the server (documented in ${eco})`;
+  const s = suggestKey(k);
+  return `unknown setting ${k} in the config file${s ? `; did you mean ${s}?` : ''}`;
+};
 
 const isSet = (env, k) => env[k] != null && String(env[k]).trim() !== '';
 const items = (v) => String(v ?? '').split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);

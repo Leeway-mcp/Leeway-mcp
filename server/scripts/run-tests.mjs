@@ -273,6 +273,7 @@ export const STEPS = [
   "node test/verified-10.js",
   "node test/r1-verified-shape.js",
   "node scripts/passport-vectors.mjs --check",
+  "node scripts/ecosystem-names.mjs --check",
   "node test/passport.js",
   "node test/passport-header.js",
   "node test/mpp.js",

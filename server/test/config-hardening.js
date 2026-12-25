@@ -232,7 +232,8 @@ console.log('— known settings');
     'LEEWAY_TOOL_NAMES', 'LEEWAY_IMAGE_RE', 'LEEWAY_REF', 'LEEWAY_HIGH_LIMITS']);
   // every .js file under src/, subfolders included (src/signers/)
   const jsFiles = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? jsFiles(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []));
-  const files = jsFiles(srcDir);
+  // src/ecosystem-names.js lists the documented names that are no settings (generated, re-review 1.10, R2)
+  const files = jsFiles(srcDir).filter((f) => path.basename(f) !== 'ecosystem-names.js');
   const named = new Set(files.flatMap((f) => fs.readFileSync(f, 'utf8').match(/LEEWAY_[A-Z0-9_]+/g) ?? []));
   const missing = [...named].filter((k) => !notKeys.has(k) && !C.KNOWN_KEYS.has(k));
   check('every LEEWAY_* setting named in src/ (subfolders included) is a known config key (none would be refused as unknown in config.env)', named.size > 90 && files.some((f) => /[\\/]signers[\\/]/.test(f)) && !missing.length, missing.join(', ') || `${named.size} names in ${files.length} files`);
@@ -248,6 +249,20 @@ console.log('— known settings');
   check('every approval channel and decision-link setting is known and env-only (LEEWAY_AGENT_UID included)', 'LEEWAY_AGENT_UID' in C.CHANNEL_ENV_ONLY && !chUnclassified.length, chUnclassified.join(', '));
   r = merge({}, 'LEEWAY_RADAR=on\nLEEWAY_INTENT_MAX_HOURS=4\nLEEWAY_PROXY_TYPED_DATA=refuse\nLEEWAY_SP_DAYS=3\n');
   check('0.9 settings in an untrusted config.env are classified, not refused as unknown', !r.st.errors.length && r.env.LEEWAY_RADAR === 'on' && r.env.LEEWAY_INTENT_MAX_HOURS === '4' && r.env.LEEWAY_PROXY_TYPED_DATA === 'refuse', JSON.stringify(r.st.errors));
+}
+
+// re-review 1.10, R2: the documented names of the adapters, compose, the treasury and maintainer runs are no settings and
+// no typos: doctor does not list them, a config file that names one says what reads it, and the list is generated
+{
+  const eco = ['LEEWAY_MCP_URL', 'LEEWAY_FIREWALL_URL', 'LEEWAY_OWNER_KEY_DIR', 'LEEWAY_HOME_DIR', 'LEEWAY_TREASURY_KEY', 'LEEWAY_MCP_COMMAND', 'LEEWAY_DEMO_STATE', 'LEEWAY_E2E_KEY', 'LEEWAY_E2E_CDP_API_KEY_ID'];
+  check('R2: the reviewer\'s ecosystem names are in the generated list (MCP_URL, FIREWALL_URL, OWNER_KEY_DIR, HOME_DIR, TREASURY_KEY, MCP_COMMAND, DEMO_STATE, E2E_*)', eco.every((k) => C.ecosystemName(k)), eco.filter((k) => !C.ecosystemName(k)).join(', '));
+  check('R2: unknownEnvKeys skips them (no row, so no "did you mean LEEWAY_OWNER_KEY_FILE")', C.unknownEnvKeys(Object.fromEntries(eco.map((k) => [k, 'x']))).length === 0);
+  check('R2: a typo of a setting is still flagged with its suggestion, next to an ecosystem name', JSON.stringify(C.unknownEnvKeys({ LEEWAY_MCP_URL: 'x', LEEWAY_PER_TX_LIMT_USD: '1' })) === JSON.stringify([{ key: 'LEEWAY_PER_TX_LIMT_USD', suggest: 'LEEWAY_PER_TX_LIMIT_USD' }]));
+  check('R2: no ecosystem name is a setting or within 2 edits of one (typo examples stay unknown)', [...(await import('../src/ecosystem-names.js')).ECOSYSTEM_NAMES.keys()].every((k) => !C.KNOWN_KEYS.has(k) && [...C.KNOWN_KEYS].every((s) => C.keyDistance(k, s) > 2)));
+  const r = merge({}, 'LEEWAY_OWNER_KEY_DIR=/keys\n', true);
+  check('R2: a config file naming LEEWAY_OWNER_KEY_DIR is told it is read outside the server, not "did you mean LEEWAY_OWNER_KEY_FILE"', r.st.errors.some((e) => /LEEWAY_OWNER_KEY_DIR in the config file is not a Leeway server setting: it is read outside the server \(documented in /.test(e)) && !r.st.errors.some((e) => /OWNER_KEY_FILE/.test(e)), r.st.errors.join(' | '));
+  const g = spawnSync(process.execPath, [new URL('../scripts/ecosystem-names.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), '--check'], { encoding: 'utf8' });
+  check('R2: ecosystem-names.js is what the docs say (scripts/ecosystem-names.mjs --check)', g.status === 0, (g.stderr || g.stdout).trim());
 }
 
 fs.rmSync(dir, { recursive: true, force: true });
