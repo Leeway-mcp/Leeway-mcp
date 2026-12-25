@@ -254,6 +254,8 @@ export function mount(root, ctx) {
   // A watch keeps that machine's last verified state (its name, whether it is stopped, how many requests wait) and the
   // answers to commands this phone sent it. It can STOP that machine; approving and denying happen after "Show".
   const many = () => S.recs.length > 1;
+  // review 18ba F6: with two or more machines on the console home, the big STOP stops them all (fail closed)
+  const allMachines = () => (S.mode === 'live' && S.rec && S.recs.length > 1 ? 1 + S.others.size : 1);
   const nameOf = (rec, state) => machineName(rec, state, { many: many() });
   function syncWatches() {
     for (const [id, w] of [...S.others]) if (!S.recs.includes(w.rec) || (S.rec && id === S.rec.machineId && S.mode !== 'demo')) stopWatch(id);
@@ -498,11 +500,11 @@ export function mount(root, ctx) {
     const hold = h('button.cn-hold.cn-hold--stop', { type: 'button', 'aria-label': 'Hold to stop all spending' }, h('i.cn-hold__fill'), h('span.cn-hold__txt', null, icon('stop'), h('b', { text: 'Hold to stop' })));
     const s = openSheet(h('div.cn-confirm.cn-confirm--stop', null,
       h('div.cn-stopmark', null, icon('stop')),
-      h('h3', { text: 'Stop all agent spending?' }),
+      h('h3', { text: many() ? `Stop ${shown(w ? nameOf(w.rec, w.state) : nameOf(S.rec, S.state), 40)}?` : 'Stop all agent spending?' }),
       w ? machineChip(w.rec, w.state) : machineChip(),
       h('p', { text: `Every payment, transfer, swap and signature on ${many() ? shown(w ? nameOf(w.rec, w.state) : nameOf(S.rec, S.state), 40) : 'this Leeway'} is refused until you resume.` }),
       h('p.cn-mute', null, 'Resume only from your terminal: ', h('code', { text: 'leeway-mcp resume' }), '. The phone cannot resume.'),
-      hold), { tone: 'stop', label: 'Stop all spending' });
+      hold), { tone: 'stop', label: many() ? `Stop ${w ? nameOf(w.rec, w.state) : nameOf(S.rec, S.state)}` : 'Stop all spending' });
     try { sound?.play('stopArm'); } catch { /* sound is optional */ }
     holdable(hold, {
       ms: 1200, haptic, voice: sound ? () => sound.hold('stopConfirm') : null,
@@ -516,14 +518,14 @@ export function mount(root, ctx) {
   /** One hold stops every machine this phone is a console of (N1). Each STOP is confirmed, or not, by its own machine. */
   function stopAllFlow() {
     const ws = [...S.others.values()];
-    const hold = h('button.cn-hold.cn-hold--stop', { type: 'button', 'aria-label': 'Hold to stop every machine' }, h('i.cn-hold__fill'), h('span.cn-hold__txt', null, icon('stop'), h('b', { text: `Hold to stop all ${ws.length + 1}` })));
+    const hold = h('button.cn-hold.cn-hold--stop', { type: 'button', 'aria-label': `Hold to stop all ${ws.length + 1} machines` }, h('i.cn-hold__fill'), h('span.cn-hold__txt', null, icon('stop'), h('b', { text: `Hold to stop all ${ws.length + 1}` })));
     const s = openSheet(h('div.cn-confirm.cn-confirm--stop', null,
       h('div.cn-stopmark', null, icon('stop')),
-      h('h3', { text: 'Stop every machine?' }),
+      h('h3', { text: `Stop all ${ws.length + 1} machines?` }),
       h('div.cn-chipcol', null, machineChip(), ...ws.map((x) => machineChip(x.rec, x.state))),
       h('p', { text: 'Every payment, transfer, swap and signature on each of these machines is refused until you resume it there.' }),
       h('p.cn-mute', null, 'Resume only from each terminal: ', h('code', { text: 'leeway-mcp resume' }), '. The phone cannot resume.'),
-      hold), { tone: 'stop', label: 'Stop every machine' });
+      hold), { tone: 'stop', label: `Stop all ${ws.length + 1} machines` });
     try { sound?.play('stopArm'); } catch { /* sound is optional */ }
     holdable(hold, {
       ms: 1200, haptic, voice: sound ? () => sound.hold('stopConfirm') : null,
@@ -724,7 +726,7 @@ export function mount(root, ctx) {
     const sc = S.stopCmd && (S.stopCmd.status === 'sent' || S.stopCmd.status === 'sending') ? ' · STOP sent, not confirmed yet' : S.stopCmd?.status === 'ok' ? ' · STOP confirmed' : '';
     el.replaceChildren(
       h('div.cn-pstrip__txt', null, h('b', { text: shown(nameOf(cur, S.state), 40) }), h('span', { text: `Console still running · ${st}${sc}` })),
-      h('button.cn-pstrip__stop', { type: 'button', 'aria-label': `Stop all spending on ${nameOf(cur, S.state)}`, on: { click: () => stopFlow() } }, icon('stop'), h('span', { text: 'STOP' })));
+      h('button.cn-pstrip__stop', { type: 'button', 'aria-label': `Stop ${nameOf(cur, S.state)}`, on: { click: () => stopFlow() } }, icon('stop'), h('span', { text: 'STOP' })));
   }
   function refreshStrip() { const el = scroll.querySelector('.cn-pstrip'); if (el) fillStrip(el); }
 
@@ -769,21 +771,26 @@ export function mount(root, ctx) {
     if (st) {
       return h('section.cn-stopped', null,
         h('div.cn-stopped__mark', null, icon('stop')),
-        h('div', null, h('b', { text: 'Spending is stopped' }),
+        h('div', null, h('b', { text: many() && S.rec ? `Spending is stopped on ${shown(nameOf(S.rec, S.state), 40)}` : 'Spending is stopped' }),
           h('p', { text: `Since ${hhmm(st.since)}${st.by ? ` · by ${shown(st.by, 40)}` : ''}${st.until ? ` · until ${hhmm(st.until)}` : ''}` }),
           st.reason ? h('p.cn-mute', { text: shown(st.reason, 200) }) : null,
           h('p.cn-mute', null, 'Resume from your terminal: ', h('code', { text: 'leeway-mcp resume' }))));
     }
     const pending = c && (c.status === 'sent' || c.status === 'sending' || c.status === 'unsent' || c.status === 'failed');
+    const n = allMachines();
     // the machine is named once on the console home, in the header (name + key); the STOP sheet and approvals carry the chip
     return h('section.cn-stopwrap', null,
       pending ? h(`div.cn-banner.cn-banner--${c.status === 'sent' || c.status === 'sending' ? 'warn' : 'no'}`, null, icon('stop'), h('div', null,
         h('b', { text: c.status === 'sent' || c.status === 'sending' ? 'STOP sent, not confirmed yet' : 'STOP did not get through' }),
         h('p', { text: c.message ? c.message : 'Your Leeway confirms with a signed answer. Until then, to be sure:' }),
         h('ul.cn-fallback', null, STOP_FALLBACK.map((t) => h('li', { text: t }))))) : null,
-      h('button.cn-stop', { type: 'button', on: { click: () => stopFlow() }, 'aria-label': 'Stop all agent spending' },
-        h('span.cn-stop__ring', null, icon('stop')),
-        h('span.cn-stop__txt', null, h('b', { text: 'STOP' }), h('span', { text: 'all agent spending' }))));
+      n > 1
+        ? h('button.cn-stop.cn-stop--all', { type: 'button', on: { click: () => stopAllFlow() }, 'aria-label': `Stop all agent spending on ${n} machines` },
+          h('span.cn-stop__ring', null, icon('stop')),
+          h('span.cn-stop__txt', null, h('b', { text: 'STOP' }), h('span', { text: `all agent spending on ${n} machines` })))
+        : h('button.cn-stop', { type: 'button', on: { click: () => stopFlow() }, 'aria-label': 'Stop all agent spending' },
+          h('span.cn-stop__ring', null, icon('stop')),
+          h('span.cn-stop__txt', null, h('b', { text: 'STOP' }), h('span', { text: 'all agent spending' }))));
   }
   function gauge(today) {
     const lim = Number(today?.daily_limit_usd), spent = Number(today?.spent_usd) || 0;
@@ -887,12 +894,13 @@ export function mount(root, ctx) {
           h('div.cn-mrow__meta', null, h(`span.cn-pill.cn-pill--${tone}`, null, h('i'), h('span', { text: text })), n != null ? h('span.cn-mute.num', { text: n ? `${n} waiting` : 'nothing waiting' }) : null)),
         h('div.cn-mrow__acts', null,
           x.shown ? null : h('button.cn-mrow__show', { type: 'button', 'aria-label': `Show ${nameOf(x.rec, x.state)}`, on: { click: () => { haptic('select'); startLive(x.rec); toast(`Showing ${shown(nameOf(x.rec, x.state), 40)}`); } } }, h('span', { text: 'Show' })),
-          h('button.cn-mrow__stop', { type: 'button', 'aria-label': `Stop all spending on ${nameOf(x.rec, x.state)}`, disabled: Boolean(x.state?.stop) || x.gone, on: { click: () => stopFlow(x.w || null) } }, icon('stop'), h('span', { text: 'STOP' }))));
+          h('button.cn-mrow__stop', { type: 'button', 'aria-label': `Stop ${nameOf(x.rec, x.state)}`, disabled: Boolean(x.state?.stop) || x.gone, on: { click: () => stopFlow(x.w || null) } }, icon('stop'), h('span', { text: 'STOP' }))));
     };
     return h('section.cn-card.cn-machines', null,
       h('div.cn-card__row', null, h('span.cn-kicker', { text: `Your machines · ${rows.length}` })),
       h('div.cn-mlist', null, rows.map(row)),
-      h('button.cn-btn.cn-btn--deny.cn-stopall', { type: 'button', on: { click: () => stopAllFlow() } }, icon('stop'), h('span', { text: `Stop all ${rows.length} machines` })));
+      // the big STOP below stops them all; while the shown machine is stopped (no big STOP), this button does
+      S.state?.stop ? h('button.cn-btn.cn-btn--deny.cn-stopall', { type: 'button', on: { click: () => stopAllFlow() } }, icon('stop'), h('span', { text: `Stop all ${rows.length} machines` })) : null);
   }
   function home() {
     const s = S.state;

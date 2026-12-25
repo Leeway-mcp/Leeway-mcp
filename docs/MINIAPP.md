@@ -78,8 +78,10 @@ terminal's own code goes into the phone, and only then the PIN; the relay forwar
 before v3 are asked to pair again. A second pairing link asks "Add another machine?" and never switches silently.
 The machine is named in the console header (name and key fingerprint), on the STOP sheet and on every approval.
 A phone can be the console of several machines (screens/console/machines.js): the machine shown keeps the live link,
-every other pairing is watched every 20 s, and the console home lists them all ("Your machines") with a STOP each and
-"Stop all". The inbox shows up to 50 requests (largest value first) and "+N more" from `pending_total`. Home's console
+every other pairing is watched every 20 s, and the console home lists them all ("Your machines") with a STOP each
+(its sheet is titled "Stop <machine>?"). With two or more machines the big STOP reads "STOP · all agent spending on
+N machines" and one hold stops every machine (fail closed); while the machine shown is stopped, "Stop all N machines"
+sits under the list instead. The inbox shows up to 50 requests (largest value first) and "+N more" from `pending_total`. Home's console
 card sums every machine's count and names the machines they wait on. A pairing runs beside the console, which keeps
 running, and gives up after 2 minutes without an answer.
 The live demo agent (`#/console/live-demo`, screens/console/livedemo.js; community/demo-agent behind the crew routes

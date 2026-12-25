@@ -3,7 +3,7 @@
 // raised with Hold to approve, and every key (1-9, 0, Delete, then Sign) is tapped with real pointer events at its
 // centre after checking that elementFromPoint there is the key itself; then STOP: "Hold to stop" is held the same way.
 // Once a sheet closes the tab bar is back and works. Run twice: a plain browser, and a fake Telegram with a 34px bottom
-// safe area (the tab bar and the sheets add it). v3b's machine STOP and "Stop every machine?" sheets are opened with the
+// safe area (the tab bar and the sheets add it). v3b's machine STOP ("Stop <machine>?") and "Stop all N machines?" sheets are opened with the
 // console's own sheet builder and checked the same way.
 // Run: LEEWAY_CHROME=<chrome> node site/app/shell/test/console-sheets.smoke.mjs [--shots <dir>] [--dist <dir>]
 import fs from 'node:fs';
@@ -134,7 +134,7 @@ async function run(label, { tg }) {
   check(`${label}: holding it stops spending (confirmed)`, await p.until('!!document.querySelector(".cn-stopped")', 9000));
   check(`${label}: the tab bar is back and works after the sheet`, await p.until('!document.body.classList.contains("has-sheet")', 3000));
 
-  // v3b's sheets (one machine's STOP, "Stop every machine?") come from the same builder (console/ui.js sheet()) into the
+  // v3b's sheets (one machine's STOP, "Stop all N machines?") come from the same builder (console/ui.js sheet()) into the
   // same layer; the offline preview has one machine, so they are opened here with that builder and v3b's shapes
   const v3b = async (name, tone, title) => {
     const ok = await p.ev(`(async () => {
@@ -154,7 +154,7 @@ async function run(label, { tg }) {
     const back = await p.until('!document.body.classList.contains("has-sheet")', 3000);
     return { ok, hidden, hit, back };
   };
-  for (const [name, title] of [['Stop all spending on Office mini', 'Stop all spending on Office mini?'], ['Stop every machine', 'Stop every machine?']]) {
+  for (const [name, title] of [['Stop Office mini', 'Stop Office mini?'], ['Stop all 2 machines', 'Stop all 2 machines?']]) {
     const r = await v3b(name, 'stop', title);
     check(`${label}: v3b sheet "${title}": the tab bar steps aside, its hold button is on screen and hit, the bar comes back`, r.ok && r.hidden && r.hit?.ok && r.hit.bottom <= r.hit.vh && r.back, JSON.stringify(r));
   }

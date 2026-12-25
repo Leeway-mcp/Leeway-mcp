@@ -424,7 +424,7 @@ try {
     await pg3.shot('32-machine-switcher-home');
     // N1 (critical): the STOP of the machine that is not shown, from home
     await pg3.press(`.cn-mrow[data-machine="${M3.id}"] .cn-mrow__stop`);
-    check('N1/N5: that machine\'s STOP sheet names it, with its full 64-bit key fingerprint', await pg3.until(`!!document.querySelector(".cn-sheet--stop .cn-hold--stop") && document.querySelector(".cn-sheet--stop .cn-mchip")?.textContent.includes("Office mini") && document.querySelector(".cn-sheet--stop .cn-mchip code")?.textContent === ${JSON.stringify(fp3)}`));
+    check('N1/N5/F6: that machine\'s STOP sheet is titled "Stop Office mini?" and names it, with its full 64-bit key fingerprint', await pg3.until(`!!document.querySelector(".cn-sheet--stop .cn-hold--stop") && document.querySelector(".cn-sheet--stop h3")?.textContent === "Stop Office mini?" && document.querySelector(".cn-sheet--stop .cn-mchip")?.textContent.includes("Office mini") && document.querySelector(".cn-sheet--stop .cn-mchip code")?.textContent === ${JSON.stringify(fp3)}`));
     await pg3.shot('33-stop-sheet-second-machine');
     await pg3.press('.cn-hold--stop', 1500);
     const stop3 = await nextOf('stop', rc3, mbox3, st3);
@@ -437,9 +437,10 @@ try {
     check('N1: Office mini confirms its own STOP (signed answer), and home shows it stopped', await pg3.until(`document.querySelector(".cn-toast")?.textContent.includes("Office mini: Stopped. Confirmed") || document.querySelector('.cn-mrow[data-machine="${M3.id}"] .cn-pill--stop')`, 15000) && await pg3.until(`!!document.querySelector('.cn-mrow[data-machine="${M3.id}"] .cn-pill--stop')`, 15000));
     await pg3.ev('document.querySelector(".cn-scroll").scrollTop = 0');
     await pg3.shot('34-multi-machine-stop-confirmed');
-    // one hold stops every machine
-    await pg3.press('.cn-stopall');
-    check('N1: "Stop all" names every machine', await pg3.until('document.querySelectorAll(".cn-sheet--stop .cn-mchip").length === 2 && document.querySelector(".cn-sheet--stop h3")?.textContent === "Stop every machine?"'));
+    // review 18ba F6: with two machines the big STOP says so and one hold stops them all (fail closed); a row's STOP is that machine's
+    check('F6: the big STOP reads "STOP · all agent spending on 2 machines"; the card has no second stop-all button', await pg3.ev('document.querySelector(".cn-stop")?.textContent === "STOPall agent spending on 2 machines" && document.querySelector(".cn-stop")?.getAttribute("aria-label") === "Stop all agent spending on 2 machines" && !document.querySelector(".cn-stopall")'), await pg3.ev('document.querySelector(".cn-stop")?.textContent'));
+    await pg3.press('.cn-stop');
+    check('N1/F6: the big STOP opens "Stop all 2 machines?", naming every machine', await pg3.until('document.querySelectorAll(".cn-sheet--stop .cn-mchip").length === 2 && document.querySelector(".cn-sheet--stop h3")?.textContent === "Stop all 2 machines?"'), await pg3.ev('document.querySelector(".cn-sheet--stop h3")?.textContent'));
     await pg3.shot('35-stop-all-machines');
     await pg3.press('.cn-hold--stop', 1500);
     const stopA = await nextOf('stop');
