@@ -53,6 +53,7 @@ npx leeway-mcp radar --days 7  # spend radar: analytics and anomaly alerts from 
 npx leeway-mcp grant api.example.com 20 4   # owner pre-approves up to $20 to one merchant for 4h
 npx leeway-mcp session start --budget 2 --per-payment 0.05 --merchant api.example.com --hours 4   # x402 budget session
 npx leeway-mcp doctor         # check the setup, one fix per problem
+npx leeway-mcp doctor --client .mcp.json   # doctor with the env that client entry starts Leeway with (your shell's may differ)
 npx leeway-mcp stop            # 1.9.0: every spend refused at once, in every Leeway process on the ledger (anyone may stop)
 npx leeway-mcp resume          # owner only: lifts the stop (owner passphrase)
 npx leeway-mcp watch           # 1.9.0: every decision live in your terminal, read-only

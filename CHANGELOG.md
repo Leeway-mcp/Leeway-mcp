@@ -29,6 +29,23 @@
 - Presets and the strict money-field rule: unchanged. The chains add no gateway preset, and a preset's `chain` / `chain_path` is a chain name the existing mapping rules read, so the unread-field and size-field checks apply as they are
 - The simulation gap wording is corrected (CHANGELOG, `doctor` warning and override notice, docs.html, data.js, README.md, server/README.md): on HyperEVM's public RPC every transaction asks the owner, plain HYPE transfers included, not only contract calls (the simulation adds a warning whenever `eth_simulateV1` is missing, the verdict is REVIEW, and the executor parks every REVIEW for a human). server/README.md said the same of Avalanche ("contract calls (token transfers and swaps included)"); it now says every transaction there asks the owner on the public RPC, plain AVAX transfers included, as docs.html and `doctor` do
 
+#### First hour (developer experience)
+
+From a timed fresh-user walkthrough on Windows and Linux (WSL): install, `setup` for Claude Code and Cursor, owner key, `doctor`, a first testnet x402 payment against a local merchant, a held payment approved from the CLI, stop and resume, ledger export and verify, templates, and an upgrade from a 1.9.0 state directory. No approval, limit or security default changed.
+
+**Fixed**
+- **`setup` kept `LEEWAY_EXECUTION=off` from a one-click install without saying so.** The README's one-click entries set it. When `setup` widened such an entry to `payments`, the entry kept it: `x402_quote` said allow, every `x402_pay` was refused, and because the first start anchored execution off, removing it later was held until `owner-key confirm`. Now `setup` says the entry has it, notes the hold when the owner state is already anchored, and asks whether to remove it (default yes when every chain is a testnet, no otherwise; never asked for `readonly`). Keeping it says that nothing can sign through that entry
+- **`doctor` described the shell, not the MCP client.** Run in a terminal, it showed `execution base-sepolia` while the client config started Leeway with `LEEWAY_EXECUTION=off`. A new `client config` row names each Leeway entry in the client configs it finds (and in `~/.claude.json`) whose environment differs from the shell's in profile, execution, chains, limits, the approval rule or the policy file, with the values on both sides and what that client actually runs. A new execution warning says when execution is off but the tool profile lists `x402_pay` (the agent sees the tool and every call is refused)
+- The execution-off refusal says how to let the agent pay: remove `LEEWAY_EXECUTION=off` from the env block of the Leeway entry in the MCP client config and restart the client
+- `ledger export`: the hint for checking an unsigned export pointed at `verify-export --key`, which then reported INVALID. An unsigned export now says why it is unsigned (no owner key, or no terminal) and prints the command that checks it (`--ledger <a copy of ledger.jsonl> --allow-unpinned`); a signed one prints `--key` with the actual fingerprint
+- `template apply`: when the template's tool list and the current one each have a tool the other lacks, the plan said both "stricter" and "wider". It now names what each list adds and leaves out, says the current list stays (a template never adds a tool) and how to set the template's list yourself
+
+**Added**
+- **`leeway-mcp doctor --client <mcp config file> [--entry <name>]`** runs `doctor` with the environment that client entry starts Leeway with (the shell's `LEEWAY_*` left out). It refuses a missing file, a file with no Leeway entry, two entries without `--entry` and an unknown entry, each saying what to give it
+- `setup` and `doctor` read `~/.claude.json`, which `claude mcp add` writes (local scope wins over the project's `.mcp.json`) and `setup` never writes. An entry there without the owner key pin, or with another one, gets a warning with the `claude mcp remove ... -s <scope>` line and the `claude mcp add` line that carries the pin. The file is only read; a file that is not JSON is skipped
+- `leeway-mcp --help` starts with a short "Start here" list (testnet first): `try`, `setup`, `init-wallet`, `doctor`, `approvals`, `watch` / `stop` / `resume`, `ledger verify`, `template list`
+- Tests: `test/setup.js` (the execution-off question, `~/.claude.json`, `doctor --client` and the client config row), `test/agent-templates.js` (the tool list note), `test/owner-probation-4.js` (the refusal text)
+
 #### Agent templates: sane limits for a kind of agent in one command
 
 **Added**
