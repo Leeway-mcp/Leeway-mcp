@@ -27,6 +27,7 @@ const USDC = '0x036cbd53842c5426634e7929541ec2318f3dcf7e'; // base-sepolia
 const word = (n) => BigInt.asUintN(256, BigInt(n)).toString(16).padStart(64, '0');
 const pad = (a) => '0x' + lc(a).slice(2).padStart(64, '0');
 const T_TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const T_APPROVAL = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
 
 if (MODE === 'sim') {
   const P = await import(pathToFileURL(path.join(SRC, 'policy.js')).href);
@@ -36,6 +37,7 @@ if (MODE === 'sim') {
   const { simulateV1Answer, NATIVE } = await import(pathToFileURL(path.join(path.dirname(SELF), 'fixtures', 'sim-v1.mjs')).href);
   const base = chainMock({ usdc: USDC });
   const xfer = (token, from, to, v) => ({ address: token, topics: [T_TRANSFER, pad(from), pad(to)], data: '0x' + word(v) });
+  const approval = (token, owner, spender, v) => ({ address: token, topics: [T_APPROVAL, pad(owner), pad(spender)], data: '0x' + word(v) });
   let stored = null;
   const logsFor = (x) => {
     const to = lc(x.to), d = lc(x.data || x.input || '0x'), v = BigInt(x.value ?? 0);
@@ -52,6 +54,7 @@ if (MODE === 'sim') {
     if (to === VAULT && d.startsWith('0xbbbb0001')) { const amt = BigInt('0x' + d.slice(10, 74)); return [xfer(USDC, x.from, VAULT, amt), xfer(USDC, VAULT, ZERO, amt)]; }
     // a known bridge deposit (Across v2 deposit(recipient, ...)): the bridge takes the USDC, the recipient is on another chain
     if (to === BRIDGE && d.startsWith('0x1186ec33')) return [xfer(USDC, x.from, BRIDGE, 20_000_000n)];
+    if (to === USDC && d.startsWith('0x095ea7b3')) return [approval(USDC, x.from, '0x' + d.slice(34, 74), BigInt('0x' + d.slice(74, 138)))];
     if (to === USDC && d.startsWith('0xa9059cbb')) return [xfer(USDC, x.from, '0x' + d.slice(34, 74), BigInt('0x' + d.slice(74, 138)))];
     return [];
   };
@@ -69,6 +72,9 @@ if (MODE === 'sim') {
   res.burn = await sim({ to: VAULT, data: '0xbbbb0001' + word(20_000_000n) });
   res.bridge = await sim({ to: BRIDGE, data: '0x1186ec33' + word(BigInt(B)) + word(BigInt(USDC)) + word(20_000_000n) + word(1n) + word(0n) + word(0n) });
   res.direct = await sim({ to: USDC, data: '0xa9059cbb' + word(BigInt(B)) + word(20_000_000n) });
+  // approve(spender, 0) revokes an allowance (it grants nothing); approve(spender, 1) grants one
+  res.revoke = await sim({ to: USDC, data: '0x095ea7b3' + word(BigInt(B)) + word(0n) });
+  res.grant = await sim({ to: USDC, data: '0x095ea7b3' + word(BigInt(B)) + word(1n) });
   console.log('@@' + JSON.stringify(res));
   process.exit(0);
 }
@@ -111,6 +117,8 @@ const named = (r) => r.d === 'deny' && r.why.some((x) => x.includes(B) && /denyl
   check('denylist: the $0 call that only stores the beneficiary moves nothing to it and is not refused for it', !named(deny.stored_set), deny.stored_set);
   check('denylist: the destination-chain recipient of a known bridge call is refused', named(deny.bridge), deny.bridge);
   check('denylist: a burn (to the zero address) is not a receiver', deny.burn.d === 'allow', deny.burn);
+  check('denylist: revoking an allowance a listed spender holds (approve(spender, 0)) is not refused for it', !named(deny.revoke) && deny.revoke.d !== 'deny', deny.revoke);
+  check('denylist: granting a listed spender an allowance (approve(spender, 1)) is refused, naming it', named(deny.grant), deny.grant);
 }
 
 fs.rmSync(root, { recursive: true, force: true });
