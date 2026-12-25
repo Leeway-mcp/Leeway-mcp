@@ -302,6 +302,11 @@ jobs:
         run: |
           node crew/test/miniapp-check.test.mjs
           node crew/test/miniapp-check-counterparties.test.mjs
+      - name: "Mini App x402 Radar tests (offline: the probe parser on recorded 402s, the SSRF guard, the history store, route auth, mock merchants on 127.0.0.1 end to end, the Radar screen model)"
+        working-directory: community
+        run: |
+          node crew/test/x402-radar.test.mjs
+          node ../site/app/screens/merchants/test/radar-model.test.mjs
       - name: "Mini App Daily Break API tests (offline: the server replays each run through the bundled engine)"
         working-directory: community
         run: node crew/test/daily.test.mjs
