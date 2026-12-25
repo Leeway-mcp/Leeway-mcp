@@ -1,0 +1,17 @@
+// Dev page wiring: mounts the Settings screen on the digest stub (test/fixtures.js). Not loaded by the app.
+import { mount } from './index.js';
+import { digestStub } from './test/fixtures.js';
+
+const q = new URLSearchParams(location.search);
+const s = q.get('s') || 'off';
+const fail = new Set((q.get('fail') || '').split(',').filter(Boolean));
+if (s === 'error') fail.add('settings');
+const stub = digestStub({ available: s !== 'unavailable', member: s !== 'start', on: s === 'on', quiet: q.get('quiet') === '1', hostile: q.get('hostile') === '1', fail, delay: Number(q.get('delay') || 250) });
+const haptics = [];
+const ctx = {
+  api: stub.api,
+  tg: { inTelegram: false, haptic: (k) => haptics.push(k), openLink: (u) => haptics.push(`open:${u}`), openTelegramLink: (u) => haptics.push(`open:${u}`) },
+  nav() {}, store: { get: () => null, set() {} }, t: (k) => k, signal: null,
+};
+const root = document.querySelector('.screen[data-screen="settings"]');
+window.__settings = { calls: stub.calls, haptics, state: stub.state, ctrl: mount(root, ctx) };

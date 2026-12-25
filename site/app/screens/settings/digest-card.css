@@ -1,0 +1,92 @@
+/* The "Leeway Week in the bot" card (digest-card.js), on the Settings screen and in Crew > Alerts. Classes dgc-*;
+   the app's tokens (ds/tokens.css) with the same values as fallbacks, so it also stands alone (dev.html).
+   Motion: transform and opacity only, none under prefers-reduced-motion. Buttons are .dgc .dgc-* so a host screen's
+   own button rules (e.g. .scr-crew button) do not override them. */
+.dgc {
+  position: relative; display: grid; gap: 10px; padding: 18px; border-radius: var(--lw-r-l, 22px);
+  background: var(--lw-glass, linear-gradient(180deg, rgba(255, 255, 255, .055), rgba(255, 255, 255, .018)));
+  border: 1px solid var(--lw-line, rgba(255, 255, 255, .07)); box-shadow: var(--lw-glass-edge, inset 0 1px 0 rgba(255, 255, 255, .06));
+  color: var(--lw-fg, #f4f3f7); font-family: var(--lw-sans, "Instrument Sans", ui-sans-serif, system-ui, sans-serif);
+  overflow: hidden; isolation: isolate;
+}
+.dgc::before {
+  content: ""; position: absolute; inset: -40% -20% auto auto; width: 70%; height: 140%; z-index: -1; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(231, 185, 79, .16), transparent 70%); opacity: 0;
+  transition: opacity var(--lw-t-slow, 460ms) var(--lw-ease-out, cubic-bezier(.22, 1, .36, 1));
+}
+.dgc.is-on { border-color: var(--lw-line-gold, rgba(231, 185, 79, .32)); }
+.dgc.is-on::before { opacity: 1; }
+.dgc-top { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; }
+.dgc-ico {
+  width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
+  background: rgba(231, 185, 79, .1); border: 1px solid rgba(231, 185, 79, .22); color: var(--lw-gold, #e7b94f);
+}
+.dgc-glyph { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dgc-glyph path:last-child { stroke-width: 3.2; }
+.dgc-main { display: grid; gap: 3px; min-width: 0; }
+.dgc-title { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+.dgc-sub { font-size: var(--lw-fs-small, 13px); line-height: 1.4; color: var(--lw-mute, #9b9aa8); }
+.dgc.is-compact .dgc-sub { font-size: 12.5px; }
+
+/* the switch: 52x32, a 44px tap target with the padding around it */
+.dgc .dgc-switch {
+  position: relative; width: 52px; height: 32px; flex: none; border-radius: 999px; padding: 0; cursor: pointer;
+  background: var(--lw-ink-4, #1b1b26); border: 1px solid var(--lw-line-2, rgba(255, 255, 255, .12));
+  transition: background-color var(--lw-t-base, 280ms) var(--lw-ease-out, cubic-bezier(.22, 1, .36, 1)), border-color var(--lw-t-base, 280ms);
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.dgc-switch::after { content: ""; position: absolute; inset: -7px -2px; }
+.dgc-knob {
+  position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%;
+  background: var(--lw-fg-2, #cbcad4); box-shadow: 0 2px 6px rgba(0, 0, 0, .45);
+  transition: transform var(--lw-t-base, 280ms) var(--lw-ease-spring, cubic-bezier(.34, 1.5, .64, 1)), background-color var(--lw-t-base, 280ms);
+}
+.dgc-switch[aria-checked="true"] { background: var(--lw-gold-grad, linear-gradient(135deg, #fff2c4 0%, #e7b94f 45%, #8a5a17 100%)); border-color: transparent; }
+.dgc-switch[aria-checked="true"] .dgc-knob { transform: translateX(20px); background: var(--lw-gold-ink, #1a1204); }
+.dgc-switch:disabled { cursor: default; opacity: .45; }
+.dgc-switch[aria-busy="true"] { opacity: .75; }
+.dgc-switch:focus-visible { outline: 2px solid var(--lw-gold, #e7b94f); outline-offset: 3px; }
+.dgc-switch:active:not(:disabled) .dgc-knob { transform: scale(.92); }
+.dgc-switch[aria-checked="true"]:active:not(:disabled) .dgc-knob { transform: translateX(20px) scale(.92); }
+
+.dgc-when, .dgc-next, .dgc-note { margin: 0; font-size: var(--lw-fs-small, 13px); line-height: 1.45; }
+.dgc-when { font-family: var(--lw-mono, "JetBrains Mono", ui-monospace, Menlo, monospace); font-size: 12px; color: var(--lw-gold, #e7b94f); }
+.dgc-local { display: block; color: var(--lw-mute, #9b9aa8); }
+.dgc-next { color: var(--lw-fg-2, #cbcad4); }
+.dgc-note { color: var(--lw-mute, #9b9aa8); }
+.dgc-note.is-bad { color: var(--lw-no, #ff6b4a); }
+.dgc[data-state="loading"] .dgc-next { color: var(--lw-mute-2, #74737f); }
+.dgc-dim { margin: 0; color: var(--lw-mute, #9b9aa8); font-size: var(--lw-fs-small, 13px); }
+.dgc-small { font-size: 12px; line-height: 1.45; }
+
+.dgc .dgc-btn {
+  justify-self: start; min-height: 40px; padding: 0 16px; border-radius: 999px; cursor: pointer;
+  background: transparent; color: var(--lw-gold, #e7b94f); border: 1px solid var(--lw-line-gold, rgba(231, 185, 79, .32));
+  font: 600 14px var(--lw-sans, "Instrument Sans", ui-sans-serif, system-ui, sans-serif);
+}
+.dgc .dgc-link {
+  justify-self: start; min-height: 36px; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--lw-gold, #e7b94f); font: 600 13px var(--lw-sans, "Instrument Sans", ui-sans-serif, system-ui, sans-serif);
+}
+.dgc-btn:focus-visible, .dgc-link:focus-visible { outline: 2px solid var(--lw-gold, #e7b94f); outline-offset: 2px; border-radius: 8px; }
+
+.dgc-preview { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--lw-line, rgba(255, 255, 255, .07)); }
+.dgc-preview[hidden] { display: none; }
+.dgc-pv-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.dgc-eyebrow { font-family: var(--lw-mono, "JetBrains Mono", ui-monospace, Menlo, monospace); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--lw-mute, #9b9aa8); }
+.dgc-lines {
+  list-style: none; margin: 0; padding: 4px 0 4px 12px; display: grid; gap: 8px;
+  border-left: 2px solid var(--lw-gold, #e7b94f);
+}
+.dgc-line { display: grid; grid-template-columns: 22px 1fr; column-gap: 6px; row-gap: 1px; font-size: 13.5px; line-height: 1.4; animation: dgc-in var(--lw-t-slow, 460ms) var(--lw-ease-out, cubic-bezier(.22, 1, .36, 1)) both; }
+.dgc-line:nth-child(2) { animation-delay: 40ms; } .dgc-line:nth-child(3) { animation-delay: 80ms; } .dgc-line:nth-child(4) { animation-delay: 120ms; }
+.dgc-line:nth-child(5) { animation-delay: 160ms; } .dgc-line:nth-child(n+6) { animation-delay: 200ms; }
+.dgc-line-ico { grid-row: span 2; font-size: 15px; line-height: 1.3; }
+.dgc-line b { font-weight: 600; }
+.dgc-line-text { color: var(--lw-fg-2, #cbcad4); overflow-wrap: anywhere; }
+@keyframes dgc-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .dgc-line { animation: none; }
+  .dgc-knob, .dgc-switch, .dgc::before { transition: none; }
+}

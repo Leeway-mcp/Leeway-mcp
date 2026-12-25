@@ -7,6 +7,7 @@ import {
   alertKind, allowanceModel, chainChoices, clockParts, fmtAgo, fmtLeft, fmtUtc, heroModel, isAddress, pausedLabel,
   perkRows, plural, profileStatus, progressModel, safeLink, subOf,
 } from './view.js';
+import { createDigestCard } from '../settings/digest-card.js';
 
 export const meta = Object.freeze({ id: 'crew', title: 'Crew Pass', icon: 'shield', iconPaths: ICONS.shield, order: 40, needs: Object.freeze(['auth']) });
 
@@ -51,6 +52,7 @@ export function mount(root, ctx) {
   ]);
   const body = h('div.cw-body', { attrs: { 'aria-live': 'polite' } });
   root.append(top, seg, body);
+  const digest = createDigestCard(ctx, { compact: true }); // Leeway Week in the bot (screens/settings), shown in Alerts
 
   /* ---------------- data ---------------- */
   async function get(key, path) {
@@ -353,6 +355,7 @@ export function mount(root, ctx) {
     if (st.me.preview) return previewCard();
     const a = st.alerts; const items = a.items || [];
     const agent = a.agentAlerts || {};
+    digest.load();
     return h('div.cw-stack', {}, [
       h('section.cw-card.cw-agent', {}, [
         h('div.cw-agent__row', {}, [
@@ -362,6 +365,7 @@ export function mount(root, ctx) {
         ]),
         agent.on && !agent.connected ? h('button.cw-btn.cw-btn--ghost', { attrs: { type: 'button' }, on: { click: openBot } }, ['Set up with /alerts in the bot']) : null,
       ]),
+      digest.el,
       items.length ? h('section.cw-card', {}, [
         sectionHead(`Wallet Watch · last ${a.keepDays} days`, [h('span.cw-num', { text: String(items.length) }), ' ', h('span.cw-dim', { text: items.length === 1 ? 'alert' : 'alerts' })]),
         h('ul.cw-feed', {}, items.map((x) => {
@@ -447,7 +451,7 @@ export function mount(root, ctx) {
   return {
     show: (sub) => show(sub),
     unmount() {
-      alive = false; clearInterval(tick); clearInterval(refreshT); clearTimeout(toastT); clearTimeout(confirmT);
+      alive = false; digest.destroy(); clearInterval(tick); clearInterval(refreshT); clearTimeout(toastT); clearTimeout(confirmT);
       if (mainOn && typeof tg.mainButton === 'function') tg.mainButton({ show: false });
       clear(root); root.classList.remove('scr-crew');
     },
