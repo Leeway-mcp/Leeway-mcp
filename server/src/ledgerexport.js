@@ -11,10 +11,11 @@
 //   leeway-mcp ledger verify-export <file> [--manifest file] [--key K] [--keys F] [--ledger ledger.jsonl]
 //   MCP tool ledger_export (read-only, CSV or JSON, size-capped, paged with from_seq, at most RATE.max calls a minute per agent)
 //
-// Columns (leeway-ledger-export/v2; v1's 14 columns first, in the same order): time (UTC), seq, kind, agent, chain, action,
+// Columns (leeway-ledger-export/v3; v1's 14 columns first, then v2's 4, in the same order): time (UTC), seq, kind, agent, chain, action,
 // counterparty, asset, amount, USD value, tx hash, approved by (policy, grant, session, mandate, owner approval id, team
 // votes), policy rules matched, entry hash, then decision, approval method (passphrase, passkey, telegram, session, …),
-// screening (the lists a spend was screened against, or the listed address of a refusal) and chain status. Every export
+// screening (the lists a spend was screened against, or the listed address of a refusal) and chain status, then (v3) the
+// HTTP method of an x402 entry and the SHA-256 of an x402 POST body (never the body). Every export
 // carries a header (format, ledger head entry and hash, range, filter) and a footer saying how to re-verify it; with --out
 // a manifest (SHA-256 of the file, the ledger head, signed with the Verified issuer key or the owner key) lets an auditor
 // check that the file is the export of that ledger. The export holds counterparties and amounts: share it like a bank
@@ -35,10 +36,19 @@ import { CHAINS } from './data.js';
 import { createPdf, textWidth } from './pdf.js';
 
 // v2 (1.4.0) appends decision, approval_method, screening and chain_status to v1's columns; the first 14 are unchanged
-export const EXPORT_FORMAT = 'leeway-ledger-export/v2';
+// v3 (1.10) appends http_method (GET or POST on an x402 entry, empty otherwise) and body_sha256 (an x402 POST: the
+// SHA-256 of the body sent, as the approval bound it) to v2's 18 columns, which keep their names and order. A v2 export
+// still verifies: verify-export rebuilds an export with the columns of the format its manifest names (columnsOf)
+export const EXPORT_FORMAT_V2 = 'leeway-ledger-export/v2';
+export const EXPORT_FORMAT = 'leeway-ledger-export/v3';
 export const FORMATS = ['csv', 'json', 'ndjson', 'pdf'];
-export const COLUMNS = ['time_utc', 'seq', 'kind', 'agent', 'chain', 'action', 'counterparty', 'asset', 'amount', 'usd_value', 'tx_hash', 'approved_by', 'policy_rules', 'entry_hash', 'decision', 'approval_method', 'screening', 'chain_status'];
-const LABELS = { time_utc: 'time (UTC)', seq: 'seq', kind: 'kind', agent: 'agent', chain: 'chain', action: 'action', counterparty: 'counterparty', asset: 'asset', amount: 'amount', usd_value: 'USD value', tx_hash: 'tx hash', approved_by: 'approved by', policy_rules: 'policy rules matched', entry_hash: 'entry hash', decision: 'decision', approval_method: 'approval method', screening: 'screening', chain_status: 'chain status' };
+export const COLUMNS_V2 = Object.freeze(['time_utc', 'seq', 'kind', 'agent', 'chain', 'action', 'counterparty', 'asset', 'amount', 'usd_value', 'tx_hash', 'approved_by', 'policy_rules', 'entry_hash', 'decision', 'approval_method', 'screening', 'chain_status']);
+export const COLUMNS = Object.freeze([...COLUMNS_V2, 'http_method', 'body_sha256']);
+/** The columns of an export format this version writes or verifies, or null for one it does not know. */
+export const columnsOf = (format) => (format === EXPORT_FORMAT ? COLUMNS : format === EXPORT_FORMAT_V2 ? COLUMNS_V2 : null);
+// a row with exactly the columns of its format (an older format's rebuilt rows carry none of the newer columns)
+const projectRow = (r, columns) => Object.fromEntries(columns.map((c) => [c, r[c]]));
+const LABELS = { time_utc: 'time (UTC)', seq: 'seq', kind: 'kind', agent: 'agent', chain: 'chain', action: 'action', counterparty: 'counterparty', asset: 'asset', amount: 'amount', usd_value: 'USD value', tx_hash: 'tx hash', approved_by: 'approved by', policy_rules: 'policy rules matched', entry_hash: 'entry hash', decision: 'decision', approval_method: 'approval method', screening: 'screening', chain_status: 'chain status', http_method: 'HTTP method', body_sha256: 'body sha256' };
 const DAY = 24 * 60 * 60 * 1000;
 const INFER_MS = 15 * 60 * 1000;
 /** The MCP tool's rate limit: at most `max` calls per `windowMs` per agent (the export re-reads nothing, but it renders). */
@@ -140,6 +150,7 @@ const actionOf = (e) => {
   const m = /^(tx|swap|x402|firewall|safe tx|revokeAsSpender)\b/.exec(String(e.memo ?? ''));
   return m ? (m[1] === 'safe tx' ? 'safe' : m[1]) : '';
 };
+const httpMethodOf = (e) => (e.tool === 'x402' || e.tool === 'mpp' ? (e.tool === 'x402' && e.httpMethod === 'POST' ? 'POST' : 'GET') : '');
 const assetOf = (e) => (typeof e.asset === 'string' ? e.asset : (e.action?.assets ?? []).find((a) => typeof a === 'string' && !a.startsWith('0x') && a !== 'native') ?? '');
 const txHashOf = (e) => {
   if (typeof e.safeTx?.tx === 'string') return e.safeTx.tx;
@@ -291,6 +302,10 @@ export function exportRows(entries, pick = () => true, { statusOf = () => 'verif
       approval_method: ab?.method ?? '',
       screening: screeningOf(e),
       chain_status: statusOf(e, i),
+      // v3: an x402 entry's HTTP method (an entry without one is a GET: every x402 entry before 1.10, every MPP charge)
+      // and, for a POST, the body digest the approval bound (policy.js cleanMeta keeps it 64 hex characters)
+      http_method: httpMethodOf(e),
+      body_sha256: httpMethodOf(e) === 'POST' && /^[0-9a-f]{64}$/.test(String(e.bodyDigest ?? '')) ? e.bodyDigest : '',
       ...(spend ? {} : describe(e)),
     };
     rows.push({ row, spend, at: Date.parse(e.at) });
@@ -471,7 +486,8 @@ export function toCsv(x) {
     '# usd_value depends on the entry kind (docs/LEDGER_EXPORT.md): do not sum the column but filter kind = spend or use the total USD above',
     `# privacy: ${m(h.privacy)}`,
   ].map(metaLine);
-  lines.push(COLUMNS.join(','), ...x.rows.map((r) => COLUMNS.map((c) => cell(r[c], c)).join(',')));
+  const cols = x.columns ?? COLUMNS;
+  lines.push(cols.join(','), ...x.rows.map((r) => cols.map((c) => cell(r[c], c)).join(',')));
   lines.push(...[`# verify: ${m(x.footer.verify)}`, `# end of export: head ${m(x.footer.head_hash)}`].map(metaLine));
   return lines.join('\r\n') + '\r\n';
 }
@@ -534,7 +550,7 @@ export function toPdf(x, { now = Date.now() } = {}) {
   const C1 = [['time_utc', 20], ['seq', 7], ['kind', 18], ['agent', 12], ['chain', 13], ['action', 13], ['asset', 10], ['amount', 18], ['usd_value', 12], ['policy_rules', 66]];
   const cellOf = (r, k) => (k === 'usd_value' && r[k] !== '' ? centsHalfUp(r[k]) : k === 'time_utc' ? String(r[k]).slice(0, 19).replace('T', ' ') : r[k]);
   const line1 = (r) => C1.map(([k, n]) => fit(cellOf(r, k), n)).join(' ');
-  const line2 = (r) => `  cp ${fit(r.counterparty, 42)}  approved by ${String(r.approved_by ?? '')}${r.approval_method ? ` [${r.approval_method}]` : ''}${r.screening ? ` | screening ${r.screening}` : ''}${r.chain_status && r.chain_status !== 'verified' ? ` | CHAIN ${r.chain_status}` : ''}`;
+  const line2 = (r) => `  cp ${fit(r.counterparty, 42)}  approved by ${String(r.approved_by ?? '')}${r.approval_method ? ` [${r.approval_method}]` : ''}${r.screening ? ` | screening ${r.screening}` : ''}${r.chain_status && r.chain_status !== 'verified' ? ` | CHAIN ${r.chain_status}` : ''}${r.http_method === 'POST' ? ` | POST body sha256 ${r.body_sha256 || 'unknown'}` : ''}`;
   const line3 = (r) => `  tx ${fit(r.tx_hash, 66)}  hash ${r.entry_hash}`;
   const tableHead = () => {
     doc.text(M, y - 9, 'Entries', { font: 'bold', size: 11 }); y -= 16;
@@ -791,9 +807,11 @@ function rebuildExport(p, ledgerText) {
   if (!(f.agent == null || typeof f.agent === 'string') || typeof f.spends_only !== 'boolean' || !(f.from_seq == null || Number.isSafeInteger(f.from_seq))) throw new Error('the manifest\'s filter is malformed');
   if (p.ledger.entries !== p.ledger.head_seq) throw new Error(`the manifest says the ledger had ${p.ledger.entries} entries but names entry ${p.ledger.head_seq} as its head`);
   if (typeof p.export.export_format !== 'string' || typeof p.export.generated_at !== 'string' || !Number.isFinite(Date.parse(p.export.generated_at))) throw new Error('the manifest has no export_format or generated_at');
+  const columns = columnsOf(p.export.export_format);
+  if (!columns) throw new Error(`the manifest names export format ${JSON.stringify(String(p.export.export_format).slice(0, 40))}, which this version does not read (it reads ${EXPORT_FORMAT_V2} and ${EXPORT_FORMAT})`);
   const entries = String(ledgerText).split('\n').filter((l) => l.trim()).slice(0, p.ledger.head_seq).map((l) => JSON.parse(l));
   const picked = exportRows(entries, rangePick({ from, to, agent: f.agent ?? null, spendsOnly: f.spends_only, fromSeq: f.from_seq ?? null }));
-  const rows = picked.map((x) => x.row);
+  const rows = picked.map((x) => projectRow(x.row, columns));
   const head = { seq: p.ledger.head_seq, hash: p.ledger.head_hash };
   return {
     header: {
@@ -801,7 +819,7 @@ function rebuildExport(p, ledgerText) {
       ledger: { verified: true, entries: p.ledger.entries, head_seq: head.seq, head_hash: head.hash, ...(p.ledger.warning && { warning: p.ledger.warning }) },
       range: r, filter: f, rows: rows.length, privacy: PRIVACY,
     },
-    columns: COLUMNS, rows, totals: totals(picked.filter((x) => x.spend).map((x) => x.row)),
+    columns, rows, totals: totals(picked.filter((x) => x.spend).map((x) => x.row)),
     footer: { verify: verifiedFooter(head), head_hash: head.hash },
     ...(anchorsOf(entries).length && { anchors: anchorsOf(entries) }),
   };
@@ -837,6 +855,7 @@ function exportDifference(format, bytes, x) {
     const mine = expected == null ? null : parsedContent(format, text);
     if (mine != null && mine === parsedContent(format, expected)) return SAME_CONTENT;
   }
+  const COLUMNS = x.columns; // the columns of the format the file was made in (rebuildExport)
   let got = null; // the file's rows, one array of cells per row, in COLUMNS order
   // CSV: the cells as a reader sees them (quotes removed), like the file's cells below
   const want = x.rows.map((r) => (format === 'csv' ? csvFields(COLUMNS.map((c) => cell(r[c], c)).join(',')) : COLUMNS.map((c) => JSON.stringify(r[c] ?? ''))));

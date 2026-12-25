@@ -80,7 +80,7 @@ check('centsHalfUp: decimal half-up to cents (1.005 is 1.01 and 2.675 is 2.68, w
 /* ---------------- v2 columns ---------------- */
 const x = E.buildExport({ now: NOW });
 const row = (e) => x.rows.find((r) => r.seq === e.seq);
-check('v2: the format is leeway-ledger-export/v2 and v1\'s 14 columns come first, unchanged', x.header.format === 'leeway-ledger-export/v2' && E.COLUMNS.slice(0, 14).join(',') === 'time_utc,seq,kind,agent,chain,action,counterparty,asset,amount,usd_value,tx_hash,approved_by,policy_rules,entry_hash' && E.COLUMNS.slice(14).join(',') === 'decision,approval_method,screening,chain_status');
+check('v3: the format is leeway-ledger-export/v3; v1\'s 14 columns come first, then v2\'s 4, unchanged, then http_method and body_sha256', x.header.format === 'leeway-ledger-export/v3' && E.COLUMNS.slice(0, 14).join(',') === 'time_utc,seq,kind,agent,chain,action,counterparty,asset,amount,usd_value,tx_hash,approved_by,policy_rules,entry_hash' && E.COLUMNS.slice(14, 18).join(',') === 'decision,approval_method,screening,chain_status' && E.COLUMNS.slice(18).join(',') === 'http_method,body_sha256' && E.COLUMNS_V2.join(',') === E.COLUMNS.slice(0, 18).join(','));
 check('approval method: an owner approval signed with the owner key reads "passphrase"', row(sPass).approval_method === 'passphrase' && row(sPass).approved_by === 'approval:A1B2C3D4E5F60718 (approved by cli)', JSON.stringify(row(sPass)));
 check('approval method: a passkey approval reads "passkey"; a Telegram one "telegram"', row(sKey).approval_method === 'passkey' && row(sTg).approval_method === 'telegram', `${row(sKey).approval_method} / ${row(sTg).approval_method}`);
 check('approval method: a budget session spend reads "session", a spend within limits "policy"', row(sSess).approval_method === 'session' && row(sTiny).approval_method === 'policy');
@@ -136,7 +136,7 @@ check('PDF: the total, the per-day table and a row value come from the exact dec
 
 /* ---------------- NDJSON ---------------- */
 const nd = E.exportLedger({ format: 'ndjson', now: NOW }).data.trimEnd().split('\n').map((l) => JSON.parse(l));
-check('NDJSON: header (with columns), one row per entry (columns in order), totals, footer', nd[0].type === 'header' && nd[0].format === 'leeway-ledger-export/v2' && nd[0].columns.join(',') === E.COLUMNS.join(',') && nd.filter((o) => o.type === 'row').length === entries.length && nd.at(-2).type === 'totals' && nd.at(-1).type === 'footer' && nd.at(-1).head_hash === HEAD && JSON.stringify(Object.keys(nd[1])) === JSON.stringify(['type', ...E.COLUMNS]));
+check('NDJSON: header (with columns), one row per entry (columns in order), totals, footer', nd[0].type === 'header' && nd[0].format === 'leeway-ledger-export/v3' && nd[0].columns.join(',') === E.COLUMNS.join(',') && nd.filter((o) => o.type === 'row').length === entries.length && nd.at(-2).type === 'totals' && nd.at(-1).type === 'footer' && nd.at(-1).head_hash === HEAD && JSON.stringify(Object.keys(nd[1])) === JSON.stringify(['type', ...E.COLUMNS]));
 
 /* ---------------- the manifest, in process ---------------- */
 const fpOf = (key) => { const der = crypto.createPublicKey(key).export({ format: 'der', type: 'spki' }); return createHash('sha256').update(der).digest('hex').toUpperCase().match(/../g).join(':'); };

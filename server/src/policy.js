@@ -323,7 +323,9 @@ export const EVENT_MAX_PER_HOUR = 600;
 // own whatever the class; any other refusal (the URL itself, a redirect) has its class's lane. Each lane has this cap per
 // process per hour and at most one entry carrying `dropped` per hour above it, so an agent that names refused URLs in a
 // loop adds at most about (cap + 2) x 7 lines an hour
-export const GUARD_CLASSES = ['private', 'loopback', 'metadata', 'reserved', 'not_https', 'redirect'];
+// post_host (1.10 preview): an x402 POST to a host the owner did not list in LEEWAY_X402_POST_HOSTS (x402-post.js), refused
+// before anything was requested; recorded so an agent that tries to use Leeway as a POST relay is visible to the owner
+export const GUARD_CLASSES = ['private', 'loopback', 'metadata', 'reserved', 'not_https', 'redirect', 'post_host'];
 export const OUTBOUND_REFUSED_MAX_PER_HOUR = 20;
 const CHAT_LINK = 'passphrase:chat-link'; // decisions.js: the `by` of a wrong passphrase on a chat-client link
 const OVERLONG = `a line longer than ${MAX_LINE} characters`;
@@ -1093,7 +1095,7 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
   if (e?.kind === 'reservation_opened' && typeof e.reservation === 'string') {
     const at = Date.parse(e.at), until = Date.parse(e.until), decidedAt = typeof e.decidedAt === 'string' ? Date.parse(e.decidedAt) : NaN;
     if (!c.reservations.has(e.reservation) && typeof e.usd === 'number' && Number.isFinite(e.usd) && e.usd >= 0 && Number.isFinite(at) && Number.isFinite(until)) {
-      c.reservations.set(e.reservation, { id: e.reservation, usd: e.usd, settledUsd: 0, settlements: 0, at, ...(Number.isFinite(decidedAt) && decidedAt > at && { decidedAt }), until, closed: null, counterparty: typeof e.counterparty === 'string' ? e.counterparty : '', ...(typeof e.counterpartyExact === 'string' && { counterpartyExact: e.counterpartyExact }), protocol: typeof e.protocol === 'string' ? e.protocol : '', ...(typeof e.approval === 'string' && LEDGER_APPROVAL_ID_RE.test(e.approval) && { approval: e.approval.toUpperCase() }), ...(typeof e.grant === 'string' && { grant: e.grant }), ...(typeof e.session === 'string' && { session: e.session }), ...(typeof e.mandate === 'string' && { mandate: e.mandate }), agentId: e.agentId ?? null, ...(e.action && typeof e.action === 'object' && { action: e.action }), seq: e.seq });
+      c.reservations.set(e.reservation, { id: e.reservation, usd: e.usd, settledUsd: 0, settlements: 0, at, ...(Number.isFinite(decidedAt) && decidedAt > at && { decidedAt }), until, closed: null, counterparty: typeof e.counterparty === 'string' ? e.counterparty : '', ...(typeof e.counterpartyExact === 'string' && { counterpartyExact: e.counterpartyExact }), protocol: typeof e.protocol === 'string' ? e.protocol : '', ...(typeof e.approval === 'string' && LEDGER_APPROVAL_ID_RE.test(e.approval) && { approval: e.approval.toUpperCase() }), ...(typeof e.grant === 'string' && { grant: e.grant }), ...(typeof e.session === 'string' && { session: e.session }), ...(typeof e.mandate === 'string' && { mandate: e.mandate }), agentId: e.agentId ?? null, ...(e.action && typeof e.action === 'object' && { action: e.action }), ...(e.tool === 'x402' && e.httpMethod === 'POST' && typeof e.bodyDigest === 'string' && /^[0-9a-f]{64}$/.test(e.bodyDigest) && { postDigest: e.bodyDigest }), seq: e.seq });
       c.openRes.add(e.reservation);
     }
     c.valid++; c.last = e; return;
@@ -2243,6 +2245,10 @@ function cleanMeta(m) {
   if ((out.tool === 'x402' || out.tool === 'mpp') && typeof m.sessionHost === 'string' && m.sessionHost.length <= 300 && /^[a-z0-9.-]+(:\d{1,5})?$/.test(m.sessionHost)) out.sessionHost = m.sessionHost;
   // an x402 spend made for a paid MCP tool call (x402_mcp_pay): paidmcp.js reads it to tell a missing pins file from none yet
   if (out.tool === 'x402' && m.via === 'mcp') out.via = 'mcp';
+  // x402 POST (1.10 preview, x402-post.js): the method and the SHA-256 of the exact body sent (what the approval bound),
+  // never the body itself. A GET has neither, so 1.9.0 entries and GET entries read as before
+  if (out.tool === 'x402' && m.httpMethod === 'POST') out.httpMethod = 'POST';
+  if (out.tool === 'x402' && m.httpMethod === 'POST' && typeof m.bodyDigest === 'string' && /^[0-9a-f]{64}$/.test(m.bodyDigest)) out.bodyDigest = m.bodyDigest;
   // the amount of `asset` that left (a decimal string in token units, as the simulation or quote gave it); ledger export
   if (typeof m.amount === 'string' && /^\d{1,40}(\.\d{1,36})?$/.test(m.amount)) out.amount = m.amount;
   // since 1.0.4: the raw amount that left, in the token's base units (wei, USDC's 6-decimal units), and which token
@@ -5115,7 +5121,8 @@ function bookLapsedReservation(r, mark = null) {
   const left = round(Math.max(0, r.usd - r.settledUsd));
   const appr = holdApproval(r, left);
   const memo = mark ? `${typeof mark.memo === 'string' && mark.memo ? mark.memo : 'payment authorization sent; its outcome was not recorded'} [recorded from its reservation ${r.id}]` : `${r.protocol} reservation ${r.id} lapsed with no recorded outcome: recorded as spent (an authorization signed under it may still be settled)`;
-  const spec = spendSpec({ valueUsd: left, counterparty: r.counterparty, memo, grant: r.grant, session: r.session, mandate: r.mandate, claim: r.id, agent: r.agentId ?? null, policy: r.action ? { action: r.action } : null, ...(appr && { approval: appr, approvedBy: `approval:${appr}` }), now: Math.max(r.at, r.decidedAt ?? r.at) });
+  // an x402 POST hold (1.10 preview) keeps its method and body digest on the spend it becomes, as the paying process would have
+  const spec = spendSpec({ valueUsd: left, counterparty: r.counterparty, memo, grant: r.grant, session: r.session, mandate: r.mandate, claim: r.id, agent: r.agentId ?? null, policy: r.action ? { action: r.action } : null, ...(r.postDigest && { meta: { tool: 'x402', httpMethod: 'POST', bodyDigest: r.postDigest } }), ...(appr && { approval: appr, approvedBy: `approval:${appr}` }), now: Math.max(r.at, r.decidedAt ?? r.at) });
   if (r.counterpartyExact) spec.counterpartyExact = r.counterpartyExact; // checked again against the counterparty (append)
   return recordLocked(spec, null, true);
 }

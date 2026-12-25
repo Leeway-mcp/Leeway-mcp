@@ -4,6 +4,20 @@
 
 ### Unreleased
 
+#### x402 POST bodies (preview, off by default)
+
+**Added**
+- **x402 POST bodies** (`LEEWAY_X402_POST=preview`, [docs/X402_POST.md](docs/X402_POST.md)): `x402_quote` and `x402_pay` take `method` (`GET` or `POST`), `body` (a JSON object, sent as canonical JSON, or a string, at most 64 KiB) and `content_type` (`application/json`, `text/plain` or `application/x-www-form-urlencoded`), for merchants that sell x402 only on POST routes. The method, the SHA-256 of the exact bytes sent and the content type are bound into the approval; the card shows the method, size, digest and the body (escaped, cut per channel; `leeway-mcp approvals <id>` shows up to 64 Ki characters); the ledger records `httpMethod` and `bodyDigest`, never the body. The paid POST carries the same bytes and is sent once, never retried and never redirected. Works over x402 v2 and v1 `exact`, `upto` and Circle Gateway. `x402_quote` takes the POST arguments only where `x402_pay` is visible. With the flag off, the tool list, every request and every approval hash are as in 1.9.0.
+- **`LEEWAY_X402_POST_HOSTS`:** the merchant hosts a POST may go to (`host` or `host:port`, comma separated, MCP client env only). Unset means no POST at all. A POST to another host is refused before anything is requested and recorded as `outbound_refused` with the new class `post_host` (spend radar shows it). `doctor` shows an `x402 POST` line when either setting is set.
+- **Policy file: `http_method`** (version 2): `when: { "action": "x402", "http_method": "POST" }` can park or refuse every POST. A tightened decision loses session cover, so with `needs_approval` a budget session no longer pays POSTs on its own. An x402 payment that names no method is a GET. `policy test` fixtures take `input.http_method`.
+- **Ledger export `leeway-ledger-export/v3`:** `http_method` and `body_sha256` appended after v2's 18 columns, which keep their names and order. `verify-export` verifies v2 and v3 exports (each rebuilt with its own columns).
+
+**Changed**
+- Spend radar's `x402_price_change` keeps a GET and a POST on one URL as two price series.
+
+**Security**
+- JSON bodies two readers could read differently (duplicate keys, keys equal up to Unicode case folding, `__proto__`) and form bodies with a repeated name, names equal up to case or a raw `;` are refused before anything is sent. A POST hold booked after the paying process stopped keeps its method and digest. Threat model rows S68 (an approved POST swapped or replayed), S69 (Leeway as a POST relay) and S70 (side effects of the unpaid POST).
+
 #### x402 pay-to check (address poisoning, seller changed pay-to)
 
 **Added**

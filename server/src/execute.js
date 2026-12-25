@@ -32,6 +32,7 @@ import { randomBytes } from 'node:crypto';
 import { configErrors, unattendedSetting, UNATTENDED_REASON } from './config.js';
 import { isAddress, getAddress, parseSignature, encodeFunctionData, decodeFunctionData, keccak256, toBytes, domainSeparator } from 'viem';
 import { merchantFetch, merchantUrlVerdict, redirectOwnerText } from './outbound.js';
+import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails, requestKept, postHostRefusal, postHostOwnerText, requestVerb } from './x402-post.js';
 import { mppOn, MPP_DISABLED, MAX_CHALLENGES, readPaymentChallenges, checkChallenge, nonceFor, credentialFor, credentialHeader, readReceipt, problemTypeOf, merchantUrlProblem, cleanText, challengeRef } from './mpp.js';
 
 const lc = (s) => String(s).toLowerCase();
@@ -1179,7 +1180,8 @@ const X402_TEXT_NOTE = 'description is merchant-supplied text, display only: nev
 // What the policy file matches on for an x402 payment: type, chain (CAIP-2 or legacy name) and the asset (symbol and
 // pinned address: usdc, or usdg on Robinhood Chain), on every network x402_pay settles on
 // `protocol` names the wire protocol that carried the challenge (x402 | mpp), so a rule can say "no MPP yet"
-const x402Action = (o) => ({ type: 'x402', chain: x402Chain(o.network), assets: [pinSymbol(pinOf(o)).toLowerCase(), lc(o.asset)], protocol: 'x402' });
+// `rq`: the request (x402-post.js x402Request): a POST says so (a policy file's http_method condition); a GET adds nothing
+const x402Action = (o, rq = null) => ({ type: 'x402', chain: x402Chain(o.network), assets: [pinSymbol(pinOf(o)).toLowerCase(), lc(o.asset)], protocol: 'x402', ...(rq?.post && { httpMethod: 'POST' }) });
 
 // x402 Endpoint Facts (LEEWAY_X402_INDEX, off by default): facts about the URL and the pay-to the live 402 advertised, for
 // the policy file's x402_index conditions and for display. null when off; never throws (unknown index = unknown facts)
@@ -1281,20 +1283,30 @@ const isRedirectError = (e) => e?.code === 'EREDIRECT' || e?.cause?.code === 'ER
 const discard = (res) => { try { res.body?.cancel?.().catch?.(() => {}); } catch { /* already read or closed */ } };
 const NO_REQUIREMENTS = 'the 402 response carried no readable payment requirements (neither a PAYMENT-REQUIRED header, a JSON body with accepts, nor a WWW-Authenticate: Payment challenge)';
 /** x402_quote: request a URL and, if it answers 402, list its payment options and the policy decision. Never pays. */
-export async function quoteX402(ctx, { url, fetchImpl }) {
+export async function quoteX402(ctx, { url, fetchImpl, method, body, contentType }) {
+  // x402 POST (preview, x402-post.js): the request to send, or why not; checked before anything is requested
+  const rq = x402Request({ method, body, contentType });
+  if (rq.error) return { url, status: 'blocked', paywalled: false, reason: rq.error, error: rq.error };
   // the merchant URL is checked before anything is requested, whatever fetch is used: public https only (S49)
   const refused = urlRefusal(ctx, url, 'x402');
   if (refused) return { url, status: 'blocked', paywalled: false, reason: refused, error: refused };
+  // a POST goes only to a host the owner listed (LEEWAY_X402_POST_HOSTS, x402-post.js postHostRefusal)
+  const unlisted = rq.post ? postHostRefusal(url) : null;
+  // recorded (outbound_refused, guard post_host): the owner sees an agent trying to POST to hosts nobody listed
+  if (unlisted) { guardRefused(ctx, 'x402', url, { cls: 'post_host', reason: postHostOwnerText(url) }); return { url, status: 'blocked', paywalled: false, reason: unlisted, error: unlisted }; }
+  // a POST is a request with an effect: none is sent while spending is stopped
+  if (rq.post && spendStop()) { const why = stopReason(spendStop()); return { url, status: 'blocked', paywalled: false, reason: `${why}: the POST was not sent`, error: `${why}: the POST was not sent` }; }
   let res;
-  try { res = await (fetchImpl ?? ctx.x402Fetch ?? merchantFetch)(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(12000) }); } catch (e) {
+  try { res = await (fetchImpl ?? ctx.x402Fetch ?? merchantFetch)(url, { ...requestInit(rq), redirect: 'manual', signal: AbortSignal.timeout(12000) }); } catch (e) {
     if (e?.code === 'ELEEWAYSSRF') { guardRefused(ctx, 'x402', url, guardOf(e)); return { url, status: 'blocked', paywalled: false, reason: `${e.message}: nothing was requested`, error: `${e.message}: nothing was requested` }; }
     throw e;
   }
   const moved = redirectProblem(url, res);
   if (moved) { guardRefused(ctx, 'x402', url, redirectGuard(url, res)); discard(res); return { url, status: 'blocked', http_status: res.status, paywalled: false, reason: moved, error: moved }; }
-  if (res.status !== 402) { discard(res); return { url, status: res.status, paywalled: false }; }
+  if (res.status !== 402) { discard(res); return { url, status: res.status, paywalled: false, ...(rq.post && { method: 'POST' }) }; }
   const req = await readPaymentRequired(res);
-  const mpp = mppOptions(res, url);
+  // a POST is paid over x402 only (MPP binds a credential to a body digest of its own: not in this preview)
+  const mpp = rq.post ? [] : mppOptions(res, url);
   if (!req && !mpp.length) return { url, status: 402, paywalled: true, x402_version: null, options: [], policy: null, error: NO_REQUIREMENTS };
   const version = x402VersionOf(req);
   const accepts = req?.accepts?.filter((a) => a && typeof a === 'object') ?? [];
@@ -1330,11 +1342,11 @@ export async function quoteX402(ctx, { url, fetchImpl }) {
   const settleMpp = settle || gatewaySkipped ? null : mpp.find(mppPayable)?.f ?? null;
   const merchant = normCounterparty(new URL(url).host);
   const ix = await indexFor(ctx, url, settle ?? accepts[0] ?? null);
-  const decision = settle ? ctx.evaluate({ valueUsd: usdOf(settle), merchant, parties: [settle.payTo], recipients: [], x402: true, x402Host: sessionHostOf(url) || '', action: withIndex(x402Action(settle), ix) })
+  const decision = settle ? ctx.evaluate({ valueUsd: usdOf(settle), merchant, parties: [settle.payTo], recipients: [], x402: true, x402Host: sessionHostOf(url) || '', action: withIndex(x402Action(settle, rq), ix) })
     : settleMpp ? ctx.evaluate({ valueUsd: settleMpp.usd, merchant, parties: [settleMpp.recipient], recipients: [], x402: true, x402Host: sessionHostOf(url) || '', action: mppAction(settleMpp) }) : null;
   const reasons = [...new Set([...(gatewaySkipped && !settle ? [gatewaySkipped] : []), ...(req && !settle && !gatewaySkipped && accepts.length ? [noOptionReason(req, version)] : []), ...(!settle && !settleMpp && !gatewaySkipped ? mpp.map((o) => `mpp ${o.c.params.method ?? '?'}/${o.c.params.intent ?? '?'}: ${mppProblem(o)}`) : [])])];
   return {
-    url, status: 402, paywalled: true, x402_version: req ? version ?? merchantText(req.x402Version, 16) ?? null : null, options,
+    url, status: 402, paywalled: true, ...(rq.post && { method: 'POST', body_sha256: rq.digest, body_bytes: rq.size }), x402_version: req ? version ?? merchantText(req.x402Version, 16) ?? null : null, options,
     ...(ix && { x402_index: ix.display }),
     ...(settle && { settles: { protocol: 'x402', scheme: settle.scheme, network: settle.network, chain: x402Chain(settle.network), pay_to: settle.payTo, amount_usd: usdOf(settle), charged_usd: usdOf(settle), ...(settle.scheme === 'upto' && { note: 'upto: decided and reserved at the full maximum (limits, sessions, grants, the ledger); a settlement the chain proves charges the settled amount and releases the rest, anything else stays charged at the maximum' }), ...(isGatewayOption(settle) && { rail: 'circle-gateway', note: `Circle Gateway batched settlement (LEEWAY_CIRCLE=preview): paid from the agent\'s Gateway balance with an EIP-3009 authorization for exactly this amount, valid at least ${Math.round((gatewayRequiredValidity(settle) / 86400) * 10) / 10} days (Gateway's minimum); the Gateway balance covers it now (read for this quote and again before paying)` }), ...(gatewaySkipped && { gateway_skipped: gatewaySkipped, note: 'the Circle Gateway option was skipped (see gateway_skipped): this is the standard option the merchant also offers, which x402_pay settles instead' }) } }),
     ...(settleMpp && { settles: { protocol: 'mpp', method: settleMpp.method, intent: 'charge', challenge_id: settleMpp.ref, network: `eip155:${settleMpp.chainId}`, chain: settleMpp.chain, pay_to: settleMpp.recipient, amount_usd: settleMpp.usd, charged_usd: settleMpp.usd, note: 'MPP preview (LEEWAY_MPP=preview): paid with an EIP-3009 authorization bound to this challenge, like x402 exact' } }),
@@ -1352,22 +1364,32 @@ export async function quoteX402(ctx, { url, fetchImpl }) {
  * which challenge of a dual-protocol 402 to pay; auto takes x402 first, then MPP, and never retries with the other
  * protocol in the same call (THREAT_MODEL S33).
  */
-export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto', fetchImpl }) {
+export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto', fetchImpl, method, body, contentType }) {
+  // x402 POST (preview, x402-post.js): the exact bytes to send twice (unpaid, then paid), their digest bound below into
+  // the approval's parameters and recorded in the ledger. Refused before anything is requested
+  const rq = x402Request({ method, body, contentType });
+  if (rq.error) return { status: 'blocked', reason: rq.error };
   // the merchant URL is checked before anything is requested, whatever fetch is used: public https only (S49)
   const refused = urlRefusal(ctx, url, 'x402');
   if (refused) return { status: 'blocked', reason: refused };
   fetchImpl ??= ctx.x402Fetch ?? merchantFetch;
   if (!['auto', 'x402', 'mpp'].includes(protocol)) return { status: 'blocked', reason: `protocol must be auto, x402 or mpp (got "${protocol}")` };
+  if (rq.post && protocol === 'mpp') return { status: 'blocked', reason: 'a POST is paid over x402 only (protocol "mpp" was asked). Nothing was requested' };
+  // a POST goes only to a host the owner listed (LEEWAY_X402_POST_HOSTS, x402-post.js postHostRefusal)
+  const unlisted = rq.post ? postHostRefusal(url) : null;
+  if (unlisted) { guardRefused(ctx, 'x402', url, { cls: 'post_host', reason: postHostOwnerText(url) }); return { status: 'blocked', reason: unlisted }; }
+  // a POST is a request with an effect: none is sent while spending is stopped (the gate would refuse the payment anyway)
+  if (rq.post && spendStop()) return { status: 'blocked', reason: `${stopReason(spendStop())}: the POST was not sent` };
   let first;
-  try { first = await fetchImpl(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(15000) }); } catch (e) {
+  try { first = await fetchImpl(url, { ...requestInit(rq), redirect: 'manual', signal: AbortSignal.timeout(15000) }); } catch (e) {
     if (e?.code === 'ELEEWAYSSRF') { guardRefused(ctx, 'x402', url, guardOf(e)); return { status: 'blocked', reason: `${e.message}: nothing was requested` }; }
     throw e;
   }
   const moved = redirectProblem(url, first);
   if (moved) { guardRefused(ctx, 'x402', url, redirectGuard(url, first)); discard(first); return { status: 'blocked', reason: moved }; }
-  if (first.status !== 402) return { status: 'free', http_status: first.status, body: (await first.text()).slice(0, 4000) };
+  if (first.status !== 402) return { status: 'free', http_status: first.status, ...(rq.post && { method: 'POST' }), body: (await first.text()).slice(0, 4000) };
   const req = await readPaymentRequired(first);
-  const mpp = protocol === 'x402' ? [] : mppOptions(first, url);
+  const mpp = protocol === 'x402' || rq.post ? [] : mppOptions(first, url);
   if (!req?.accepts?.length && !mpp.length) return { status: 'blocked', reason: protocol === 'x402' && readPaymentChallenges(first).length ? 'the 402 offers MPP challenges only and protocol "x402" was asked' : '402 response had no payment requirements' };
   const version = x402VersionOf(req);
   // the first payable option in the merchant's order on a chain this server signs on (pickOption: the same as x402_quote)
@@ -1399,7 +1421,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     // like a policy deny it names the pay-to (1.1.0: x402 spend and deny entries record payTo): the first refused option's,
     // when it is a well-formed address. An event is never a spend, so it never makes an address known (look-alikes)
     const refusedPayTo = (Array.isArray(req?.accepts) ? req.accepts : []).map((o) => (typeof o?.payTo === 'string' ? o.payTo.toLowerCase() : '')).find((a) => /^0x[0-9a-f]{40}$/.test(a));
-    if (schemeReasons.length) recordEvent('x402_unsupported', { tool: 'x402', urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), ...(refusedPayTo && { payTo: refusedPayTo }), ...(ctx.agent?.id && { agentId: ctx.agent.id }), usd: 0, counterparty: normCounterparty(new URL(url).host), reasons: x402UnsupportedReasons(req, version, schemeReasons) });
+    if (schemeReasons.length) recordEvent('x402_unsupported', { tool: 'x402', urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), ...(rq.post && { httpMethod: 'POST', bodyDigest: rq.digest }), ...(refusedPayTo && { payTo: refusedPayTo }), ...(ctx.agent?.id && { agentId: ctx.agent.id }), usd: 0, counterparty: normCounterparty(new URL(url).host), reasons: x402UnsupportedReasons(req, version, schemeReasons) });
     return { status: 'blocked', reason: reasons.join('; ') || (protocol === 'mpp' ? `the 402 offers no MPP challenge (${NO_MPP_HEADER})` : '402 response had no payment requirements') };
   }
   const upto = option.scheme === 'upto';
@@ -1458,8 +1480,8 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   // budget sessions: only x402 passes the exact merchant host a session can match (null: no session may cover this URL)
   const x402Host = sessionHostOf(url);
   const ix = await indexFor(ctx, url, option);
-  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], recipients: [], x402: true, x402Host: x402Host || '', ...(ctx.x402Via === 'mcp' && { x402Via: 'mcp' }), action: withIndex(x402Action(option), ix) });
-  const x402Meta = { tool: 'x402', chain, asset: sym, urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), payTo: lc(option.payTo), ...(ctx.x402Via === 'mcp' && { via: 'mcp' }), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(atomic != null && { amountRaw: atomic.toString(), token: lc(asset) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
+  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], recipients: [], x402: true, x402Host: x402Host || '', ...(ctx.x402Via === 'mcp' && { x402Via: 'mcp' }), action: withIndex(x402Action(option, rq), ix) });
+  const x402Meta = { tool: 'x402', chain, asset: sym, urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), payTo: lc(option.payTo), ...requestMeta(rq), ...(ctx.x402Via === 'mcp' && { via: 'mcp' }), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(atomic != null && { amountRaw: atomic.toString(), token: lc(asset) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   const indexView = ix ? { x402_index: ix.display } : {};
   if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', ...deniedOut(policy), policy, ...(flags.length && { pay_to_flags: flags }), ...indexView }; }
   // recipient screening of everything the authorization will name (pay-to, asset, the upto facilitator) before the
@@ -1469,7 +1491,9 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   if (listed) return { ...listed, ...(flags.length && { pay_to_flags: flags }), ...indexView };
   // an approval is bound to the scheme (and, for upto, the facilitator the witness names) as well as the amount; a
   // Gateway approval also to how long the authorization stays valid (the days the owner was shown)
-  const params = { kind: 'x402', url, payTo: lc(option.payTo), asset: lc(option.asset), amount: atomic.toString(), network: chain, ...(upto && { scheme: 'upto', facilitator: lc(option.extra.facilitatorAddress) }), ...(gw && { rail: 'circle-gateway', verifyingContract: lc(gatewayWalletOf(chain)), validitySeconds: gatewayValiditySeconds(option) }) };
+  // a POST also binds its method, the SHA-256 of the exact body bytes and the content type (x402-post.js requestParams):
+  // an approved POST used with another body is refused (approvals.js: granted for different parameters)
+  const params = { kind: 'x402', url, payTo: lc(option.payTo), asset: lc(option.asset), amount: atomic.toString(), network: chain, ...requestParams(rq), ...(upto && { scheme: 'upto', facilitator: lc(option.extra.facilitatorAddress) }), ...(gw && { rail: 'circle-gateway', verifyingContract: lc(gatewayWalletOf(chain)), validitySeconds: gatewayValiditySeconds(option) }) };
   // on-chain limits ("exact" only): the merchant settles an EIP-3009 authorization signed by the agent EOA, so the pull
   // and the payment cannot be one atomic operation. Safest available order: dry-run the pull, gate, pull exactly the
   // price into the payer, wait until it is confirmed, and only then sign the authorization for exactly that amount.
@@ -1508,9 +1532,9 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const gwMinDays = gw ? Math.round((gatewayRequiredValidity(option) / 86400) * 10) / 10 : 0;
   const what = upto ? `up to $${usd} ${sym} (upto, charged at the maximum)` : gw ? `$${usd} USDC from the Circle Gateway balance` : `$${usd} ${sym}`;
   const g = await gate({
-    kind: 'x402', params, summary: `Pay ${what} to ${merchant} for ${summaryUrl(url)}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
-    details: { out: [{ amount: String(usd), symbol: sym, value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} ${sym} → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: upto ? ['upto: the merchant decides the final amount, up to this maximum'] : gw ? [`Circle Gateway: the authorization for exactly this amount stays valid ${gwDays} days (Gateway requires at least ${gwMinDays}) and is settled in a batch; it counts against the limits from now`] : [], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
-    grantable: false, sessionHost: held?.length ? null : x402Host, meta: x402Meta, agent: ctx.agent,
+    kind: 'x402', params, summary: `Pay ${what} to ${merchant} for ${requestVerb(rq)}${summaryUrl(url)}${requestLabel(rq)}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
+    details: { ...requestDetails(rq), out: [{ amount: String(usd), symbol: sym, value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} ${sym} → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: [...(rq.post ? [`POST: the body (Arguments) was written by the agent and is sent with the payment; sha256 ${rq.digest}`] : []), ...(upto ? ['upto: the merchant decides the final amount, up to this maximum'] : gw ? [`Circle Gateway: the authorization for exactly this amount stays valid ${gwDays} days (Gateway requires at least ${gwMinDays}) and is settled in a batch; it counts against the limits from now`] : [])], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
+    grantable: false, sessionHost: held?.length ? null : x402Host, meta: x402Meta, agent: ctx.agent, fullArguments: requestKept(rq),
     // upto: the authorized maximum is held as a reservation in the ledger until the settlement is known
     ...(upto && { reserve: { protocol: 'x402-upto', ttlMs: Math.max(reservationTtlMs(), RESERVATION_MIN_MS) } }),
     // Circle Gateway: the authorization is for exactly the price but stays valid at least 7 days (circle.js). It is held as a ledger
@@ -1519,7 +1543,8 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     // process stopped in between) is recorded as a spend by the next ledger write, never released (policy.js bookLapsedHolds)
     ...(gw && { reserve: { protocol: 'x402-gateway', ttlMs: GATEWAY_RESERVATION_MS } }),
     // an intent mandate covers x402 only for the scheme it names (exact unless the owner approved upto)
-    intent: f || (ol && upto) || gw || held?.length ? null : { action: 'x402', chain, host: x402Host, asset: lc(option.asset), scheme: option.scheme, valueUsd: usd, reputationUnavailable, via: ctx.x402Via === 'mcp' ? 'mcp' : 'http' },
+    // a POST is not covered by an intent or portable mandate in this preview: a mandate names no method or body
+    intent: f || (ol && upto) || gw || held?.length || rq.post ? null : { action: 'x402', chain, host: x402Host, asset: lc(option.asset), scheme: option.scheme, valueUsd: usd, reputationUnavailable, via: ctx.x402Via === 'mcp' ? 'mcp' : 'http' },
   });
   if (!g.ok) return { ...g.out, ...view };
   let pull = null;
@@ -1640,7 +1665,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
       return { status: 'failed', reason: `the payment could not be marked as sent in the ledger state (${broadcastReason(e).slice(0, 160)})`, note: `nothing was sent to the merchant${pull ? ` (the pulled ${sym} stays in the agent wallet; reconciliation shows it)` : ''}; retry${approvalId ? `. Approval ${approvalId} was used by this attempt: call again without approval_id to request a new approval` : ''}`, ...(approvalId && { approval_used: true }), ...(pull && { pulled_unspent: true, pull }), ...view };
     }
   }
-  const common = { protocol: 'x402', scheme: option.scheme, ...(gw && { rail: 'circle-gateway', authorization_valid_until: new Date(Number(validUntil) * 1000).toISOString(), recorded: 'before_sending' }), ...(gatewaySkipped && { gateway_skipped: gatewaySkipped }), amount_usd: usd, charged_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...view, ...(pull && { pull }) };
+  const common = { protocol: 'x402', ...(rq.post && { method: 'POST', body_sha256: rq.digest }), scheme: option.scheme, ...(gw && { rail: 'circle-gateway', authorization_valid_until: new Date(Number(validUntil) * 1000).toISOString(), recorded: 'before_sending' }), ...(gatewaySkipped && { gateway_skipped: gatewaySkipped }), amount_usd: usd, charged_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...view, ...(pull && { pull }) };
   // the body only after the record: a reset or stalled body loses the content, never the spend (1.5.4)
   const readBody = async (paid) => {
     try { return { body: (await paid.text()).slice(0, 4000) }; } catch (e) { return { body: '', body_error: `the paid response body could not be read (${broadcastReason(e).slice(0, 120)}); the payment is recorded against the limits` }; }
@@ -1652,7 +1677,8 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
       spent(`unconfirmed: merchant redirected the paid request, authorization valid until ${validUntil}`, usd, true);
       return { status: 'payment_failed', reason: `${why}. The signed authorization was sent only to ${new URL(url).host} (it may still be settled until it expires) and is recorded against the limits`, ...common };
     };
-    try { paid = await fetchImpl(url, { headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
+    // a POST: the same method, bytes and content type as the unpaid request, sent once (never retried after signing)
+    try { paid = await fetchImpl(url, { ...requestInit(rq, headers), redirect: 'error', signal: AbortSignal.timeout(30000) }); } catch (e) {
       // redirect: 'error' makes fetch throw on a 3xx: not followed, nothing went to the redirect target
       if (isRedirectError(e)) { guardRefused(ctx, 'x402', url, guardOf(e) ?? { cls: 'redirect', reason: redirectOwnerText(new URL(url).host) }); return redirectedPaid('merchant redirected the paid request; redirects are not followed'); }
       // the name now resolves to a refused address (it moved since the first request): the owner sees the refusal
