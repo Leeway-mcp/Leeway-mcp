@@ -12,3 +12,19 @@
 /* ── design pass (MIGRATION.md, integrated) ── the rules as flat rows on surface-1, numbers in the label voice. */
 .scr-settings .scr-settings__rules li { border-radius: var(--lw-r-m); background: var(--lw-surface-1); }
 .scr-settings .scr-settings__n { font: 500 12px/1.2 var(--lw-sans); letter-spacing: .005em; text-transform: none; color: var(--lw-mute); padding-top: 2px; }
+
+/* ── the two weekly summaries: "Your agents this week" (the owner's own Leeway) first, then "Your Crew week" (the bot) ── */
+.scr-settings .scr-settings__lede { margin: -4px 2px 2px; font-size: var(--lw-fs-small, 13px); line-height: 1.45; color: var(--lw-mute, #9b9aa8); }
+.scr-settings .scr-settings__agents {
+  display: grid; gap: 10px; padding: 18px; border-radius: var(--lw-r-l, 22px); background: var(--lw-surface-1);
+  border: 1px solid var(--lw-line, rgba(255, 255, 255, .07));
+}
+.scr-settings .scr-settings__agents-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.scr-settings .scr-settings__agents-t { font-size: 16px; font-weight: 600; letter-spacing: -.01em; color: var(--lw-fg, #f4f3f7); }
+.scr-settings .scr-settings__tag { font: 500 11px/1 var(--lw-sans); padding: 5px 8px; border-radius: var(--lw-r-s, 8px); border: 1px solid var(--lw-line-2, rgba(255, 255, 255, .12)); color: var(--lw-mute, #9b9aa8); }
+.scr-settings .scr-settings__agents-s, .scr-settings .scr-settings__agents-n { margin: 0; font-size: var(--lw-fs-small, 13px); line-height: 1.45; color: var(--lw-mute, #9b9aa8); }
+.scr-settings .scr-settings__agents-s { color: var(--lw-fg-2, #c9c9d3); }
+.scr-settings .scr-settings__line { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; border-radius: var(--lw-r-m, 14px); background: rgba(0, 0, 0, .28); border: 1px solid var(--lw-line, rgba(255, 255, 255, .07)); }
+.scr-settings .scr-settings__line code { flex: 1; min-width: 0; font: 500 12.5px/1.4 var(--lw-mono, ui-monospace, Menlo, monospace); color: var(--lw-fg, #f4f3f7); white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
+.scr-settings .scr-settings__copy { flex: none; height: 32px; padding: 0 12px; border-radius: var(--lw-r-s, 8px); font-size: 13px; font-weight: 600; color: var(--lw-fg, #f4f3f7); background: rgba(255, 255, 255, .06); border: 1px solid var(--lw-line-2, rgba(255, 255, 255, .12)); }
+.scr-settings .scr-settings__setup { justify-self: start; font-size: 14px; font-weight: 600; color: var(--lw-gold, #e7b94f); text-decoration: none; padding: 4px 0; }

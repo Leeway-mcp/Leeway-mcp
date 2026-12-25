@@ -93,13 +93,15 @@ const p = await page();
 try {
   // outside Telegram: the Sound row and the privacy link, no weekly card (it needs the Telegram session), a link to the bot
   await p.go(`${DEV}?s=off&tg=0`);
+  check('settings/outside Telegram: "Your agents this week" still shows (it needs no Telegram)', await p.ev('Boolean(document.querySelector(\'[data-role="agent-digest"]\'))'));
   check('settings/outside Telegram: Sound row, a link to the bot instead of the card, no API call', await p.ev('Boolean(document.querySelector("[data-sound-settings]")) && !document.querySelector(".dgc") && /Open the app in Telegram/.test(document.body.textContent) && /What is kept/.test(document.body.textContent)') && (await p.ev(calls('true'))) === 0);
   // off, the default
   await p.go(`${DEV}?s=off`);
   const errs0 = await p.errors();
   check('settings/off: renders, no error, no CSP violation, no foreign request', !errs0.length && !p.foreign().length, `${errs0.join(' | ')} ${p.foreign().join(' ')}`);
-  check('settings/off: header and the card titled "Weekly summary in the bot"', /settings\./.test(await p.ev(txt('.lw-title'))) && (await p.ev(txt('.dgc-title'))) === 'Weekly summary in the bot');
-  check('settings/off: a role=switch, off, enabled, labelled', await p.ev('(() => { const b = document.querySelector(".dgc-switch"); return b.getAttribute("role") === "switch" && b.getAttribute("aria-checked") === "false" && !b.disabled && b.getAttribute("aria-label") === "Weekly summary in the bot"; })()'));
+  check('settings/off: header and the Crew card titled "Your Crew week"', /settings\./.test(await p.ev(txt('.lw-title'))) && (await p.ev(txt('.dgc-title'))) === 'Your Crew week');
+  check('settings/off: two summaries, "Your agents this week" first, with the exact env line and a way to #/setup', await p.ev(`(() => { const a = document.querySelector('[data-role="agent-digest"]'); const c = document.querySelector('.dgc'); return !!a && !!c && !!(a.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) && a.querySelector('code').textContent === 'LEEWAY_TELEGRAM_DIGEST=weekly' && a.querySelector('[data-nav="setup"]') && /Two different messages/.test(document.body.textContent); })()`));
+  check('settings/off: a role=switch, off, enabled, labelled', await p.ev('(() => { const b = document.querySelector(".dgc-switch"); return b.getAttribute("role") === "switch" && b.getAttribute("aria-checked") === "false" && !b.disabled && b.getAttribute("aria-label") === "Your Crew week, in the bot"; })()'));
   check('settings/off: the send slot in UTC', /Sundays at 17:00 UTC/.test(await p.ev(txt('.dgc-when'))));
   check('settings/off: the preview loads by itself, five lines in a gold-ruled list', await p.until('document.querySelectorAll(".dgc-line").length === 5') && /This week so far/.test(await p.ev(txt('.dgc-pv-head'))));
   check('settings/off: the digest stylesheet came from the same origin, once', await p.ev('document.querySelectorAll("link#lw-digest-card-css").length === 1 && getComputedStyle(document.querySelector(".dgc-switch")).borderRadius === "999px"'));
