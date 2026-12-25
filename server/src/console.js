@@ -35,7 +35,7 @@ import { approvePinsText } from './approvalpins.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
 import { verifyThreadsSetting } from './ledgerverify.js';
 import { digestDoctor } from './digest.js';
-import { breakerConfig, breakerSummary } from './breaker.js';
+import { breakerConfig, breakerSummary, breakerStateOf, breakerLooser, breakerStricter } from './breaker.js';
 import { agentsEnabled, listAgents, registryErrors, registrySource, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
 import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, vetoText, vetoOffIgnored, linkCanApprove, rosterState, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, rosterLegacyNote } from './team.js';
 import { printable } from './teamlog.js';
@@ -47,7 +47,7 @@ import { smtpSecurity } from './smtp.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { ownerConsoleChecks, consoleSecrets } from './ownerconsole/doctor.js';
 import { listIntents } from './intents.js';
-import { ADOPTED_WARNING_RE, evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
+import { ADOPTED_WARNING_RE, evaluateOwnerState, breakerProtection, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
 import { ownerTrust, probationEffective, PROBATION_EXECUTION_OFF, trustView } from './ownertrust.js';
 import { setOwnerTrust, onProbation } from './probation.js';
 import { unreadableAnchors } from './anchorstore.js';
@@ -896,10 +896,23 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (sp?.unverifiedResume) (health ? warn : bad)('stop switch', `UNVERIFIED RESUME (${sp.unverifiedResume.via === 'telegram' ? 'Telegram' : sp.unverifiedResume.via}, ledger entry ${sp.unverifiedResume.seq} at ${String(sp.unverifiedResume.at).slice(0, 16).replace('T', ' ')} UTC): not accepted here (${sp.unverifiedResume.why ?? 'its proof does not count here'}); other Leeway processes may treat spending as RESUMED. Here the stop since ${sp.since.slice(0, 16).replace('T', ' ')} UTC still holds${spWhy}`, 'if you did not resume: run `leeway-mcp stop` again now; restart the servers so they load the owner key in force');
   else if (sp) (health ? warn : bad)('stop switch', `spending STOPPED since ${sp.since.slice(0, 16).replace('T', ' ')} UTC by ${sp.by}${sp.until ? `; lifts itself at ${sp.until.slice(0, 16).replace('T', ' ')} UTC` : ''}: every spend is refused${spWhy}`, spProbation ? `the owner key is on probation, so it lifts no stop until it is confirmed (see the owner trust row and docs/STOP.md#who-can-resume)${sp.until ? '; this stop lifts itself at its end' : ''}; then \`leeway-mcp resume\` in your own terminal` : spFix());
   // the loss-rate circuit breaker (breaker.js, docs/BREAKER.md): pulls the stop switch by itself; off by default
-  const bc = breakerConfig;
-  if (!bc.enabled) ok('circuit breaker', 'off (LEEWAY_BREAKER=off, the default): spending stops only when you stop it');
-  else if (!rch.length) warn('circuit breaker', `on: stops spending at ${breakerSummary(bc)}; no channel, so a trip is only seen here and in \`leeway-mcp stop --status\``, 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID (or Slack, Discord, email, an https LEEWAY_APPROVAL_WEBHOOK) to be told when it trips');
-  else ok('circuit breaker', `on: stops spending at ${breakerSummary(bc)} · tells ${rch.join(' + ')}`);
+  // 1.11: whether the owner state holds it (an agent that edits config.env cannot loosen it without the owner key). doctor
+  // does not apply the owner state: where this command's settings are looser than the anchored breaker, the row shows
+  // what a server started with them keeps in force (the stricter of both) and says so
+  let bp = null;
+  try { bp = breakerProtection(evaluateOwnerState()); } catch { bp = null; }
+  const mine = breakerStateOf(breakerConfig);
+  // in force: the owner state's breaker, and on probation the bound's (the strictest the ledger recorded: red team 1.11 RT-1)
+  const kept = bp?.inForce && breakerLooser(bp.inForce, mine).length ? breakerStricter(bp.inForce, mine) : null;
+  const bc = kept ? { ...kept, enabled: true } : breakerConfig;
+  const bpText = `${kept ? ` · these settings ${mine ? 'are looser' : 'have it off'}: a server started with them keeps ${bp.probation ? 'the probation bound\'s' : 'the owner state\'s'} breaker in force` : ''}${bp ? ` · ${bp.text}` : ' · owner protection unknown (the owner state cannot be read: see the owner state row)'}`;
+  // protected by the Telegram owner chat only (no owner key): `!`, not ✓ (red team 1.11 RT-3)
+  const tgOnly = bp?.protectedBy === 'telegram';
+  const tgFix = 'set an owner key (`leeway-mcp owner-key init`): then only the owner key turns the breaker off or loosens it';
+  if (!bc.enabled) ok('circuit breaker', `off (LEEWAY_BREAKER=off, the default): spending stops only when you stop it${bpText}`);
+  else if (!rch.length) warn('circuit breaker', `on: stops spending at ${breakerSummary(bc)}; no channel, so a trip is only seen here and in \`leeway-mcp stop --status\`${bpText}`, `set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID (or Slack, Discord, email, an https LEEWAY_APPROVAL_WEBHOOK) to be told when it trips${tgOnly ? `; ${tgFix}` : ''}`);
+  else if (tgOnly) warn('circuit breaker', `on: stops spending at ${breakerSummary(bc)} · tells ${rch.join(' + ')}${bpText}`, tgFix);
+  else ok('circuit breaker', `on: stops spending at ${breakerSummary(bc)} · tells ${rch.join(' + ')}${bpText}`);
   const pz = typeof ledger.radarPause === 'function' ? ledger.radarPause() : null;
   if (pz) warn('radar pause', `every action needs your approval until ${pz.until.slice(0, 16).replace('T', ' ')} UTC (rule ${pz.rules.join(', ')}, evidence seq ${pz.seqs.join(', ')})`, 'run `leeway-mcp radar` to see why; it ends on its own');
   const r = report();

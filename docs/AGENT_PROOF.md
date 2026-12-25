@@ -106,7 +106,8 @@ which `verify-export` reports) and the Verified statement (`approval.owner`).
   a reset keep the bound.
 - A state anchored after an owner-state reset (or on a ledger that already had entries) is bounded by Leeway's
   defaults and the strictest limits the ledger recorded at earlier starts (`owner_limits_recorded`). Execution is off
-  in that bound.
+  in that bound. Since 1.11.0 the bound also keeps the strictest circuit breaker those entries recorded: a breaker that
+  was on stays on ([BREAKER.md](BREAKER.md#owner-protected-1110)).
 
 **What lifts probation:**
 

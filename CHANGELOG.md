@@ -4,7 +4,7 @@
 
 ### Unreleased (1.11.0)
 
-Not on npm yet. Built on the 1.10.0 candidate; with every new preview off, the tool list is byte-identical to 1.10.0's. The new templates, presets and scenarios change nothing until you use them. One change applies to every HTTP server, previews off too: `/mcp` refuses a request whose `Origin` is not in `LEEWAY_HTTP_ALLOWED_ORIGINS`, and on a loopback bind a `Host` that does not name this machine (see "Pay from code" below; a browser-based MCP client or a reverse proxy needs one setting).
+Not on npm yet. Built on the 1.10.0 candidate; with every new preview off, the tool list is byte-identical to 1.10.0's. The new templates, presets and scenarios change nothing until you use them. Two changes apply without opting in: `/mcp` refuses a request whose `Origin` is not in `LEEWAY_HTTP_ALLOWED_ORIGINS`, and on a loopback bind a `Host` that does not name this machine, previews off too (see "Pay from code" below; a browser-based MCP client or a reverse proxy needs one setting); and where the circuit breaker is on, its settings join the owner state at the next start, so turning it off or loosening it then needs the owner key (see "Circuit breaker" below).
 
 #### Trading guard pack ([docs/TRADING.md](docs/TRADING.md))
 
@@ -19,6 +19,12 @@ It limits the blast radius of a bad or hijacked trading agent: it does not prote
 - Tests: `test/trading-pack.js` (offline): both agent templates, the policy template and both presets load and validate; then a simulated session per template trips each rule (per-trade limit, hard cap, sell-volume and denials breakers, token allowlist and a look-alike token, per-asset daily cap, intent mandate limits, commands and approval buttons from a chat that is not the owner's, and the gateway in front of mock CCXT and OKX servers).
 
 **Not covered** (docs/TRADING.md, "What the pack does not do"): a stop on realized profit and loss; a USD value for exchange orders (they wait for the owner and count at no value against the daily limit); a token-unit size check against the agent's stated intent; who instructed the agent.
+
+#### Circuit breaker: owner-protected settings and the stop card ([docs/BREAKER.md](docs/BREAKER.md))
+
+**Added**
+- The circuit breaker settings are part of the owner state: tightening applies at the next start, turning the breaker off or loosening a threshold is held until the owner key confirms it (`leeway-mcp owner-key confirm <id>`; with an owner key, not from Telegram). After an owner-state reset the probation bound keeps the strictest breaker the ledger recorded, as it keeps the limits. A server also checks the breaker over the spends and refusals other processes write (when the ledger file changes, and every 15 seconds); evidence written while a stop is in force is checked once it ends. `doctor` and the Owner Console settings list say whether it is owner-protected (a `!` row where only the Telegram owner chat protects it); older versions read the new owner state records unchanged and keep the breaker from their own settings ([BREAKER.md](docs/BREAKER.md#owner-protected-1110)).
+- `/stopcard` in the Telegram owner chat sends a card with one "Stop all spending" button (Leeway also sends it once after each circuit breaker trip, with the breaker's message, for at most 3 trips in 10 minutes): a press from the owner chat stops every spend like `/stop` and records who pressed it; lifting the stop still needs the owner key where one is set ([STOP.md](docs/STOP.md#the-stop-card-1110)).
 
 #### Incident scenarios ([docs/SCENARIOS.md](docs/SCENARIOS.md))
 

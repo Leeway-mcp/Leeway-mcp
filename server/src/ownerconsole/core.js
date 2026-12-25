@@ -24,6 +24,8 @@ import { ownerKeyConfigured } from '../owner.js';
 import { ownerTrustNow } from '../probation.js';
 import { stopSpending, spendStop, verifyLedger, report, recordConsoleEvent, ledgerApprovalRequest, ledgerFirstDecision, stateFiles } from '../policy.js';
 import { stateInsights, insightsSetting } from './insights.js';
+import { breakerConfig, breakerSummary } from '../breaker.js';
+import { evaluateOwnerState, breakerProtection, ownerStateFile } from '../ownerstate.js';
 
 const STOP_REASON_MAX = 200;
 const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, n);
@@ -272,7 +274,28 @@ export function stateShared(now = Date.now()) {
     sessions = (r.sessions ?? []).slice(0, 20).map((x) => ({ id: x.id, merchants: x.merchants ?? [], budget_usd: num(x.maxUsdTotal), left_usd: num(x.remainingUsd), per_payment_usd: num(x.maxUsdPerPayment), expires_at: x.expiresAt ?? null, agent_id: x.agentId ?? null }));
   } catch { today = null; }
   const t = ownerTrustNow();
-  return { now, items, pendingOmitted, stop, ledger, today, sessions, trust: t ? { label: t.label ?? null, probation: Boolean(t.probation) } : null, team: teamOn(), ownerKey: ownerKeyConfigured(), insights: ledger.ok && insightsOn() ? stateInsights({ now }) : null, passport: passportState };
+  return { now, items, pendingOmitted, stop, ledger, today, sessions, settings: settingsRows(), trust: t ? { label: t.label ?? null, probation: Boolean(t.probation) } : null, team: teamOn(), ownerKey: ownerKeyConfigured(), insights: ledger.ok && insightsOn() ? stateInsights({ now }) : null, passport: passportState };
+}
+/**
+ * The settings list the phone shows (1.11): today the circuit breaker, as in force in this process, and whether the owner
+ * state protects it (docs/BREAKER.md). `owner_protected` is true only where the owner key (or the probation bound after an
+ * owner-state reset) keeps it; `protected_by` says which: 'owner_key', 'probation', 'telegram' (the Telegram owner chat
+ * only, which anything that reads its bot token can answer: owner_protected false), or null. Display only.
+ */
+let settingsCache = null;
+const SETTINGS_MS = 60_000;
+function settingsRows() {
+  // evaluateOwnerState reads and checks the whole owner state chain (and the owner trust, the ledger's reset and recorded
+  // bounds): build the rows again when that file, the owner key or the breaker in force changed, and at most once a
+  // SETTINGS_MS otherwise, not on every state the phone is sent (a replay flood builds several a second)
+  const key = `${fileStamp(ownerStateFile)}|${ownerKeyConfigured()}|${JSON.stringify(breakerConfig)}`;
+  if (settingsCache?.key === key && Date.now() - settingsCache.at < SETTINGS_MS) return settingsCache.rows;
+  let bp = null;
+  try { bp = breakerProtection(evaluateOwnerState()); } catch { bp = null; }
+  const on = Boolean(breakerConfig.enabled);
+  const rows = [{ id: 'circuit_breaker', label: 'Circuit breaker', on, value: on ? clean(`on: stops spending at ${breakerSummary(breakerConfig)}`, 300) : 'off', owner_protected: Boolean(bp?.protected), protected_by: bp?.protectedBy ?? null, held: (bp?.held ?? []).slice(0, 5), note: bp ? clean(bp.text, 300) : null }];
+  settingsCache = { key, rows, at: Date.now() };
+  return rows;
 }
 /** The state body for device `dev` (protocol section 4.1). Display data only; nothing in it decides anything. */
 export function stateBody(dev, now = Date.now(), shared = stateShared(now)) {
@@ -303,7 +326,7 @@ export function stateBody(dev, now = Date.now(), shared = stateShared(now)) {
     kind: 'state', generated_at: now,
     machine: { id: m?.id ?? null, label: m?.label ?? null },
     console: { mode: team ? 'deny-only' : set.mode, approve_max_usd: set.maxUsd, use_min: approvalUseMin(), device: { id: dev, label: view.entry?.record?.label ?? null }, pin_tries_left: Math.max(0, PIN_TRIES - fails) },
-    stop: shared.stop, ledger: { ...shared.ledger }, trust: shared.trust, today: shared.today, sessions: shared.sessions, pending, pending_total: pendingTotal, recent,
+    stop: shared.stop, ledger: { ...shared.ledger }, trust: shared.trust, today: shared.today, sessions: shared.sessions, settings: shared.settings ?? [], pending, pending_total: pendingTotal, recent,
     // opt-in (LEEWAY_CONSOLE_INSIGHTS=on): the last 14 days aggregated and capped (insights.js); absent otherwise
     ...(shared.insights && { insights: shared.insights }),
     // the Agent Passport's policy hash, when that module exists here (refreshPassportState)
@@ -315,7 +338,7 @@ export function stateBody(dev, now = Date.now(), shared = stateShared(now)) {
 // instead of building the whole state every cycle only to see whether it changed.
 const fileStamp = (file) => { try { const st = fs.statSync(file); return `${st.mtimeMs}:${st.size}`; } catch { return '-'; } };
 export function stateStamp() {
-  const files = [approvalsFile, stateFiles.ledgerLog, stateFiles.ledgerHead, stateFiles.grantsFile, stateFiles.sessionsFile, stateFiles.radarPause, path.join(consoleDir(), 'devices.json'), path.join(consoleDir(), 'machine.json')];
+  const files = [approvalsFile, stateFiles.ledgerLog, stateFiles.ledgerHead, stateFiles.grantsFile, stateFiles.sessionsFile, stateFiles.radarPause, ownerStateFile, path.join(consoleDir(), 'devices.json'), path.join(consoleDir(), 'machine.json')];
   const env = process.env;
   return [...files.map(fileStamp), passportState?.policy_hash ?? '', ownerKeyConfigured(), teamOn(), insightsSetting(), env.LEEWAY_CONSOLE_APPROVE ?? '', env.LEEWAY_CONSOLE_APPROVE_MAX_USD ?? '', approvalUseMin()].join('|');
 }

@@ -266,8 +266,11 @@ await new Promise((ok) => setTimeout(ok, 800));
 out.s = P.spendStop();`, ['--import', TG_MOCK]);
 let calls = [];
 try { calls = JSON.parse(fs.readFileSync(tgState, 'utf8')).calls ?? []; } catch { /* checked below */ }
-const msgs = calls.filter((c) => c.method === 'sendMessage');
-check('(Telegram) the process that tripped sends one message to the owner chat', tg.started === true && tg.s?.by === 'breaker' && msgs.length === 1 && String(msgs[0]?.body?.chat_id) === '4242', `${JSON.stringify(tg).slice(0, 160)} · ${msgs.length} message(s)`);
+// 1.11: the breaker's message, then the stop card once (its one-tap button: docs/STOP.md#the-stop-card-1110)
+const isCard = (c) => (c.body?.reply_markup?.inline_keyboard ?? []).flat().some((b) => b.callback_data === 'sa:all');
+const msgs = calls.filter((c) => c.method === 'sendMessage' && !isCard(c));
+const cards = calls.filter((c) => c.method === 'sendMessage' && isCard(c));
+check('(Telegram) the process that tripped sends one message to the owner chat, then the stop card once', tg.started === true && tg.s?.by === 'breaker' && msgs.length === 1 && String(msgs[0]?.body?.chat_id) === '4242' && cards.length === 1 && calls.indexOf(cards[0]) > calls.indexOf(msgs[0]), `${JSON.stringify(tg).slice(0, 160)} · ${msgs.length} message(s), ${cards.length} card(s)`);
 const text = String(msgs[0]?.body?.text ?? '');
 check('(Telegram) it says spending is stopped, why, the evidence and how to resume', /circuit breaker: spending STOPPED/.test(text) && /\$6\.00 paid in 15 min/.test(text) && /Signal: outflow/.test(text) && /evidence: ledger seq/.test(text) && /leeway-mcp resume/.test(text) && /\/resume/.test(text), text.slice(0, 200));
 const tgOff = runP(envFor(dirT, { LEEWAY_TELEGRAM_BOT_TOKEN: '123456:test-breaker-token', LEEWAY_TELEGRAM_CHAT_ID: '4242', TG_MOCK_STATE: tgState }), `const A = await import(${JSON.stringify(SRC('breakeralert.js'))}); out.started = A.startBreakerAlerts();`, ['--import', TG_MOCK]);
