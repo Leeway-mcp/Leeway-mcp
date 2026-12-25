@@ -448,6 +448,37 @@ the message and its other buttons do not change. `param` is a Mini App route: `h
 signed-in member's own alerts. `CREW_MINIAPP_BUTTON=web_app` uses an inline `web_app` button on `CREW_MINIAPP_URL`
 instead (private chats only). Tests: `node crew/test/miniapp-home.test.mjs` (part of `npm run test:crew`).
 
+### Leeway Week in the bot (`lib/digest`, `CREW_DIGEST=1`)
+
+A weekly message for members who turn it on in the Mini App (More › Settings, or the card in Crew › Alerts). Off by
+default: without `CREW_DIGEST=1` nothing is scheduled and the routes answer `503 digest_off`.
+
+| Route | What it does |
+|---|---|
+| `GET /app-api/digest/settings` | `{ available, member, on, day, hourUtc, nextAt, lastSentAt }` |
+| `POST /app-api/digest/settings` | `{ on: true \| false }`. Needs a member row (the account has started the bot): `409 not_member` otherwise; 10 changes a minute per account |
+| `GET /app-api/digest/preview` | the lines of the last 7 days as plain text (`{ label, quiet, lines: [{ k, icon, label, text }] }`) |
+
+What one message says, from data this service already has: Wallet Watch alerts of the week on the member's own
+watches (by kind), the approval alerts among them (Allowance Guard), the Crew Pass state and days left (grace, or an
+owner grant), Daily Break days played, best rank and streak, the burns of the week and the total (from
+`site/token/burns.json`: counts and tokens only), and Radar price changes of merchants the member watches when a
+radar module is wired (`createCrewDigest({ radar })`, optional; no line without it). Never an owner's leeway-mcp
+ledger (it never reaches this service), never a full address, never a value of the token. Bold title, one
+blockquote list, an italic call to action; the "Open in app" buttons come from `CREW_MINIAPP_LINKS` (home, and this
+week's alerts when there were some), none when links are off.
+
+Schedule: `CREW_DIGEST_DAY` (mon..sun, default sun) at `CREW_DIGEST_UTC_HOUR` (0-23, default 17) UTC, covering the 7
+days before that moment. Each member has a fixed offset of up to `CREW_DIGEST_JITTER_MIN` minutes (default 60) from a
+hash of their opaque member id; messages leave one at a time, at most `CREW_DIGEST_RATE` a second (default 20, max 25)
+and `CREW_DIGEST_MAX_PER_RUN` per one-minute pass (default 500). Once per member per week (the week key is the slot's
+UTC date, kept in `crew.db`), at most once even across a crash (a send in flight counts as sent); a failed send is
+tried up to 3 times that week; a 403 marks the member bot-blocked like Wallet Watch. A service that was down for more
+than 24 hours after the slot skips that week. Turning it on after this week's slot starts with next week. Opt-ins live
+in `digest_subs` (member id, when it was turned on, the last week sent); turning it off deletes the row, and `/delete`
+erases it with the member (foreign key, `ON DELETE CASCADE`). Alerts are kept 7 days, so the first hour or so of a week
+may already be gone when it is sent. Tests: `node crew/test/digest.test.mjs` (fake token, fake sender, fixed clock).
+
 ## Privacy and security
 
 - Stored: the Telegram user id (= the private chat id), linked wallets (address, kind, time), the pass status from
