@@ -334,6 +334,9 @@ jobs:
       - name: "Live demo agent tests (offline: supervisor limits and isolation, simulated x402 settlement, network guard, the Mini App routes; end to end with a real leeway-mcp when server/ has Owner Console v2, else skipped)"
         working-directory: community
         run: npm run test:demo-agent
+      - name: "Install the server's dependencies (the Check probe and the Allowance Guard parity checks import server/src, which needs viem)"
+        working-directory: server
+        run: npm ci --ignore-scripts
       - name: "Mini App Check API tests (offline: screening through the module, linked-wallet counterparty look-alikes and poison dust from fixture Transfer logs, a fetch trap)"
         working-directory: community
         run: |
@@ -349,10 +352,8 @@ jobs:
         run: node crew/test/daily.test.mjs
       - name: "Mini App Allowance Guard API tests (offline: recorded-format RPC fixtures, parity with server/src/allowancewatch.js)"
         working-directory: community
-        # the parity checks import server/src/allowancewatch.js and allowancescli.js, which need the server's viem
-        run: |
-          (cd ../server && npm ci --ignore-scripts)
-          npm run test:crew-allowances
+        # the parity checks import server/src/allowancewatch.js and allowancescli.js: the server's viem is installed above
+        run: npm run test:crew-allowances
       - name: "Crew service scale tests (offline: rate limiter, crash-safe writes, /healthz and /metrics auth, in-flight cap, relay poll and memory budgets, a 50-user load smoke against server.mjs with a fake Bot API and chain node)"
         working-directory: community
         run: npm run test:crew-scale
