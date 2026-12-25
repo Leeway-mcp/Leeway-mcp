@@ -101,4 +101,4 @@ stored or the header is on.
 
 ## Threat model
 
-Rows S80 to S82 in [THREAT_MODEL.md](THREAT_MODEL.md).
+Rows S72 to S74 in [THREAT_MODEL.md](THREAT_MODEL.md).

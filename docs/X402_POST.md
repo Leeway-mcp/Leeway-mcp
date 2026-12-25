@@ -126,4 +126,4 @@ condition, which is the contract method of a contract call.
 - A listed merchant receives the unpaid POST before the policy decides (as a GET is sent today): a merchant that acts on
   an unpaid POST is acting on agent-written text without payment.
 
-Threat model rows: [THREAT_MODEL.md](THREAT_MODEL.md) S68 to S70.
+Threat model rows: [THREAT_MODEL.md](THREAT_MODEL.md) S69 to S71.

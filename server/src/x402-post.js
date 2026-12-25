@@ -22,7 +22,7 @@ export const x402PostOn = (env = process.env) => ON.includes(String(env.LEEWAY_X
  * LEEWAY_X402_POST_HOSTS (red team 1.10, F3; DESIGN open question 1): the merchant hosts a POST may go to, comma
  * separated, each `host` or `host:port` exactly as the URL names it (case and spaces ignored; no wildcard). Environment
  * only (configfile.js ENV_ONLY: a file would widen it). Unset or empty: no POST is sent at all, so the flag alone never
- * turns Leeway into a POST relay to any public host (S69) and an unlisted host never receives the unpaid POST (S70).
+ * turns Leeway into a POST relay to any public host (S70) and an unlisted host never receives the unpaid POST (S71).
  * A GET is not affected.
  */
 export const X402_POST_HOSTS_FLAG = 'LEEWAY_X402_POST_HOSTS';

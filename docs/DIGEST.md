@@ -51,7 +51,7 @@ Each week is recorded in `digest.json` next to the ledger, by the send day (`YYY
 
 If the week before has no message recorded as sent (the process was down past the 48 hours, every attempt failed, or the record is gone) while an earlier week was sent, and the ledger has entries in that week, the next message starts with a note: *No weekly message is recorded as sent for 7–13 Dec 2026, and the ledger has 12 entries in that week*. A first digest ever has no such note.
 
-`digest.json` is in the state folder, which the agent's OS user can write. An agent with a shell could mark a week as sent, or remove the file. That only silences a summary: nothing is decided from this file. The skipped-week note catches a missing or failed record; a record planted as "sent" is not caught by it, so `doctor` shows the last week sent ([THREAT_MODEL.md](THREAT_MODEL.md), S68).
+`digest.json` is in the state folder, which the agent's OS user can write. An agent with a shell could mark a week as sent, or remove the file. That only silences a summary: nothing is decided from this file. The skipped-week note catches a missing or failed record; a record planted as "sent" is not caught by it, so `doctor` shows the last week sent ([THREAT_MODEL.md](THREAT_MODEL.md), S75).
 
 ## Settings and the config file
 

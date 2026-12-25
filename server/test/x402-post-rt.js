@@ -138,7 +138,7 @@ async function mcp(opts = {}) {
   await pays.close();
 }
 
-/* ---------------- F3: POST goes to any public host (S69 relay, S70 unpaid POST to a denylisted host) ---------------- */
+/* ---------------- F3: POST goes to any public host (S70 relay, S71 unpaid POST to a denylisted host) ---------------- */
 {
   const before = process.env.LEEWAY_X402_POST_HOSTS;
   const n0 = seen.length;

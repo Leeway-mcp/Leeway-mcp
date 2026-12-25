@@ -27,7 +27,7 @@
 //     skipped, never sent days late. digest.json sits in the agent-writable state folder like radar.json: an agent with
 //     a shell could mark a week as sent (that only silences a summary; nothing is decided from this file). The next
 //     message names a week that has ledger entries and no message recorded as sent (previousWeekGap), and doctor shows
-//     the last week sent (THREAT_MODEL S68).
+//     the last week sent (THREAT_MODEL S75).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -355,7 +355,7 @@ function writeDigestState(file, s) {
  * The week before `wk` when digest.json has no "sent" record for it although earlier weeks were sent (the process was
  * down past the catch-up window, every attempt failed, or the record was removed): {key}, or null. composeDigest adds a
  * note only when the ledger has entries in that week. A first digest ever gets no note. A planted "sent" record is not
- * caught here (THREAT_MODEL S68): doctor shows the last week sent.
+ * caught here (THREAT_MODEL S75): doctor shows the last week sent.
  */
 export function previousWeekGap(state, wk) {
   const prev = dayOf(wk.from);
