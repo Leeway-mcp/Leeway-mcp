@@ -137,7 +137,7 @@ try {
   await home.go(`${origin}/app/screens/home/dev/dev.html?s=new`);
   check('Home: the product card leads (nothing paired): "An agent asked to pay $12. Leeway held it."', await home.until('(() => { const c = document.querySelector(".hm-lead"); return c && c.textContent.includes("An agent asked to pay $12. Leeway held it.") && c.textContent.includes("Sample"); })()'));
   await home.shot('01-home-lead');
-  await home.ev('[...document.querySelectorAll(".hm-lead button")].find((b) => b.textContent.includes("See it")).click()');
+  await home.ev('[...document.querySelectorAll(".hm-lead button")].find((b) => b.textContent.includes("Try it now")).click()');
   check('Home: "Try it now" (no install) opens the live demo inside Telegram (#/console/live-demo)', await home.until('location.hash === "#/console/live-demo" || decodeURIComponent(location.search).includes("r=#/console/live-demo")', 5000), await home.ev('location.href'));
   await home.go(`${origin}/app/screens/home/dev/dev.html?s=full`);
   check('Home: no product card once a Leeway of your own is paired; the Console summary comes first', await home.until('document.querySelector(".hm-card") && !document.querySelector(".hm-lead") && document.querySelector(".hm-card")?.dataset.card === "console"'));
@@ -217,7 +217,8 @@ try {
   await pg.shot('11-demo-over');
   check('end: the instance folder is gone on the demo service', await (async () => { for (let i = 0; i < 40; i++) { const x = [...sup._instances.values()][0]; if (x?.endedAt && x.removed) return true; await sleep(250); } return false; })());
   await pg.clickText('Install on your own agent');
-  check('"Install on your own agent" goes to #/setup', await pg.until('location.hash === "#/setup"', 5000));
+  // the dev page's nav() records the route (window.__console.calls) instead of changing the hash
+  check('"Install on your own agent" goes to #/setup', await pg.until('location.hash === "#/setup" || window.__console.calls.some((c) => c[0] === "nav" && c[1] === "#/setup")', 5000));
   await pg.clickText('Back to the Console');
   check('"Back to the Console" after the demo: the welcome, not a second demo', await pg.until('!!document.querySelector(".cn-welcome")', 8000) && (await sleep(1500), sup._instances.size === 1));
   await health(pg, 'Live demo');
