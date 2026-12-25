@@ -37,7 +37,7 @@ check('the shared block is identical with the scope swapped', bm && bv && bm.rep
 // every xp- class the screen code builds has a rule in its sheet (h('tag.xp-a.xp-b') and class names in strings)
 const classesIn = (js) => new Set([...js.matchAll(/[.'"`\s](xp-[a-z0-9]+(?:__[a-z0-9-]+|--[a-z0-9-]+|-[a-z0-9]+)*)/g)].map((m) => m[1]));
 const MARKERS = new Set(['xp-in', 'xp-bar', 'xp-day', 'xp-verdict', 'xp-ep', 'xp-row', 'xp-view', 'xp-index', 'xp-head--detail', 'xp-tone', 'xp-tone-bg']); // structural hooks for tests, styled through their children; xp-tone and xp-tone-bg: prefixes of `xp-tone--${tone}`
-for (const [id, files] of Object.entries({ merchants: ['merchants/index.js', 'merchants/dom.js'], verify: ['verify/index.js', 'merchants/dom.js'] })) {
+for (const [id, files] of Object.entries({ merchants: ['merchants/index.js', 'merchants/radar-view.js', 'merchants/dom.js'], verify: ['verify/index.js', 'merchants/dom.js'] })) {
   const used = new Set(files.flatMap((f) => [...classesIn(read(f))]));
   const missing = [...used].filter((c) => !MARKERS.has(c) && !c.startsWith('xp-tone--') && !c.startsWith('xp-pill--') && !c.startsWith('xp-stamp--') && !c.startsWith('xp-check--') && !c.startsWith('xp-step--') && !new RegExp(`\\.${c.replace(/[-_]/g, '\\$&')}(?![a-z0-9_-])`).test(sheets[id]));
   check(`${id}: every xp- class the screen builds has a rule`, !missing.length, missing.join(' '));

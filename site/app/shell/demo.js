@@ -1,6 +1,6 @@
 // Local demo of the whole app: /app/?demo=1 on 127.0.0.1 or localhost only (a deployed leeway.icu never
 // shows sample data). The shell gets a sample session instead of the Telegram one: API answers come from each screen's
-// own test fixtures (crew, daily) or, for Check, from the real check engine's recorded answers to the example inputs
+// own test fixtures (crew, daily, the x402 Radar sample week) or, for Check, from the real check engine's recorded answers to the example inputs
 // (screens/check/test/make-demo-samples.mjs). The Owner Console runs its own built-in demo. A "Demo" tag is shown.
 import { ApiError } from './ctx.js';
 
@@ -15,12 +15,14 @@ export function demoMode(loc = globalThis.location) {
 export function createDemoSession() {
   let answer = null;
   const load = async () => {
-    const [{ stubCtx: crewStub }, { stubCtx: dailyStub }, { DEMO_ANSWERS }] = await Promise.all([
+    const [{ stubCtx: crewStub }, { stubCtx: dailyStub }, { DEMO_ANSWERS }, { radarDemo }] = await Promise.all([
       import('../screens/crew/test/fixtures.js'), import('../screens/daily/test/stub-ctx.js'), import('../screens/check/test/demo-samples.js'),
+      import('../screens/merchants/test/radar-demo.js'),
     ]);
-    const crew = crewStub('active').ctx.api, daily = dailyStub({}).ctx.api;
+    const crew = crewStub('active').ctx.api, daily = dailyStub({}).ctx.api, radar = radarDemo().api;
     return async (rel, opts) => {
       if (rel.startsWith('crew/')) return crew(rel, opts);
+      if (rel.startsWith('radar/')) return radar(rel, opts);
       if (rel.startsWith('daily/')) return daily(`/app-api/${rel}`, opts);
       if (rel === 'check') {
         const a = DEMO_ANSWERS[String(opts.body?.input ?? '').trim()];

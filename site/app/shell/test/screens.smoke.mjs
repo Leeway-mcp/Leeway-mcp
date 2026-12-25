@@ -150,7 +150,7 @@ try {
     await sleep(900); await p.shot('11-policy-team');
     // Merchants (More > Tools): a merchant's "Check this …" opens Check with the endpoint filled in (#/check?url=…)
     await p.ev(`location.hash = '#/merchants'`);
-    check('Merchants opens with the x402 index', await p.until(`${visible('merchants')} && ${SCR('merchants')}.querySelectorAll('.xp-row').length > 5`, 15000));
+    check('x402 Radar opens with its live list (the sample week in the demo)', await p.until(`${visible('merchants')} && ${SCR('merchants')}.querySelectorAll('.xp-rrow').length > 5`, 15000));
     await sleep(700); await p.shot('12-merchants');
     await p.ev(`${SCR('merchants')}.querySelector('.xp-row').click(), true`);
     check('Merchants: a merchant view offers a check', await p.until(`[...${SCR('merchants')}.querySelectorAll('button')].some((b) => /^Check this/.test(b.textContent.trim()))`, 8000));

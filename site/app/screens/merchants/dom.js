@@ -13,7 +13,8 @@ export function h(sel, opts = {}, children = []) {
   append(el, children);
   return el;
 }
-function svg(sel, opts = {}, children = []) {
+/** The same builder for SVG elements (charts). */
+export function svg(sel, opts = {}, children = []) {
   const [tag, ...classes] = String(sel).split('.');
   const el = document.createElementNS(SVG_NS, tag);
   if (classes.length) el.setAttribute('class', classes.join(' '));
@@ -64,6 +65,9 @@ export const ICONS = {
   alert: ['M12 3.5 2.8 19.5h18.4Z', 'M12 10v4', 'M12 17h.01'],
   dot: ['M12 12h.01'],
   pulse: ['M3 12h4l2.5-6 5 12 2.5-6h4'],
+  radar: ['M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17Z', 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z', 'M12 12 18 6'],
+  bell: ['M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15Z', 'M10 20.5a2 2 0 0 0 4 0'],
+  sort: ['M7 4v16', 'm4 7 3-3 3 3', 'M17 20V4', 'm14 17 3 3 3-3'],
 };
 
 /** A status pill: tone ok | hold | no | gold | mute. */
