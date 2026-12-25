@@ -3843,8 +3843,9 @@ export const UNPRICED_REASON = 'outgoing value could not be priced: a human deci
  * `who` (canonical, each once, `who` left out). Off (the default) the allowlist checks the counterparty only. `bind` (the
  * simulation, onchain.js simulateTx) is what a transaction binds: every address the simulation traces receiving value,
  * whoever moved it (value a listed contract passes on included), the destination-chain recipient of a known bridge call
- * and every spender granted a right (a revoke grants none); a swap on Leeway's own route binds what leaves the wallet
- * directly, and everything traced when the bought token does not reach the wallet at the quote's minimum. Callers without
+ * and every spender granted a right (a revoke grants none); on a swap on Leeway's own route the sold token sent to the
+ * aggregator (at most the quoted amount in) is not bound while the bought token reaches the wallet at the quote's
+ * minimum, anything else is, and everything traced is when the bought token does not arrive. Callers without
  * a simulation pass `parties`: the x402 / MPP pay-to, every spender of a permit the firewall decodes, the payee and the
  * addresses beside it of an MCP gateway call (docs/POLICY.md, "The allowlist and the parties of a spend").
  */

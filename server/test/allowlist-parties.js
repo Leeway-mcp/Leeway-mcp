@@ -3,8 +3,8 @@
 // (policy.js allowlistPartiesOf, docs/POLICY.md "The allowlist and the parties of a spend"):
 //   x402 / MPP: the pay-to · a simulated transaction (transfer, contract call, approval, batch): every address traced
 //   receiving value, whoever moved it, the recipient of a known bridge call and every spender granted a right (a revoke
-//   grants none) · permit (firewall): every spender it names · swap on Leeway's own route: what leaves the wallet directly
-//   while the bought token reaches the wallet at the quoted minimum, else everything traced · MCP gateway: the payee and
+//   grants none) · permit (firewall): every spender it names · swap on Leeway's own route: anything but the sold token
+//   (at most the quoted amount in) while the bought token reaches the wallet at the quoted minimum, else everything traced · MCP gateway: the payee and
 //   the addresses beside it (a token bought by address included).
 // Parts: the policy layer for every kind (the argument shapes the callers pass), the simulation (onchain.js simulateTx
 // with a mocked chain), an agent's own allowlist, the setting itself (invalid values fail closed), the config file (it
@@ -29,6 +29,7 @@ const C = '0x' + 'cc'.repeat(20); // listed (a pool)
 const VAULT = '0x' + '11'.repeat(20); // listed contract
 const POOL = '0x' + '22'.repeat(20); // not listed
 const ROUTER = '0x' + '33'.repeat(20);
+const EXEC = '0x' + '66'.repeat(20); // the aggregator's executor (not listed)
 const FROM = '0x9999999999999999999999999999999999999999';
 const USDC = '0x036cbd53842c5426634e7929541ec2318f3dcf7e'; // base-sepolia
 const word = (n) => BigInt.asUintN(256, BigInt(n)).toString(16).padStart(64, '0');
@@ -120,7 +121,8 @@ if (MODE === 'sim') {
   const xfer = (token, from, to, v) => ({ address: token, topics: [T_TRANSFER, pad(from), pad(to)], data: '0x' + word(v) });
   const approval = (token, owner, spender, v) => ({ address: token, topics: [T_APPROVAL, pad(owner), pad(spender)], data: '0x' + word(v) });
   const SHARES = '0x' + '44'.repeat(20), ZERO = '0x' + '00'.repeat(20);
-  let sink = POOL, stored = null, swapOut = 10_000_000n;
+  let sink = POOL, stored = null, swapOut = 10_000_000n, swapOutNative = 2_000_000_000_000_000n;
+  const EXECUTOR = '0x' + '66'.repeat(20);
   const logsFor = (x) => {
     const to = lc(x.to), d = lc(x.data || x.input || '0x'), v = BigInt(x.value ?? 0);
     // VAULT.deposit(amount) sends USDC from the wallet to `sink` (POOL, or C on the list)
@@ -134,8 +136,15 @@ if (MODE === 'sim') {
     if (to === VAULT && d.startsWith('0xaaaa0002')) { const amt = BigInt('0x' + d.slice(10, 74)); return [xfer(USDC, x.from, VAULT, amt), xfer(USDC, VAULT, stored ?? VAULT, amt)]; }
     // R3: native value to a router that pays it on to `to`
     if (to === ROUTER && d.startsWith('0xe0e0e0e0')) { const dst = '0x' + d.slice(34, 74); return [xfer(NATIVE, x.from, ROUTER, v), xfer(NATIVE, ROUTER, dst, v)]; }
-    // R4: a "route" whose calldata pulls the sold USDC straight from the wallet to the address it names
-    if (to === ROUTER && d.startsWith('0xd0d0d0d0')) return [xfer(USDC, x.from, '0x' + d.slice(34, 74), 20_000_000n), xfer(USDC, POOL, x.from, swapOut)];
+    // R4: a "route" whose calldata pulls the sold USDC straight from the wallet to the address it names; nothing comes back
+    if (to === ROUTER && d.startsWith('0xd0d0d0d0')) return [xfer(USDC, x.from, '0x' + d.slice(34, 74), 20_000_000n)];
+    // a KyberSwap-shaped sale of USDC for the native coin: the router pulls `amount` (first word) from the wallet into its
+    // executor, the executor pays the pool, the pool pays the coin to the wallet; 0xc2c2c2c2 also pays B some coin from
+    // the wallet, 0xc3c3c3c3 pulls `pulled` (second word) instead of `amount`
+    if (to === ROUTER && /^0xc[123]c[123]c[123]c[123]/.test(d)) {
+      const amt = BigInt('0x' + d.slice(10, 74)), pulled = d.startsWith('0xc3') ? BigInt('0x' + d.slice(74, 138)) : amt;
+      return [xfer(USDC, x.from, EXECUTOR, pulled), xfer(USDC, EXECUTOR, POOL, pulled), xfer(NATIVE, POOL, x.from, swapOutNative), ...(d.startsWith('0xc2') ? [xfer(NATIVE, x.from, B, 1_000_000_000_000_000n)] : [])];
+    }
     // a route on the pinned router: native in, the router pays the pool, the pool pays the bought USDC to the wallet
     if (to === ROUTER && d.startsWith('0xc0c0c0c0')) return [xfer(NATIVE, x.from, ROUTER, v), xfer(NATIVE, ROUTER, POOL, v), xfer(USDC, POOL, x.from, swapOut)];
     if (to === ROUTER) return [xfer(USDC, x.from, POOL, 5_000_000n)];
@@ -159,17 +168,24 @@ if (MODE === 'sim') {
   res.R1_listed = await sim({ to: VAULT, data: '0x6e553f65' + word(20_000_000n) + word(BigInt(A)) });
   res.R2 = await sim({ to: VAULT, data: '0xf0f0f0f0' + word(20_000_000n) + word(BigInt(B)) });
   res.R3 = await sim({ to: ROUTER, data: '0xe0e0e0e0' + word(BigInt(B)), valueWei: 5_000_000_000_000_000n });
-  res.R4 = await sim({ to: ROUTER, data: '0xd0d0d0d0' + word(BigInt(B)), ...swap, routeOut: { token: USDC, min: '9000000' }, expectedApprovals: [] });
+  res.R4 = await sim({ to: ROUTER, data: '0xd0d0d0d0' + word(BigInt(B)), ...swap, routeOut: { token: NATIVE, min: '1000000000000000', sold: USDC, max: '20000000' }, expectedApprovals: [] });
   res.R5 = await sim({ to: USDC, data: '0xa9059cbb' + word(BigInt(A)) + word(5_000_000n), preCalls: [{ to: USDC, data: '0x095ea7b3' + word(BigInt(B)) + word(0n) }] });
   res.R6 = await sim({ to: USDC, data: '0x095ea7b3' + word(BigInt(A)) + word(0n), preCalls: [{ to: USDC, data: '0x095ea7b3' + word(BigInt(B)) + word(10n ** 30n) }] });
   res.R7a = await sim({ to: VAULT, data: '0xaaaa0001' + word(BigInt(B)) });
   stored = B;
   res.R7b = await sim({ to: VAULT, data: '0xaaaa0002' + word(20_000_000n) });
-  // Leeway's own route: the bought USDC reaches the wallet at the minimum (the pool is the aggregator's), or it does not
-  res.route_delivered = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, ...swap, routeOut: { token: USDC, min: '9000000' } });
-  res.route_short = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, ...swap, routeOut: { token: USDC, min: '11000000' } });
-  res.route_no_minimum = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, ...swap });
-  res.not_route_named_kyberswap = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, merchant: 'kyberswap', action: { type: 'swap', chain: 'base-sepolia' }, routeOut: { token: USDC, min: '9000000' } });
+  // Leeway's own route, shaped as KyberSwap answers it: an exact approve for the router, then the swap
+  const kyber = (sel, { amount = 5_000_000n, pulled = amount, min = '1500000000000000', valueWei = 0n, routeOut = null } = {}) => sim({ to: ROUTER, data: sel + word(amount) + word(pulled), valueWei, ...swap, preCalls: [{ to: USDC, data: '0x095ea7b3' + word(BigInt(ROUTER)) + word(amount) }], expectedApprovals: [{ token: USDC, spender: ROUTER, max: amount.toString() }], routeOut: routeOut ?? { token: NATIVE, min, sold: USDC, max: amount.toString() } });
+  res.kyber = await kyber('0xc1c1c1c1');
+  res.kyber_over = await kyber('0xc3c3c3c3', { pulled: 6_000_000n });
+  res.kyber_second_token = await kyber('0xc2c2c2c2');
+  res.kyber_short = await kyber('0xc1c1c1c1', { min: '3000000000000000' });
+  res.kyber_native_beyond = await kyber('0xc1c1c1c1', { valueWei: 1_000_000_000_000_000n });
+  res.kyber_no_check = await kyber('0xc1c1c1c1', { routeOut: {} });
+  // a native sale (the coin sent to the router as call value), the bought USDC back at the minimum or not
+  res.route_delivered = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, ...swap, routeOut: { token: USDC, min: '9000000', sold: NATIVE, max: '5000000000000000' } });
+  res.route_short = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, ...swap, routeOut: { token: USDC, min: '11000000', sold: NATIVE, max: '5000000000000000' } });
+  res.not_route_named_kyberswap = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, merchant: 'kyberswap', action: { type: 'swap', chain: 'base-sepolia' }, routeOut: { token: USDC, min: '9000000', sold: NATIVE, max: '5000000000000000' } });
   if (process.env.WITH_GRANT) {
     const g = P.createGrant({ counterparty: VAULT, maxUsdTotal: 50, hours: 1 });
     res.R1_grant = await sim({ to: VAULT, data: '0x6e553f65' + word(20_000_000n) + word(BigInt(B)) });
@@ -329,18 +345,24 @@ const has = (r, re) => (r?.why ?? []).some((x) => re.test(x));
   check('R1 on: the same deposit with a listed receiver is allowed', on.R1_listed.d === 'allow', on.R1_listed);
   check('R2 on: a listed forwarder passing the USDC on to an off-list address is refused', names(on.R2, B), on.R2);
   check('R3 on: native value a listed router pays on to an off-list address is refused', names(on.R3, B), on.R3);
-  check('R4 on: a swap route that pays the wallet\'s USDC straight to an off-list address is refused, though the bought token arrives', names(on.R4, B), on.R4);
+  check('R4 on: a swap route that pays the wallet\'s USDC straight to an off-list address and returns nothing is refused, naming it', names(on.R4, B), on.R4);
   check('R5 on: a batch that revokes an off-list spender, then pays a listed payee, is allowed (a revoke grants nothing)', on.R5.d === 'allow' && !has(on.R5, PARTY_RE), on.R5);
   check('R6 on: a batch that grants an off-list spender, then ends with a revoke, names that spender (every call counts)', on.R6.d === 'needs_approval' && on.R6.why.some((x) => x.startsWith(`${B} is not on the allowlist (a party`)), on.R6);
   check('R7 on: the $0 call that stores a beneficiary moves nothing to it (no party reason)', !has(on.R7a, PARTY_RE), on.R7a);
   check('R7 on: the deposit that pays the stored beneficiary (never named in its calldata) is refused, naming it', names(on.R7b, B), on.R7b);
   check('R1-R7 off: no party reason anywhere', ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7a', 'R7b'].every((k) => !has(off[k], PARTY_RE)), off);
-  // Leeway's own route
-  check('route on: the bought token reaches the wallet at the minimum: the aggregator\'s pool is not bound (allowed)', on.route_delivered.d === 'allow' && on.route_delivered.who === 'kyberswap' && !has(on.route_delivered, PARTY_RE), on.route_delivered);
-  check('route on: below the minimum, every traced receiver is bound (the pool is named)', names(on.route_short, POOL), on.route_short);
-  check('route on: with no minimum to check, every traced receiver is bound', names(on.route_no_minimum, POOL), on.route_no_minimum);
+  // Leeway's own route: exempt only for the sold token, at most the quoted amount, with the bought token delivered
+  const refusedNaming = (r, x) => r.d === 'deny' && r.why.some((w) => PARTY_RE.test(w) && w.includes(x));
+  check('kyber on: a KyberSwap-shaped sale (sold token to the executor, bought coin back at the minimum) is allowed; the executor, pool and router are not bound', on.kyber.d === 'allow' && on.kyber.who === 'kyberswap' && !has(on.kyber, PARTY_RE), on.kyber);
+  check('kyber on: a sold-token outflow above the quoted amount in is refused (the executor is bound)', refusedNaming(on.kyber_over, EXEC), on.kyber_over);
+  check('kyber on: a second outflow of another asset (coin to B) is refused, naming B', refusedNaming(on.kyber_second_token, B), on.kyber_second_token);
+  check('kyber on: the bought coin below the minimum: every receiver is bound (refused)', on.kyber_short.d === 'deny' && has(on.kyber_short, PARTY_RE), on.kyber_short);
+  check('kyber on: native value beyond the quote, sent with a token sale, is bound to the router (refused)', refusedNaming(on.kyber_native_beyond, ROUTER), on.kyber_native_beyond);
+  check('kyber on: without the delivery check (no minimum), every receiver is bound (refused)', on.kyber_no_check.d === 'deny' && has(on.kyber_no_check, PARTY_RE), on.kyber_no_check);
+  check('kyber off: the same sales are unchanged (allowed)', ['kyber', 'kyber_over', 'kyber_short'].every((k) => off[k].d === 'allow'), { a: off.kyber, b: off.kyber_over, c: off.kyber_short });
+  check('route on: a native sale whose bought USDC reaches the wallet at the minimum is allowed', on.route_delivered.d === 'allow' && on.route_delivered.who === 'kyberswap' && !has(on.route_delivered, PARTY_RE), on.route_delivered);
+  check('route on: below the minimum, every receiver is bound (the router and the pool)', refusedNaming(on.route_short, POOL), on.route_short);
   check('route on: a merchant named kyberswap without the route flag gets no exemption (the router and the pool are bound)', on.not_route_named_kyberswap.d === 'deny' && on.not_route_named_kyberswap.why.some((w) => PARTY_RE.test(w) && w.includes(POOL) && w.includes(ROUTER)), on.not_route_named_kyberswap);
-  check('route off: unchanged (allowed)', off.route_delivered.d === 'allow' && off.route_short.d === 'allow', { a: off.route_delivered, b: off.route_short });
   // with approval required and an owner grant for the vault: the grant never covers the off-list receiver
   const g = child('sim', scratch({ LEEWAY_ALLOWLIST: LIST, LEEWAY_ALLOWLIST_PARTIES: 'on', LEEWAY_REQUIRE_APPROVAL: 'true', WITH_GRANT: '1' }));
   check('R1 on, under a grant for the vault: still refused (deny is sticky)', names(g.R1_grant, B), g.R1_grant);

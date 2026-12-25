@@ -288,8 +288,10 @@ What the switch binds, besides the counterparty:
 | Permit signed through the firewall (EIP-2612, DAI, Permit2) | The first spender | Every spender the permit names (parked: nothing moves) |
 | EIP-3009 transfer authorization, delegation (firewall) | The payee, the delegate | None besides it |
 | Marketplace order signed through the firewall (Seaport) | The verifying contract | None: an order is always an owner decision, whatever the lists say |
-| Swap on Leeway's own route (`execute_swap`) | `kyberswap` | What leaves the wallet directly (the pinned router itself excepted), while the simulation shows the bought token reaching the wallet at or above the quote's minimum: the pools the aggregator routes through are then not bound. Otherwise every address the simulation traces receiving value, the router excepted |
+| Swap on Leeway's own route (`execute_swap`) | `kyberswap` | Exempt only when ALL of these hold: the swap is Leeway's own route (built by the quote, with the pinned router), the simulation shows the bought token reaching the wallet at or above the quote's minimum, and what leaves the wallet of the sold token totals at most the quoted amount in. Then the sold token's outflow (to the router, its executor or a pool), the exact allowance for the pinned router and the transfers between the aggregator's pools are not bound. Anything else that leaves the wallet is bound: another token, native value beyond the quote, more of the sold token than quoted. When the bought token does not arrive at the minimum, every address the simulation traces receiving value is bound |
 | MCP gateway call (`leeway-mcp gateway`) | The payee the owner's mapping reads | The addresses beside the payee the mapping reads, a token bought by address included: list that token, or the call is refused. Other addresses in the arguments are not bound; the denylist and screening check them |
+
+`check_policy` (the policy preview) of a swap binds the `parties` it is given: it has no simulation to apply the swap-route rule with, so a preview can be stricter than the real swap.
 
 A policy-file `not_in` rule and the switch differ in two ways:
 
