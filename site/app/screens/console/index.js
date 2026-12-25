@@ -1272,10 +1272,24 @@ export function mount(root, ctx) {
     const page = h('div.cn-page', null, kids);
     scroll.replaceChildren(page);
     scroll.scrollTop = keep;
+    // review 18ba F2: the pairing's PIN pad ("Choose a device PIN") is inline, not in a sheet, so the tab bar stays over
+    // the bottom of this scroller. On entry the whole pad is scrolled into view above it (.cn-scroll's
+    // scroll-padding-bottom is the tab bar plus the safe area): every key, ⌫ 0 ✓ included, is reachable without a scroll
+    if (S.mode === 'pair' && (S.pair?.step === 'pin' || S.pair?.step === 'pin2')) revealPad(page.querySelector('.cn-pin'));
     if (toTop && !reduced()) page.animate?.([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.22,1,.36,1)' });
     paintRings();
     syncBack();
     try { tg.mainButton?.({ show: false }); } catch { /* */ }
+  }
+  function revealPad(el) {
+    if (!el) return;
+    const once = () => { try { el.scrollIntoView({ block: 'end', inline: 'nearest', behavior: 'instant' }); } catch { try { el.scrollIntoView(false); } catch { /* old engine */ } } return scroll.scrollTop; };
+    let at = once();
+    // the text above the keys can still grow (web fonts arriving, a wrap): the pad is kept in view until the owner scrolls
+    const again = () => { if (el.isConnected && scroll.scrollTop === at) at = once(); };
+    requestAnimationFrame(again);
+    document.fonts?.ready?.then(again).catch(() => {});
+    if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(again); ro.observe(el); setTimeout(() => ro.disconnect(), 2000); }
   }
   function paintRings() {
     const now = Date.now();

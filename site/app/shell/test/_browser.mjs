@@ -67,7 +67,7 @@ export const PAGE_HOOKS = `
   window.open = (u) => { window.__opened.push(String(u)); return null; };
 `;
 /** A fake Telegram.WebApp (default 8.0, dark, notch insets) recording every call; no request to telegram.org. */
-export const fakeTelegram = ({ version = '8.0', scheme = 'dark', firstName = 'Ada', initData = 'query_id=x&user=%7B%7D&hash=y' } = {}) => `
+export const fakeTelegram = ({ version = '8.0', scheme = 'dark', firstName = 'Ada', initData = 'query_id=x&user=%7B%7D&hash=y', bottom = 34 } = {}) => `
   (() => {
     const calls = []; const rec = (n) => (...a) => { calls.push([n, ...a]); };
     const button = (p) => { const hs = new Set(); return { hs, setParams: (o) => { calls.push([p + '.setParams', o]); if (o && o.text) b[p].text = o.text; }, show: () => { calls.push([p + '.show']); b[p].visible = true; }, hide: () => { calls.push([p + '.hide']); b[p].visible = false; }, onClick: (h) => hs.add(h), offClick: (h) => hs.delete(h), visible: false, text: '', click: () => hs.forEach((h) => h()) }; };
@@ -78,7 +78,7 @@ export const fakeTelegram = ({ version = '8.0', scheme = 'dark', firstName = 'Ad
       ready: rec('ready'), expand: rec('expand'), setHeaderColor: rec('setHeaderColor'), setBackgroundColor: rec('setBackgroundColor'), setBottomBarColor: rec('setBottomBarColor'),
       disableVerticalSwipes: rec('disableVerticalSwipes'), openLink: rec('openLink'), openTelegramLink: rec('openTelegramLink'), onEvent: () => {},
       HapticFeedback: { impactOccurred: rec('impact'), notificationOccurred: rec('notify'), selectionChanged: rec('selection') },
-      MainButton: b.main, BackButton: b.back, safeAreaInset: { top: 47, bottom: 34, left: 0, right: 0 }, contentSafeAreaInset: { top: 46, bottom: 0, left: 0, right: 0 } } };
+      MainButton: b.main, BackButton: b.back, safeAreaInset: { top: 47, bottom: ${Number(bottom) || 0}, left: 0, right: 0 }, contentSafeAreaInset: { top: 46, bottom: 0, left: 0, right: 0 } } };
   })();
 `;
 
