@@ -49,7 +49,7 @@ async function build() {
     issued_at: iso(iat), expires_at: iso(iat + 7 * DAY), owner: { public_key: pub },
     agent: { id: agent.id, label: agent.name, mode: 'multi-agent' },
     machine: { id: 'sAmPlE0wOrLd1MaChInE2q', sign_pub: `B${'A'.repeat(86)}` },
-    leeway: { version: '1.9.0' },
+    leeway: { version: '1.9.1' },
     setup: { profile: 'full', can_sign: true, execution: true, isolation: 'container', isolation_detail: 'docker, root filesystem read-only, uid 65532', owner_trust: 'confirmed', probation: false, team: false },
     limits, policy_hash: '', wallets: ['0x7c2a9e41d06b3f58a1e7c4d29b60f3a85e1d0b72'],
   };
