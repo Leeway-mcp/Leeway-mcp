@@ -87,6 +87,17 @@
 - The Owner Console state does not carry the policy hash yet, so the Mini App cannot mark a passport stale from the console until it does (`consolePassportState()` is the value to add).
 - Tests: `test/passport.js` (70 checks: format, issue, ledger record, tamper, expiry, wrong key, stale, pinning, 120 random passports through Node crypto and WebCrypto, the CLI with a scratch owner key, settings), `test/passport-header.js` (20 checks, the real x402 path against a mock merchant, doctor rows).
 
+#### Weekly owner digest: "Your agents this week"
+
+**Added**
+- **`LEEWAY_TELEGRAM_DIGEST=weekly`** (off by default): one message a week in the Telegram owner chat, composed on the owner's machine from the verified ledger and sent by the owner's own bot. The 7 whole UTC days before the send day (`LEEWAY_TELEGRAM_DIGEST_DAY`, default `mon`; `LEEWAY_TELEGRAM_DIGEST_UTC_HOUR`, default `9`): spent against the daily limit, the busiest day, the top counterparties and the biggest payment (the `ledger export` totals of the same days, exact decimal sums), approvals held for the owner, policy refusals by reason category, sessions, STOPs, the spend radar's findings of the week (new merchants and counterparties, cost-per-call changes, spikes; `unusual_hours` left out), the ledger's verification status and head, the version. A ledger that fails verification gets a message that says so, with no figures. Counterparties in short form, never a URL, a memo, a reason text or a full address. docs/DIGEST.md
+- **`leeway-mcp digest preview [--json]`** prints the digest here (nothing is sent); **`digest send-now [--force]`** sends it now
+- **`LEEWAY_MINIAPP_URL`** (env-only): an *Open in app* button under the digest that opens the Mini App on Insights (`https://t.me/<bot>/<app>?startapp=insights`, or a `web_app` button in a private chat)
+- Once a week across processes and restarts (`digest.json` next to the ledger, claimed under a lock); a failed send is retried 15 minutes later, at most 3 times; a missed send time catches up within 48 hours, never later
+- A week with ledger entries but no message recorded as sent (an earlier week was) is named at the top of the next message
+- `doctor`: a **weekly digest** row (off, or the send time, the next one, the last week sent, a failed week, the button). Config file: the digest can only be turned on, its day and hour fill in, the Mini App URL is env-only
+- Tests: `test/digest.js` (offline: fixture ledgers with real hash chains against `ledger export` in another process, week boundaries in UTC, once per week with three processes racing, retries, the Telegram mock with a made-up token, the config file rules, the doctor row, rendering snapshots in `test/fixtures/digest/`)
+
 #### HyperEVM and Elysium (chains)
 
 **Added**

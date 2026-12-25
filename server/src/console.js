@@ -31,6 +31,7 @@ import { loaded as configLoaded, readConfigFile } from './configfile.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { approvePinsText } from './approvalpins.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
+import { digestDoctor } from './digest.js';
 import { breakerConfig, breakerSummary } from './breaker.js';
 import { agentsEnabled, listAgents, registryErrors, registrySource, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
 import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, vetoText, vetoOffIgnored, linkCanApprove, rosterState, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, rosterLegacyNote } from './team.js';
@@ -782,6 +783,8 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (!rc.enabled) warn('spend radar', 'off (LEEWAY_RADAR=off): no anomaly alerts', 'unset LEEWAY_RADAR to get alerts when the agent does something unusual');
   else if (!rch.length) warn('spend radar', `on, but no channel: alerts are only visible in \`leeway-mcp radar\`, radar_alerts and /dashboard/radar${refused.length ? ` (refused: ${refused.join('; ')})` : ''}`, 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID, Slack, Discord, email or an https LEEWAY_APPROVAL_WEBHOOK to be pinged');
   else ok('spend radar', `alerts to ${rch.join(' + ')} · max ${rc.maxAlertsPerHour}/h${rc.digestHour != null ? ` · digest ${String(rc.digestHour).padStart(2, '0')}:00 UTC` : ''} · ${rc.pauseOn.length ? `pause on ${rc.pauseOn.length === RADAR_RULES.length ? 'all rules' : rc.pauseOn.join(', ')} (${rc.pauseMin} min)` : 'alerts only, never blocks'}`);
+  // the weekly owner digest (digest.js, docs/DIGEST.md): when it is sent, the last week's outcome, whether it has an app button
+  { const [st, text, fix] = digestDoctor(); if (st === 'warn') warn('weekly digest', text, fix); else ok('weekly digest', text); }
   // the stop switch (leeway-mcp stop, Telegram /stop): a ✗ row while it holds, so doctor exits 1 (docs/STOP.md)
   // judged with the owner trust a server on this state folder applies (red team 1.9.0 pass 1, RT1-2): doctor applies no
   // owner state, so the probation of the owner key in force is switched on here, in memory, for this one read; a resume

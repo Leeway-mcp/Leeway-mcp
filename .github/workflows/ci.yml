@@ -104,6 +104,11 @@ jobs:
           node scripts/passport-vectors.mjs --check
           node test/passport.js
           node test/passport-header.js
+      - name: "Weekly owner digest (offline: fixture ledgers vs ledger export, UTC week boundaries, once per week across processes, Telegram mock with a made-up token)"
+        working-directory: server
+        env:
+          LEEWAY_CONFIG: none
+        run: node test/digest.js
       - name: "Limit Bench unit tests (offline: outcome rules, report, scenarios, LLM driver with a mock client)"
         run: node bench/limit-bench/test/limit-bench.test.mjs
       - name: "Leeway policy check action (offline: diff fixtures, soundness against the engine, dry runs on local git repos)"
