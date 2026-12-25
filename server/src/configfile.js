@@ -259,6 +259,13 @@ export const CHANNEL_ENV_ONLY = {
   LEEWAY_AGENT_UID: 'the agent OS user id tells doctor whom the decision-link secret must be hidden from (a file could silence that warning)',
   LEEWAY_PASSKEY: 'passkey approvals (preview) add a way to approve from a decision link: only the environment turns them on',
   LEEWAY_PASSKEYS: 'the passkey store decides which passkeys may approve',
+  LEEWAY_CONSOLE: 'the Owner Console (preview) adds a way to approve from a phone: only the environment turns it on',
+  LEEWAY_CONSOLE_RELAY: 'the Owner Console relay decides where the console link connects',
+  LEEWAY_CONSOLE_APP_LINK: 'the Owner Console pairing link names the Mini App the owner opens',
+  LEEWAY_CONSOLE_APPROVE: 'the Owner Console approve mode decides whether the phone may approve at all',
+  LEEWAY_CONSOLE_APPROVE_MAX_USD: 'the Owner Console approve cap decides how much the phone may approve',
+  LEEWAY_CONSOLE_DIR: 'the Owner Console folder holds the machine keys, the devices and the used nonces',
+  LEEWAY_CONSOLE_INSIGHTS: 'the Owner Console insights send a summary of the ledger to the paired phone',
 };
 Object.assign(ENV_ONLY, Object.fromEntries(Object.entries(CHANNEL_ENV_ONLY).map(([k, why]) => [k, `${why}: set it in the environment (approval channels are env-only)`])));
 const NUM_RE = /^[+]?(\d+(\.\d*)?|\.\d+)$/;
@@ -308,6 +315,8 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_UPSTREAMS_FILE',
   // passkey approvals (passkeys.js, preview): env-only (CHANNEL_ENV_ONLY)
   'LEEWAY_PASSKEY', 'LEEWAY_PASSKEYS',
+  // the Owner Console (ownerconsole/, preview): env-only (ENV_ONLY)
+  'LEEWAY_CONSOLE', 'LEEWAY_CONSOLE_RELAY', 'LEEWAY_CONSOLE_APP_LINK', 'LEEWAY_CONSOLE_APPROVE', 'LEEWAY_CONSOLE_APPROVE_MAX_USD', 'LEEWAY_CONSOLE_DIR', 'LEEWAY_CONSOLE_INSIGHTS',
   // pluggable signers (signers/config.js SIGNER_ENV_KEYS): env-only, except LEEWAY_SIGNER safe-allowance -> safe-propose
   'LEEWAY_SIGNER', 'LEEWAY_PRIVY_APP_ID', 'LEEWAY_PRIVY_APP_SECRET', 'LEEWAY_PRIVY_WALLET_ID', 'LEEWAY_PRIVY_AUTHORIZATION_KEY', 'LEEWAY_PRIVY_API_URL',
   'LEEWAY_PRIVY_BROADCAST', 'LEEWAY_TURNKEY_ORGANIZATION_ID', 'LEEWAY_TURNKEY_API_PUBLIC_KEY', 'LEEWAY_TURNKEY_API_PRIVATE_KEY', 'LEEWAY_TURNKEY_SIGN_WITH',

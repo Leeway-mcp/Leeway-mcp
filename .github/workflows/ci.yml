@@ -95,6 +95,9 @@ jobs:
       - name: Boot test (offline)
         working-directory: server
         run: node test/boot.js
+      - name: "Owner Console v3: hands-on review regressions F1-F10 (offline: loopback hostile relay, simulated phone)"
+        working-directory: server
+        run: node test/owner-console-v3.js
       - name: "Limit Bench unit tests (offline: outcome rules, report, scenarios, LLM driver with a mock client)"
         run: node bench/limit-bench/test/limit-bench.test.mjs
       - name: "Leeway policy check action (offline: diff fixtures, soundness against the engine, dry runs on local git repos)"

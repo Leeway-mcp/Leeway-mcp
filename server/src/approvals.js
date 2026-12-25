@@ -33,6 +33,7 @@ import { probationApprovalProblem, probationApprovalValue, probationBinds, onPro
 import { numEnv } from './config.js';
 import { markApprovalUsed, approvalUsedInLedger, ledgerApprovalUse, recordApprovalDecision, ledgerDecisionsOf, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost, withLock, probationClaim, releaseClaim, ledgerApprovalRequest } from './policy.js';
 import { verifyPasskeyProof, notePasskeyUse, assertionFields } from './passkeys.js';
+import { verifyConsoleProof } from './ownerconsole/proof.js';
 import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER, applyRosterChange, rosterRequirement, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, notApproverMessage } from './team.js';
 import { withFileLock } from './lockfile.js';
 /** Why a decision link cannot approve in team mode (decisions.js shows the same text). */
@@ -147,7 +148,31 @@ function sweepTmp(now = Date.now()) {
 }
 // a rename onto a read-only file fails with EPERM like one onto a file another program holds open: tell them apart
 const readOnly = (f) => { try { fs.accessSync(f, fs.constants.W_OK); return false; } catch (e) { return e.code === 'EPERM' || e.code === 'EACCES'; } };
+// approvals.json keeps what is live and the recent history: on every write, a request that is finished (denied, expired,
+// or approved and used) is dropped once it has been finished for PRUNE_AFTER_MS, and beyond KEEP_FINISHED finished
+// requests the oldest go first (hands-on review F3: the store was trimmed only when a request was created, and only of
+// requests older than 7 days, so a busy week grew it to thousands of entries that every reader parses). The ledger stays
+// the record of every request and decision (approval_requested, approval_decided, approval_used); a pruned id reads as
+// unknown, which refuses it like an expired one. Pending and usable requests are never dropped.
+export const PRUNE_AFTER_MS = 7 * 86_400_000;
+export const KEEP_FINISHED = 2000;
+const finishedAt = (a) => {
+  const r = refresh({ ...a });
+  if (!(r.status === 'denied' || r.status === 'expired' || (r.status === 'approved' && r.used))) return null;
+  const ts = [a.decidedAt, a.usedAt, a.expiresAt, a.useBy, a.createdAt].map((x) => Date.parse(x)).filter(Number.isFinite);
+  return ts.length ? Math.max(...ts) : 0;
+};
+function prune(db, now = Date.now()) {
+  if (!Array.isArray(db?.items)) return;
+  const done = [];
+  db.items.forEach((a, i) => { if (!a || typeof a !== 'object') return; const t = finishedAt(a); if (t != null) done.push({ i, t }); });
+  const drop = new Set(done.filter((x) => now - x.t > PRUNE_AFTER_MS).map((x) => x.i));
+  const left = done.filter((x) => !drop.has(x.i)).sort((x, y) => x.t - y.t || x.i - y.i);
+  for (const x of left.slice(0, Math.max(0, left.length - KEEP_FINISHED))) drop.add(x.i);
+  if (drop.size) db.items = db.items.filter((_, i) => !drop.has(i));
+}
 const write = (db) => {
+  prune(db);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   sweepTmp();
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
@@ -443,6 +468,17 @@ export function getApprovalRecord(id) {
 
 /** Pending roster changes (team.js), over the whole store: the cap on proposals (teamhttp.js). */
 export const pendingRosterChanges = () => read().items.filter((a) => a?.kind === 'roster' && refresh(a).status === 'pending').length;
+/**
+ * The 20 most recent requests as listApprovals shows them, each with its full stored record (null when two stored
+ * requests share the id, as getApprovalRecord): one read of the store for the Owner Console state (hands-on review F3:
+ * a read per pending request made each state cost O(n^2) in the size of approvals.json).
+ */
+export function recentApprovalRecords() {
+  const items = read().items;
+  const count = new Map();
+  for (const a of items) if (typeof a?.id === 'string') count.set(a.id, (count.get(a.id) ?? 0) + 1);
+  return items.slice(-20).reverse().map((a) => { refresh(a); return { view: pub(a, approvalUsedInLedger(a.id)), record: count.get(a.id) === 1 ? { ...a } : null }; });
+}
 /** The 20 most recent approval requests (`agent`: only that agent's). */
 export function listApprovals({ agent } = {}) {
   return read().items.filter((a) => mineOnly(a, agent)).map(refresh).slice(-20).reverse().map((a) => pub(a, approvalUsedInLedger(a.id)));
@@ -455,7 +491,7 @@ export function listApprovals({ agent } = {}) {
  * `guard(record)` (decision links): re-checks, under the store lock, that the stored request is still the one the
  * link was issued for; a returned string refuses the decision with that message.
  */
-export function decide(id, decision, by = 'owner', { signer = null, tag = null, approver = null, guard = null, vote = null } = {}) {
+export function decide(id, decision, by = 'owner', { signer = null, tag = null, approver = null, guard = null, vote = null, consoleRef = null } = {}) {
   // the passkey counter is noted after the approvals lock is released (it may wait for the passkeys.json lock: NF-2)
   let noteUse = null;
   const out = locked(() => {
@@ -485,11 +521,23 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // a passkey approval (passkeys.js, preview: LEEWAY_PASSKEY=preview): the assertion signed a challenge over this request's
     // id, parameters hash and the use-by time fixed when the page was opened; it is checked again here, under the lock
     const pk = decision === 'approve' && signer && typeof signer === 'object' && signer.via === 'passkey' ? signer : null;
+    // an Owner Console approval (ownerconsole/, preview: LEEWAY_CONSOLE=preview): the enrolled device signed this request's id,
+    // parameters hash and the use-by time it chose (at most the use window plus two minutes of clock skew from now); it is
+    // checked here under the lock and again when the approval is used. Never without an owner key (its enrollment is signed)
+    const cs = decision === 'approve' && signer && typeof signer === 'object' && signer.via === 'console' ? signer : null;
+    if (cs && !ownerKeyConfigured()) throw new Error(`approve refused: console approvals need an owner key. ${noKeyHint}`);
     // without an owner key (1.3.0, owner.js ownerProofRequired) a passkey proves nothing: its enrollment was not signed
     if (pk && !ownerKeyConfigured() && ownerProofRequired()) throw new Error(`approve refused: passkey approvals need an owner key. ${noKeyHint}`);
     if (decision === 'approve') {
       let useBy, proof;
-      if (pk) {
+      if (cs) {
+        const t = Date.parse(cs.proof?.useBy);
+        if (!(t > now && t <= now + USE_MIN * 60_000 + 120_000)) throw new Error(`the console approval of ${a.id} is outside its use window: nothing was decided`);
+        useBy = new Date(t).toISOString();
+        const { useBy: _u, ...stored } = cs.proof;
+        proof = verifyConsoleProof(decisionPayload(a.id, a.paramsHash, useBy), stored) ? stored : null;
+        if (!proof) throw new Error(`the console approval does not cover approval ${a.id} with these parameters: nothing was decided`);
+      } else if (pk) {
         const t = Date.parse(pk.useBy);
         if (!(t > now && t <= now + USE_MIN * 60_000)) throw new Error(`the passkey approval of ${a.id} is outside its use window: nothing was decided`);
         useBy = new Date(t).toISOString();
@@ -514,12 +562,12 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     // counts only approvals it can check were the owner's (red team AR-1)
     // an approval is refused when the ledger already holds a decision for this id (red team AH-1.5 F4: the first
     // approval_decided is the record later checks read); a deny is always recorded (it only takes permission away)
-    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs, n: pk.proof.n, ...assertionFields(pk.proof) } : null, proof: a.status === 'approved' ? a.proof ?? null : null, counterparty: a.counterparty ?? null, sessionHost: a.sessionHost ?? null, first: a.status === 'approved' }, now);
+    recordApprovalDecision({ approval: a.id, paramsHash: a.paramsHash, decision: a.status === 'approved' ? 'approve' : 'deny', by, useBy: a.useBy ?? null, agentId: a.agentId ?? null, passkey: pk && a.status === 'approved' ? { cred: pk.proof.cred, signCount: pk.signCount, be: pk.be, bs: pk.bs, n: pk.proof.n, ...assertionFields(pk.proof) } : null, console: cs && a.status === 'approved' ? { dev: cs.proof.dev, n: cs.proof.n } : a.status === 'denied' && consoleRef ? { dev: consoleRef.dev, n: consoleRef.n } : null, proof: a.status === 'approved' ? a.proof ?? null : null, counterparty: a.counterparty ?? null, sessionHost: a.sessionHost ?? null, first: a.status === 'approved' }, now);
     try { write(db); } catch (e) {
       // the ledger holds the decision; approvals.json does not yet (R3-1). Say what is true and what happens next
       const next = a.status === 'denied' || (a.proof && (a.proof.via === 'owner' || a.proof.via === 'telegram'))
         ? 'it is completed from the ledger when approvals.json can be written again (any later read or decision; nothing else to do)'
-        : `this approval cannot be completed from the ledger (${pk ? 'a passkey approval: the ledger does not hold its assertion' : 'it carries no owner signature'}): deny it, and ask the agent to request it again`;
+        : `this approval cannot be completed from the ledger (${pk ? 'a passkey approval: the ledger does not hold its assertion' : cs ? 'a console approval: the ledger does not hold its signature' : 'it carries no owner signature'}): deny it, and ask the agent to request it again`;
       throw Object.assign(new Error(`approval ${a.id}: the ${a.status === 'approved' ? 'approval' : 'denial'} is recorded in the ledger, but ${e.message}. ${next[0].toUpperCase()}${next.slice(1)}.`), { code: e.code, cause: e });
     }
     if (pk && a.status === 'approved') noteUse = [pk.proof.cred, pk.signCount];
@@ -660,7 +708,7 @@ function proofProblem(a, hash, usd = undefined) {
   // the signature covers the id, the parameters actually being executed and the use-by time
   // a passkey proof (preview) is verified like an owner signature: the assertion, against a passkey still enrolled and not revoked,
   // and against the ledger's record of the decision (its counter and, since 1.5.0, the challenge nonce: red team NEW-3)
-  if (ownerKeyConfigured() && !(a.proof?.via === 'passkey' ? verifyPasskeyProof(decisionPayload(a.id, hash, a.useBy), a.proof, { atUse: true }) : verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) return `approval ${a.id} carries no valid owner signature`;
+  if (ownerKeyConfigured() && !(a.proof?.via === 'passkey' ? verifyPasskeyProof(decisionPayload(a.id, hash, a.useBy), a.proof, { atUse: true }) : a.proof?.via === 'console' ? verifyConsoleProof(decisionPayload(a.id, hash, a.useBy), a.proof, { atUse: true }) : verifyProof(decisionPayload(a.id, hash, a.useBy), a.proof))) return `approval ${a.id} carries no valid owner signature`;
   // 1.9.0 probation (probation.js): an approval proven by an unconfirmed owner key (a passkey it enrolled, or a Telegram
   // chat paired after it) counts only within the limits in force; consume() reserves it under the ledger lock
   if (ownerKeyConfigured()) { const p = probationProblem(a, usd, false); if (p) return p; }

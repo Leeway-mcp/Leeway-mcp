@@ -159,6 +159,7 @@ import { startAllowanceAlerts } from './allowancealerts.js';
 import { listIntents, getIntent, decideIntent, endIntent } from './intents.js';
 import { agentsEnabled, authenticate, stdioAgent, singleAgent, tokenIsAgentToken, listAgents, addAgent, rotateAgent, disableAgent, registryErrors, registrySource, DEFAULT_AGENTS_FILE, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
 import { passkeyPreview, passkeySettingError, beginEnrollment, awaitRegistration, confirmEnrollment, listPasskeys, revokePasskey, passkeyRevocations } from './passkeys.js';
+import { consolePreview, consoleSettingError, relaySetting, approveSetting, listDevices, storedDevices } from './ownerconsole/store.js';
 import { handleDecision, handlePasskeyEnroll, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl, checkDecisionPage, setDecisionTransport, decisionHostWarning, decisionBindHint } from './decisions.js';
 import { enabledChannels, refusedChannels } from './notify.js';
 import { approvalLines, formats, valueText } from './content.js';
@@ -191,7 +192,10 @@ const USAGE_TEAM = teamGrantsEnabled() ? USAGE_BASE
   .replace(' | intent list|', ` | ${TEAM_GRANT_USAGE.session} | intent list|`) : USAGE_BASE;
 // passkey approvals (preview): the command is listed only with LEEWAY_PASSKEY=preview
 const PASSKEY_USAGE = 'passkey add [--label <name>] | passkey list | passkey revoke <id or label> [--unsigned] | passkey revoke --resign <id>';
-const USAGE_PK = passkeyPreview() ? USAGE_TEAM.replace(' | decision-secret ', ` | ${PASSKEY_USAGE} | decision-secret `) : USAGE_TEAM;
+const USAGE_PK0 = passkeyPreview() ? USAGE_TEAM.replace(' | decision-secret ', ` | ${PASSKEY_USAGE} | decision-secret `) : USAGE_TEAM;
+// the Owner Console (preview): the command is listed only with LEEWAY_CONSOLE=preview
+const CONSOLE_USAGE = 'console pair [--label <name>] [--no-qr] [--approve full|deny-only] [--max-usd <usd>|none] | console list | console revoke <device id or label> | console status | console run';
+const USAGE_PK = consolePreview() ? USAGE_PK0.replace(' | decision-secret ', ` | ${CONSOLE_USAGE} | decision-secret `) : USAGE_PK0;
 // portable owner-signed mandates (preview): issue, list, show and revoke are listed only with LEEWAY_MANDATES=preview;
 // `mandate verify` checks someone else's mandate and is always there
 const MANDATE_USAGE = 'mandate issue --budget <usd> --period day|week|month|total --per-payment <usd> --payee <host|0x..> --rail x402,mpp,paid-mcp,onchain [--chain <name>] [--asset USD|USDC] [--expires 7d] [--purpose <text>] [--agent <id>] [--out <file>] | mandate list [--json] | mandate show <id> [--json] | mandate revoke <id>';
@@ -216,7 +220,7 @@ const sessionUsage = () => [
 const USAGE_EXIT = 2;
 const exitFor = (msg) => (/(^|\n)usage: leeway-mcp /.test(String(msg ?? '')) ? USAGE_EXIT : 1);
 function failCli(msg, print = console.error) { print(msg); process.exit(exitFor(msg)); }
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'template', 'init-wallet', 'key', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'isolate', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'template', 'init-wallet', 'key', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'console', 'policy', 'replay', 'verified', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'isolate', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(USAGE_EXIT);
@@ -225,6 +229,18 @@ const opt = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 
 // every value of a repeatable option: --merchant a.com --merchant b.com (each may also be a comma list)
 const opts = (name) => argv.flatMap((a, i) => (a === `--${name}` && argv[i + 1] ? argv[i + 1].split(',') : [])).map((x) => x.trim()).filter(Boolean);
 const log = (...a) => console.error('[leeway-mcp]', ...a);
+// The Owner Console link (preview, ownerconsole/link.js): with LEEWAY_CONSOLE=preview only (otherwise the link module is
+// not even loaded). It connects once a paired device can act: at start, or when one is paired while the server runs (a
+// file watch, no connection before). A stop and an approval from the phone are told on the owner's other channels
+// (the Telegram owner chat), from this machine, so the relay cannot hide them
+async function startOwnerConsole() {
+  if (!consolePreview()) return;
+  const { startConsoleLink } = await import('./ownerconsole/link.js');
+  const { consoleAnnouncers } = await import('./ownerconsole/announce.js');
+  const stop = startConsoleLink({ log: (l) => log(l), ...consoleAnnouncers(notifyOwner) });
+  if (stop && !stop.waiting) log('owner console (preview): link to the relay started (outbound only); the phone can approve, deny and stop');
+  else if (stop) log('owner console (preview): no paired device yet; the link starts by itself once `leeway-mcp console pair` completes (no restart needed)');
+}
 // Fail closed on configuration: a limit, window or grant cap that is not a valid number stops every command
 // (server and CLI) instead of silently disabling the check it controls.
 // `policy` only reads (check, test, replay): it runs so that `policy check` can show what is wrong with the policy file
@@ -249,7 +265,7 @@ const SERVER_CMDS = ['stdio', 'http', 'proxy', 'firewall', 'gateway'];
 // `mandate` (issue signs, revoke takes authority away; `mandate verify` stays verifyOnly) and `upstream` (add and remove sign
 // upstreams.json) sign with the owner key: the anchored one, like the other owner commands
 // `key` (export and remove ask the owner: the anchored owner key)
-const OWNER_STATE_CLI = ['key', 'approve', 'deny', 'approvals', 'grant', 'grants', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'team', 'ledger', 'passkey', 'verified', 'owner-key', 'decisions', 'mandate', 'mandates', 'upstream', 'stop', 'resume'];
+const OWNER_STATE_CLI = ['key', 'approve', 'deny', 'approvals', 'grant', 'grants', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'team', 'ledger', 'passkey', 'console', 'verified', 'owner-key', 'decisions', 'mandate', 'mandates', 'upstream', 'stop', 'resume'];
 let ownerEval = null;
 if (SERVER_CMDS.includes(cmd)) {
   // read only here: a server that then refuses to start on its own settings writes nothing (hands-on re-review P3-3);
@@ -1261,6 +1277,7 @@ switch (cmd) {
     startRadar();
     startBreakerAlerts(); // the circuit breaker's owner message (docs/BREAKER.md); nothing when LEEWAY_BREAKER is off
     startAllowanceAlerts(); // allowance alerts (allowancealerts.js): only with LEEWAY_ALLOWANCE_ALERTS=on
+    await startOwnerConsole(); // Owner Console (preview): nothing unless LEEWAY_CONSOLE=preview and a paired device
     await startStdioDecisions();
     glog(`v${VERSION} MCP spend firewall (preview) ready over stdio · ${u.upstreams.length} upstream(s)`);
     for (const l of noOwnerKeyLines()) glog(l);
@@ -2267,6 +2284,94 @@ switch (cmd) {
     } catch (e) { failCli(e.message); }
     break;
   }
+  case 'console': {
+    // the Owner Console (preview, ownerconsole/): pairing and revoking are owner-only, from a terminal. Pairing needs the owner
+    // passphrase (it signs the device); revoking does not (it only takes power away). docs/OWNER_CONSOLE.md
+    const sub = argv[1];
+    try {
+      if (!consolePreview()) throw new Error(`the Owner Console is a preview and off: set LEEWAY_CONSOLE=preview in the environment of this command and of the server${consoleSettingError() ? ` (${consoleSettingError()})` : ''}`);
+      const link = await import('./ownerconsole/link.js');
+      if (sub === 'list') {
+        const all = listDevices();
+        if (!all.length) { console.log('No console devices. Pair one with `leeway-mcp console pair` (your own terminal).'); break; }
+        for (const d of all) console.log(`${d.dev}  ${printable(d.label)}  paired ${String(d.createdAt ?? '?').slice(0, 16).replace('T', ' ')} UTC  ${d.approve.mode === 'full' ? `approves${d.approve.maxUsd != null ? ` up to $${d.approve.maxUsd}` : ''}` : 'deny-only'}  ${d.problem ? `CANNOT ACT: ${printable(d.problem)}` : 'active'}${d.pairing === 3 ? '' : '  (paired one-way, before pairing v3: pair it again)'}${d.pinFails ? `  (${d.pinFails} wrong PIN${d.pinFails > 1 ? 's' : ''} in a row)` : ''}`);
+        break;
+      }
+      if (sub === 'status') {
+        const r = relaySetting(), a = approveSetting();
+        console.log(`Owner Console (preview): relay ${r.error ? `NOT SET (${r.error})` : r.url}; approvals from the phone: as each device was paired (\`console list\`; a new pairing is deny-only unless \`--approve full\`), within this environment's ${a.mode}${a.maxUsd != null ? `, at most $${a.maxUsd}` : ''}${a.errors.length ? ` (${a.errors.join('; ')})` : ''}; owner key ${ownerKeyConfigured() ? 'on' : 'MISSING (pairing and approvals refused)'}; ${listDevices().filter((x) => !x.problem).length} active device(s). The link runs inside \`leeway-mcp\` (stdio) and \`leeway-mcp http\` (it starts by itself once a device is paired, no restart), or in the foreground with \`leeway-mcp console run\`.`);
+        const { linkActivityLine } = await import('./ownerconsole/status.js');
+        console.log(printable(linkActivityLine() ?? 'link: no Leeway process has run the link on this console folder yet'));
+        break;
+      }
+      if (sub === 'revoke') {
+        const ref = String(argv[2] ?? '').trim();
+        if (!ref) throw new Error('usage: leeway-mcp console revoke <device id (or its first 6+ characters) or label>');
+        const all = storedDevices().map((x) => x.record).filter(Boolean);
+        let hit = all.filter((r) => r.dev === ref);
+        if (!hit.length && ref.length >= 6) hit = all.filter((r) => String(r.dev).startsWith(ref));
+        if (!hit.length) hit = all.filter((r) => r.label === ref);
+        if (!hit.length && /^[A-Za-z0-9_-]{22}$/.test(ref)) hit = [{ dev: ref, label: '' }]; // known only to the ledger
+        if (!hit.length) throw new Error(`no console device matches ${ref}`);
+        if (hit.length > 1) throw new Error(`${hit.length} devices match ${ref}: use more of the id (\`leeway-mcp console list\`)`);
+        const { revokeDevice } = await import('./ownerconsole/core.js');
+        const r = revokeDevice(hit[0].dev, opt('reason', 'revoked by the owner'));
+        const dropped = r.mbox && r.tok ? await link.dropMailbox(r.mbox, r.tok) : false;
+        console.log(`Console device ${hit[0].dev}${hit[0].label ? ` (${printable(hit[0].label)})` : ''} revoked (ledger entry ${r.seq}): it approves, denies and stops nothing from now on, and approvals it gave that were not used yet are void.${dropped ? ' The relay dropped its mailbox.' : ' The relay could not be told (Leeway refuses that device anyway).'}`);
+        break;
+      }
+      if (sub === 'run') {
+        const r = relaySetting();
+        if (r.error) throw new Error(r.error);
+        // as the server's link: also a device that can only stop now (the ledger fails verification, red team RT-C7)
+        if (!listDevices().some((x) => !x.problem || x.canStop)) throw new Error('no console device can act: pair one with `leeway-mcp console pair`');
+        log(`owner console (preview): link to ${r.url} (outbound only). Ctrl-C to end.`);
+        const ac = new AbortController();
+        process.on('SIGINT', () => ac.abort());
+        const { linkRecorder } = await import('./ownerconsole/status.js');
+        const { consoleAnnouncers } = await import('./ownerconsole/announce.js');
+        // the link's waits are unref'd timers (so the MCP server can exit); in this foreground command nothing else holds the
+        // event loop, and the process would end at the first wait between polls. Keep it alive until the link ends (Ctrl-C)
+        const keep = setInterval(() => {}, 1 << 30);
+        try {
+          await link.runLink({ relay: r, log: (l) => log(l), signal: ac.signal, fetchImpl: linkRecorder({ relayUrl: r.url }).fetch, ...consoleAnnouncers(notifyOwner) });
+        } finally { clearInterval(keep); }
+        break;
+      }
+      if (sub === 'pair') {
+        if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('console pair is run from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
+        // the approve rule is signed into the device's enrollment (red team RT-C1). A new pairing is deny-only (the phone views,
+        // denies and stops) unless the owner passes --approve full, optionally with --max-usd. The environment can tighten it
+        // later, never loosen it; loosening means pairing again. Shown now and again before the passphrase that signs it
+        const { pairingQr, afterPairing, pairingRule, ruleText } = await import('./ownerconsole/pairui.js');
+        const envRule = approveSetting();
+        const rule = pairingRule({ approve: opt('approve', null), maxUsd: opt('max-usd', null), envRule });
+        console.error(`This pairing: ${ruleText(rule, envRule)}`);
+        const o = await link.openPairing({ label: opt('label', null) });
+        const qr = argv.includes('--no-qr') ? '' : pairingQr(o);
+        if (qr) console.error(qr);
+        const how = o.link ? `${qr ? 'Scan the QR code with your phone camera, or open' : 'Open'} this link on your phone:\n\n  ${o.link}\n\nor, in the Leeway Mini App, open the Owner Console and paste` : `In the Leeway Mini App on your phone, open the Owner Console and ${qr ? 'scan the QR code, or paste' : 'paste'}`;
+        console.error(`Pair your phone with this machine (key ${o.machine.fingerprint}). ${how} this pairing string:\n\n  ${o.pairing}\n\nIt works once, until ${new Date(o.exp).toISOString().slice(11, 16)} UTC. Waiting for the phone...`);
+        const hello = await link.awaitHello({ onCommit: () => console.error('\nA phone started the pairing; waiting for it to finish...') });
+        console.error(`\nA phone answered: "${printable(hello.phoneLabel)}", device ${hello.dev}, key ${hello.fingerprint}.`);
+        const code = await promptPassphrase('Type the code your phone shows (XXXXX-XXXXX; it is not echoed): ');
+        // pairing exchange v3 (hands-on review F1): the other direction. The phone goes live, and sends its PIN key, only
+        // after the owner typed this code into it: a phone that opened someone else's pairing link never gets it
+        const code2 = link.confirmCode(hello, code);
+        console.error(`\nThe phone's code matches. Now type this code into your phone:\n\n    ${code2}\n\nThe phone shows this machine as key ${hello.machineFingerprint}. Waiting for the phone to confirm...`);
+        await link.awaitConfirm(hello);
+        console.error('The phone confirmed this terminal\'s code.');
+        console.error(`This device: ${ruleText(rule, envRule)} Your passphrase signs this rule: changing the environment later can only make it stricter; to loosen it, pair again.`);
+        const signer = unlockOwnerKey(await promptPassphrase('Owner passphrase (signs this device and its rule): '));
+        const rec = await link.completePairing(hello, { signer, approve: rule });
+        console.log(`Paired: console device ${rec.dev} (${printable(rec.label)}). It can ${rule.mode === 'full' ? 'approve (with its PIN) and deny' : 'deny (not approve: deny-only)'} held requests and stop spending; it can never resume, grant, open a session or change a limit. Revoke it with \`leeway-mcp console revoke ${rec.dev.slice(0, 8)}\`.`);
+        console.log(printable(await afterPairing({ pairedAt: Date.parse(rec.createdAt) })));
+        break;
+      }
+      throw new Error(`usage: leeway-mcp ${CONSOLE_USAGE.replace(/ \| console /g, ' | leeway-mcp console ')}`);
+    } catch (e) { console.error(e.message); process.exit(1); }
+    break;
+  }
   case 'decisions': {
     if (!decisionSecretLoaded()) { log(`refusing to start: no decision-link secret at ${decisionSecretFile} (run \`leeway-mcp decision-secret init\`)`); process.exit(1); }
     startOtel({ log }); // OpenTelemetry (otel.js): only with LEEWAY_OTEL_ENDPOINT in the environment
@@ -2336,6 +2441,7 @@ switch (cmd) {
     startRadar();
     startBreakerAlerts(); // the circuit breaker's owner message (docs/BREAKER.md); nothing when LEEWAY_BREAKER is off
     startAllowanceAlerts(); // allowance alerts (allowancealerts.js): only with LEEWAY_ALLOWANCE_ALERTS=on
+    await startOwnerConsole(); // Owner Console (preview): nothing unless LEEWAY_CONSOLE=preview and a paired device
     await startStdioDecisions();
     banner('stdio', agent);
     ownerStateStartup(log);
@@ -2511,6 +2617,7 @@ async function serveHttp() {
   startRadar();
   startBreakerAlerts(); // the circuit breaker's owner message (docs/BREAKER.md); nothing when LEEWAY_BREAKER is off
   startAllowanceAlerts(); // allowance alerts (allowancealerts.js): only with LEEWAY_ALLOWANCE_ALERTS=on
+  await startOwnerConsole(); // Owner Console (preview): nothing unless LEEWAY_CONSOLE=preview and a paired device
   banner(`http://${host}:${port}/mcp`);
   ownerStateStartup(log);
   if (!adminToken) log('admin endpoint and dashboard disabled (set LEEWAY_ADMIN_TOKEN to approve over HTTP)');
