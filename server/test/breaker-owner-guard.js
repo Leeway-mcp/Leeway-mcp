@@ -403,6 +403,29 @@ const DENY6 = `for (let i = 0; i < 6; i++) P.recordEvent('policy_denied', { coun
   check('RT-3: the console row says protected_by telegram and owner_protected false', t3.settings?.[0]?.protected_by === 'telegram' && t3.settings[0].owner_protected === false, JSON.stringify(t3.settings ?? t3.error).slice(0, 300));
   check('RT-3: with an owner key the console row says protected_by owner_key', sRow?.protected_by === 'owner_key' && sRow.owner_protected === true);
 }
+// red team 1.11 owner state, F-5 / Q3: LEEWAY_ALLOWLIST_PARTIES anchored on gets the same treatment: with no owner key the
+// Telegram owner chat alone confirms turning it off, so doctor's row is `!` and the console row says protected_by
+// telegram; with an owner key it is owner-protected (the owner key, or the Telegram owner chat, confirms it like a limit)
+{
+  const AP_CFG = `LEEWAY_ALLOWLIST_PARTIES=on\nLEEWAY_ALLOWLIST=0x${'aa'.repeat(20)}\nLEEWAY_BREAKER=on\n`;
+  const apRow = (out) => (String(out).split('\n').find((l) => /allowlist parties/.test(l)) ?? '').trim();
+  const apOf = (s) => (s ?? []).find((r) => r.id === 'allowlist_parties');
+  const T = home('q3-tg-only');
+  fs.writeFileSync(T.cfg, AP_CFG);
+  const t = script(T, T.env, `${START}\n const C = await import('SRC/ownerconsole/core.js'); out.settings = C.stateShared().settings; console.log(JSON.stringify(out));`);
+  const d = apRow(cli(T.env, 'doctor').stdout);
+  check('Q3: Telegram-only: the allowlist-parties row is `!` and says the Telegram owner chat only confirms turning it off; set an owner key', /^! allowlist parties\s+in force: on \(anchored in the owner state\)/.test(d) && /protected by the Telegram owner chat only: anything that can read its bot token can confirm turning it off/.test(d) && /owner-key init/.test(d), d);
+  check('Q3: Telegram-only: the console row allowlist_parties is on, protected_by telegram, owner_protected false (the breaker row first, as before)', t.settings?.[0]?.id === 'circuit_breaker' && apOf(t.settings)?.on === true && apOf(t.settings).protected_by === 'telegram' && apOf(t.settings).owner_protected === false && /Telegram owner chat only/.test(apOf(t.settings).note ?? ''), JSON.stringify(t.settings ?? t.error).slice(0, 500));
+  const K = home('q3-key');
+  const kf = path.join(K.h, 'keys', 'owner-key.json');
+  const kk = script(K, K.env, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(PASS)}, ${JSON.stringify(kf)})));`);
+  const KEYED = { ...K.env, LEEWAY_OWNER_KEY_FILE: kf, LEEWAY_OWNER_PUBKEY: kk.publicKey };
+  fs.writeFileSync(K.cfg, AP_CFG);
+  const kc = script(K, KEYED, `${START}\n const C = await import('SRC/ownerconsole/core.js'); out.settings = C.stateShared().settings; console.log(JSON.stringify(out));`);
+  const kd = apRow(cli(KEYED, 'doctor').stdout);
+  check('Q3: with an owner key the allowlist-parties row is ✓ (no Telegram-only note)', /^✓ allowlist parties\s+in force: on \(anchored in the owner state\)/.test(kd) && !/Telegram owner chat only/.test(kd), kd);
+  check('Q3: with an owner key the console row says protected_by owner_key, and that the Telegram owner chat confirms it too (like a limit)', apOf(kc.settings)?.protected_by === 'owner_key' && apOf(kc.settings).owner_protected === true && /held until the owner key or the Telegram owner chat confirms it/.test(apOf(kc.settings).note ?? ''), JSON.stringify(kc.settings ?? kc.error).slice(0, 500));
+}
 
 // RT-4: `ledger anchor --send` runs with the owner state in force (execution off there), not the agent's env
 {

@@ -47,7 +47,7 @@ import { smtpSecurity } from './smtp.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { ownerConsoleChecks, consoleSecrets } from './ownerconsole/doctor.js';
 import { listIntents } from './intents.js';
-import { ADOPTED_WARNING_RE, flagOn, olderUnenforcedText, evaluateOwnerState, breakerProtection, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
+import { ADOPTED_WARNING_RE, flagOn, olderUnenforcedText, evaluateOwnerState, breakerProtection, flagProtection, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
 import { ownerTrust, probationEffective, PROBATION_EXECUTION_OFF, trustView } from './ownertrust.js';
 import { setOwnerTrust, onProbation } from './probation.js';
 import { unreadableAnchors } from './anchorstore.js';
@@ -485,7 +485,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const envOn = Boolean(p.allowlistParties);
     const empty = p.allowlist.length ? '' : ' · LEEWAY_ALLOWLIST is empty: it binds nothing until a list is set (or an agent has its own)';
     const where = ap.anchored ? 'anchored in the owner state' : ap.unreadable ? 'the owner state could not be read: this shell\'s setting' : 'not anchored yet: this shell\'s setting';
-    if (ap.on) ok('allowlist parties', `in force: on (${where}${ap.anchored && !envOn ? '; this shell does not set LEEWAY_ALLOWLIST_PARTIES, and turning it off needs an owner confirmation' : ''}). ${ALLOWLIST_PARTIES_COVERS}${empty}`);
+    // anchored on with no owner key, the Telegram owner chat alone confirms turning it off: `!`, as the circuit breaker
+    // row (red team 1.11 owner state, F-5; RT-3)
+    const tgOnly = ap.on && ap.anchored && ap.protectedBy === 'telegram';
+    if (tgOnly) warn('allowlist parties', `in force: on (${where}${!envOn ? '; this shell does not set LEEWAY_ALLOWLIST_PARTIES' : ''}) · ${ap.note}. ${ALLOWLIST_PARTIES_COVERS}${empty}`, 'set an owner key (`leeway-mcp owner-key init`) to confirm owner changes in your own terminal (docs/POLICY.md)');
+    else if (ap.on) ok('allowlist parties', `in force: on (${where}${ap.anchored && !envOn ? '; this shell does not set LEEWAY_ALLOWLIST_PARTIES, and turning it off needs an owner confirmation' : ''}). ${ALLOWLIST_PARTIES_COVERS}${empty}`);
     else if (envOn) warn('allowlist parties', `this shell sets LEEWAY_ALLOWLIST_PARTIES=on, but the owner state in force has it off: it applies once a server starts with it (a tightening, applied at once); a server your MCP client starts without it checks the counterparty only${empty}`, 'set LEEWAY_ALLOWLIST_PARTIES=on in the MCP client config env (and leeway.env / firewall.env) and restart them');
     else if (p.allowlist.length) ok('allowlist parties', `in force: off (LEEWAY_ALLOWLIST_PARTIES): the allowlist checks the counterparty only (the merchant host, the called contract, the payee of a plain transfer of a curated token; a swap on Leeway's own route as kyberswap). The other addresses a spend pays (an x402 pay-to, value a called contract passes on, a spender) are checked by the denylist, screening and the counterparty budgets, not by the allowlist; to bind them too, set LEEWAY_ALLOWLIST_PARTIES=on or add a policy-file rule counterparty not_in [...] (docs/POLICY.md)`);
     if (ap.olderAt) warn('allowlist parties', olderUnenforcedText(ap.olderAt), 'review the ledger entries since then; the row clears after an owner-state change you confirm on this version with the owner key or the Telegram owner chat (`leeway-mcp owner-key changes`), or after `leeway-mcp owner-state reset`; keep older versions off this state folder');
@@ -1260,7 +1264,10 @@ function allowlistPartiesInForce(now = Date.now()) {
       const t = ownerTrust({ records: ev.records });
       const recorded = ev.recorded?.accepted ?? ev.accepted;
       const enforced = t?.probation && t.shadow ? probationEffective(t, { ...ev, effective: recorded }) : recorded;
-      v = { on: flagOn(enforced?.limits, 'allowlistParties'), anchored: true, ...(ev.olderUnenforced && { olderAt: ev.olderUnenforced }) };
+      // who confirms turning it off (F-5): `protectedBy` 'telegram' is the Telegram owner chat only (no owner key)
+      let fp = null;
+      try { fp = flagProtection(ev, 'allowlistParties'); } catch { fp = null; }
+      v = { on: flagOn(enforced?.limits, 'allowlistParties'), anchored: true, ...(ev.olderUnenforced && { olderAt: ev.olderUnenforced }), protectedBy: fp?.protectedBy ?? null, ...(fp && { note: fp.text }) };
     }
   } catch { v = { on: Boolean(policy.allowlistParties), anchored: false, unreadable: true }; }
   apMemo = { t: now, v };

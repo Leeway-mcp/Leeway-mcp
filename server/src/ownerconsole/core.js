@@ -22,10 +22,10 @@ import { teamEnabled, teamRequested } from '../team.js';
 const teamOn = () => teamEnabled() || teamRequested();
 import { ownerKeyConfigured } from '../owner.js';
 import { ownerTrustNow } from '../probation.js';
-import { stopSpending, spendStop, verifyLedger, report, recordConsoleEvent, ledgerApprovalRequest, ledgerFirstDecision, stateFiles } from '../policy.js';
+import { stopSpending, spendStop, verifyLedger, report, recordConsoleEvent, ledgerApprovalRequest, ledgerFirstDecision, stateFiles, policy } from '../policy.js';
 import { stateInsights, insightsSetting } from './insights.js';
 import { breakerConfig, breakerSummary } from '../breaker.js';
-import { evaluateOwnerState, breakerProtection, ownerStateFile } from '../ownerstate.js';
+import { evaluateOwnerState, breakerProtection, flagProtection, ownerStateFile } from '../ownerstate.js';
 
 const STOP_REASON_MAX = 200;
 const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, n);
@@ -277,10 +277,11 @@ export function stateShared(now = Date.now()) {
   return { now, items, pendingOmitted, stop, ledger, today, sessions, settings: settingsRows(), trust: t ? { label: t.label ?? null, probation: Boolean(t.probation) } : null, team: teamOn(), ownerKey: ownerKeyConfigured(), insights: ledger.ok && insightsOn() ? stateInsights({ now }) : null, passport: passportState };
 }
 /**
- * The settings list the phone shows (1.11): today the circuit breaker, as in force in this process, and whether the owner
- * state protects it (docs/BREAKER.md). `owner_protected` is true only where the owner key (or the probation bound after an
- * owner-state reset) keeps it; `protected_by` says which: 'owner_key', 'probation', 'telegram' (the Telegram owner chat
- * only, which anything that reads its bot token can answer: owner_protected false), or null. Display only.
+ * The settings list the phone shows (1.11): the circuit breaker and LEEWAY_ALLOWLIST_PARTIES, as in force in this
+ * process, and whether the owner state protects them (docs/BREAKER.md, docs/POLICY.md). `owner_protected` is true only
+ * where the owner key (or the probation bound after an owner-state reset) keeps it; `protected_by` says which: 'owner_key',
+ * 'probation', 'telegram' (the Telegram owner chat only, which anything that reads its bot token can answer:
+ * owner_protected false, as doctor's `!`: red team 1.11 RT-3, owner state F-5), or null. Display only.
  */
 let settingsCache = null;
 const SETTINGS_MS = 60_000;
@@ -288,12 +289,18 @@ function settingsRows() {
   // evaluateOwnerState reads and checks the whole owner state chain (and the owner trust, the ledger's reset and recorded
   // bounds): build the rows again when that file, the owner key or the breaker in force changed, and at most once a
   // SETTINGS_MS otherwise, not on every state the phone is sent (a replay flood builds several a second)
-  const key = `${fileStamp(ownerStateFile)}|${ownerKeyConfigured()}|${JSON.stringify(breakerConfig)}`;
+  const key = `${fileStamp(ownerStateFile)}|${ownerKeyConfigured()}|${JSON.stringify(breakerConfig)}|${Boolean(policy.allowlistParties)}`;
   if (settingsCache?.key === key && Date.now() - settingsCache.at < SETTINGS_MS) return settingsCache.rows;
-  let bp = null;
-  try { bp = breakerProtection(evaluateOwnerState()); } catch { bp = null; }
+  let bp = null, fp = null, ev = null;
+  try { ev = evaluateOwnerState(); } catch { ev = null; }
+  try { bp = ev && breakerProtection(ev); } catch { bp = null; }
+  try { fp = ev && flagProtection(ev, 'allowlistParties'); } catch { fp = null; }
   const on = Boolean(breakerConfig.enabled);
-  const rows = [{ id: 'circuit_breaker', label: 'Circuit breaker', on, value: on ? clean(`on: stops spending at ${breakerSummary(breakerConfig)}`, 300) : 'off', owner_protected: Boolean(bp?.protected), protected_by: bp?.protectedBy ?? null, held: (bp?.held ?? []).slice(0, 5), note: bp ? clean(bp.text, 300) : null }];
+  const apOn = Boolean(policy.allowlistParties);
+  const rows = [
+    { id: 'circuit_breaker', label: 'Circuit breaker', on, value: on ? clean(`on: stops spending at ${breakerSummary(breakerConfig)}`, 300) : 'off', owner_protected: Boolean(bp?.protected), protected_by: bp?.protectedBy ?? null, held: (bp?.held ?? []).slice(0, 5), note: bp ? clean(bp.text, 300) : null },
+    { id: 'allowlist_parties', label: 'Allowlist parties', on: apOn, value: apOn ? 'on: the allowlist binds every address a spend pays' : 'off: the allowlist checks the counterparty only', owner_protected: Boolean(fp?.protected), protected_by: fp?.protectedBy ?? null, held: (fp?.held ?? []).slice(0, 5), note: fp ? clean(fp.text, 300) : null },
+  ];
   settingsCache = { key, rows, at: Date.now() };
   return rows;
 }
