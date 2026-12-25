@@ -1,8 +1,11 @@
 // Owner Console screen, unit tests (offline, no DOM): the phone's protocol code (protocol.js) on its own and, when it is
 // in this checkout or at LEEWAY_CONSOLE_WIRE, against console-core's wire.js (server/src/ownerconsole/wire.js): ids,
-// the pairing string, the confirmation code both sides compute, the PIN key (NFKC), the envelope checks (signature,
-// route, rollback, expiry), decisions and STOP verified by the machine side; the demo (a simulated Leeway, the real
-// protocol) end to end; the start_param reader; the label Leeway accepts; the keystore's seq counter.
+// the pairing string, pairing exchange v3 (both codes, the confirmation, the PIN key keyed by the phone's secret, NFKC),
+// the envelope checks (signature, route, rollback, expiry, ids that are not the keys' hashes), the clock offset, decisions
+// and STOP verified by the machine side; the demo (a simulated Leeway, the real protocol) end to end; the start_param
+// reader; the label Leeway accepts; the keystore's seq counter and its record checks. Also the reviewer's p4 (hands-on
+// review of console v2, sections A to D) as regression checks: a phishing pairing link, a stale state, a poisoned clock
+// offset, a tampered keystore record.
 // Run: node site/app/screens/console/test/console.test.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,7 +20,8 @@ const throwsCode = async (fn, code) => { try { await fn(); return false; } catch
 
 const P = await import(pathToFileURL(path.join(dir, 'protocol.js')).href);
 const { createDemo, DEMO_PIN } = await import(pathToFileURL(path.join(dir, 'demo.js')).href);
-const { memoryKeystore, nextSeq } = await import(pathToFileURL(path.join(dir, 'keystore.js')).href);
+const { memoryKeystore, nextSeq, loadRecords } = await import(pathToFileURL(path.join(dir, 'keystore.js')).href);
+const { createRelayLink } = await import(pathToFileURL(path.join(dir, 'link.js')).href);
 const { startParamOf, meta } = await import(pathToFileURL(path.join(dir, 'index.js')).href);
 
 /* ---------- basics ---------- */
@@ -29,9 +33,10 @@ check('support(): WebCrypto P-256 here; Node has no IndexedDB and says so', !sup
 
 const machine = await P.newKeys({ extractable: true });
 const device = await P.newKeys({ extractable: false });
+device.pinSecret = await P.newPinSecret();
 check('ids: 22 base64url characters of SHA-256(raw signing key)', /^[A-Za-z0-9_-]{22}$/.test(device.id) && device.id === await P.idOf(device.signPub));
 
-/* ---------- pairing (v2: commit, then reveal) ---------- */
+/* ---------- pairing (string v2; exchange v3: commit, reveal, a code each way, confirm) ---------- */
 const pair = P.randomB64u(16);
 const parsedM = { pair, machine: { id: machine.id, signPub: machine.signPub, boxPub: machine.boxPub } };
 const str = P.pairingString(parsedM);
@@ -44,50 +49,88 @@ const v1str = 'lc1_' + P.b64u(Uint8Array.from({ length: 163 }, (_, i) => (i === 
 check('a v1 pairing string (older leeway-mcp) is not parsed, and isOldPairing says so (the screen says to update)', (await P.parsePairing(v1str)) === null && P.isOldPairing(v1str) && !P.isOldPairing(str));
 const brokenParsed = await P.parsePairing(broken);
 check('a changed character in the keys gives another machine id (so another code)', !brokenParsed || brokenParsed.machine.id !== machine.id || brokenParsed.pair !== pair);
+const fpM = await P.fingerprintOf(machine.signPub);
+check('fingerprint: the terminal\'s format (8 bytes of SHA-256 of the key, hex pairs with colons)', /^([0-9A-F]{2}:){7}[0-9A-F]{2}$/.test(fpM), fpM);
 
-const cm = await P.makeCommit(device, parsed, { label: 'Arthur’s iPhone 15 🚀', pin: '246810' });
+const cm = await P.makeCommit(device, parsed, { label: 'Arthur’s iPhone 15 🚀' });
 check('commit: label cleaned to what Leeway accepts', P.LABEL_RE.test(cm.pending.label) && cm.pending.label === "Arthur's iPhone 15", cm.pending.label);
 const opened = await P.machineOpen(machine, cm.env, { pair });
-check('commit: the machine opens it (signed by the new device key, sealed to the machine); no PIN key and no nd in it', opened.body.pv === 2 && opened.body.pair === pair && opened.body.signPub === device.signPub && opened.body.label === cm.pending.label && opened.body.commit === cm.pending.commit && !('pinKey' in opened.body) && !('nd' in opened.body));
+check('commit: exchange v3 (pv 3); the machine opens it; no PIN key and no nd in it', opened.body.pv === 3 && opened.body.pair === pair && opened.body.signPub === device.signPub && opened.body.label === cm.pending.label && opened.body.commit === cm.pending.commit && !('pinKey' in opened.body) && !('nd' in opened.body));
+check('commit: nothing secret is kept for it either (the PIN comes after both codes)', !('pinKey' in cm.pending) && Object.keys(cm.pending).sort().join() === 'commit,label,nd,nm');
 const nm = P.randomB64u(32);
-const nonceEnv = await P.seal(machine, { id: device.id, boxPub: device.boxPub }, 'pair-nonce', { pv: 2, pair, commit: cm.pending.commit, nm }, { seq: 1, exp: Date.now() + 600_000 });
+const nonceEnv = await P.seal(machine, { id: device.id, boxPub: device.boxPub }, 'pair-nonce', { pv: 3, pair, commit: cm.pending.commit, nm }, { seq: 1, exp: Date.now() + 600_000 });
 check('nonce: the phone takes the machine nonce for its own commitment', (await P.openNonce(parsed, device, nonceEnv, cm.pending)) === nm);
-const otherNonce = await P.seal(machine, { id: device.id, boxPub: device.boxPub }, 'pair-nonce', { pv: 2, pair, commit: P.randomB64u(32), nm }, { seq: 1, exp: Date.now() + 600_000 });
+const v2Nonce = await P.seal(machine, { id: device.id, boxPub: device.boxPub }, 'pair-nonce', { pv: 2, pair, commit: cm.pending.commit, nm }, { seq: 1, exp: Date.now() + 600_000 });
+check('nonce: one from an older leeway-mcp (exchange v2) is refused', await throwsCode(() => P.openNonce(parsed, device, v2Nonce, cm.pending), 'pair'));
+const otherNonce = await P.seal(machine, { id: device.id, boxPub: device.boxPub }, 'pair-nonce', { pv: 3, pair, commit: P.randomB64u(32), nm }, { seq: 1, exp: Date.now() + 600_000 });
 check('nonce: one bound to another commitment is refused (a relay that committed its own key first)', await throwsCode(() => P.openNonce(parsed, device, otherNonce, cm.pending), 'pair'));
 const evil = await P.newKeys();
-const evilNonce = await P.seal(evil, { id: device.id, boxPub: device.boxPub }, 'pair-nonce', { pv: 2, pair, commit: cm.pending.commit, nm }, { seq: 1, exp: Date.now() + 600_000 });
+evil.pinSecret = await P.newPinSecret();
+const evilNonce = await P.seal(evil, { id: device.id, boxPub: device.boxPub }, 'pair-nonce', { pv: 3, pair, commit: cm.pending.commit, nm }, { seq: 1, exp: Date.now() + 600_000 });
 check('nonce: one not signed by the machine key from the pairing string is refused', await throwsCode(() => P.openNonce(parsed, device, { ...evilNonce, from: machine.id }, cm.pending), 'signature'));
 check('reveal: refused before a nonce (nothing is revealed early)', await throwsCode(() => P.makeReveal(device, parsed, cm.pending, null), 'pair'));
 const rv = await P.makeReveal(device, parsed, cm.pending, nm);
 const committed = { id: device.id, signPub: device.signPub, boxPub: device.boxPub, label: cm.pending.label, commit: cm.pending.commit };
 const ro = await P.machineOpen(machine, rv.env, { pair, devices: new Map([[device.id, committed]]) });
-check('reveal: the machine opens it and nd opens the commitment', ro.body.nd === cm.pending.nd && ro.body.commit === cm.pending.commit);
-const codeM = await P.confirmationCode(parsedM, { id: device.id, signPub: device.signPub, boxPub: device.boxPub, label: cm.pending.label }, { commit: cm.pending.commit, nm, nd: ro.body.nd });
+check('reveal: the machine opens it and nd opens the commitment; it carries no PIN key (F1)', ro.body.nd === cm.pending.nd && ro.body.commit === cm.pending.commit && !('pinKey' in ro.body));
+const nonces = { commit: cm.pending.commit, nm, nd: ro.body.nd };
+const codeM = await P.confirmationCode(parsedM, committed, nonces);
 check('confirmation code: XXXXX-XXXXX from the unambiguous alphabet', /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}$/.test(rv.code), rv.code);
 check('confirmation code: the machine side computes the same code', codeM === rv.code, `${codeM} vs ${rv.code}`);
-const evilCm = await P.makeCommit(evil, parsed, { label: 'phone', pin: '246810' });
+const code2 = await P.terminalCode(parsedM, committed, nonces);
+check('code2 (the terminal\'s): XXXXX-XXXXX, not the phone\'s code', /^[A-Z2-9]{5}-[A-Z2-9]{5}$/.test(code2) && code2 !== rv.code);
+check('code2: the phone recognises the terminal\'s code (case, spaces and dashes do not count), nothing else', await P.terminalCodeOk(device, parsed, cm.pending, code2.toLowerCase().replace('-', ' ')) && !(await P.terminalCodeOk(device, parsed, cm.pending, rv.code)) && !(await P.terminalCodeOk(device, parsed, cm.pending, 'ZZZZZ-ZZZZZ')));
+check('confirm: refused with any code but the terminal\'s (nothing is sealed)', await throwsCode(() => P.makeConfirm(device, parsed, cm.pending, { code2: rv.code, pin: '246810', pinSecret: device.pinSecret }), 'code2'));
+check('confirm: refused without a valid PIN', await throwsCode(() => P.makeConfirm(device, parsed, cm.pending, { code2, pin: '12', pinSecret: device.pinSecret }), 'pin'));
+const cf = await P.makeConfirm(device, parsed, cm.pending, { code2, pin: '246810', pinSecret: device.pinSecret });
+const co = await P.machineOpen(machine, cf.env, { pair, devices: new Map([[device.id, committed]]) });
+check('confirm: the machine opens it; its confirmation is the HMAC of code2 over the transcript', co.kind === 'pair-confirm' && co.body.confirm === await P.confirmTag(code2, P.pairTranscript(parsedM, committed, nonces)) && cf.env.n === cf.n);
+const evilCm = await P.makeCommit(evil, parsed, { label: 'phone' });
 const evilRv = await P.makeReveal(evil, parsed, evilCm.pending, nm);
 check('a swapped device key gives another code (the owner would not see it)', evilRv.code !== rv.code);
 const forgedNd = { ...cm.pending, nd: P.randomB64u(32) };
 check('reveal with another nd: the machine refuses it (it does not open the commitment)', await P.machineOpen(machine, (await P.makeReveal(device, parsed, forgedNd, nm)).env, { pair, devices: new Map([[device.id, committed]]) }).then(() => false, () => true));
 
-/* ---------- clock offset (red team UI note) ---------- */
-check('noteClock: the largest offset wins (a delayed or replayed state cannot pull it back), junk is ignored', P.noteClock(null, 10_000, 4_000) === 6_000 && P.noteClock(6_000, 10_000, 9_000) === 6_000 && P.noteClock(6_000, 20_000, 10_000) === 10_000 && P.noteClock(5, 'x', 1) === 5 && P.noteClock(null, -1, 1) === null);
+/* ---------- clock offset (hands-on review F5) ---------- */
+{
+  const c = P.newClock();
+  P.noteStateClock(c, { generatedAt: 10_000, arrivedAt: 4_000, seq: 5, online: true });
+  check('clock: one state sample is not enough (a stale state after a cold start cannot set it)', P.clockOffset(c) === 0);
+  P.noteStateClock(c, { generatedAt: 10_000, arrivedAt: 4_000, seq: 5, online: true });
+  P.noteStateClock(c, { generatedAt: 10_000, arrivedAt: 4_000, seq: 4, online: true });
+  P.noteStateClock(c, { generatedAt: 10_000, arrivedAt: 4_000, seq: 9, online: false });
+  check('clock: a replayed (same or older seq) state and one while Leeway was offline are not samples', c.st.length === 1);
+  P.noteStateClock(c, { generatedAt: 20_000, arrivedAt: 14_100, seq: 6, online: true });
+  P.noteStateClock(c, { generatedAt: 30_000, arrivedAt: 24_050, seq: 7, online: true });
+  check('clock: three fresh samples that agree give their median', P.clockOffset(c) === 5_950, String(P.clockOffset(c)));
+  P.noteStateClock(c, { generatedAt: Date.now() - 6 * 3600e3, arrivedAt: Date.now(), seq: 8, online: true });
+  check('clock: one stale state among fresh ones is outvoted (the median holds)', Math.abs(P.clockOffset(c) - 6_000) < 100, String(P.clockOffset(c)));
+  P.noteRttClock(c, { machineAt: 100_000, sentAt: 50_000, arrivedAt: 51_000 });
+  check('clock: a round trip of this phone\'s own command wins (offset = Leeway\'s iat - middle of the trip)', P.clockOffset(c) === 49_500, String(P.clockOffset(c)));
+  const d = P.newClock(); P.noteRttClock(d, { machineAt: 100_000, sentAt: 0, arrivedAt: 60_000 });
+  check('clock: a round trip over 30 s is not a sample (a relay that held it)', d.rtt.length === 0 && P.clockOffset(d) === 0);
+  const e = P.newClock(); for (let i = 1; i <= 3; i++) P.noteStateClock(e, { generatedAt: 30 * 86400e3, arrivedAt: 1, seq: i, online: true });
+  check('clock: an offset over 7 days is never taken', P.clockOffset(e) === 0);
+}
 {
   // a phone 9 minutes behind Leeway: with the offset, a STOP's iat is on Leeway's clock (within 2 min skew, not expired)
   const lag = 9 * 60_000, now = Date.now();
-  const off = P.noteClock(null, now, now - lag);
-  const st = await P.makeStop({ machine: parsedM.machine, device }, { seq: 9, iat: Date.now() - lag + off });
+  const c = P.newClock(); P.noteRttClock(c, { machineAt: now, sentAt: now - lag - 200, arrivedAt: now - lag + 200 });
+  const st = await P.makeStop({ machine: parsedM.machine, device }, { seq: 9, iat: Date.now() - lag + P.clockOffset(c) });
   check('a STOP made with the offset carries Leeway\'s time (a phone 9 min behind is no longer refused as expired)', Math.abs(st.env.iat - Date.now()) < 5_000 && st.env.exp > Date.now());
 }
 
 /* ---------- PIN ---------- */
 check('validPin: 6 to 12 digits', P.validPin('246810') && P.validPin('123456789012') && !P.validPin('12345') && !P.validPin('1234567890123') && !P.validPin('12a456'));
-const kA = P.b64u(await P.pinKeyOf('246810', device.id));
-const kW = P.b64u(await P.pinKeyOf('２４６８１０', device.id)); // fullwidth digits from some keyboards
+check('PIN stretching: PBKDF2-SHA-256 600 000', P.PBKDF2_ITER === 600_000);
+const kA = P.b64u(await P.pinKeyOf('246810', device.id, device.pinSecret));
+const kW = P.b64u(await P.pinKeyOf('２４６８１０', device.id, device.pinSecret)); // fullwidth digits from some keyboards
 check('PIN key: NFKC, so fullwidth digits give the same key', kA === kW);
-check('PIN key: bound to the device id', kA !== P.b64u(await P.pinKeyOf('246810', evil.id)));
-check('PIN key: the one in the reveal (not in the commitment)', ro.body.pinKey === kA);
+check('PIN key: bound to the device id', kA !== P.b64u(await P.pinKeyOf('246810', evil.id, device.pinSecret)));
+check('PIN key: keyed by this phone\'s PIN secret (another secret, another key: no offline search without it)', kA !== P.b64u(await P.pinKeyOf('246810', device.id, evil.pinSecret)));
+check('PIN key: refused without a PIN secret (a pairing from before exchange v3)', await throwsCode(() => P.pinKeyOf('246810', device.id, undefined), 'pin'));
+check('PIN key: the one in the pair-confirm (not in the commitment or the reveal)', co.body.pinKey === kA);
+check('the PIN secret cannot be exported (non-extractable)', device.pinSecret.extractable === false && await globalThis.crypto.subtle.exportKey('raw', device.pinSecret).then(() => false, () => true));
 
 /* ---------- envelopes from the machine ---------- */
 const pairing = { machine: parsedM.machine, device };
@@ -139,12 +182,20 @@ if (wirePath) {
   check('wire.js: reads the phone-side pairing string the same way (v2, no secret)', wp.pair === pair && !('secret' in wp) && wp.machine === machine.id);
   check('wire.js: the pairing string it writes is the same', W.pairingString({ pair, signPub: machine.signPub, boxPub: machine.boxPub }) === str);
   const dv = { id: device.id, signPub: device.signPub, boxPub: device.boxPub, label: cm.pending.label };
+  const t = { pair, machine: parsedM.machine, device: dv, commit: cm.pending.commit, nm, nd: cm.pending.nd };
+  check('wire.js: exchange v3 (PAIR_PV 3)', W.PAIR_PV === 3, String(W.PAIR_PV));
   check('wire.js: the same commitment', W.pairCommit({ pair, device: dv, nd: cm.pending.nd }) === cm.pending.commit);
-  check('wire.js: the same confirmation code', W.pairCode({ pair, machine: parsedM.machine, device: dv, commit: cm.pending.commit, nm, nd: cm.pending.nd }) === rv.code);
-  check('wire.js: the phone\'s pair-commit and pair-reveal pass its shape check', !W.shapeProblem(cm.env) && !W.shapeProblem(rv.env));
+  check('wire.js: the same confirmation code', W.pairCode(t) === rv.code);
+  check('wire.js: the same terminal code (code2)', W.pairCode2(t) === code2);
+  check('wire.js: the same confirmation HMAC', W.pairConfirm(t, code2) === co.body.confirm);
+  check('wire.js: the same transcript', W.pairTranscript(t) === P.pairTranscript(parsedM, dv, nonces));
+  check('wire.js: the phone\'s pair-commit, pair-reveal and pair-confirm pass its shape check', !W.shapeProblem(cm.env) && !W.shapeProblem(rv.env) && !W.shapeProblem(cf.env));
+  check('wire.js: the same fingerprint format', W.fingerprint(machine.signPub) === fpM);
   let v1 = ''; try { W.parsePairing(v1str); } catch (e) { v1 = e.message; }
   check('wire.js: refuses a v1 string with the update words', /older Leeway/.test(v1));
-  check('wire.js: the same PIN key (NFKC too)', W.b64u(W.pinKeyOf('２４６８１０', device.id)) === kA);
+  const xs = await globalThis.crypto.subtle.generateKey({ name: 'HMAC', hash: 'SHA-256', length: 256 }, true, ['sign']);
+  const raw = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', xs));
+  check('wire.js: the same v3 PIN key (HMAC of the PIN secret over PBKDF2 600 000, NFKC too)', W.b64u(W.pinKeyOf('２４６８１０', device.id, raw)) === P.b64u(await P.pinKeyOf('246810', device.id, xs)));
 } else console.log('(wire.js not in this checkout and LEEWAY_CONSOLE_WIRE unset: the cross-check with console-core runs in community/crew/test/console-e2e.test.mjs when it is)');
 
 /* ---------- start_param and labels ---------- */
@@ -159,6 +210,80 @@ const rec = { machineId: 'm1', seq: 1 };
 await ks.put(rec);
 const s1 = await nextSeq(ks, rec), s2 = await nextSeq(ks, rec);
 check('keystore: seq grows and is saved', s2 === s1 + 1 && (await ks.get('m1')).seq === s2);
+
+/* ---------- p4 (hands-on review of console v2) as regression checks ---------- */
+// a fake ctx.api: the relay as the phone sees it, serving `outbox` items and a state
+const fakeApi = (box) => async (p) => {
+  if (/\/state$/.test(p)) return { env: box.state ?? null, online: true, received_at: Date.now() };
+  if (/\/outbox/.test(p)) { await new Promise((r) => setTimeout(r, 30)); const items = box.items.splice(0); return { items: items.map((env, i) => ({ cursor: `0.${++box.c}`, env })), cursor: `0.${box.c}`, online: true }; }
+  if (/\/send$/.test(p)) return { cursor: '0.1' };
+  return {};
+};
+const runLink = async (o, ms = 400) => { const l = createRelayLink(o); l.start(); await new Promise((r) => setTimeout(r, ms)); l.stop(); return l; };
+{
+  // A. phishing: an attacker's "Leeway" (its own keys in a startapp link) answers at once, with no terminal
+  const M = await P.newKeys({ extractable: true });
+  const ps = await P.parsePairing(P.pairingString({ pair: P.randomB64u(16), machine: M }));
+  const dev = await P.newKeys(); dev.pinSecret = await P.newPinSecret();
+  const c1 = await P.makeCommit(dev, ps, { label: 'iPhone' });
+  const mo = await P.machineOpen(M, c1.env, { pair: ps.pair });
+  const nmA = P.randomB64u(32);
+  const nA = await P.seal(M, { id: dev.id, boxPub: dev.boxPub }, 'pair-nonce', { pv: 3, pair: ps.pair, commit: mo.body.commit, nm: nmA }, { seq: 1, exp: Date.now() + 600_000 });
+  const rA = await P.makeReveal(dev, ps, c1.pending, await P.openNonce(ps, dev, nA, c1.pending));
+  const seen = await P.machineOpen(M, rA.env, { pair: ps.pair, devices: new Map([[dev.id, { id: dev.id, signPub: dev.signPub, boxPub: dev.boxPub, label: c1.pending.label, commit: mo.body.commit }]]) });
+  check('p4 A / F1: a phishing machine gets the reveal but no PIN key (nothing to search offline)', !('pinKey' in seen.body));
+  // the attacker can compute its own code2 for this transcript, but the owner's terminal never shows it; any code the
+  // owner reads in his real terminal (for another transcript) is refused by the phone
+  const otherTerminal = await P.terminalCode(parsedM, committed, nonces);
+  check('p4 A / F1: the code from the owner\'s real terminal does not let a phishing pairing go on', !(await P.terminalCodeOk(dev, ps, c1.pending, otherTerminal)));
+  const recA = { machineId: ps.machine.id, machine: ps.machine, device: dev, mbox: 'm', seq: 2, lastStateSeq: 0, pv: 3, confirmed: false };
+  const fakeState = await P.seal(M, { id: dev.id, boxPub: dev.boxPub }, 'state', { kind: 'state', generated_at: Date.now(), pending: [] }, { seq: 3, exp: Date.now() + 86_400_000 });
+  const fakePair = await P.seal(M, { id: dev.id, boxPub: dev.boxPub }, 'result', { ref: rA.env.n, kind: 'pair', ok: true, code: 'ok', message: 'paired with laptop' }, { seq: 2, exp: Date.now() + 3600_000 });
+  const got = [];
+  await runLink({ api: fakeApi({ items: [fakePair], state: fakeState, c: 0 }), rec: recA, pairing: true, confirmN: () => null, onEnv: (m) => got.push(m), onRefused: (r) => got.push({ refused: r }) });
+  check('p4 A / F1: during the pairing, a "paired" result that does not answer this phone\'s pair-confirm, and any state, are not taken', !got.some((m) => m.kind === 'result' || m.kind === 'state'), JSON.stringify(got.map((m) => m.kind ?? m.refused?.code)));
+  const got2 = [];
+  await runLink({ api: fakeApi({ items: [fakePair], state: fakeState, c: 0 }), rec: recA, onEnv: (m) => got2.push(m), onRefused: (r) => got2.push({ refused: r }) });
+  check('p4 A / F1: a record whose pairing was not confirmed with the terminal\'s code never goes live (refused at start)', got2.length === 1 && got2[0].refused?.code === 'unconfirmed' && !got2.some((m) => m.kind));
+  const stopA = await P.makeStop({ machine: ps.machine, device: dev }, { seq: 4 });
+  const fakeStopOk = await P.seal(M, { id: dev.id, boxPub: dev.boxPub }, 'result', { ref: stopA.n, kind: 'stop', ok: true, code: 'ok', message: 'spending is stopped' }, { seq: 5, exp: Date.now() + 3600_000 });
+  const got3 = [];
+  await runLink({ api: fakeApi({ items: [fakeStopOk], c: 0 }), rec: recA, onEnv: (m) => got3.push(m), onRefused: () => {} });
+  check('p4 A / F1: so a STOP is never "Confirmed" by that stranger (its results are never read)', !got3.some((m) => m.kind === 'result'));
+  // the honest end: only the answer to this phone's own pair-confirm, from the machine of the pairing string, completes it
+  const cA = await P.makeConfirm(dev, ps, c1.pending, { code2: await P.terminalCode(ps, { id: dev.id, signPub: dev.signPub, boxPub: dev.boxPub, label: c1.pending.label }, { commit: c1.pending.commit, nm: nmA, nd: c1.pending.nd }), pin: '246810', pinSecret: dev.pinSecret });
+  const okPair = await P.seal(M, { id: dev.id, boxPub: dev.boxPub }, 'result', { ref: cA.n, kind: 'pair', ok: true, code: 'ok', message: 'paired' }, { seq: 6, exp: Date.now() + 3600_000 });
+  const got4 = [];
+  await runLink({ api: fakeApi({ items: [fakePair, okPair, okPair], c: 0 }), rec: recA, pairing: true, confirmN: () => cA.n, onEnv: (m) => got4.push(m), onRefused: () => {} });
+  check('pairing: the answer to this phone\'s own pair-confirm is taken, once (the same result envelope again is not)', got4.length === 1 && got4[0].body.ref === cA.n);
+}
+{
+  // B. a stale state: an older seq is refused; C. the clock offset learned from it alone is 0 (see clock checks above)
+  const dev = await P.newKeys({ extractable: true }), mach = await P.newKeys({ extractable: true });
+  const pr = { machine: { id: mach.id, signPub: mach.signPub, boxPub: mach.boxPub }, device: dev };
+  const old = await P.seal(mach, { id: dev.id, boxPub: dev.boxPub }, 'state', { kind: 'state', generated_at: Date.now() - 6 * 3600e3 }, { seq: 9, iat: Date.now() - 6 * 3600e3, exp: Date.now() + 18 * 3600e3 });
+  const ok = await P.openFromMachine(pr, old, { lastStateSeq: 9 });
+  check('p4 B: an older state seq is refused as rollback', await throwsCode(() => P.openFromMachine(pr, old, { lastStateSeq: 10 }), 'rollback'));
+  const c = P.newClock(); P.noteStateClock(c, { generatedAt: ok.body.generated_at, arrivedAt: Date.now(), seq: ok.seq, online: true });
+  check('p4 C / F5: a 6 h old state served as "online" after a cold start does not move the offset (no STOP stamped 6 h back)', P.clockOffset(c) === 0);
+}
+{
+  // D. keystore tampering: machine.signPub swapped, machine.id kept (F9)
+  const dev = await P.newKeys({ extractable: true }), mach = await P.newKeys({ extractable: true }), ev = await P.newKeys({ extractable: true });
+  const tampered = { machine: { id: mach.id, signPub: ev.signPub, boxPub: ev.boxPub }, device: dev };
+  const forgedSt = await P.seal({ id: mach.id, sign: ev.sign }, { id: dev.id, boxPub: dev.boxPub }, 'state', { kind: 'state', generated_at: Date.now(), pending: [] }, { seq: 99 });
+  check('p4 D / F9: openFromMachine refuses a pairing whose machine id is not the hash of its key', await throwsCode(() => P.openFromMachine(tampered, forgedSt), 'keystore'));
+  const ks2 = memoryKeystore();
+  dev.pinSecret = await P.newPinSecret();
+  await ks2.put({ machineId: mach.id, machine: tampered.machine, device: dev, pv: 3, confirmed: true });
+  const good = await P.newKeys({ extractable: true });
+  await ks2.put({ machineId: good.id, machine: { id: good.id, signPub: good.signPub, boxPub: good.boxPub }, device: dev, pv: 3, confirmed: true });
+  await ks2.put({ machineId: 'old-one', machine: { id: 'old-one', signPub: good.signPub, boxPub: good.boxPub }, device: dev });
+  const ev2 = await P.newKeys({ extractable: true });
+  await ks2.put({ machineId: ev2.id, machine: { id: ev2.id, signPub: ev2.signPub, boxPub: ev2.boxPub }, device: dev }); // a v2 record
+  const lr = await loadRecords(ks2);
+  check('F9: the keystore refuses a record whose ids are not its keys\' hashes, keeps a v2 record apart, uses a v3 one', lr.ok.length === 1 && lr.ok[0].machineId === good.id && lr.old.length === 1 && lr.old[0].machineId === ev2.id && lr.bad.length === 2, JSON.stringify({ ok: lr.ok.length, old: lr.old.length, bad: lr.bad.map((x) => x.problem) }));
+}
 
 /* ---------- the demo ---------- */
 {

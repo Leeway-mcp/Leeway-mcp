@@ -306,6 +306,15 @@
   .scr-console *, .scr-console *::before, .scr-console *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
 }
 
+/* pairing exchange v3 (hands-on review F1): which machine this screen shows, the key fingerprint, the code input */
+.scr-console .cn-mchip { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; margin: 2px 0 10px; padding: 5px 11px; border-radius: 99px; font-size: 12px; color: var(--c-fg2); background: rgba(255, 255, 255, .04); border: 1px solid var(--c-line); }
+.scr-console .cn-mchip .cn-ico { width: 14px; height: 14px; color: var(--c-gold-hi); }
+.scr-console .cn-mchip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scr-console .cn-mchip code { font-size: 11px; letter-spacing: .06em; color: var(--c-fg); }
+.scr-console .cn-topfp { margin-top: 2px; font-size: 11px; letter-spacing: .08em; color: var(--c-fg2); }
+.scr-console .cn-fp { font-size: 12px; letter-spacing: .05em; word-break: break-all; color: var(--c-gold-hi); }
+.scr-console .cn-input--code { text-align: center; font-size: 22px; letter-spacing: .16em; text-transform: uppercase; }
+
 /* ── design pass (DIRECTION.md) ── the console's own palette now reads the system tokens; figures are Instrument Sans
    in tabular figures (never serif); gold marks only what waits for you; STOP stays red, without a glow. */
 .scr-console {
@@ -351,3 +360,11 @@
 .scr-console .cn-display .serif, .scr-console .cn-h .serif { color: var(--c-fg2); }
 /* pairing v2's code field: the focus ring is the line, not a gold glow (MIGRATION.md, integrated) */
 .scr-console .cn-input:focus { border-color: var(--lw-line-3); box-shadow: none; }
+/* pairing v3's machine chip and fingerprints: neutral, not gold (gold marks only what waits for you) */
+.scr-console .cn-mchip { border-radius: var(--lw-r-s); background: var(--lw-surface-2); border-color: transparent; }
+.scr-console .cn-mchip .cn-ico { color: var(--c-fg2); }
+.scr-console .cn-fp { color: var(--c-fg); }
+/* the pairing screens (v3: the code both ways): the gold button without its glow, the big code in ink on a flat panel */
+.scr-console .cn-btn--gold { box-shadow: none; }
+.scr-console .cn-bigcode { color: var(--c-fg); background: var(--lw-surface-1); border-color: var(--lw-line-2); box-shadow: none; }
+.scr-console .cn-input--code:focus { border-color: var(--lw-line-3); box-shadow: none; }

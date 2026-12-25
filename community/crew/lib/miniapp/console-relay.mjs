@@ -70,7 +70,7 @@ const ID16 = /^[A-Za-z0-9_-]{22}$/; // 16 bytes, base64url without padding
 const HEX64 = /^[0-9a-f]{64}$/;
 // pairing v2 (PROTOCOL changelog 2026-12-24, red team RT-C9): the phone's commitment comes with the claim, its reveal
 // through send; the machine's nonce goes out through the outbox. A v1 hello is refused (400), so an old Mini App fails closed
-const KINDS = { claim: ['pair-commit'], send: ['pair-reveal', 'decision', 'stop', 'ping'], state: ['state'], outbox: ['pair-nonce', 'result'] };
+const KINDS = { claim: ['pair-commit'], send: ['pair-reveal', 'pair-confirm', 'decision', 'stop', 'ping'], state: ['state'], outbox: ['pair-nonce', 'result'] };
 
 export class RelayError extends Error { constructor(status, code, msg, retryMs = 0) { super(msg); this.status = status; this.code = code; this.retryMs = retryMs; } }
 const bad = (code, msg) => new RelayError(400, code, msg);
@@ -202,16 +202,17 @@ export function createConsoleRelay(o) {
   }
   const waitMs = (url) => Math.min(L.pollWaitMaxMs, Math.max(0, Math.floor(Number(url.searchParams.get('wait')) || 0) * 1000));
   // One page, oldest first. A STOP that would fall beyond this page (a flooded inbox) is moved into it, so a stop
-  // never waits behind other commands; it is then handed out once (it stays out of later pages) and the page's
-  // cursor stays the last in-order item, so nothing is skipped.
+  // never waits behind other commands. It is handed out again in every page until the cursor (the machine's
+  // acknowledgement) moves past it: a page whose response is lost (timeout, crash, network) does not lose the STOP
+  // (hands-on review F7); Leeway answers a copy it already carried out by its nonce. The page's cursor stays the last
+  // in-order item, so nothing is skipped, and at most half a page is pulled forward, so the cursor always moves on.
   const page = (list, after) => {
-    const fresh = list.filter((x) => x.n > after && !x.handed);
-    let items = fresh.slice(0, L.pollItems);
-    const late = fresh.slice(L.pollItems).filter((x) => x.urgent);
-    const cursorItem = items[items.length - 1];
-    if (late.length) { items = [...late, ...items.slice(0, Math.max(0, L.pollItems - late.length))]; for (const x of late) x.handed = true; }
-    const last = late.length ? items.filter((x) => !x.handed).at(-1) ?? null : cursorItem;
-    return { items: items.map((x) => ({ cursor: x.cursor, env: JSON.parse(x.text) })), cursor: last ? last.cursor : (after ? `${epoch}.${after}` : null) };
+    const fresh = list.filter((x) => x.n > after);
+    let inOrder = fresh.slice(0, L.pollItems);
+    const late = fresh.slice(L.pollItems).filter((x) => x.urgent).slice(0, Math.floor(L.pollItems / 2));
+    if (late.length) inOrder = inOrder.slice(0, L.pollItems - late.length);
+    const last = inOrder.at(-1) ?? null;
+    return { items: [...late, ...inOrder].map((x) => ({ cursor: x.cursor, env: JSON.parse(x.text) })), cursor: last ? last.cursor : (after ? `${epoch}.${after}` : null) };
   };
   function push(b, which, text, { ttl, cap, urgent = false }) {
     prune(b);

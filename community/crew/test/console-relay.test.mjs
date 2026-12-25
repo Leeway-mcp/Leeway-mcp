@@ -196,8 +196,16 @@ let A;
   check('…but a STOP is still taken', stop.status === 200);
   const pg = await call('GET', `${M}/m/${B.mbox}/inbox`, { token: B.tok });
   check('the STOP comes in the first page, ahead of the flood', pg.json.items.length <= CONSOLE_LIMITS.pollItems && pg.json.items.some((x) => x.env.kind === 'stop'));
+  // hands-on review F7 (p7): the response with that page is lost; Leeway polls again from where it was
+  const lost = await call('GET', `${M}/m/${B.mbox}/inbox`, { token: B.tok });
+  check('F7: a page whose response was lost: the re-poll from the old cursor still carries the STOP', lost.json.items.some((x) => x.env.kind === 'stop'));
   const pg2 = await call('GET', `${M}/m/${B.mbox}/inbox?after=${pg.json.cursor}`, { token: B.tok });
-  check('…handed out once, and the page cursor skipped nothing', pg2.json.items.length === CONSOLE_LIMITS.pollItems && !pg2.json.items.some((x) => x.env.kind === 'stop') && Number(pg2.json.items[0].cursor.split('.')[1]) === Number(pg.json.cursor.split('.')[1]) + 1);
+  const inOrder2 = pg2.json.items.filter((x) => x.env.kind !== 'stop');
+  check('F7: the STOP is handed out again in every page until the cursor passes it, and the page cursor skips nothing', pg2.json.items.length === CONSOLE_LIMITS.pollItems && pg2.json.items.some((x) => x.env.kind === 'stop') && Number(inOrder2[0].cursor.split('.')[1]) === Number(pg.json.cursor.split('.')[1]) + 1 && pg2.json.cursor === inOrder2.at(-1).cursor);
+  let cur = pg2.json.cursor, seenStop = 0, pages = 0;
+  for (; pages < 6; pages++) { const p = await call('GET', `${M}/m/${B.mbox}/inbox?after=${cur}`, { token: B.tok }); if (!p.json.items.length) break; seenStop += p.json.items.filter((x) => x.env.kind === 'stop').length; cur = p.json.cursor; }
+  const stopCursor = Number(lost.json.items.find((x) => x.env.kind === 'stop').cursor.split('.')[1]);
+  check('F7: once the cursor is past the STOP it is not handed out again (acknowledged); the inbox drains', Number(cur.split('.')[1]) >= stopCursor && pages < 6 && seenStop <= 1, `pages ${pages}, stop seen ${seenStop} more`);
   // expiry: 15 minutes
   clock += CONSOLE_LIMITS.inboxTtlMs + 1000;
   const after = await call('GET', `${M}/m/${B.mbox}/inbox`, { token: B.tok });

@@ -73,6 +73,10 @@ verify) and builds the command and the config it writes; step 3 offers the 1.10 
 homepage names 1.10.0 or later as the latest release. Health (`#/health`) scores a pasted `doctor` output and the
 Owner Console's last state (health/bridge.js, this tab's sessionStorage, a day at most). Home shows "Connect your
 agent" while nothing is paired, and the health score once the Console has reported.
+The Owner Console (screens/console) pairs with the pairing exchange v3: the phone's code goes into the terminal, the
+terminal's own code goes into the phone, and only then the PIN; the relay forwards `pair-confirm`. Phones paired
+before v3 are asked to pair again. A second pairing link asks "Add another machine?" and never switches silently.
+The machine is named in the console header (name and key fingerprint), on the STOP sheet and on every approval.
 
 Sound (`core/sound/`, Web Audio synthesis, no audio files): main.js makes one `createSound({ win, tg })` and hands it to
 the shell (`ctx.sound`; a silent stand-in without one). Tab, back and sheet sounds come from the shell; screens play

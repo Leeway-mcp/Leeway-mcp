@@ -3,7 +3,7 @@
 // every state and result to this device's key and checks every decision's signature and PIN tag (protocol.js), so the
 // demo exercises the same code the live console runs. Nothing leaves the page: no relay, no network.
 // Every name and figure below is sample data for the demo (example.* hosts), not a real merchant or a statistic.
-import { newKeys, seal, machineOpen, machineCheckDecision, machineCheckStop, openFromMachine, makeCommit, openNonce, makeReveal, randomB64u, PAIR_V } from './protocol.js';
+import { newKeys, seal, machineOpen, machineCheckDecision, machineCheckStop, openFromMachine, makeCommit, openNonce, makeReveal, makeConfirm, terminalCode, confirmTag, pairTranscript, newPinSecret, fingerprintOf, randomB64u, PAIR_PV } from './protocol.js';
 
 export const DEMO_PIN = '246810';
 const MIN = 60_000;
@@ -43,18 +43,26 @@ const LATER = (now) => ({
 export async function createDemo({ onEnv, onStatus, onRefused, label = 'This phone', now = () => Date.now(), latency = [450, 900] } = {}) {
   const machine = await newKeys({ extractable: false });
   const device = await newKeys({ extractable: false });
+  device.pinSecret = await newPinSecret();
   const pair = randomB64u(16);
   const parsed = { pair, machine: { id: machine.id, signPub: machine.signPub, boxPub: machine.boxPub } };
-  // pairing v2 in the page: the phone commits, the demo machine answers with its nonce for that commitment, the phone reveals
-  const { env: commitEnv, pending } = await makeCommit(device, parsed, { label, pin: DEMO_PIN });
+  // pairing exchange v3 in the page: the phone commits, the demo machine answers with its nonce for that commitment, the
+  // phone reveals and shows its code, the demo "terminal" accepts it and shows code2, which the phone checks before it
+  // sends its confirmation with the PIN key
+  const { env: commitEnv, pending } = await makeCommit(device, parsed, { label });
   const c = await machineOpen(machine, commitEnv, { pair });
   const committed = { id: commitEnv.from, signPub: c.body.signPub, boxPub: c.body.boxPub, label: c.body.label, commit: c.body.commit };
-  const nonceEnv = await seal(machine, { id: device.id, boxPub: c.body.boxPub }, 'pair-nonce', { pv: PAIR_V, pair, commit: c.body.commit, nm: randomB64u(32) }, { seq: 1, exp: now() + 600_000 });
+  const nonceEnv = await seal(machine, { id: device.id, boxPub: c.body.boxPub }, 'pair-nonce', { pv: PAIR_PV, pair, commit: c.body.commit, nm: randomB64u(32) }, { seq: 1, exp: now() + 600_000 });
   const nm = await openNonce(parsed, device, nonceEnv, pending);
   const reveal = await makeReveal(device, parsed, pending, nm);
   const h = await machineOpen(machine, reveal.env, { pair, devices: new Map([[device.id, committed]]) });
-  const devices = new Map([[device.id, { signPub: committed.signPub, pinKey: h.body.pinKey, label: committed.label, tries: 5 }]]);
-  const rec = { machineId: machine.id, machine: parsed.machine, device, mbox: 'demo', seq: 2, lastStateSeq: 0, label: 'Demo Leeway', pairedAt: now(), demo: true, code: reveal.code };
+  const nonces = { commit: committed.commit, nm, nd: h.body.nd };
+  const code2 = await terminalCode(parsed, committed, nonces);
+  const confirm = await makeConfirm(device, parsed, pending, { code2, pin: DEMO_PIN, pinSecret: device.pinSecret });
+  const cf = await machineOpen(machine, confirm.env, { pair, devices: new Map([[device.id, committed]]) });
+  if (cf.body.confirm !== await confirmTag(code2, pairTranscript(parsed, committed, nonces))) throw new Error('demo: the confirmation does not verify');
+  const devices = new Map([[device.id, { signPub: committed.signPub, pinKey: cf.body.pinKey, label: committed.label, tries: 5 }]]);
+  const rec = { machineId: machine.id, machine: parsed.machine, device, mbox: 'demo', seq: 3, lastStateSeq: 0, label: 'Demo Leeway', pairedAt: now(), demo: true, code: reveal.code, code2, pv: PAIR_PV, confirmed: true, machineFp: await fingerprintOf(machine.signPub) };
   const pairing = { machine: rec.machine, device };
 
   let t0 = now();
