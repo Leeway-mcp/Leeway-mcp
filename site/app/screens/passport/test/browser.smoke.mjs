@@ -147,6 +147,17 @@ try {
   check('pasting the .json file: Valid, and the address carries its token', (await txt('.pp-hero__w')) === 'Valid' && (await b.ev('location.hash')).includes('lp1_'));
   await shot('09-paste-file');
 
+  // 1.10 F4: the fuzz crash inputs pasted into the verify view: "Invalid", and the screen keeps working (no throw)
+  for (const f of fs.readdirSync(path.join(here, 'fuzz')).filter((x) => /^verify-threw-\d+\.json$/.test(x)).sort()) {
+    const text = fs.readFileSync(path.join(here, 'fuzz', f), 'utf8');
+    await openApp('#/passport/verify');
+    await b.ev(`(() => { const t = document.querySelector('.scr-passport .pp-paste'); t.value = ${JSON.stringify(text)}; [...document.querySelectorAll('.scr-passport button')].find((x) => /Check it/.test(x.textContent)).click(); })()`);
+    await b.waitFor('document.querySelector(".scr-passport .pp-hero__w") || document.querySelector(".scr-passport .lw-empty")', 10000).catch(() => null); await sleep(300);
+    const errs = await b.ev('window.__errs');
+    check(`fuzz crash input ${f} pasted: Invalid, no uncaught error`, (await txt('.pp-hero__w')) === 'Invalid' && errs.length === 0, `${await txt('.pp-hero__w')} ${JSON.stringify(errs)}`);
+  }
+  await shot('10-paste-fuzz-invalid');
+
   // a second link while the verify view is up: same path, another query
   await openApp(`#/passport/verify?p=${goodTok}`);
   await b.ev(`location.hash = '#/passport/verify?p=${core.encodeToken(tampered)}'`);

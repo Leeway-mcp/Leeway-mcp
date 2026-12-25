@@ -29,7 +29,7 @@ const mem = (init = {}) => { const m = new Map(Object.entries(init)); return { g
 /* ---------------- the copy is server/src's file ---------------- */
 // SHA-256 of server/src/passport-core.js on next/1.10-passport when this copy was taken; when both are in one checkout
 // the files are compared directly
-const SOURCE_SHA256 = '521768d78b160bfe7b6dddcc169c2fac160db7f72cfca475c1a05f22a5fe7d62';
+const SOURCE_SHA256 = 'e81a246c5b6ea5297ab3f1c7687324f0dab9c0e92132d4861fa035ff8c3f6de6';
 const copy = fs.readFileSync(path.join(dir, 'passport-core.js'));
 const server = path.join(repo, 'server', 'src', 'passport-core.js');
 if (fs.existsSync(server)) check('passport-core.js is server/src/passport-core.js byte for byte', fs.readFileSync(server).equals(copy));
@@ -64,6 +64,30 @@ const liar = { importKey: async () => ({}), verify: async () => true, digest: (a
 check('a WebCrypto that accepts any signature is not used', (await C.webCryptoWorks(liar)) === false && (await C.adapters({ subtle: liar, fresh: true })).via === 'engine');
 const noEd = { importKey: async () => { throw Object.assign(new Error('x'), { name: 'NotSupportedError' }); }, verify: async () => false, digest: (a, b) => globalThis.crypto.subtle.digest(a, b) };
 check('a WebCrypto without Ed25519 falls back too', (await C.adapters({ subtle: noEd, fresh: true })).via === 'engine');
+
+/* ---------------- 1.10 F4: verifyPassport never throws (the fuzz crash inputs, test/fuzz/) ---------------- */
+// four inputs that made the pre-1.10 verifier throw (a RangeError from String() of an array nested ~5,000 deep): each one,
+// as the text a paste gives and as the parsed object, through both crypto adapters, is an "invalid" verdict, never a throw
+{
+  const fuzz = fs.readdirSync(path.join(here, 'fuzz')).filter((f) => /^verify-threw-\d+\.json$/.test(f)).sort();
+  const bad = [];
+  for (const [label, a] of [['WebCrypto', web], ['plain JS', eng]]) {
+    for (const f of fuzz) {
+      const text = fs.readFileSync(path.join(here, 'fuzz', f), 'utf8');
+      for (const [form, input] of [['text', text], ['object', JSON.parse(text)]]) {
+        try {
+          const r = await core.verifyPassport(input, { now: Date.parse('2026-12-25T12:00:00Z'), verifyEd25519: a.verifyEd25519, sha256Hex: a.sha256Hex });
+          if (r?.verdict !== 'invalid') bad.push(`${label} ${f} ${form}: ${r?.verdict}`);
+        } catch (e) { bad.push(`${label} ${f} ${form}: threw ${e?.name}`); }
+      }
+    }
+  }
+  check(`the ${fuzz.length} fuzz crash inputs: every one is "invalid" (text and object, both adapters), none throws`, fuzz.length === 4 && bad.length === 0, bad.join('; '));
+  // an adapter that throws is an invalid verdict too, not an exception
+  let thrown = null, r = null;
+  try { r = await core.verifyPassport(V.vectors.find((v) => v.expect.verdict === 'valid').input, { now: Date.parse('2026-12-25T12:00:00Z'), verifyEd25519: async () => { throw new Error('boom'); }, sha256Hex: web.sha256Hex }); } catch (e) { thrown = e; }
+  check('a crypto adapter that throws gives an invalid verdict, not an exception', !thrown && r?.verdict === 'invalid', String(thrown || r?.verdict));
+}
 
 /* ---------------- model ---------------- */
 const PKCS8 = '302e020100300506032b657004220420';

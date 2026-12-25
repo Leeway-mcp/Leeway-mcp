@@ -87,7 +87,8 @@ function fromB64(s, alpha) {
 }
 /** Strict base64 (standard alphabet, padded): the decoded bytes re-encode to the same text, else it throws. */
 export function b64decode(s) {
-  const str = String(s ?? '');
+  if (s != null && typeof s !== 'string') throw new Error('not canonical base64');
+  const str = s ?? '';
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(str) || str.length % 4 !== 0) throw new Error('not canonical base64');
   const b = fromB64(str, B64);
   if (toB64(b) !== str) throw new Error('not canonical base64');
@@ -96,7 +97,8 @@ export function b64decode(s) {
 export const b64encode = (bytes) => toB64(bytes);
 /** Strict base64url without padding. */
 export function b64urlDecode(s) {
-  const str = String(s ?? '');
+  if (s != null && typeof s !== 'string') throw new Error('not canonical base64url');
+  const str = s ?? '';
   if (!/^[A-Za-z0-9_-]*$/.test(str) || str.length % 4 === 1) throw new Error('not canonical base64url');
   const b = fromB64(str, B64U);
   if (toB64(b, B64U, false) !== str) throw new Error('not canonical base64url');
@@ -296,6 +298,9 @@ const BAD_TEXT = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u
 const isText = (s, n) => typeof s === 'string' && s.length > 0 && s.length <= n && !BAD_TEXT.test(s) && s.trim() === s;
 const CHAIN_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
+// a regex test on a string only: an array or object where a string belongs is a shape error, never coerced with String()
+// (hands-on review 1.10, F4: [["USDC"]] passed as "USDC", and 5,000 nested arrays overflowed the stack inside String())
+const isStr = (s, re) => typeof s === 'string' && re.test(s);
 const keysOk = (o, allowed, required = allowed) => isObj(o) && Object.keys(o).every((k) => allowed.includes(k)) && required.every((k) => k in o);
 
 /** Display text for a passport: control, bidi and zero-width characters dropped, whitespace collapsed, at most n characters. */
@@ -317,18 +322,36 @@ function limitsProblems(L, e) {
   const BK = ['rule', 'per_tx_usd', 'daily_usd', 'weekly_usd', 'monthly_usd', 'window', 'per', 'over'];
   if (!Array.isArray(L.budgets) || L.budgets.length > LIMITS.budgets) e.push(`limits.budgets must be a list of at most ${LIMITS.budgets}`);
   else for (const [i, b] of L.budgets.entries()) {
-    const amounts = ['per_tx_usd', 'daily_usd', 'weekly_usd', 'monthly_usd'].filter((k) => b && k in b);
+    const amounts = ['per_tx_usd', 'daily_usd', 'weekly_usd', 'monthly_usd'].filter((k) => isObj(b) && k in b);
     if (!keysOk(b, BK, ['rule', 'over']) || !isText(b.rule, LIMITS.rule) || !['deny', 'needs_approval'].includes(b.over) || !amounts.length || amounts.some((k) => !isUsd(b[k]))
       || (b.window != null && !['calendar', 'rolling'].includes(b.window)) || (b.per != null && (!Array.isArray(b.per) || !b.per.length || b.per.some((x) => !['agent', 'counterparty'].includes(x)) || b.per.join() !== [...new Set(b.per)].sort().join()))) e.push(`limits.budgets[${i}] must be {rule, over: deny|needs_approval, one or more of per_tx_usd, daily_usd, weekly_usd, monthly_usd, window?, per?: [agent, counterparty]}`);
   }
-  if (!Array.isArray(L.chains) || L.chains.length > LIMITS.chains || L.chains.some((c) => !CHAIN_RE.test(c)) || new Set(L.chains).size !== L.chains.length) e.push(`limits.chains must be a list of at most ${LIMITS.chains} distinct chain names`);
-  if (!isObj(L.assets) || Object.keys(L.assets).length > LIMITS.chains || Object.entries(L.assets).some(([c, s]) => !CHAIN_RE.test(c) || !/^[A-Z0-9]{1,12}$/.test(String(s)))) e.push('limits.assets must map chain names to asset symbols');
+  if (!Array.isArray(L.chains) || L.chains.length > LIMITS.chains || L.chains.some((c) => !isStr(c, CHAIN_RE)) || new Set(L.chains).size !== L.chains.length) e.push(`limits.chains must be a list of at most ${LIMITS.chains} distinct chain names`);
+  if (!isObj(L.assets) || Object.keys(L.assets).length > LIMITS.chains || Object.entries(L.assets).some(([c, s]) => !CHAIN_RE.test(c) || !isStr(s, /^[A-Z0-9]{1,12}$/))) e.push('limits.assets must map chain names to asset symbols');
   for (const k of ['allowlist', 'denylist', 'counterparty_budgets']) if (!isCount(L[k])) e.push(`limits.${k} must be a count`);
-  if (L.policy_file !== null && (!keysOk(L.policy_file, ['rules', 'sha256']) || !isCount(L.policy_file.rules) || !HEX64.test(L.policy_file.sha256))) e.push('limits.policy_file must be null or {rules, sha256}');
+  if (L.policy_file !== null && (!keysOk(L.policy_file, ['rules', 'sha256']) || !isCount(L.policy_file.rules) || !isStr(L.policy_file.sha256, HEX64))) e.push('limits.policy_file must be null or {rules, sha256}');
 }
 
-/** Every reason `p` is not a well-formed v1 passport payload ([] when it is one). Signatures are not checked here. */
+// A passport is at most 5 levels deep (passport.limits.budgets[i].per); a file with more is refused before its shape is
+// read. Checked without recursion, so 9,000 nested arrays cost a loop, not the stack (hands-on review 1.10, F4)
+const MAX_DEPTH = 12;
+function shallow(x, max) {
+  const stack = [[x, 0]];
+  let seen = 0;
+  while (stack.length) {
+    const [v, d] = stack.pop();
+    if (v == null || typeof v !== 'object') continue;
+    if (d > max || ++seen > 20_000) return false;
+    for (const k of Object.keys(v)) stack.push([v[k], d + 1]);
+  }
+  return true;
+}
+/** Every reason `p` is not a well-formed v1 passport payload ([] when it is one). Signatures are not checked here. Never throws. */
 export function payloadProblems(p) {
+  if (!shallow(p, MAX_DEPTH - 1)) return [`the passport is nested more than ${MAX_DEPTH} levels deep`];
+  try { return shapeProblems(p); } catch (err) { return [`the passport could not be read (${String(err?.name ?? 'error')})`]; }
+}
+function shapeProblems(p) {
   const e = [];
   const top = ['type', 'v', 'id', 'nonce', 'issued_at', 'expires_at', 'owner', 'agent', 'machine', 'leeway', 'setup', 'limits', 'policy_hash', 'wallets'];
   if (!isObj(p)) return ['the passport is not an object'];
@@ -341,9 +364,9 @@ export function payloadProblems(p) {
   if (typeof p.id !== 'string' || !/^lp_[0-9a-f]{16}$/.test(p.id)) e.push('id must be lp_ and 16 hex characters');
   if (typeof p.nonce !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(p.nonce)) e.push('nonce must be 22 base64url characters');
   if (!isIso(p.issued_at) || !isIso(p.expires_at)) e.push('issued_at and expires_at must be UTC times to the second (YYYY-MM-DDTHH:MM:SSZ)');
-  if (!keysOk(p.owner, ['public_key']) || !spkiOf(p.owner.public_key)) e.push('owner must be {public_key: an Ed25519 public key, base64 SPKI}');
+  if (!keysOk(p.owner, ['public_key']) || typeof p.owner.public_key !== 'string' || !spkiOf(p.owner.public_key)) e.push('owner must be {public_key: an Ed25519 public key, base64 SPKI}');
   if (!keysOk(p.agent, ['id', 'label', 'mode']) || typeof p.agent.id !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(p.agent.id) || !(p.agent.label === null || isText(p.agent.label, LIMITS.label)) || !['single-agent', 'multi-agent'].includes(p.agent.mode)) e.push(`agent must be {id, label: text of at most ${LIMITS.label} characters or null, mode: single-agent|multi-agent}`);
-  if (p.machine !== null && (!keysOk(p.machine, ['id', 'sign_pub']) || !/^[A-Za-z0-9_-]{22}$/.test(String(p.machine.id)) || !/^[A-Za-z0-9_-]{87}$/.test(String(p.machine.sign_pub)))) e.push('machine must be null or {id, sign_pub} (the Owner Console machine key)');
+  if (p.machine !== null && (!keysOk(p.machine, ['id', 'sign_pub']) || !isStr(p.machine.id, /^[A-Za-z0-9_-]{22}$/) || !isStr(p.machine.sign_pub, /^[A-Za-z0-9_-]{87}$/))) e.push('machine must be null or {id, sign_pub} (the Owner Console machine key)');
   if (!keysOk(p.leeway, ['version']) || typeof p.leeway.version !== 'string' || !/^\d{1,3}\.\d{1,3}\.\d{1,3}(-[0-9A-Za-z.]{1,16})?$/.test(p.leeway.version)) e.push('leeway must be {version}');
   const S = p.setup;
   if (!keysOk(S, ['profile', 'can_sign', 'execution', 'isolation', 'isolation_detail', 'owner_trust', 'probation', 'team']) || !isText(S.profile, LIMITS.profile) || typeof S.can_sign !== 'boolean' || typeof S.execution !== 'boolean'
@@ -421,7 +444,15 @@ const check = (checks, id, status, detail) => { checks.push({ id, status, detail
  *     id equals the passport's machine id; a different hash is "stale": the owner changed the policy since.
  * Never throws: a malformed input is an invalid verdict with the reason.
  */
-export async function verifyPassport(input, { now = Date.now(), verifyEd25519, sha256Hex, expectKey = null, pinned = [], machine = null } = {}) {
+export async function verifyPassport(input, o = {}) {
+  if (typeof o?.verifyEd25519 !== 'function' || typeof o?.sha256Hex !== 'function') throw new Error('verifyPassport needs verifyEd25519 and sha256Hex');
+  // the promise above holds for any input: whatever slips past the checks below is an invalid verdict, never a throw
+  // (hands-on review 1.10, F4: a deeply nested file threw a RangeError out of here)
+  try { return await verifyChecked(input, o); } catch (e) {
+    return { verdict: 'invalid', ok: false, checks: [{ id: 'format', status: 'fail', detail: `the passport could not be checked (${String(e?.name ?? 'error').slice(0, 40)})` }], payload: null, fingerprint: null, pin: null, stale: null, expires_in_ms: null, form: null, token: null, proven: PROVEN, not_proven: NOT_PROVEN };
+  }
+}
+async function verifyChecked(input, { now = Date.now(), verifyEd25519, sha256Hex, expectKey = null, pinned = [], machine = null } = {}) {
   const checks = [];
   const out = (verdict, extra = {}) => ({ verdict, ok: verdict === 'valid', checks, payload: null, fingerprint: null, pin: null, stale: null, expires_in_ms: null, form: null, token: null, proven: PROVEN, not_proven: NOT_PROVEN, ...extra });
   if (typeof verifyEd25519 !== 'function' || typeof sha256Hex !== 'function') throw new Error('verifyPassport needs verifyEd25519 and sha256Hex');
@@ -431,6 +462,7 @@ export async function verifyPassport(input, { now = Date.now(), verifyEd25519, s
     return out('invalid');
   }
   const env = read.envelope;
+  if (!shallow(env, MAX_DEPTH)) { check(checks, 'format', 'fail', `the passport is nested more than ${MAX_DEPTH} levels deep`); return out('invalid', { form: read.form }); }
   if (!keysOk(env, ['passport', 'signature'])) { check(checks, 'format', 'fail', 'a passport is {passport, signature}'); return out('invalid', { form: read.form }); }
   const p = env.passport;
   const probs = payloadProblems(p);
