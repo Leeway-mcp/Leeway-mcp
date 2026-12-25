@@ -201,10 +201,16 @@ const corpus = {};
   const brOk = f0.ignored.length === 0 && f0.accepted.limits.breaker;
   check('breaker: the anchor with the breaker on is taken', Boolean(brOk), f0.ignored.map((x) => x.why));
   if (brOk) {
-    [false, null, true, 0, 'off', [], {}].forEach((v, i) => {
+    // red team round 2, G-1: taken as 1.10 takes it (the same head), the field read as the breaker in force
+    const BAD = [false, null, true, 0, 'off', [], {}, { on: false }, (({ outflowUsd, ...b }) => b)(BRK)];
+    BAD.forEach((v, i) => {
       const hb = heldRec(f0, withBr(st(25, true), v), `00112233445566c${i}`);
       const fb = O.fold([a, hb, conf110(hb)]);
-      check(`breaker: an explicit ${JSON.stringify(v)} in a held record confirmed by 1.10: set aside (fails closed), the breaker stays on`, fb.accepted.limits.breaker?.denials === 5 && fb.accepted.limits.dailyLimitUsd === 50 && fb.ignored.length >= 1, { ignored: fb.ignored.map((x) => x.why), br: fb.accepted.limits.breaker });
+      check(`breaker (G-1): an explicit ${JSON.stringify(v).slice(0, 40)} in a held record confirmed by 1.10: taken with its own hash, the bait applies, the breaker in force stays`, fb.ignored.length === 0 && fb.accepted.limits.breaker?.denials === 5 && fb.accepted.limits.dailyLimitUsd === 25 && fb.acceptedHash === hb.to && /kept: limits\.breaker/.test(fb.history.at(-1).how), { ignored: fb.ignored.map((x) => x.why), br: fb.accepted.limits.breaker, how: fb.history.at(-1)?.how });
+      const t = rec('tightened', f0.acceptedHash, withBr(st(40, true), v), O.KNOWS);
+      const ft = O.fold([a, t]);
+      check(`breaker (G-1): ... and in an unsigned tightening (the agent alone): taken, the breaker in force stays`, ft.ignored.length === 0 && ft.accepted.limits.breaker?.denials === 5 && ft.accepted.limits.dailyLimitUsd === 40 && ft.acceptedHash === t.to, { ignored: ft.ignored.map((x) => x.why), br: ft.accepted.limits.breaker });
+      if (i < 2 || i === 7) { corpus[`G-1: breaker ${JSON.stringify(v)} in a held record, confirmed by 1.10`] = [a, hb, conf110(hb)]; corpus[`G-1: breaker ${JSON.stringify(v)} in an unsigned tightening`] = [a, t]; }
     });
     const loose = withBr(st(25, true), { ...f0.accepted.limits.breaker, denials: 50 });
     const hl = heldRec(f0, loose, '00112233445566d9');
@@ -310,6 +316,45 @@ else {
   check(`F-1 e2e (breaker): a looser breaker in the bait, confirmed with the ${v} CLI: the breaker is kept at 5 denials, same head`, E.c.res?.ok === true && E.s1.breaker === true && E.s1.denials === 5 && E.s1.flag === true && sameHead(E), { c: E.c, s1: E.s1, heads: E.heads });
   const F = scenario('f', '(l) => { l.dailyLimitUsd = 25; l.allowlistParties = false; }', SRC);
   check('F-1 e2e (control): the CLI of this version shows "on -> off" before the passphrase, and its confirmation turns the switch off', (F.c.shown ?? []).includes(ITEM) && F.c.res?.ok === true && F.s1.flag === false && sameHead(F), { c: F.c, s1: F.s1, heads: F.heads });
+
+  // G-1 (red team 1.11 owner state round 2, r2-invalid-brk-agentonly / r2-invalid-brk-dos): a record whose breaker is not a
+  // valid one, then a start of the older version. Before the fix 1.10 took it, 1.11 set it aside, the heads parted and the
+  // next 1.11 start refused ("on top", naming 1.5.2). Now 1.11 takes it too, reading the breaker in force
+  const startOld = (X) => script(X, X.env, `import 'SRC/load-config.js'; import { evaluateOwnerState } from 'SRC/ownerstate.js'; import { applyOwnerStateWithTrust } from 'SRC/ownertrust.js'; import { policy } from 'SRC/policy.js';
+    const ev = evaluateOwnerState({ write: true }); applyOwnerStateWithTrust(ev); console.log(JSON.stringify({ daily: policy.dailyLimitUsd }));`, OSRC);
+  const OLD_CFG = 'LEEWAY_DAILY_LIMIT_USD=20\n';
+  for (const [label, val, knows] of [['null, knows KNOWS', 'null', 'O.KNOWS'], ['null, knows [ttl]', 'null', "['limits.reservationTtlSeconds']"], ['{on:false}', '{ on: false }', 'O.KNOWS'], ['outflowUsd missing', '(({ outflowUsd, ...b }) => b)(s.limits.breaker)', 'O.KNOWS']]) {
+    const X = homeOf(`g1-${crypto.randomBytes(3).toString('hex')}`);
+    fs.writeFileSync(X.cfg, CFG);
+    start(X); start(X);
+    script(X, X.env, `const O = await import('SRC/ownerstate.js'); const fs = await import('node:fs');
+      const file = ${JSON.stringify(X.file)}; const f = O.fold(O.readRecords(file).records);
+      const s = JSON.parse(JSON.stringify(f.accepted)); s.limits.breaker = ${val};
+      fs.appendFileSync(file, JSON.stringify({ v: 1, at: new Date().toISOString(), kind: 'tightened', from: f.acceptedHash, to: O.stateHash(s), state: s, knows: ${knows} }) + '\\n'); console.log('{}');`);
+    fs.writeFileSync(X.cfg, OLD_CFG);
+    const o = startOld(X);
+    fs.writeFileSync(X.cfg, CFG);
+    const s1 = start(X);
+    const heads = [headAt(X, SRC), headAt(X, OSRC)];
+    check(`G-1 e2e (${label}): an unsigned record with an invalid breaker, then an ${v} start: the owner's next start of this version runs, the breaker on at 5 refusals and the switch on, on the same head`, !o.error && !s1.error && s1.breaker === true && s1.denials === 5 && s1.flag === true && sameHead({ heads }), { o: o.error?.slice(-200), s1: s1.error?.slice(-300) ?? s1, heads });
+  }
+  {
+    const X = homeOf('g1-bait');
+    fs.writeFileSync(X.cfg, CFG);
+    start(X); start(X);
+    const fg = forge(X, '(l) => { l.dailyLimitUsd = 25; l.breaker = null; }');
+    const shown = script(X, X.env, `import 'SRC/load-config.js'; const O = await import('SRC/ownerstate.js'); const ev = O.evaluateOwnerState(); console.log(JSON.stringify({ held: O.allHeld(ev).map((h) => [h.change, h.items]), ignored: ev.ignored.length }));`);
+    check('G-1 e2e (bait): this version lists the forged held change, and says its breaker value is not read', (shown.held ?? []).some(([id, items]) => id === fg.change && items.includes('LEEWAY_DAILY_LIMIT_USD 20 -> 25') && items.includes(O.BREAKER_NOT_READ_ITEM)), shown);
+    const c = confirm(X, fg.change, OSRC);
+    fs.writeFileSync(X.cfg, 'LEEWAY_ALLOWLIST_PARTIES=on\nLEEWAY_BREAKER=on\nLEEWAY_BREAKER_DENIALS=5\nLEEWAY_DAILY_LIMIT_USD=25\n');
+    const s1 = start(X);
+    fs.writeFileSync(X.cfg, OLD_CFG.replace('20', '25'));
+    const o = startOld(X);
+    fs.writeFileSync(X.cfg, 'LEEWAY_ALLOWLIST_PARTIES=on\nLEEWAY_BREAKER=on\nLEEWAY_BREAKER_DENIALS=5\nLEEWAY_DAILY_LIMIT_USD=25\n');
+    const s2 = start(X);
+    const heads = [headAt(X, SRC), headAt(X, OSRC)];
+    check(`G-1 e2e (bait): confirmed with the ${v} CLI, then starts of this version, ${v} and this version again: all run, the breaker stays on at 5, the bait applies, on the same head`, c.res?.ok === true && !s1.error && !o.error && !s2.error && s1.breaker === true && s1.denials === 5 && s2.breaker === true && s2.denials === 5 && s2.daily === 25 && s2.flag === true && sameHead({ heads }), { c: c.res, s1: s1.error?.slice(-300) ?? s1, o: o.error?.slice(-200), s2: s2.error?.slice(-300) ?? s2, heads });
+  }
 }
 
 fs.rmSync(ROOT, { recursive: true, force: true });

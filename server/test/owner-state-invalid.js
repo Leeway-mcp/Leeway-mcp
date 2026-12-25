@@ -237,7 +237,7 @@ if (process.platform === 'win32') {
     console.log('{}');`);
   const s = await serve(H.env, [{ name: 'my_budget', arguments: {} }]);
   const m = (s.err.match(/refusing to start[^\n]*/) ?? [''])[0];
-  check('a change 1.5.2 recorded on top of such a record: the start refuses, names the record, and advises `owner-state reset` only', !s.ok && /missing from it; it also holds 1 record\(s\)[^)]*limits\.dailyLimitUsd\), which this version ignores and an older Leeway \(1\.5\.2( or 1\.5\.3)?\) may not/.test(m) && /Stop running Leeway 1\.5\.2( or 1\.5\.3)? on this state folder, then run `leeway-mcp owner-state reset`/.test(m) && !/from a backup, or/.test(m), m || s.err.slice(-500) || JSON.stringify(r));
+  check('a change 1.5.2 recorded on top of such a record: the start refuses, names the record and an older Leeway (1.10 or earlier, red team 1.11 round 2 G-1), and advises `owner-state reset` only', !s.ok && /missing from it; it also holds 1 record\(s\)[^)]*limits\.dailyLimitUsd\), which this version ignores and an older Leeway \(1\.10 or earlier\) may not/.test(m) && /Stop running Leeway 1\.10 or earlier on this state folder, then run `leeway-mcp owner-state reset`/.test(m) && !/Leeway 1\.5\.2/.test(m) && !/from a backup, or/.test(m), m || s.err.slice(-500) || JSON.stringify(r));
 }
 
 /* ---------- 7. the set-aside, review r4: a hard link (R4-1), tmp files (R4-2), a double failure (R4-3), a newline (R4-4) ---------- */
