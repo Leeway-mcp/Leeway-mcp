@@ -80,6 +80,30 @@ export function heroModel(me, now) {
   }
 }
 
+/**
+ * What a non-holder sees first on the Crew tab: Wallet Watch, which works on the free tier without the token.
+ * The pass (and its holding requirement) follows as a second section. null when the pass is already on, counting
+ * down or paused (the hero is what matters then), and in the pre-launch preview (Watch is not open yet).
+ * -> { kicker, title, line, alerts: string[], free: string, cta } | null
+ */
+export function watchLeadModel(me) {
+  if (!me || me.preview) return null;
+  const p = me.pass || {};
+  if (p.granted || ['active', 'grace', 'paused'].includes(p.state) || (p.state === 'pending' && p.activeAt)) return null;
+  const f = me.perks?.free || {};
+  const free = Number(f.wallets) > 0 && Number(f.chains) > 0
+    ? `Free: ${plural(Number(f.wallets), 'wallet')} on ${plural(Number(f.chains), 'chain')}. No token needed.`
+    : 'The free tier needs no token.';
+  return {
+    kicker: 'Wallet Watch',
+    title: 'Know when a wallet is at risk',
+    line: 'Watch a wallet and Leeway sends you a Telegram alert, with a fix link, the moment something risky happens on it.',
+    alerts: ['An unlimited approval, or one to a brand-new contract', 'A large outflow', 'Address poisoning and known drainers'],
+    free,
+    cta: 'Watch a wallet',
+  };
+}
+
 /** Threshold progress rows (window minimum first: that is what the pass uses). */
 export function progressModel(me) {
   const p = me?.pass || {};

@@ -102,6 +102,16 @@ try {
     if (['active', 'pending', 'none'].includes(s)) await p.shot(`pass-${s}-full`, true);
   }
 
+  // a non-holder sees Wallet Watch first; the pass and its holding rule come second
+  await p.go('s=none');
+  check('pass/none: Wallet Watch leads, above the pass', await p.ev(`(() => { const l = document.querySelector('[data-role="watch-lead"]'); const hr = document.querySelector('.cw-hero'); return !!l && !!hr && !!(l.compareDocumentPosition(hr) & Node.DOCUMENT_POSITION_FOLLOWING) && /No token needed/.test(l.textContent) && !/\$LEEWAY/.test(l.textContent); })()`));
+  check('pass/none: the pass is a second section (no ring, ghost join button, one gold button)', await p.ev(`document.querySelector('.cw-hero').classList.contains('cw-hero--second') && getComputedStyle(document.querySelector('.cw-hero__ring')).display === 'none' && document.querySelector('[data-role="join"]').classList.contains('cw-btn--ghost') && document.querySelectorAll('.scr-crew .cw-btn--gold').length === 1`));
+  check('pass/none: the Telegram main button offers "Watch a wallet"', await p.ev('window.__crew.rec.main.some((m) => m.show && m.text === "Watch a wallet")'));
+  await p.ev(click('[data-role="watch-lead-cta"]'));
+  check('pass/none: "Watch a wallet" opens Wallet Watch', await p.until('document.querySelector(\'.cw-seg__btn[data-sub="watch"]\')?.getAttribute("aria-selected") === "true"', 3000));
+  await p.go('s=active');
+  check('pass/active: no Wallet Watch lead for crew', await p.ev('!document.querySelector(\'[data-role="watch-lead"]\')'));
+
   await p.go('s=pending');
   const c1 = await p.ev(txt('[data-role="clock"]')); await sleep(1300); const c2 = await p.ev(txt('[data-role="clock"]'));
   check('pending: the big clock ticks every second', /^\d+:\d\d:\d\d$/.test(c1) && c1 !== c2, `${c1} -> ${c2}`);

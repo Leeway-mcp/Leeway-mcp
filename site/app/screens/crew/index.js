@@ -5,11 +5,11 @@
 import { ICONS, clear, h, icon, s } from './dom.js';
 import {
   alertKind, allowanceModel, chainChoices, clockParts, fmtAgo, fmtLeft, fmtUtc, heroModel, isAddress, pausedLabel,
-  perkRows, plural, profileStatus, progressModel, safeLink, subOf,
+  perkRows, plural, profileStatus, progressModel, safeLink, subOf, watchLeadModel,
 } from './view.js';
 import { createDigestCard } from '../settings/digest-card.js';
 
-export const meta = Object.freeze({ id: 'crew', title: 'Crew Pass', icon: 'shield', iconPaths: ICONS.shield, order: 40, needs: Object.freeze(['auth']) });
+export const meta = Object.freeze({ id: 'crew', title: 'Crew Pass', icon: 'crew', iconPaths: ICONS.crew, order: 40, needs: Object.freeze(['auth']) });
 
 const TABS = [
   { id: 'pass', label: 'Pass', ico: ICONS.shield },
@@ -118,8 +118,12 @@ export function mount(root, ctx) {
   function renderPass() {
     const g = gate(['me']); if (g) return g;
     const me = st.me; const hero = heroModel(me, now());
+    // a non-holder sees what works for free first (Wallet Watch); the pass and its holding rule come second
+    const lead = watchLeadModel(me);
     return h('div.cw-stack', {}, [
-      heroCard(hero, me),
+      lead ? watchLeadCard(lead) : null,
+      lead ? h('div.cw-split', {}, [h('p.cw-eyebrow.cw-mono', { text: 'Optional · Crew Pass' }), h('p.cw-dim.cw-small', { text: 'More watches and hosted alerts for people who hold the token. Nothing above needs it.' })]) : null,
+      heroCard(hero, me, !!lead),
       me.open && !me.preview ? progressCard(me) : null,
       me.open && !me.preview ? walletsCard(me) : null,
       perksCard(me),
@@ -129,7 +133,18 @@ export function mount(root, ctx) {
     ]);
   }
 
-  function heroCard(m, me) {
+  function watchLeadCard(m) {
+    return h('section.cw-card.cw-lead', { data: { role: 'watch-lead' } }, [
+      h('p.cw-eyebrow.cw-mono', {}, [icon(ICONS.eye, 'cw-lead__ico'), m.kicker]),
+      h('h1.cw-lead__t', { text: m.title }),
+      h('p.cw-lead__line', { text: m.line }),
+      h('ul.cw-lead__list', {}, m.alerts.map((a) => h('li', {}, [icon(ICONS.bell, 'cw-lead__bul'), h('span', { text: a })]))),
+      h('button.cw-btn.cw-btn--gold', { attrs: { type: 'button' }, data: { role: 'watch-lead-cta' }, on: { click: () => show('watch', true) } }, [icon(ICONS.eye), m.cta]),
+      h('p.cw-dim.cw-small', { text: m.free }),
+    ]);
+  }
+
+  function heroCard(m, me, second = false) {
     const ring = s('svg.cw-ring', { attrs: { viewBox: '0 0 160 160', 'aria-hidden': 'true' } }, [
       s('defs', {}, [s('linearGradient', { attrs: { id: 'cwGold', x1: '0', y1: '0', x2: '1', y2: '1' } }, [
         s('stop', { attrs: { offset: '0', 'stop-color': '#fff2c4' } }), s('stop', { attrs: { offset: '.5', 'stop-color': '#e7b94f' } }), s('stop', { attrs: { offset: '1', 'stop-color': '#8a5a17' } }),
@@ -145,13 +160,13 @@ export function mount(root, ctx) {
     } else {
       center.append(icon(m.tone === 'crew' ? ICONS.shield : m.tone === 'paused' ? ICONS.lock : ICONS.shield, `cw-emblem cw-emblem--${m.tone}`));
     }
-    const card = h(`section.cw-card.cw-hero.cw-hero--${m.tone}`, {}, [
+    const card = h(`section.cw-card.cw-hero.cw-hero--${m.tone}${second ? '.cw-hero--second' : ''}`, {}, [
       h('div.cw-hero__glow', { attrs: { 'aria-hidden': 'true' } }),
       h('p.cw-eyebrow.cw-mono', { text: m.kicker }),
       h('h1.cw-hero__t', {}, [h('span.cw-serif.cw-gold', { text: m.title })]),
       h('div.cw-hero__ring', {}, [ring, center]),
       h('p.cw-hero__line', { text: m.line }),
-      m.cta === 'link' ? joinBlock(me) : null,
+      m.cta === 'link' ? joinBlock(me, second) : null,
       m.cta === 'more' ? h('div.cw-row', {}, [
         h('button.cw-btn.cw-btn--ghost', { attrs: { type: 'button' }, on: { click: () => show('watch', true) } }, [icon(ICONS.eye), 'Wallet Watch']),
         h('button.cw-btn.cw-btn--ghost', { attrs: { type: 'button' }, on: { click: () => joinNow() } }, [icon(ICONS.plus), 'Link another']),
@@ -165,11 +180,11 @@ export function mount(root, ctx) {
     return card;
   }
 
-  function joinBlock(me) {
+  function joinBlock(me, second = false) {
     const busy = st.busy.has('join');
     const j = st.joined;
     return h('div.cw-join', {}, [
-      h('button.cw-btn.cw-btn--gold', { attrs: { type: 'button', disabled: busy }, data: { role: 'join' }, on: { click: () => joinNow() } }, [icon(ICONS.wallet), busy ? 'Getting your link…' : (st.me?.wallets?.length ? 'Link another wallet' : 'Link a wallet')]),
+      h(`button.cw-btn.${second ? 'cw-btn--ghost.cw-btn--wide' : 'cw-btn--gold'}`, { attrs: { type: 'button', disabled: busy }, data: { role: 'join' }, on: { click: () => joinNow() } }, [icon(ICONS.wallet), busy ? 'Getting your link…' : (st.me?.wallets?.length ? 'Link another wallet' : 'Link a wallet')]),
       j?.error ? h('p.cw-note.cw-note--bad', { text: j.error }) : null,
       j?.url ? h('div.cw-note', {}, [
         h('p', { text: `Your one-time link opened in the browser. It works once, for ${fmtLeft(j.expiresAt - j.at) || 'a few minutes'}, for this Telegram account only.` }),
@@ -431,7 +446,9 @@ export function mount(root, ctx) {
   function syncMainButton() {
     if (typeof tg.mainButton !== 'function') return;
     const want = st.sub === 'pass' && st.me && heroModel(st.me, now()).cta === 'link' && !st.busy.has('join');
-    if (want) { tg.mainButton({ text: st.me.wallets?.length ? 'Link another wallet' : 'Link a wallet', onClick: joinNow, show: true }); mainOn = true; }
+    const lead = st.sub === 'pass' && st.me ? watchLeadModel(st.me) : null;
+    if (lead) { tg.mainButton({ text: lead.cta, onClick: () => show('watch', true), show: true }); mainOn = true; }
+    else if (want) { tg.mainButton({ text: st.me.wallets?.length ? 'Link another wallet' : 'Link a wallet', onClick: joinNow, show: true }); mainOn = true; }
     else if (mainOn) { tg.mainButton({ show: false }); mainOn = false; }
   }
 

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   alertKind, allowanceModel, chainChoices, clockParts, fmtAgo, fmtLeft, fmtUtc, heroModel, isAddress, pausedLabel,
-  perkRows, profileStatus, progressModel, safeLink, subOf, SUBS,
+  perkRows, profileStatus, progressModel, safeLink, subOf, SUBS, watchLeadModel,
 } from '../view.js';
 import { meta } from '../index.js';
 import { CONFIG, PERKS, meFor, watchesFor } from './fixtures.js';
@@ -36,6 +36,12 @@ check('hero paused: perks off, watches paused not deleted, link CTA', tone('paus
 check('hero granted pass: crew with an end date', tone('granted').tone === 'crew' && /Crew perks are on until/.test(tone('granted').line) && tone('granted').clockLabel === 'Granted pass ends in');
 check('hero none / preview / closed', tone('none').title === 'Join the crew' && tone('preview').tone === 'preview' && tone('preview').cta === null && tone('closed').tone === 'closed');
 check('hero lines take the threshold and window from the API answer', tone('pending').line.includes(`${CONFIG.threshold} $LEEWAY`) && tone('pending').line.includes(`${CONFIG.windowHours} hours`));
+
+/* non-holders: Wallet Watch first, the pass second */
+const lead = (s) => watchLeadModel(meFor(s, NOW));
+check('watch lead: shown to non-holders (no wallet, linked below the threshold, not open yet)', !!lead('none') && !!lead('below') && !!lead('closed'));
+check('watch lead: not for crew, grace, paused, a countdown, a granted pass, or the preview', ['active', 'grace', 'paused', 'pending', 'granted', 'preview'].every((s) => lead(s) === null));
+check('watch lead: free tier from the API, no token, no threshold in it', lead('none').free === `Free: ${PERKS.free.wallets === 1 ? '1 wallet' : `${PERKS.free.wallets} wallets`} on ${PERKS.free.chains === 1 ? '1 chain' : `${PERKS.free.chains} chains`}. No token needed.` && !/\$LEEWAY|\bhold/i.test(JSON.stringify(lead('none'))));
 
 /* progress */
 const pm = progressModel(meFor('grace', NOW));

@@ -52,6 +52,8 @@ export const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChil
 export const icon = (paths, cls = '') => s(`svg.ico${cls ? `.${cls}` : ''}`, { attrs: { viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' } }, paths.map((d) => s('path', { attrs: { d } })));
 
 export const ICONS = {
+  // the Crew tab mark: people, not a second shield (Check is the shield)
+  crew: ['M9 5.3a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4Z', 'M3.5 19a5.5 5.5 0 0 1 11 0', 'M15.5 5.6a3 3 0 0 1 0 5.8', 'M17.5 14a5 5 0 0 1 3 5'],
   shield: ['M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6Z', 'm8.8 12.2 2.3 2.3 4.3-4.6'],
   eye: ['M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12Z', 'M12 14.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6Z'],
   bell: ['M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2h-15Z', 'M10 20.5a2.2 2.2 0 0 0 4 0'],
