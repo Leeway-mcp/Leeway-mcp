@@ -69,6 +69,7 @@ check('startParamOf: the link form of a route, or null', startParamOf('home', ['
   check('the bot refuses forms only the app uses (local check refs, days, merchants): it never builds them', !L.validParam('home__c__deadbeef') && !L.validParam('home__d__20270110') && !L.validParam('home__m__api_merchant_dev'));
 }
 
+check('an Owner Console v2 pairing (lc2_ + 196) -> console, marked as a pairing', JSON.stringify(parseStart('lc2_' + 'A'.repeat(196))) === JSON.stringify({ id: 'console', sub: [], pairing: true }) && parseStart('lc2_' + 'A'.repeat(195)) === null);
 check('older links still open: console__approvals -> Console, game -> Break the Limit (#/play)', J(parseStart('console__approvals')) === J({ id: 'console', sub: [] }) && J(parseStart('game')) === J({ id: 'play', sub: [] }) && parseStart('game__x') === null);
 check('the More tools open by startapp (policy, merchants, verify)', ['policy', 'merchants', 'verify'].every((id) => J(parseStart(id)) === J({ id, sub: [] })));
 

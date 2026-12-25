@@ -15,11 +15,13 @@
 //   console | check | daily | play | more | burns | receipts | about | policy | merchants | verify
 //   console__<anything>           an older Console link (console__approvals)  -> #/console
 //   game                          the old Break the Limit link              -> #/play
-//   lc1_<218 characters>          an Owner Console pairing string           -> #/console (the console screen reads
-//                                 the string itself from the raw initData; the shell's startParam stops at 64)
+//   lc2_<196 characters>          an Owner Console pairing string (v2)      -> #/console
+//   lc1_<218 characters>          an old v1 pairing string                  -> #/console (which says to update leeway-mcp)
+//                                 the console screen reads the string itself from the raw initData; the shell's
+//                                 startParam stops at 64
 
 export const PARAM_MAX = 64;
-const LC1 = /^lc1_[A-Za-z0-9_-]{218}$/;
+const LC1 = /^(?:lc2_[A-Za-z0-9_-]{196}|lc1_[A-Za-z0-9_-]{218})$/;
 const HEX16 = /^[0-9a-f]{16}$/;
 const HEX8 = /^[0-9a-f]{8}$/;
 const DAY = /^(\d{4})(\d{2})(\d{2})$/;

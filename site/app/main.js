@@ -32,9 +32,9 @@ const shell = createShell({
   els: { stage: $('#stage'), tabsEl: $('#tabs'), sheetHost: $('#sheets'), toastHost: $('#toasts'), mainHost: $('#mainbtn') },
 });
 
-/* ── where to start: Telegram's start parameter (screens/home/deeplink.js: startapp=crew__watch, home__a__<ref>, lc1_…), the hash, or Home ── */
+/* ── where to start: Telegram's start parameter (screens/home/deeplink.js: startapp=crew__watch, home__a__<ref>, lc2_…), the hash, or Home ── */
 function startRoute() {
-  // resolveStart reads an Owner Console pairing (startapp=lc1_…, 222 characters) from the raw initData, since
+  // resolveStart reads an Owner Console pairing (startapp=lc2_…, 200 characters; an old lc1_ too) from the raw initData, since
   // core/tg.js's startParam stops at 64; anything it does not know opens Home
   const dl = resolveStart({ startParam: tg.startParam, initData: tg.initData, registry });
   if (dl) return parseRoute(dl.path, registry, ALIASES);
