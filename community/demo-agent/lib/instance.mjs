@@ -20,6 +20,7 @@ import { installNetGuard, loopbackEndpoint } from './netguard.mjs';
 import { createDemoFetch, CHAIN_ID } from './merchants.mjs';
 import { createSettlement } from './settlement.mjs';
 import { runScript, summarize } from './script.mjs';
+import { createPairing } from './pairing.mjs';
 
 export const MACHINE_LABEL = 'Leeway demo agent';
 export const DEMO_LIMITS = Object.freeze({
@@ -98,7 +99,8 @@ async function main() {
   const store = await src('ownerconsole/store.js');
   const wire = await src('ownerconsole/wire.js');
   const link = await src('ownerconsole/link.js');
-  if (wire.PAIR_V !== 2) return fail('version', 'this leeway-mcp tree does not speak Owner Console pairing v2');
+  let pairing;
+  try { pairing = createPairing({ link, store, wire }); } catch (e) { return fail('version', e.message); }
   const { createServer, ctx: toolCtx } = await src('tools.js');
   toolCtx.x402Fetch = demo.fetch;
   const { Client } = await esmOf('@modelcontextprotocol/sdk/client/index.js');
@@ -141,23 +143,23 @@ async function main() {
   process.on('disconnect', () => finish(0, 'supervisor'));
 
   /* ---- pairing (the same calls as `leeway-mcp console pair --approve full --max-usd N`) ---- */
-  send({ t: 'phase', phase: 'pairing' });
-  const o = await link.openPairing({ label: null, appLink: null });
-  const pend = store.readPending();
-  mbox = pend.mbox; tok = pend.tok;
+  // every pairing call goes through lib/pairing.mjs (one adapter per Owner Console pairing version)
+  send({ t: 'phase', phase: 'pairing', flow: pairing.flow, pairV: pairing.version });
+  const o = await pairing.open();
+  mbox = o.mbox; tok = o.tok;
   send({ t: 'pairing', pairing: o.pairing, exp: o.exp, machine: o.machine });
-  let hello;
-  try { hello = await link.awaitHello({ waitS: 20, onCommit: () => send({ t: 'phase', phase: 'committed' }) }); } catch (e) { send({ t: 'error', code: 'pair_expired', message: e.message }); return finish(1, 'pair_expired'); }
+  let hello, device, machineCode;
+  try { ({ hello, device, machineCode } = await pairing.awaitPhone({ waitS: 20, onCommit: () => send({ t: 'phase', phase: 'committed' }) })); } catch (e) { send({ t: 'error', code: 'pair_expired', message: e.message }); return finish(1, 'pair_expired'); }
   if (ending) return;
   // the terminal step: Leeway asks the owner to type the code shown on the phone. In the demo the visitor types it into
   // the demo terminal on the same screen; one try, as in the terminal
-  send({ t: 'phase', phase: 'code', device: { id: hello.dev.slice(0, 8), label: hello.phoneLabel, fingerprint: hello.fingerprint } });
-  const code = await new Promise((ok) => { codeWaiter = ok; const t = setTimeout(() => ok(''), Math.max(1000, pend.exp - Date.now())); t.unref?.(); });
+  send({ t: 'phase', phase: 'code', device, machineCode: machineCode || null });
+  const code = await new Promise((ok) => { codeWaiter = ok; const t = setTimeout(() => ok(''), Math.max(1000, Number(o.exp) - Date.now())); t.unref?.(); });
   codeWaiter = null;
   if (ending) return;
   if (!code) { send({ t: 'error', code: 'pair_expired', message: 'the pairing expired before the code was typed' }); return finish(1, 'pair_expired'); }
   try {
-    await link.completePairing(hello, { code, signer, approve: { mode: 'full', maxUsd: cfg.approveMaxUsd } });
+    await pairing.confirm(hello, { code, signer, maxUsd: cfg.approveMaxUsd });
   } catch (e) { send({ t: 'error', code: /does not match/.test(e.message) ? 'code_mismatch' : 'pair_failed', message: e.message }); return finish(1, 'pair_failed'); }
   send({ t: 'phase', phase: 'paired', rule: { mode: 'full', maxUsd: cfg.approveMaxUsd } });
   emit({ kind: 'demo', status: 'info', text: `Paired. Your phone can approve held requests up to $${cfg.approveMaxUsd} each with its PIN, deny, and STOP.` });

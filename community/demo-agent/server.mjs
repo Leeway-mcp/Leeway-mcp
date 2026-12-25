@@ -6,7 +6,7 @@
 //   DEMO_AGENT_KEY       required, 24+ characters: the bearer key the crew service sends (CREW_DEMO_AGENT_KEY there)
 //   DEMO_MCP_DIR         required: a leeway-mcp server/ folder with the Owner Console pairing v2 and its node_modules
 //   DEMO_RELAY_URL       required: the relay's machine side on loopback, http://127.0.0.1:<crew port>/app-api/console/v1
-//   DEMO_AGENT_PORT      default 8791 (always 127.0.0.1)
+//   DEMO_AGENT_PORT      default 8792 (always 127.0.0.1; the crew service has 8791)
 //   DEMO_DATA_DIR        default ./demo-data (instance folders under instances/, emptied at start)
 //   DEMO_MAX_INSTANCES   default 6;  DEMO_TTL_MIN default 20;  DEMO_APPROVE_MAX_USD default 10
 //   DEMO_SETTLEMENT      simulated (default) | base-sepolia (reserved, refused: see DEPLOY.md)
@@ -27,7 +27,7 @@ try { loopbackEndpoint(env.DEMO_RELAY_URL); } catch (e) { die(`DEMO_RELAY_URL: $
 const settlement = String(env.DEMO_SETTLEMENT || 'simulated');
 if (!SETTLEMENTS.includes(settlement)) die(`DEMO_SETTLEMENT must be one of ${SETTLEMENTS.join(', ')}`);
 if (settlement !== 'simulated') die('DEMO_SETTLEMENT=base-sepolia is reserved and not implemented (DEPLOY.md, "Testnet mode")');
-const port = Number(env.DEMO_AGENT_PORT || 8791);
+const port = Number(env.DEMO_AGENT_PORT || 8792);
 const num = (v, d) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : d);
 
 const sup = createSupervisor({

@@ -19,6 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { PAIRING_VERSIONS, PAIRING_STRING_RE, MACHINE_CODE_RE } from './pairing.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const INSTANCE_ENTRY = path.join(HERE, 'instance.mjs');
@@ -45,13 +46,14 @@ function windowCounter(now) {
   };
 }
 
-/** Checks a leeway-mcp tree: it must have the Owner Console with pairing v2. Returns its absolute path or throws. */
+/** Checks a leeway-mcp tree: it must have the Owner Console with a pairing version lib/pairing.mjs knows (v2). Returns its absolute path or throws. */
 export function checkMcpDir(dir) {
   const d = path.resolve(String(dir || ''));
   const need = ['package.json', 'src/tools.js', 'src/ownerconsole/link.js', 'src/ownerconsole/wire.js', 'node_modules/viem/package.json', 'node_modules/@modelcontextprotocol/sdk/package.json'];
   for (const f of need) if (!fs.existsSync(path.join(d, f))) throw new Error(`DEMO_MCP_DIR=${d} is not a leeway-mcp tree with the Owner Console (missing ${f})`);
   const w = fs.readFileSync(path.join(d, 'src/ownerconsole/wire.js'), 'utf8');
-  if (!/export const PAIR_V\s*=\s*2\b/.test(w)) throw new Error(`DEMO_MCP_DIR=${d}: its Owner Console is not pairing v2 (PAIR_V = 2)`);
+  const v = Number(/export const PAIR_V\s*=\s*(\d+)\b/.exec(w)?.[1]);
+  if (!PAIRING_VERSIONS.includes(v)) throw new Error(`DEMO_MCP_DIR=${d}: its Owner Console pairing is v${v || '?'}; the demo knows v${PAIRING_VERSIONS.join(', v')} (lib/pairing.mjs)`);
   return d;
 }
 
@@ -83,6 +85,8 @@ export function createSupervisor(o) {
       id: x.id, phase: x.phase, startedAt: x.startedAt, expiresAt: x.expiresAt, endedAt: x.endedAt ?? null, why: x.why ?? null,
       pairing: !x.endedAt && ['pairing', 'committed'].includes(x.phase) ? x.pairing : null, pairExp: x.pairExp ?? null,
       device: x.device ?? null, rule: x.rule ?? null, codeTried: x.codeTries > 0,
+      // how this pairing version confirms (lib/pairing.mjs): who shows a code to whom; machineCode only while it is asked for
+      flow: x.flow ?? { phoneCode: true, machineCode: false, v: null }, machineCode: !x.endedAt && x.phase === 'code' ? x.machineCode ?? null : null,
       events: ev.slice(-L.eventsKept), lastSeq: x.events.at(-1)?.seq ?? 0,
       summary: x.summary ?? null, error: x.error ?? null,
       machine: { label: 'Leeway demo agent' }, demo: true,
@@ -142,10 +146,13 @@ export function createSupervisor(o) {
     tail(child.stdout); tail(child.stderr);
     child.on('message', (m) => {
       if (!m || typeof m !== 'object') return;
-      if (m.t === 'pairing' && typeof m.pairing === 'string' && /^lc2_[A-Za-z0-9_-]{196}$/.test(m.pairing)) { x.pairing = m.pairing; x.pairExp = Number(m.exp) || null; x.phase = 'pairing'; }
+      if (m.t === 'pairing' && typeof m.pairing === 'string' && PAIRING_STRING_RE.test(m.pairing)) { x.pairing = m.pairing; x.pairExp = Number(m.exp) || null; x.phase = 'pairing'; }
       else if (m.t === 'phase' && typeof m.phase === 'string') {
         x.phase = m.phase === 'ended' ? x.phase : m.phase;
+        if (m.phase === 'pairing' && m.flow && typeof m.flow === 'object') x.flow = { phoneCode: m.flow.phoneCode !== false, machineCode: m.flow.machineCode === true, v: Number(m.pairV) || null };
         if (m.phase === 'code' && m.device) x.device = { id: String(m.device.id ?? '').slice(0, 8), label: String(m.device.label ?? '').slice(0, 40), fingerprint: String(m.device.fingerprint ?? '').slice(0, 40) };
+        if (m.phase === 'code') x.machineCode = typeof m.machineCode === 'string' && MACHINE_CODE_RE.test(m.machineCode) ? m.machineCode : null;
+        if (m.phase === 'paired') x.machineCode = null;
         if (m.phase === 'paired') { x.rule = m.rule ?? null; clearTimeout(x.pairTimer); }
         if (m.phase === 'ended') x.why ||= String(m.why ?? 'ended').slice(0, 40);
       } else if (m.t === 'event' && m.e && typeof m.e === 'object') {
@@ -169,7 +176,7 @@ export function createSupervisor(o) {
     // answer once the pairing string exists (or the start failed)
     const until = now() + L.startWaitMs;
     while (!x.pairing && !x.endedAt && !x.error && now() < until) await new Promise((ok) => { x.waiters.push(ok); setTimeout(ok, 250).unref?.(); });
-    if (!x.pairing) { kill(x, 'start_failed'); throw new DemoError(502, 'start_failed', x.error?.message ? `The demo agent did not start: ${x.error.message}` : 'The demo agent did not start. Try again.'); }
+    if (!x.pairing) { log(`instance ${x.id.slice(0, 6)} did not start: ${x.error ? `${x.error.code}: ${x.error.message}` : 'no pairing string in time'}`); kill(x, 'start_failed'); throw new DemoError(502, 'start_failed', x.error?.message ? `The demo agent did not start: ${x.error.message}` : 'The demo agent did not start. Try again.'); }
     return view(x);
   }
   function mine(user) {

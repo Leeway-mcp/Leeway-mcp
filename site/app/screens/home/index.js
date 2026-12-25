@@ -15,6 +15,7 @@ import { h, icon, ICON_PATHS } from './dom.js';
 import { loadHome, readCheckHistory, readDailyRecord, dailyNumber, dayKey } from './feed.js';
 import { cardsOf, focusOf, greeting, left, ago, kindLabel, kindTone, VERDICT } from './model.js';
 import { dayOf, segToHost } from './deeplink.js';
+import { demoAgentCard } from './demo-card.js';
 
 export const meta = { id: 'home', title: 'Home', icon: 'sail', iconPaths: ICON_PATHS.lighthouse, order: 0, needs: [], tab: true, kicker: 'Your harbour' };
 const REFRESH_MS = 60_000;
@@ -118,6 +119,8 @@ export function mount(root, ctx) {
     if (!feed) { body.replaceChildren(header(), skeleton()); return; }
     const now = Date.now();
     const cards = cardsOf(feed, now);
+    // the live demo agent card goes right after the console card while nothing of the visitor's own is paired
+    const demo = demoAgentCard(feed); if (demo) cards.splice(1, 0, demo);
     body.replaceChildren(
       header(),
       focusEl(focusOf(feed, now)),

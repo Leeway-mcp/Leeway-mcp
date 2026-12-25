@@ -16,6 +16,7 @@ import { createDemoFetch, MERCHANTS, NETWORK, CHAIN_ID } from '../lib/merchants.
 import { summarize, SESSION_TERMS, BURST } from '../lib/script.mjs';
 import { createSupervisor, checkMcpDir, DEMO_LIMITS } from '../lib/supervisor.mjs';
 import { loopbackEndpoint } from '../lib/netguard.mjs';
+import { createPairing, PAIRING_VERSIONS } from '../lib/pairing.mjs';
 
 let failed = 0, passed = 0;
 const check = (name, ok, extra = '') => { console.log(`${ok ? '✓' : '✕'} ${name}${!ok && extra ? `  · ${String(extra).slice(0, 300)}` : ''}`); if (ok) passed++; else failed++; };
@@ -154,6 +155,7 @@ function fakeFork(behave = {}) {
   const st = sup.status('user-aaaaaaaa', 1);
   check('supervisor: status returns events after a seq; text is capped', st.events.length === 1 && st.events[0].seq === 2 && sup.status('user-aaaaaaaa').events[0].text.length === 300);
   check('supervisor: the pairing string is shown only while pairing', st.pairing === null);
+  check('supervisor: the flow defaults to v2 (the phone shows the code; no machine code)', st.flow.phoneCode === true && st.flow.machineCode === false && st.machineCode === null);
   const b = await sup.start('user-bbbbbbbb');
   check('supervisor: global cap on live instances', await throwsCode(() => sup.start('user-cccccccc'), 'busy'));
   // CPU and memory ceilings
@@ -213,6 +215,39 @@ function fakeFork(behave = {}) {
   hs.close();
   await Promise.all([sup.close(), sup2.close(), sup3.close(), sup4.close(), offS.close(), sup6.close()]);
   delete process.env.DEMO_AGENT_KEY_SHOULD_NOT_LEAK; delete process.env.CREW_BOT_TOKEN;
+}
+// ---- pairing adapter (lib/pairing.mjs: the only caller of link.js pairing functions) ----
+{
+  const calls = [];
+  const link = {
+    openPairing: async (o) => { calls.push(['open', o]); return { pairing: 'lc2_x', exp: 5, machine: { id: 'm' } }; },
+    awaitHello: async (o) => { calls.push(['hello', o.waitS]); o.onCommit?.(); return { dev: 'dev0123456789', phoneLabel: 'Phone', fingerprint: 'FP' }; },
+    completePairing: async (hello, o) => { calls.push(['complete', o]); },
+  };
+  const store = { readPending: () => ({ mbox: 'MB', tok: 'TK', exp: 9 }) };
+  const p = createPairing({ link, store, wire: { PAIR_V: 2 } });
+  const o = await p.open();
+  let committed = false;
+  const a = await p.awaitPhone({ waitS: 7, onCommit: () => { committed = true; } });
+  await p.confirm(a.hello, { code: 'ABCDE-FGHJK', signer: 'S', maxUsd: 10 });
+  check('pairing: v2 adapter opens with no label and no app link, hands over mailbox, token and the pending expiry', p.version === 2 && o.mbox === 'MB' && o.tok === 'TK' && o.exp === 9 && calls[0][1].label === null && calls[0][1].appLink === null);
+  check('pairing: v2 adapter reports the phone\'s device (id cut to 8) and no machine code', a.device.id === 'dev01234' && a.device.fingerprint === 'FP' && a.machineCode === null && committed && calls[1][1] === 7);
+  check('pairing: v2 confirm is `--approve full --max-usd N` with the demo owner\'s signer', calls[2][1].approve.mode === 'full' && calls[2][1].approve.maxUsd === 10 && calls[2][1].signer === 'S' && calls[2][1].code === 'ABCDE-FGHJK');
+  check('pairing: v2 flow: the phone shows the code, the machine none', p.flow.phoneCode === true && p.flow.machineCode === false);
+  check('pairing: an unknown pairing version is refused (v1, v3 until its adapter exists)', [1, 3, undefined].every((v) => { try { createPairing({ link, store, wire: { PAIR_V: v } }); return false; } catch (e) { return /pairing v/.test(e.message); } }) && PAIRING_VERSIONS.join() === '2');
+  // the supervisor passes a machine-shown code (v3-shaped instance) on to the page while it is asked for, validated
+  const fk = fakeFork();
+  const sup = createSupervisor({ mcpDir: '/nowhere', relayUrl: 'http://127.0.0.1:1/x', dataDir: path.join(tmp, 'supflow'), key: 'k'.repeat(32), log: () => {}, forkImpl: fk });
+  await sup.start('user-flowflow');
+  fk.kids[0].emit('message', { t: 'phase', phase: 'pairing', flow: { phoneCode: true, machineCode: true }, pairV: 3 });
+  fk.kids[0].emit('message', { t: 'phase', phase: 'code', device: { id: 'abcdefgh', label: 'p' }, machineCode: 'K7Q2-M9' });
+  const s1 = sup.status('user-flowflow');
+  fk.kids[0].emit('message', { t: 'phase', phase: 'code', device: { id: 'abcdefgh', label: 'p' }, machineCode: '<script>' });
+  const s2 = sup.status('user-flowflow');
+  fk.kids[0].emit('message', { t: 'phase', phase: 'paired', rule: { mode: 'full' } });
+  const s3 = sup.status('user-flowflow');
+  check('supervisor: a machine-shown code (v3 flow) reaches the page while the code is asked for; a malformed one does not; gone once paired', s1.flow.machineCode === true && s1.flow.v === 3 && s1.machineCode === 'K7Q2-M9' && s2.machineCode === null && s3.machineCode === null);
+  await sup.close();
 }
 check('checkMcpDir: a folder without the Owner Console pairing v2 is refused', await throwsCode(() => checkMcpDir(tmp), 'x') === false && (() => { try { checkMcpDir(tmp); return false; } catch (e) { return /not a leeway-mcp tree/.test(e.message); } })());
 check('limits: defaults stay under the relay\'s 10 pairings per network per minute', DEMO_LIMITS.startsPerMinute <= 10 && DEMO_LIMITS.ttlMs === 20 * 60_000);

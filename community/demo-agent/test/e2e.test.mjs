@@ -159,6 +159,7 @@ check(`summary: "${sum.line}"`, sum.paid?.count >= 6 && sum.held?.count === 1 &&
 const stState = await stateOf(phoneA, rcA);
 check('STOP: the phone\'s state shows spending stopped by the console', Boolean(stState?.stop) && /console/.test(String(stState.stop.by)), JSON.stringify(stState?.stop));
 check('network: no request left the instance except to the relay (merchant calls answered in process)', sum.network?.refused === 0 && sum.network?.merchant_calls > 0, JSON.stringify(sum.network));
+{ const u = [...supA._instances.values()].map((x) => x.usage).filter(Boolean); if (u.length) console.log(`  (instance usage after the script: ${u.map((x) => `${Math.round(x.rss / 1048576)} MB RSS, ${Math.round(x.cpuMs / 1000)} s CPU`).join('; ')})`); }
 
 /* ---------- 6. expiry: B's TTL (60 s) ends it, the folder and the mailbox go ---------- */
 const gone = await until(() => supB.status(UB)?.endedAt, 90_000, 250);

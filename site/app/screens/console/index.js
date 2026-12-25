@@ -7,6 +7,7 @@ import { support, parsePairing, isOldPairing, newKeys, makeCommit, openNonce, ma
 import { openKeystore, memoryKeystore, nextSeq } from './keystore.js';
 import { createRelayLink } from './link.js';
 import { createDemo, DEMO_PIN } from './demo.js';
+import { DEMO_ROUTE, startLiveDemo, demoWatcher, sendCode, endDemo, demoRibbon, demoTerminal, timelineCard, summaryCard, demoOver, demoEntry, addDemoView } from './livedemo.js';
 import { h, icon, usd, valueText, shortId, shortAddr, hhmm, ago, left, shown, holdable, swipeable, sheet, pinPad, reduced } from './ui.js';
 
 export const meta = { id: 'console', title: 'Console', icon: 'console', order: 10, needs: [], tab: true, kicker: 'Owner console' };
@@ -42,12 +43,13 @@ export function mount(root, ctx) {
   root.replaceChildren(scroll, layer, toastEl);
 
   const S = {
-    mode: 'boot', // boot | unsupported | welcome | pair | live | demo | gone
+    mode: 'boot', // boot | unsupported | welcome | pair | live | demo | gone | adddemo (the live demo next to an existing pairing)
     ks: null, rec: null, link: null, demo: null,
     state: null, stateAt: 0, status: { relay: 'unknown', online: null }, offline: globalThis.navigator?.onLine === false,
     cmds: new Map(), log: [], refused: null, stopCmd: null,
     clock: null, // offset to Leeway's clock, from signed states (protocol.js noteClock); commands use it for iat
     stack: [{ v: 'home' }], pair: null, relays: null, missing: [],
+    live: null, watch: null, // the live demo agent (livedemo.js): start state, status watcher
   };
   let alive = true, tick = null, toastT = 0;
   const view = () => S.stack[S.stack.length - 1];
@@ -77,19 +79,32 @@ export function mount(root, ctx) {
   }
 
   /* ───────── boot ───────── */
-  async function boot() {
+  // ignoreRoute: after a demo ends or is declined the hash may still say #/console/live-demo; that must not start one again
+  async function boot({ ignoreRoute = false } = {}) {
     const sup = await support().catch(() => ({ ok: false, missing: ['WebCrypto'] }));
     S.missing = sup.missing;
     const wcOk = !sup.missing.includes('WebCrypto P-256');
     S.ks = sup.ok ? await openKeystore() : null;
     if (!alive) return;
-    const sub = ctx?.route?.sub || [];
-    const fromLink = startParamOf(tg.initData);
+    const sub = ignoreRoute ? [] : ctx?.route?.sub || [];
+    const fromLink = ignoreRoute ? null : startParamOf(tg.initData);
     if (sub[0] === 'demo' && wcOk) return startDemo();
     if (!S.ks) { S.mode = 'unsupported'; return render(); }
     let recs = [];
     try { recs = await S.ks.list(); } catch { recs = []; }
-    const active = recs.find((r) => r.machineId === store.get('active')) || recs[0] || null;
+    // a live demo machine whose time is over (the app was closed while it ran) is forgotten here; the owner's own
+    // pairings always win over a demo one when nothing is marked active
+    for (const r of recs.filter((x) => x.demo && Number(x.demo.expiresAt) + 60_000 < Date.now())) { try { await S.ks.del(r.machineId); } catch { /* */ } if (store.get('active') === r.machineId) restoreActive(); }
+    recs = recs.filter((x) => !(x.demo && Number(x.demo.expiresAt) + 60_000 < Date.now()));
+    const own = recs.filter((r) => !r.demo);
+    const active = recs.find((r) => r.machineId === store.get('active')) || own[0] || recs[0] || null;
+    if (sub[0] === DEMO_ROUTE) {
+      const demoRec = recs.find((r) => r.demo);
+      if (demoRec) return startLive(demoRec);
+      // already paired: the demo machine is ADDED, never a silent switch; ask first
+      if (own.length) { S.rec = null; S.mode = 'adddemo'; S.addOwn = active && !active.demo ? active : own[0]; return render(); }
+      return beginLiveDemo();
+    }
     if (fromLink) { S.rec = active; return beginPair(fromLink); }
     if (active) return startLive(active);
     S.mode = 'welcome'; render();
@@ -108,7 +123,60 @@ export function mount(root, ctx) {
       onGone: () => { S.mode = 'gone'; render(); },
     });
     S.link.start();
+    if (rec.demo) watchDemo();
     render();
+  }
+  /* ───────── the live demo agent (livedemo.js): a real Leeway paired like the owner's own ───────── */
+  function watchDemo() {
+    if (S.watch) return;
+    let last = 0;
+    S.watch = demoWatcher({ api: ctx.api, onUpdate: (v) => {
+      if (S.pair?.live && v.device) S.pair.device = v.device;
+      if (S.pair?.live && v.error?.code && v.endedAt) { S.pair.step = 'error'; S.pair.err = v.error.code === 'code_mismatch' ? 'The code did not match, so nothing was paired. Start the demo again.' : 'The demo agent stopped before the pairing finished. Start it again.'; }
+      // a render at most every 400 ms (a burst of events), and never while a sheet (the PIN pad) is open
+      const t = Date.now(); if (t - last < 400 || sheets.length) return; last = t; render();
+    } });
+    S.watch.start();
+  }
+  function stopWatch() { try { S.watch?.stop(); } catch { /* */ } S.watch = null; }
+  async function beginLiveDemo() {
+    if (S.live?.busy) return;
+    stopLink(); stopWatch();
+    const adding = S.mode === 'adddemo';
+    S.live = { busy: true, error: '' }; if (!adding) S.mode = 'welcome'; render();
+    try {
+      const d = await startLiveDemo(ctx.api);
+      if (!alive) return;
+      S.live = { id: d.id, expiresAt: d.expiresAt, busy: false };
+      // the machine this phone goes back to when the demo ends (its record is not touched meanwhile)
+      const prev = S.addOwn?.machineId || (S.rec && !S.rec.demo ? S.rec.machineId : null) || store.get('active');
+      if (prev) store.set('demo-prev', prev); else store.remove('demo-prev');
+      S.addOwn = null;
+      await beginPair(d.pairing);
+      S.pair.live = { id: d.id, expiresAt: d.expiresAt }; S.pair.label = defaultLabel();
+      watchDemo();
+      render({ top: true });
+    } catch (e) {
+      S.live = { busy: false, error: e?.message || 'The demo agent did not start.' };
+      if (e?.code === 'already') { boot(); return; }
+      haptic('error'); if (!adding) S.mode = 'welcome'; render();
+    }
+  }
+  function installOwn() { haptic('select'); stopWatch(); if (!ctx?.nav?.('#/setup')) location.hash = '#/setup'; }
+  async function leaveDemo() {
+    const btn = h('button.cn-btn.cn-btn--deny', { type: 'button', text: 'End the demo' });
+    const s = openSheet(h('div.cn-confirm', null, h('h3', { text: 'End the demo now?' }), h('p', { text: 'The demo agent and its sandbox are deleted. You keep the summary.' }), btn), { label: 'End the demo' });
+    btn.addEventListener('click', async () => { btn.disabled = true; await endDemo(ctx.api); s.close(); toast('Ending the demo…'); S.watch?.poll(); });
+  }
+  async function forgetDemoRec() { try { if (S.rec?.machineId) await S.ks.del(S.rec.machineId); } catch { /* gone */ } if (store.get('active') === S.rec?.machineId) restoreActive(); }
+  // the demo ended: this phone's own machine (if it had one) is the active one again
+  function restoreActive() { const prev = store.get('demo-prev'); store.remove('demo-prev'); if (prev) store.set('active', prev); else store.remove('active'); }
+  function addDemo() {
+    const r = S.addOwn;
+    return addDemoView({ own: r ? { label: r.machineLabel || r.machine?.label || 'Your Leeway', id: shortId(r.machineId, 6) } : null, busy: Boolean(S.live?.busy), error: S.live?.error || '',
+      onAdd: () => beginLiveDemo(), onBack: () => { const own = S.addOwn; S.addOwn = null; S.live = null; leaveDemoRoute(); if (own) startLive(own); else boot({ ignoreRoute: true }); } });
+  }
+  function leaveDemoRoute() { try { if (/live-demo/.test(location.hash)) history.replaceState(null, '', '#/console'); } catch { /* the shell's own router keeps its route */ }
   }
   async function startDemo() {
     stopLink();
@@ -121,6 +189,7 @@ export function mount(root, ctx) {
     } catch (e) { S.mode = 'unsupported'; S.missing = ['WebCrypto P-256']; render(); }
   }
   function stopLink() { try { S.link?.stop(); } catch { /* already */ } S.link = null; }
+
   function exitDemo() { stopLink(); S.demo = null; S.rec = null; S.state = null; S.cmds.clear(); S.log = []; S.stopCmd = null; boot(); }
 
   function onStatus(s) {
@@ -145,7 +214,7 @@ export function mount(root, ctx) {
       // only a state that came while the relay saw Leeway online is fresh enough to measure the clock offset with
       if (m.online === true) S.clock = noteClock(S.clock, m.body?.generated_at, S.stateAt);
       // the Health screen (site/app/screens/health/bridge.js) mirrors the live state; a no-op where that screen is absent
-      if (!S.demo) import('../health/bridge.js').then((b) => b.publishConsoleState(m.body)).catch(() => {});
+      if (!S.demo && !S.rec?.demo) import('../health/bridge.js').then((b) => b.publishConsoleState(m.body)).catch(() => {});
       const fresh = (m.body?.pending || []).filter((a) => !before.has(a.id));
       if (before.size && fresh.length) { haptic('warning'); toast(fresh.length > 1 ? `${fresh.length} new requests are waiting` : 'A new request is waiting for you', 'gold'); }
       render(); return;
@@ -259,7 +328,7 @@ export function mount(root, ctx) {
       const { env, pending } = await makeCommit(device, p.parsed, { label: p.label, pin });
       const r = await ctx.api('/console/pair/claim', { method: 'POST', body: { pair: p.parsed.pair, env } });
       if (!r || typeof r.mbox !== 'string') throw new Error('The relay did not open a mailbox.');
-      const rec = { machineId: p.parsed.machine.id, machine: p.parsed.machine, device, mbox: r.mbox, seq: 1, lastStateSeq: 0, label: pending.label, machineLabel: '', pairedAt: Date.now() };
+      const rec = { machineId: p.parsed.machine.id, machine: p.parsed.machine, device, mbox: r.mbox, seq: 1, lastStateSeq: 0, label: pending.label, machineLabel: p.live ? 'Leeway demo agent' : '', pairedAt: Date.now(), ...(p.live && { demo: { id: p.live.id, expiresAt: p.live.expiresAt } }) };
       p.step = 'nonce'; p.rec = rec;
       render();
       startPairWait(rec, { parsed: p.parsed, pending });
@@ -294,7 +363,7 @@ export function mount(root, ctx) {
       onGone: () => { if (S.pair) { S.pair.step = 'error'; S.pair.err = 'The pairing was cancelled on your Leeway (or the code did not match). Run `leeway-mcp console pair` again.'; render(); } },
       onEnv: (m) => {
         if (m.kind === 'result' && m.body?.kind === 'pair') {
-          if (m.body.ok) { const l = S.link; S.link = null; l?.stop(); S.pair = null; haptic('success'); toast('Paired. This phone is now your console.', 'ok'); startLive(rec); }
+          if (m.body.ok) { const l = S.link; S.link = null; l?.stop(); S.pair = null; haptic('success'); toast(rec.demo ? (store.get('demo-prev') ? 'Demo agent added. Your own Leeway stays paired.' : 'Paired with the demo agent.') : 'Paired. This phone is now your console.', 'ok'); startLive(rec); }
           else { S.pair.step = 'error'; S.pair.err = m.body.message || 'Your Leeway refused the pairing.'; render(); }
         } else if (m.kind === 'state' && S.pair) { S.pair.gotState = true; }
       },
@@ -322,6 +391,7 @@ export function mount(root, ctx) {
         h('div.cn-brand', null, icon('shield', 'cn-brand__ico'), h('span.cn-kicker', { text: 'Owner Console' })),
         h(`span.cn-pill.cn-pill--${st.tone}`, { role: 'status' }, h('i'), h('span', { text: st.text }))),
       h('h1.cn-title', null, h('span.serif.gold', { text: name }), S.state?.machine?.version && S.state.machine.version !== 'demo' ? h('span.cn-ver', { text: `v${String(S.state.machine.version).slice(0, 16)}` }) : null),
+      S.rec?.demo && S.mode !== 'demo' ? demoRibbon({ expiresAt: S.rec.demo.expiresAt, onEnd: leaveDemo }) : null,
       S.mode === 'demo' ? h('div.cn-demo', null, h('b', { text: 'DEMO' }), h('span', { text: 'A simulated Leeway on this phone. Nothing is real and nothing is sent.' }), h('button.cn-link', { type: 'button', text: 'Exit', on: { click: exitDemo } })) : null,
     );
   }
@@ -426,7 +496,14 @@ export function mount(root, ctx) {
     return [top(), ...banners(),
       s?.console?.mode === 'deny-only' ? h('div.cn-banner.cn-banner--info', null, icon('shield'), h('div', null, h('b', { text: 'Deny and stop only' }), h('p', { text: 'This phone views, denies and stops; it does not approve. New pairings are deny-only. To approve from the phone, pair it again in your terminal with console pair --approve full.' }))) : null,
       s?.trust && s.trust.label !== 'confirmed' ? h('div.cn-banner.cn-banner--warn', null, icon('key'), h('div', null, h('b', { text: `Owner key: ${shown(s.trust.label, 30)}${s.trust.probation ? ' (probation)' : ''}` }), h('p', { text: 'Approvals from this phone count only within the limits in force.' }))) : null,
-      stopBlock(), inbox(), s ? gauge(s.today) : h('div.cn-skel.cn-skel--tall'), tiles()];
+      stopBlock(), ...liveDemoBlocks('top'), inbox(), ...liveDemoBlocks('timeline'), s ? gauge(s.today) : h('div.cn-skel.cn-skel--tall'), tiles()];
+  }
+  // the demo's summary above the inbox (the held request stays in view), its timeline below it
+  function liveDemoBlocks(where) {
+    if (!S.rec?.demo || !S.watch) return [];
+    const v = S.watch.view();
+    if (where === 'top') return [v.summary ? summaryCard({ summary: v.summary, onInstall: installOwn }) : null];
+    return [timelineCard({ events: v.events, phase: v.phase })];
   }
 
   /* detail: the lines every Leeway channel shows (content.js approvalLines) */
@@ -574,7 +651,8 @@ export function mount(root, ctx) {
           feat('stop', 'STOP from anywhere', 'One hold freezes every spend on your Leeway. Resuming stays at your terminal.')),
         h('div.cn-cta', null,
           h('button.cn-btn.cn-btn--gold', { type: 'button', on: { click: () => beginPair('') } }, icon('scan'), h('span', { text: 'Pair with my Leeway' })),
-          h('button.cn-btn', { type: 'button', on: { click: startDemo } }, icon('bolt'), h('span', { text: 'Try the demo' }))),
+          h('button.cn-btn', { type: 'button', on: { click: startDemo } }, icon('bolt'), h('span', { text: 'Offline preview' }))),
+        demoEntry({ onStart: beginLiveDemo, busy: Boolean(S.live?.busy), error: S.live?.error || '' }),
         h('p.cn-foot', null, 'On your machine: ', h('code', { text: 'LEEWAY_CONSOLE=preview leeway-mcp console pair' }), '. Preview: off unless you turn it on.')),
     ];
   }
@@ -582,9 +660,15 @@ export function mount(root, ctx) {
     return [h('header.cn-top', null, h('div.cn-top__row', null, h('div.cn-brand', null, icon('shield', 'cn-brand__ico'), h('span.cn-kicker', { text: 'Owner Console' })))),
       h('div.cn-empty', null, icon('devices', 'cn-empty__ico'), h('b', { text: 'This Telegram can\'t hold a console key' }),
         h('p', { text: `It lacks ${S.missing.join(' and ') || 'what the console needs'}. Open the Leeway app in Telegram on an up-to-date phone. Your Leeway, the terminal and the Telegram owner chat work as before.` }),
-        !S.missing.includes('WebCrypto P-256') ? h('button.cn-btn', { type: 'button', on: { click: startDemo } }, icon('bolt'), h('span', { text: 'Try the demo' })) : null)];
+        !S.missing.includes('WebCrypto P-256') ? h('button.cn-btn', { type: 'button', on: { click: startDemo } }, icon('bolt'), h('span', { text: 'Offline preview' })) : null)];
   }
   function gone() {
+    if (S.rec?.demo) {
+      if (store.get('demo-prev')) S.hadOwn = true;
+      S.watch?.poll();
+      forgetDemoRec();
+      return demoOver({ watch: S.watch?.view(), onInstall: installOwn, backText: store.get('demo-prev') || S.hadOwn ? 'Back to your Leeway' : 'Back to the Console', onAgain: () => { const rec = S.rec; S.rec = null; S.state = null; stopWatch(); if (rec) beginLiveDemo(); }, onDone: () => { S.rec = null; S.state = null; S.hadOwn = false; stopWatch(); leaveDemoRoute(); boot({ ignoreRoute: true }); } });
+    }
     return [top(), h('div.cn-empty', null, icon('x', 'cn-empty__ico'), h('b', { text: 'This pairing is gone' }),
       h('p', { text: 'The relay no longer has it: it was revoked on your Leeway or forgotten. Pair again with `leeway-mcp console pair`.' }),
       h('button.cn-btn.cn-btn--gold', { type: 'button', on: { click: async () => { try { await S.ks.del(S.rec.machineId); } catch { /* */ } S.rec = null; store.remove('active'); boot(); } } }, h('span', { text: 'Start over' })))];
@@ -593,7 +677,7 @@ export function mount(root, ctx) {
     const p = S.pair;
     const steps = ['code', 'pin', 'pin2', 'sending', 'nonce', 'confirm'];
     const at = Math.max(0, steps.indexOf(p.step === 'error' ? 'code' : p.step));
-    const head = h('div.cn-pagehead', null, h('span.cn-kicker', { text: 'Pair with your Leeway' }), h('div.cn-steps', { 'aria-hidden': 'true' }, [0, 1, 2, 3].map((i) => h(`i${i <= Math.min(3, at === 2 ? 1 : at > 2 ? at - 1 : at) ? '.is-on' : ''}`))));
+    const head = h('div.cn-pagehead', null, h('span.cn-kicker', { text: p.live ? 'DEMO · pair with the Leeway demo agent' : 'Pair with your Leeway' }), h('div.cn-steps', { 'aria-hidden': 'true' }, [0, 1, 2, 3].map((i) => h(`i${i <= Math.min(3, at === 2 ? 1 : at > 2 ? at - 1 : at) ? '.is-on' : ''}`))));
     if (p.step === 'code' || p.step === 'error') {
       const ta = h('textarea.cn-input', { rows: '4', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', placeholder: 'lc2_…', 'aria-label': 'Pairing string' });
       const goOn = async () => { const parsed = await parsePairing(ta.value); if (!parsed) { p.err = pairErr(ta.value); p.step = 'error'; haptic('error'); render(); return; } p.parsed = parsed; p.err = ''; p.step = 'pin'; haptic('success'); render({ top: true }); };
@@ -623,12 +707,23 @@ export function mount(root, ctx) {
         },
       });
       return [head,
-        h('section.cn-card.cn-pairm', null, icon('shield', 'cn-pairm__ico'), h('div', null, h('b', { text: 'Leeway found' }), h('p', null, 'Machine ', h('code', { text: shortId(p.parsed.machine.id, 6) })))),
+        h('section.cn-card.cn-pairm', null, icon('shield', 'cn-pairm__ico'), h('div', null, h('b', { text: p.live ? 'Leeway demo agent found' : 'Leeway found' }), h('p', null, 'Machine ', h('code', { text: shortId(p.parsed.machine.id, 6) })))),
         first ? h('label.cn-field', null, h('span', { text: 'Name this phone' }), label) : null,
         pad.el];
     }
     if (p.step === 'sending') return [head, h('div.cn-empty', null, h('i.cn-spin.cn-spin--big'), h('b', { text: 'Making this phone\'s key…' }), h('p', { text: 'The key is created inside the browser engine and never leaves it. Then this phone commits to it with your Leeway.' }))];
-    if (p.step === 'nonce') return [head, h('div.cn-empty', null, h('i.cn-spin.cn-spin--big'), h('b', { text: 'Waiting for your Leeway…' }), h('p', { text: 'Your terminal answers within a few seconds. Keep `leeway-mcp console pair` running.' }))];
+    if (p.step === 'nonce') return [head, h('div.cn-empty', null, h('i.cn-spin.cn-spin--big'), h('b', { text: p.live ? 'Waiting for the demo Leeway…' : 'Waiting for your Leeway…' }), h('p', { text: p.live ? 'It answers your phone\'s commitment with its own random number, signed with its key.' : 'Your terminal answers within a few seconds. Keep `leeway-mcp console pair` running.' }))];
+    if (p.step === 'confirm' && p.live) {
+      return [head,
+        h('h2.cn-h2', null, 'Type this code ', h('span.serif.gold', { text: 'into the demo terminal' })),
+        h('div.cn-bigcode.mono', { text: p.code, 'aria-label': `Confirmation code ${p.code.split('').join(' ')}` }),
+        h('section.cn-card.cn-pairm', null, icon('shield', 'cn-pairm__ico'), h('div', null, h('b', { text: 'Leeway demo agent' }), h('p', null, 'Machine ', h('code', { text: shortId(p.parsed.machine.id, 6) }), ' · an added machine, for 20 minutes'))),
+        demoTerminal({ code: p.code, device: p.device, flow: S.watch?.view().flow, machineCode: S.watch?.view().machineCode, sent: p.sentCode, error: p.codeErr, onSubmit: async (c) => {
+          p.sentCode = c; p.codeErr = ''; render();
+          try { await sendCode(ctx.api, c); } catch (e) { p.codeErr = e?.message || 'The demo terminal did not take it.'; if (e?.code === 'bad_code') p.sentCode = null; haptic('error'); render(); }
+        } }),
+        h('div.cn-empty.cn-empty--small', null, h('i.cn-spin'), h('p', { text: 'Waiting for the demo Leeway to confirm…' }))];
+    }
     if (p.step === 'confirm') {
       return [head,
         h('h2.cn-h2', null, 'Type this code ', h('span.serif.gold', { text: 'in your terminal' })),
@@ -647,6 +742,7 @@ export function mount(root, ctx) {
     if (S.mode === 'boot') kids = [h('div.cn-boot', null, h('i.cn-spin.cn-spin--big'))];
     else if (S.mode === 'unsupported') kids = unsupported();
     else if (S.mode === 'welcome') kids = welcome();
+    else if (S.mode === 'adddemo') kids = addDemo();
     else if (S.mode === 'gone') kids = gone();
     else if (S.mode === 'pair' && S.pair) kids = pairView();
     else if (v.v === 'approval') kids = detail(v.id);
@@ -656,6 +752,8 @@ export function mount(root, ctx) {
     else if (v.v === 'devices') kids = devices();
     else kids = home();
     scroll.dataset.view = S.mode === 'live' || S.mode === 'demo' ? v.v : S.mode;
+    // the live demo is labelled on every page, not only on the console's home
+    if (S.rec?.demo && S.mode === 'live' && v.v !== 'home') kids = [demoRibbon({ expiresAt: S.rec.demo.expiresAt, onEnd: leaveDemo }), ...kids];
     const page = h('div.cn-page', null, kids);
     scroll.replaceChildren(page);
     scroll.scrollTop = keep;
@@ -685,14 +783,14 @@ export function mount(root, ctx) {
   boot();
   return {
     unmount() {
-      alive = false; clearInterval(tick); stopLink(); closeSheets();
+      alive = false; clearInterval(tick); stopLink(); stopWatch(); closeSheets();
       removeEventListener('online', onLine); removeEventListener('offline', offLine);
       try { tg.backButton?.(null); tg.mainButton?.({ show: false }); } catch { /* */ }
       root.replaceChildren(); root.classList.remove('scr-console');
     },
-    onRoute(route) { if (route?.sub?.[0] === 'demo' && S.mode !== 'demo') startDemo(); },
+    onRoute(route) { if (route?.sub?.[0] === 'demo' && S.mode !== 'demo') startDemo(); else if (route?.sub?.[0] === DEMO_ROUTE && !S.rec?.demo && !S.pair?.live && S.ks && S.mode !== 'adddemo') boot(); },
     show() { S.link?.poke(); render(); },
     // test hooks (dev/dev.html, browser shots): not used by the app
-    _debug: { S, go, render, back, startDemo },
+    _debug: { S, go, render, back, startDemo, beginLiveDemo },
   };
 }
