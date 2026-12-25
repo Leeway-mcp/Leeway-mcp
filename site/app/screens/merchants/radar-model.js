@@ -69,7 +69,7 @@ export const fmtUsd = (n) => (!Number.isFinite(n) ? '' : n === 0 ? '$0' : n < 0.
 export function costText(cost) {
   if (!cost) return '—';
   if (cost.unit === 'usd') return cost.min === cost.max ? fmtUsd(cost.min) : `${fmtUsd(cost.min)}–${fmtUsd(cost.max)}`;
-  if (cost.unit === 'atomic') return 'No USD price'; // review 18ba F7: no bare "40000 units"; the detail page has the amount
+  if (cost.unit === 'atomic') return 'No USD value'; // review 18ba F7: no bare "40000 units"; the detail page has the amount
   return '—';
 }
 /** One option's cost, as text. */
