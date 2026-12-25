@@ -2,6 +2,8 @@
 // (feed.js), which reads it from the crew service, leeway.icu's own files or this device. Nothing is made up here:
 // a section without data turns into a card that says so.
 
+import { CONSOLE_SINCE, NEEDS_CONSOLE, meets } from '../../core/versions.js';
+
 const MIN = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
 
 export function ago(t, now) {
@@ -56,7 +58,7 @@ export function consoleCard(s, now) {
   if (s.state === 'signed-out') return signedOut('console', 'console', k, t);
   if (s.state === 'off') return off('console', 'console', k, t, 'The console relay is not switched on yet.', { text: 'Open the offline preview', route: '#/console/demo' });
   if (s.state !== 'ok' && s.state !== 'empty') return failed('console', 'console', k, t);
-  if (!s.paired) return { id: 'console', icon: 'console', kicker: k, title: 'Pair your Leeway', value: null, sub: 'Approve or refuse your agents\u2019 spends from this phone, and stop every spend with one hold.', tone: 'gold', rows: [], cta: { text: 'Pair a Leeway', route: '#/console' } };
+  if (!s.paired) return { id: 'console', icon: 'console', kicker: k, title: 'Pair your Leeway', value: null, sub: `Approve or refuse your agents\u2019 spends from this phone, and stop every spend with one hold. ${NEEDS_CONSOLE}.`, tone: 'gold', rows: [], cta: { text: 'Pair a Leeway', route: '#/console' } };
   const badge = s.stopQueued ? { text: 'STOP sent', tone: 'no' } : s.online ? { text: 'Online', tone: 'ok' } : { text: 'Offline', tone: 'mute' };
   const value = Number.isInteger(s.pending) ? String(s.pending) : null;
   return {
@@ -158,7 +160,10 @@ export function burnsCard(s, now) {
 
 export function releaseCard(s) {
   if (s.state !== 'ok') return { ...off('release', 'box', 'leeway-mcp', 'Latest release', 'The release badge could not be read just now.'), cta: null };
-  return { id: 'release', icon: 'box', kicker: 'leeway-mcp', title: 'latest release', value: `v${s.version}`, sub: 'On npm. Spend limits and owner approvals for AI agents, outside the model.', tone: 'gold', rows: [], cta: { text: 'On npm', href: s.url } };
+  // review 18ba F1: a release older than 1.10 is not presented as enough for the phone Console (pairing comes with 1.10)
+  const sub = meets(s.version, CONSOLE_SINCE) ? 'On npm. Spend limits and owner approvals for AI agents, outside the model.'
+    : `On npm: spend limits and owner approvals for AI agents. The phone Console and pairing need leeway-mcp ${CONSOLE_SINCE} or later.`;
+  return { id: 'release', icon: 'box', kicker: 'leeway-mcp', title: 'latest release', value: `v${s.version}`, sub, tone: 'gold', rows: [], cta: { text: 'On npm', href: s.url } };
 }
 
 /** The Agent Passport kept on this device, when there is one (no card otherwise). */

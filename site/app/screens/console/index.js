@@ -11,6 +11,7 @@ import { createDemo, DEMO_PIN } from './demo.js';
 import { DEMO_ROUTE, startLiveDemo, demoWatcher, sendCode, endDemo, demoRibbon, demoTerminal, timelineCard, summaryCard, demoOver, addDemoView } from './livedemo.js';
 import { h, icon, usd, valueText, shortId, shortAddr, hhmm, ago, left, shown, holdable, swipeable, sheet, pinPad, reduced } from './ui.js';
 import { pickActive, sortPending, pendingCount, machineName, fpShort, summaryOf, PAIR_NONCE_MS, PAIR_CONFIRM_MS, WATCH_MS, WATCH_STOP_MS } from './machines.js';
+import { NEEDS_CONSOLE } from '../../core/versions.js';
 
 // the live demo inside Telegram (screens/home/deeplink.js: startapp=console__live-demo -> #/console/live-demo)
 export const LIVE_DEMO_LINK = 'https://t.me/LeewayProBot/app?startapp=console__live-demo';
@@ -1070,7 +1071,8 @@ export function mount(root, ctx) {
           h('button.cn-btn.cn-btn--gold', { type: 'button', on: { click: () => beginPair('') } }, icon('scan'), h('span', { text: 'Pair with my Leeway' })),
           // one way in to try it (polish wave): the choice between the live demo and the sample opens from here
           h('button.cn-btn.cn-btn--live.cn-try', { type: 'button', disabled: Boolean(S.live?.busy), on: { click: tryChoice } }, S.live?.busy ? h('i.cn-spin') : icon('bolt'), h('span', { text: S.live?.busy ? 'Starting the demo agent…' : 'Try it now' }))),
-        S.live?.error ? h('p.cn-mute.cn-try__err', { role: 'status', text: S.live.error }) : null),
+        S.live?.error ? h('p.cn-mute.cn-try__err', { role: 'status', text: S.live.error }) : null,
+        h('p.cn-mute.cn-needs', { text: `Pairing your own machine: ${NEEDS_CONSOLE.replace(/^N/, 'n')}. Trying it needs nothing.` })),
     ];
   }
   /**
@@ -1154,6 +1156,7 @@ export function mount(root, ctx) {
         h('ol.cn-howto', null,
           h('li', null, 'On your machine run ', h('code', { text: 'LEEWAY_CONSOLE=preview leeway-mcp console pair' })),
           h('li', { text: 'Open the link it prints in Telegram, scan its QR code, or paste the lc2_ line here.' })),
+        h('p.cn-mute.cn-needs', { text: `${NEEDS_CONSOLE} on your machine: older releases have no console pair command.` }),
         p.err ? h('div.cn-banner.cn-banner--no', null, icon('x'), h('div', null, h('b', { text: 'Pairing did not work' }), h('p', { text: p.err }))) : null,
         ta,
         h('div.cn-cta', null,

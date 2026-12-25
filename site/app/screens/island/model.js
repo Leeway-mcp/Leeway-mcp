@@ -168,7 +168,7 @@ export function windowModel(id, d = {}) {
       const n = num(c.pairings);
       const s = c.summary || null;
       if (n === 0) {
-        return { ...base, state: 'empty', title: 'Pair your', accent: 'Leeway.', line: 'Run `leeway-mcp console pair` on your machine, then approve, deny or stop from this phone.', rows: [], cta: { text: 'Pair your Leeway', nav: 'console' }, pin: null };
+        return { ...base, state: 'empty', title: 'Pair your', accent: 'Leeway.', line: 'Run `leeway-mcp console pair` on your machine (leeway-mcp 1.10 or later), then approve, deny or stop from this phone.', rows: [], cta: { text: 'Pair your Leeway', nav: 'console' }, pin: null };
       }
       const rows = [];
       if (n !== null) rows.push({ k: 'Paired', v: plural(n, 'machine') });

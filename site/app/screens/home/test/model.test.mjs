@@ -7,6 +7,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CONSOLE_SUMMARY_MS, attentionOf, checkRef, dailyNumber, loadHome, readCheckHistory, readConsoleSummary, readDailyRecord, streakNow } from '../feed.js';
 import { ago, attentionLine, cardsOf, focusOf, homeCards, kindLabel, leadCard, left, passDeadline, passWord } from '../model.js';
 import { meta } from '../index.js';
+import { meets, NEEDS_CONSOLE, CONSOLE_SINCE, DIGEST_SINCE } from '../../../core/versions.js';
+import { releaseCard } from '../model.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../../../../..');
@@ -191,6 +193,15 @@ const ctxOf = ({ api = API, inTelegram = true, throwCode = null } = {}) => ({ tg
   check('home.css: every rule is scoped under .scr-home', bad.length === 0, bad.slice(0, 3).join(' | '));
   const js = ['index.js', 'dom.js', 'model.js', 'feed.js', 'deeplink.js'].map((f) => fs.readFileSync(path.join(here, '..', f), 'utf8')).join('\n');
   check('no innerHTML, no inline style attributes, no eval in the screen\'s files', !/innerHTML|outerHTML|insertAdjacentHTML|\beval\(|new Function|setAttribute\(['"]style/.test(js));
+}
+
+// review 18ba F1: the app ships with leeway-mcp 1.10; a release before it is never presented as enough for pairing
+{
+  check('versions: 1.10 is what the Console and the digest need, said one way', CONSOLE_SINCE === '1.10' && DIGEST_SINCE === '1.10' && NEEDS_CONSOLE === 'Needs leeway-mcp 1.10 or later');
+  check('versions: meets() compares numerically (1.9.0 < 1.10, 1.10.0 and 1.11.2 and 2.0.0 meet it, junk does not)', !meets('1.9.0') && !meets('1.9.12') && meets('1.10.0') && meets('1.11.2') && meets('2.0.0') && !meets(null) && !meets('v') && !meets('1'));
+  const old = releaseCard({ state: 'ok', version: '1.9.0', url: 'u' }), now = releaseCard({ state: 'ok', version: '1.10.0', url: 'u' });
+  check('release card: v1.9.0 says the Console and pairing need 1.10 or later', old.value === 'v1.9.0' && /Console and pairing need leeway-mcp 1\.10 or later/.test(old.sub), old.sub);
+  check('release card: from v1.10.0 on it says nothing about versions', now.value === 'v1.10.0' && !/1\.10/.test(now.sub), now.sub);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

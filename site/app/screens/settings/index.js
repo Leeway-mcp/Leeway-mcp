@@ -12,12 +12,13 @@ import { anim } from '../../ui/fx.js';
 import { BOT_URL } from '../../shell/copy.js';
 import { settingsPanel } from '../../core/sound/ui.js';
 import { createDigestCard } from './digest-card.js';
+import { DIGEST_SINCE } from '../../core/versions.js';
 
 export const meta = Object.freeze({ id: 'settings', title: 'Settings', icon: 'gear', order: 70, needs: Object.freeze([]), parent: 'more', kicker: 'Sound, the weekly summaries' });
 
-// the owner digest ships with leeway-mcp 1.10 (CHANGELOG "Weekly owner digest"); one place to change it
+// the owner digest ships with leeway-mcp 1.10 (CHANGELOG "Weekly owner digest"); the version is core/versions.js's
 export const AGENT_DIGEST_LINE = 'LEEWAY_TELEGRAM_DIGEST=weekly';
-export const AGENT_DIGEST_SINCE = '1.10';
+export const AGENT_DIGEST_SINCE = DIGEST_SINCE;
 // "Play calm music?": music is off by default; Settings offers it once (one tap on, or "No thanks"), per device
 export const MUSIC_OFFER_KEY = 'lw_music_offer_v1';
 const PRIVACY_URL = 'https://leeway.icu/privacy.html#crew';

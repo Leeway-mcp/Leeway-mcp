@@ -491,3 +491,4 @@
 .scr-console .cn-raw > summary::after { content: ' +'; color: var(--c-mute, #8c8c99); }
 .scr-console .cn-raw[open] > summary::after { content: ' \2212'; }
 .scr-console .cn-raw code { overflow-wrap: anywhere; font-size: 12px; }
+.scr-console .cn-needs { font-size: 12.5px; line-height: 1.4; margin: 0; }
