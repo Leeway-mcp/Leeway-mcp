@@ -1528,11 +1528,15 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     const { grant, session, coveredReasons, ...rest } = pol;
     pol = { ...rest, decision: 'needs_approval', reasons: [...(pol.decision === 'allow' ? coveredReasons ?? [] : pol.reasons), ...held] };
   }
+  // paid MCP: what the caller binds the approval to besides the terms (the pins its hold read, paidmcp.js), so an approval
+  // asked against other pins is refused as granted for different parameters. Unset for x402_pay (its parameters unchanged)
+  const bound = typeof ctx.x402Bind === 'function' && pol.decision !== 'deny' ? ctx.x402Bind() : null;
+  const gateParams = bound && typeof bound === 'object' ? { ...params, ...bound } : params;
   const gwDays = gw ? Math.round((gatewayValiditySeconds(option) / 86400) * 10) / 10 : 0;
   const gwMinDays = gw ? Math.round((gatewayRequiredValidity(option) / 86400) * 10) / 10 : 0;
   const what = upto ? `up to $${usd} ${sym} (upto, charged at the maximum)` : gw ? `$${usd} USDC from the Circle Gateway balance` : `$${usd} ${sym}`;
   const g = await gate({
-    kind: 'x402', params, summary: `Pay ${what} to ${merchant} for ${requestVerb(rq)}${summaryUrl(url)}${requestLabel(rq)}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
+    kind: 'x402', params: gateParams, summary: `Pay ${what} to ${merchant} for ${requestVerb(rq)}${summaryUrl(url)}${requestLabel(rq)}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
     details: { ...requestDetails(rq), out: [{ amount: String(usd), symbol: sym, value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} ${sym} → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: [...(rq.post ? [`POST: the body (Arguments) was written by the agent and is sent with the payment; sha256 ${rq.digest}`] : []), ...(upto ? ['upto: the merchant decides the final amount, up to this maximum'] : gw ? [`Circle Gateway: the authorization for exactly this amount stays valid ${gwDays} days (Gateway requires at least ${gwMinDays}) and is settled in a batch; it counts against the limits from now`] : [])], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
     grantable: false, sessionHost: held?.length ? null : x402Host, meta: x402Meta, agent: ctx.agent, fullArguments: requestKept(rq),
     // upto: the authorized maximum is held as a reservation in the ledger until the settlement is known

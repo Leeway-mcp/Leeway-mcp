@@ -19,7 +19,9 @@
 //   2. Pins: the first paid call to a server (host:port) pins its pay-to, and each tool's price per Leeway chain and
 //      asset, on what payX402 signs (the atomic amount; for upto the maximum), never on the merchant's spelling of it.
 //      A later pay-to switch or a raised price goes to the owner (x402Hold in payX402): no micro-allowance, grant,
-//      session or mandate covers it. An approved payment moves the pins. Checks and writes run under a per-server lock.
+//      session or mandate covers it. An approved payment moves the pins; the approval binds the pins it was asked
+//      against, so one asked before another approved payment moved them is refused. Checks and writes run under a
+//      per-server lock.
 //   3. One payment per call: the caller's idempotency key covers one tool call. A retry with the same key and the same
 //      accepts gets the recorded PaymentPayload back (same EIP-3009 nonce: it can be settled once at most); the same key
 //      with other accepts (a server that asks again at another price or pay-to inside one call) is refused.
@@ -253,10 +255,11 @@ export function pinReasons({ scope, serverUrl, tool, payTo, atomic, chain, asset
 }
 /**
  * After a payment was handed out: pin its pay-to and price (what was signed). A pin that differs from what the check
- * saw (another process wrote it meanwhile) is only replaced when the owner approved this payment. A corrupt file is
- * never overwritten (it keeps holding until the owner repairs it).
+ * saw (another process wrote it meanwhile) is never replaced, an owner approval included: the approval was given
+ * against the pins the check saw (it binds them, see x402Bind in payMcpTool), not against the newer ones. A corrupt
+ * file is never overwritten (it keeps holding until the owner repairs it).
  */
-function pinAfterPayment({ scope, serverUrl, tool, signed, seen, ownerApproved, now = new Date() }) {
+function pinAfterPayment({ scope, serverUrl, tool, signed, seen, now = new Date() }) {
   try {
     let p = readPins();
     // the first paid MCP payment ever: the check saw no file and no paid MCP spend, and this payment's spend is in the ledger now
@@ -266,8 +269,8 @@ function pinAfterPayment({ scope, serverUrl, tool, signed, seen, ownerApproved, 
     const at = now.toISOString();
     const sk = serverKey(scope, serverUrl), pk = priceKey(scope, serverUrl, tool, signed.chain, signed.asset);
     const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-    if (ownerApproved || same(p.payTo[sk], seen.payTo)) p.payTo[sk] = { payTo: lc(signed.payTo), at };
-    if (ownerApproved || same(p.price[pk], seen.price)) p.price[pk] = { amount: signed.atomic.toString(), scheme: signed.scheme, at };
+    if (same(p.payTo[sk], seen.payTo)) p.payTo[sk] = { payTo: lc(signed.payTo), at };
+    if (same(p.price[pk], seen.price)) p.price[pk] = { amount: signed.atomic.toString(), scheme: signed.scheme, at };
     writePins(p);
   } catch { /* best effort: a pin that could not be written only means the next change is not seen as one */ }
 }
@@ -293,7 +296,13 @@ const optionKey = (o) => JSON.stringify([o?.scheme, o?.network, lc(o?.asset), St
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64');
 const unb64 = (s) => { try { return JSON.parse(Buffer.from(String(s), 'base64').toString('utf8')); } catch { return null; } };
 const NOT_SENT = 'Nothing was signed';
-const OWNER_APPROVAL = /^[0-9A-F]{6}([0-9A-F]{10})?$/i;
+// what an approval for a paid MCP payment is bound to besides the terms: the pins in force when it is asked (values only;
+// a policy payment that rewrites a pin with the same value leaves it usable). An approval asked against other pins
+// (another approved payment moved them since) is refused as granted for different parameters, and the owner decides
+// the current terms again. An unreadable pins file binds as such.
+const pinsBound = (seenPins) => (seenPins ? { payTo: seenPins.payTo ? lc(seenPins.payTo.payTo) : null, price: seenPins.price ? String(seenPins.price.amount) : null } : 'unreadable');
+const STALE_APPROVAL = /was granted for different parameters/;
+const STALE_NOTE = 'An x402_mcp_pay approval is also bound to the pay-to and price Leeway had pinned for this server and tool when it was asked; when another payment the owner approved has moved those pins since, the approval no longer applies. Call x402_mcp_pay again without approval_id: the owner decides the current terms';
 
 /**
  * x402_mcp_pay: a signed x402 PaymentPayload for one paid MCP tool call, or why not. Leeway asks `serverUrl` for the
@@ -362,12 +371,15 @@ export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, max
       seenPins = pins.corrupt ? null : { payTo: pins.payTo[serverKey(scope, serverUrl)], price: typeof atomic === 'bigint' && chain ? pins.price[priceKey(scope, serverUrl, tool, chain, asset)] : undefined, absent: pins.absent === true };
       return pinReasons({ scope, serverUrl, tool, payTo, atomic, chain, asset, pins });
     };
+    // the approval binds the pins the hold just read (payX402 adds this to the approved parameters; fail closed: a hold
+    // that was not read binds as unreadable)
+    const x402Bind = () => ({ paidMcpPins: pinsBound(seenPins) });
     // unattended mode: a hold only the pins raised is refused as the server's own doing (x402_mcp_refused), see payX402
     const x402HoldRefuse = (why) => refuse(`${why}. ${NOT_SENT}`);
-    const r = await payX402({ ...ctx, x402Hold, x402HoldRefuse, x402Via: 'mcp' }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl });
+    const r = await payX402({ ...ctx, x402Hold, x402Bind, x402HoldRefuse, x402Via: 'mcp' }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl });
 
     if (r.status === 'paid' && captured) {
-      if (signed && typeof signed.atomic === 'bigint' && signed.chain && seenPins) pinAfterPayment({ scope, serverUrl, tool, signed, seen: seenPins, ownerApproved: Boolean(approvalId) && OWNER_APPROVAL.test(String(r.approved_by ?? '')) });
+      if (signed && typeof signed.atomic === 'bigint' && signed.chain && seenPins) pinAfterPayment({ scope, serverUrl, tool, signed, seen: seenPins });
       const validBefore = captured.payload?.authorization?.validBefore ?? captured.payload?.permit2Authorization?.deadline ?? null;
       const { body: _b, receipt: _r, content_type: _c, http_status: _h, status: _s, ...rest } = r;
       return {
@@ -378,6 +390,7 @@ export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, max
       };
     }
     if (r.status === 'pending_approval') return { ...r, server: host, tool, next: `${r.next ?? ''} Call x402_mcp_pay again with the same arguments, the same idempotency_key and approval_id.`.trim() };
+    if (approvalId && r.status === 'blocked' && STALE_APPROVAL.test(String(r.reason ?? ''))) return { ...r, server: host, tool, note: `${r.note ? `${r.note} ` : ''}${STALE_NOTE}. ${NOT_SENT}` };
     return { ...r, server: host, tool };
   });
 }

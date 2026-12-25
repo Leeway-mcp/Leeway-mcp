@@ -288,6 +288,7 @@ export const STEPS = [
   "node test/uqa-doctor-claims.js",
   "node test/r1-swap-regate.js",
   "node test/paid-mcp.js",
+  "node test/r1-paidmcp-stale-approval.js",
   "node test/mpp-e2e/run.mjs",
   "node test/image-claims.js",
   "node test/pypi-claims.js",
