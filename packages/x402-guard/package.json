@@ -1,0 +1,51 @@
+{
+  "name": "leeway-x402",
+  "version": "0.1.0-preview.0",
+  "private": true,
+  "description": "Leeway's spend limits, owner approvals and hash-chained ledger for the x402 client SDKs (@x402/fetch, @x402/axios). Preview.",
+  "type": "module",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "examples",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node test/guard.test.mjs"
+  },
+  "keywords": [
+    "x402",
+    "x402-client",
+    "ai-agents",
+    "spend-limits",
+    "human-in-the-loop",
+    "mcp",
+    "leeway"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Leeway-mcp/Leeway-mcp.git",
+    "directory": "packages/x402-guard"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "peerDependencies": {
+    "leeway-mcp": ">=1.10.0",
+    "@x402/fetch": ">=2.35.0 <3",
+    "@x402/axios": ">=2.35.0 <3"
+  },
+  "peerDependenciesMeta": {
+    "@x402/fetch": { "optional": true },
+    "@x402/axios": { "optional": true }
+  }
+}
