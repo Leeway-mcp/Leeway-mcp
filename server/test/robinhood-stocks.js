@@ -1,7 +1,8 @@
 // Robinhood Chain stock tokens in the equity tools: registry integrity, Chainlink feed pricing
 // (staleness, pause, beacon), uiMultiplier parity math, fail-closed equity guardrails, the execution
 // opt-in and the maintainer script, all offline against a fixture (test/fixtures/robinhood-stocks.json).
-// Live read-only checks against Robinhood's public RPC run last and skip on network failure.
+// Live read-only checks against Robinhood's public RPC run last and skip on network failure, and on a feed stale only
+// because the US market is closed (marketClosedStale below).
 // Nothing is signed or sent.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -212,16 +213,52 @@ check('script: prints a diff and registry lines for review, says nothing was wri
 check('script: the registry file is untouched', crypto.createHash('sha256').update(fs.readFileSync(equitiesFile)).digest('hex') === before);
 check('script: registry address not emitted by the factory → "not_from_factory"', script.diffRegistry(ROBINHOOD_STOCKS, [], [{ address: '0x' + '1'.repeat(40) }]).every((d) => d.op === 'not_from_factory'));
 
+/* ---------------- a stale live feed while the market is closed ---------------- */
+// The Robinhood stock feeds update in US trading hours: over a weekend or an NYSE holiday (2026-12-25) a live feed goes past
+// its 24 h heartbeat, and Leeway reads NO_PRICE and fails closed, as designed. The live checks below report that case as
+// skipped, not failed, only when (1) the regular session is not open now, (2) the feed was within its heartbeat when the
+// last regular session closed, so it went stale only after trading stopped, and (3) it is at most 4 days old. A feed stale
+// on a normal trading day, paused, with other decimals or another beacon, or a parity off while fresh, still fails
+// (hands-on release review 1.10.0: the Linux run of 2026-12-25)
+const nyDate = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+const dayBefore = (ds) => { const [y, m, d] = ds.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10); };
+function marketClosedStale(updatedAtS, heartbeatS, now = new Date()) {
+  if (!Number.isFinite(updatedAtS) || eq.marketStatus(now).open) return null;
+  const age = now.getTime() / 1000 - updatedAtS;
+  if (age > 4 * 86400) return null;
+  let close = null;
+  for (let i = 0, ds = nyDate(now); i < 14 && !close; i++, ds = dayBefore(ds)) { const x = eq.sessionFor(ds); if (x.close && x.close <= now) close = x.close; }
+  if (!close || close.getTime() / 1000 - updatedAtS > heartbeatS) return null;
+  const today = eq.sessionFor(nyDate(now));
+  return `market closed (${today.closed ?? 'outside the regular session'}; last session closed ${close.toISOString().slice(0, 16).replace('T', ' ')} UTC): feed stale for ${Math.round(age / 3600)} h, product fails closed as designed`;
+}
+{
+  const at = (iso) => Date.parse(iso) / 1000;
+  const xmas = marketClosedStale(at('2026-12-24T17:30:00Z'), 86400, new Date('2026-12-25T18:30:00Z'));
+  check('market closed: a feed 25 h stale on Christmas Day (last update in the 24 Dec early session) is the closure', /market closed \(Christmas/.test(xmas ?? ''), xmas);
+  check('market closed: a feed 64 h stale on a Monday before the open (last update Friday in the session) is the closure', Boolean(marketClosedStale(at('2026-12-18T20:00:00Z'), 86400, new Date('2026-12-21T12:00:00Z'))));
+  check('market closed: a feed 25 h stale on a Tuesday in the regular session is NOT (a normal trading day)', marketClosedStale(at('2026-12-21T16:00:00Z'), 86400, new Date('2026-12-22T17:00:00Z')) === null);
+  check('market closed: a feed already past its heartbeat when the last session closed is NOT', marketClosedStale(at('2026-12-23T12:00:00Z'), 86400, new Date('2026-12-25T19:00:00Z')) === null);
+  check('market closed: a feed more than 4 days old is NOT, even on a weekend', marketClosedStale(at('2026-12-21T20:00:00Z'), 86400 * 5, new Date('2026-12-26T19:00:00Z')) === null);
+}
+
 /* ---------------- live, read-only (skips on network failure) ---------------- */
 const NET = /fetch failed|timeout|aborted|ENOTFOUND|ECONN|EAI_AGAIN|responded (4|5)\d\d|Too Many Requests|rate|no reference price/i;
 let online = true;
 try { online = (await data.rpc('robinhood', 'eth_chainId')) === '0x1237'; } catch (e) { online = false; skip('live Robinhood Chain stock checks', `RPC unreachable (${e.message})`); }
+const closedFeeds = new Set(); // tokens whose live feed is stale only because the market is closed
 if (online) {
   for (const e of ROBINHOOD_STOCKS) {
     try {
       const r = await readRobinhoodToken(e);
       const p = robinhoodPrice(e, r);
-      check(`live ${e.token}: beacon, 8-dec feed, not paused, multiplier ≥ 1, feed within heartbeat`, lc(r.beacon) === RH_BEACON && r.feed_decimals === 8 && !r.paused && Number(r.ui_multiplier) >= 1e18 && p.ok,
+      const closed = !p.ok && p.verdict === 'NO_PRICE' && /stale/.test(p.reason) ? marketClosedStale(Number(r.updated_at), e.robinhood.heartbeat_s) : null;
+      if (closed) {
+        // only the age is excused: robinhoodPrice checks the beacon, decimals and pauses before the age, so they passed
+        check(`live ${e.token}: beacon, 8-dec feed, not paused, multiplier ≥ 1`, lc(r.beacon) === RH_BEACON && r.feed_decimals === 8 && !r.paused && Number(r.ui_multiplier) >= 1e18, `${p.verdict}: ${p.reason}`);
+        skip(`live ${e.token}: feed within heartbeat`, closed);
+        closedFeeds.add(e.token);
+      } else check(`live ${e.token}: beacon, 8-dec feed, not paused, multiplier ≥ 1, feed within heartbeat`, lc(r.beacon) === RH_BEACON && r.feed_decimals === 8 && !r.paused && Number(r.ui_multiplier) >= 1e18 && p.ok,
         p.ok ? `$${p.price.toFixed(4)} · ×${p.ui_multiplier.toFixed(6)} · ${Math.round(p.age_s / 60)} min old` : `${p.verdict}: ${p.reason}`);
     } catch (err) { NET.test(err.message) ? skip(`live ${e.token}`, err.message) : check(`live ${e.token}`, false, err.message); }
     await new Promise((s) => setTimeout(s, 250));
@@ -234,9 +271,10 @@ if (online) {
     const p = await parityCheck({ ticker: 'AAPL' });
     const r = p.tokens.find((x) => x.token === 'RHAAPL');
     if (!p.reference?.price) skip('live parity AAPL', p.reference?.error?.slice(0, 80) ?? 'no reference');
+    else if (closedFeeds.has('RHAAPL') && r?.verdict === 'NO_PRICE') skip('live parity AAPL', 'market closed: feed stale, product fails closed as designed (RHAAPL reads NO_PRICE)');
     else check('live parity AAPL: numeric, multiplier-adjusted, within ±5 % (sanity)', typeof r?.premium_pct === 'number' && Math.abs(r.premium_pct) < 5 && r.ui_multiplier > 1, `${r?.premium_pct}% · ×${r?.ui_multiplier} · ${r?.verdict} vs ${p.reference.source} ${p.reference.price}`);
   } catch (err) { NET.test(err.message) ? skip('live parity AAPL', err.message) : check('live parity AAPL', false, err.message); }
 }
 
-console.log(`\n${failed ? `✕ ${failed} failed` : '✓ all robinhood stock-token checks passed'}${skipped ? ` (${skipped} skipped: network)` : ''}`);
+console.log(`\n${failed ? `✕ ${failed} failed` : '✓ all robinhood stock-token checks passed'}${skipped ? ` (${skipped} skipped: network or market closed)` : ''}`);
 process.exit(failed ? 1 : 0);
