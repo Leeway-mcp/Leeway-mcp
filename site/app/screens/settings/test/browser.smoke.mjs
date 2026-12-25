@@ -170,6 +170,21 @@ try {
   const errsC = await p.errors();
   check('crew: no error, no CSP violation, no foreign request', !errsC.length && !p.foreign().length, `${errsC.join(' | ')} ${p.foreign().join(' ')}`);
 
+  // "Play calm music?": music is off by default; offered once, one tap turns it on
+  await p.go(`${DEV}?s=off&music=offer`);
+  await p.ev('(localStorage.removeItem("lw_music_offer_v1"), true)');
+  await p.go(`${DEV}?s=off&music=offer`);
+  check('music offer: shown above the Sound row while music is off', await p.until('!!document.querySelector(\'[data-role="music-offer"]\')') && /Play calm music\?/.test(await p.ev(txt('[data-role="music-offer"]'))));
+  await p.ev(click('.scr-settings__offer-on'));
+  check('music offer: "Play" turns the music on with one tap and is remembered', await p.ev('window.__settings.musicCalls.some((c) => c.on === true) && localStorage.getItem("lw_music_offer_v1") === "on" && /Music on/.test(document.querySelector(\'[data-role="music-offer"]\').textContent)'));
+  await p.go(`${DEV}?s=off&music=offer`);
+  check('music offer: not asked again', await p.ev('!document.querySelector(\'[data-role="music-offer"]\')'));
+  await p.ev('(localStorage.removeItem("lw_music_offer_v1"), true)');
+  await p.go(`${DEV}?s=off&music=offer`);
+  await p.ev(click('.scr-settings__offer-no'));
+  check('music offer: "No thanks" keeps it off and hides the offer', await p.ev('!window.__settings.musicCalls.length && !document.querySelector(\'[data-role="music-offer"]\') && localStorage.getItem("lw_music_offer_v1") === "off"'));
+  await p.ev('(localStorage.removeItem("lw_music_offer_v1"), true)');
+
   // the whole app, local demo (?demo=1 on loopback: the shell with the sample session, shell/demo.js)
   await p.go(`${origin}/app/index.html?demo=1#/more`, '!!document.querySelector(\'.scr-more [data-nav="#/settings"]\')');
   check('app: More lists Settings in its App section', /Settings/.test(await p.ev(txt('.scr-more [data-nav="#/settings"]'))));

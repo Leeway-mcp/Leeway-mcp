@@ -113,7 +113,8 @@ for (const id of MOOD_IDS) {
 {
   const s = sanitize({ muted: 'yes', sfxVolume: 5, musicVolume: -1, mood: '__proto__', reduce: true, extra: 1, haptics: false });
   check('prefs: sanitize clamps, drops junk, keeps valid', s.muted === false && s.sfxVolume === 1 && s.musicVolume === 0 && s.mood === 'night' && s.reduce === true && s.haptics === false && !('extra' in s));
-  check('prefs: defaults are quiet (sfx 0.6, music 0.35, both on, not muted)', DEFAULTS.sfx && DEFAULTS.music && !DEFAULTS.muted && DEFAULTS.sfxVolume === 0.6 && DEFAULTS.musicVolume === 0.35);
+  check('prefs: defaults are quiet (effects on at 0.6, music off at 0.35 until turned on, not muted)', DEFAULTS.sfx && DEFAULTS.music === false && !DEFAULTS.muted && DEFAULTS.sfxVolume === 0.6 && DEFAULTS.musicVolume === 0.35);
+  check('music: no mood has a heartbeat pulse (it read as a notification)', MOOD_IDS.every((id) => MOODS[id].pulse === null));
   check('prefs: the key is valid for Telegram storage', /^[A-Za-z0-9_-]{1,128}$/.test(PREFS_KEY));
   const mk = () => { const m = new Map(); return { m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) }; };
   const tgStore = () => { const m = new Map(); const calls = []; return { m, calls, getItem: (k, cb) => { calls.push(['get', k]); cb(null, m.get(k) ?? ''); }, setItem: (k, v, cb) => { calls.push(['set', k]); m.set(k, v); cb?.(null, true); } }; };
@@ -196,7 +197,9 @@ function rig({ telegram = null, tgVersion = '9.1', startSuspended = false } = {}
   await flush();
   check('first tap: one AudioContext, running, unlocked', FakeAudioContext.instances.length === 1 && ac().state === 'running' && sound.state().unlocked);
   check('the context asks for interactive latency', ac().opts.latencyHint === 'interactive');
-  check('first tap: the music (on by default) starts, Night shift', sound.state().music === 'night' && sound.music.get().playing);
+  check('first tap: no music (off by default)', sound.state().music === null && !sound.music.get().playing);
+  sound.music.set({ on: true });
+  check('one call turns the music on: Night shift', sound.state().music === 'night' && sound.music.get().playing);
   run(5000);
   const oscs = ac().sources.filter((s) => s.kind === 'osc').length;
   check('5 s later the bed has scheduled chords and is ahead of the clock', oscs >= 10);

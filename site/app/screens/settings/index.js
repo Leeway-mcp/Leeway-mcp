@@ -18,6 +18,8 @@ export const meta = Object.freeze({ id: 'settings', title: 'Settings', icon: 'ge
 // the owner digest ships with leeway-mcp 1.10 (CHANGELOG "Weekly owner digest"); one place to change it
 export const AGENT_DIGEST_LINE = 'LEEWAY_TELEGRAM_DIGEST=weekly';
 export const AGENT_DIGEST_SINCE = '1.10';
+// "Play calm music?": music is off by default; Settings offers it once (one tap on, or "No thanks"), per device
+export const MUSIC_OFFER_KEY = 'lw_music_offer_v1';
 const PRIVACY_URL = 'https://leeway.icu/privacy.html#crew';
 const RULES = [
   ['Off until you turn it on', 'Nothing is sent before you flip the switch. The Crew week card shows when the first one comes.'],
@@ -39,13 +41,14 @@ export function mount(root, ctx) {
   soundRow.dataset.soundSettings = '';
 
   const agents = agentDigestCard(ctx);
+  const offer = musicOffer(ctx);
   const head = header({ kicker: 'Settings', title: 'Your', accent: 'settings.', back: true });
   const weekly = signedIn
     ? [card.el, section('How the Crew week works'), h('ol.scr-settings__rules', null, RULES.map(([t, s], i) => h('li', null,
       h('span.scr-settings__n.lw-mono', { text: String(i + 1).padStart(2, '0') }), h('span', null, h('b', { text: t }), h('span', { text: s })))))]
     : [list(row({ icon: 'send', title: 'Your Crew week', sub: 'Open the app in Telegram to turn on the community summary from @LeewayProBot', href: BOT_URL }))];
   const body = h('div.lw-stack', null,
-    section('In the app'), list(soundRow),
+    section('In the app'), offer, list(soundRow),
     section('Weekly summaries', 'two'),
     h('p.scr-settings__lede', { text: 'Two different messages. The first is about your agents and comes from your own Leeway. The second is the community summary from @LeewayProBot.' }),
     agents,
@@ -77,4 +80,29 @@ function agentDigestCard(ctx) {
       h('button.scr-settings__copy', { type: 'button', 'aria-label': 'Copy the line', onclick: copy, text: 'Copy' })),
     h('p.scr-settings__agents-n', { text: `Add this line to your Leeway settings, next to the Telegram approvals you already use. Off by default. Needs leeway-mcp ${AGENT_DIGEST_SINCE} or later.` }),
     h('a.scr-settings__setup', { href: '#/setup', dataset: { nav: 'setup' }, text: 'Set up Leeway' }));
+}
+
+// Shown once, when the music is off and the owner has not answered yet: "Play" turns it on with one tap (the tap is
+// also the gesture the browser needs to start audio); "No thanks" keeps it off. The Sound row stays the way back.
+function musicOffer(ctx) {
+  const snd = ctx.sound;
+  const ls = (() => { try { return globalThis.localStorage || null; } catch { return null; } })();
+  let asked = false;
+  try { asked = Boolean(ls?.getItem(MUSIC_OFFER_KEY)); } catch { asked = false; }
+  let prefs = null;
+  try { prefs = snd?.get?.(); } catch { prefs = null; }
+  if (asked || !prefs || prefs.music || snd.muted || typeof snd.music?.set !== 'function') return null;
+  const done = (answer) => { try { ls?.setItem(MUSIC_OFFER_KEY, answer); } catch { /* private mode: asked again next time */ } };
+  const box = h('section.scr-settings__offer', { 'aria-label': 'Play calm music?', dataset: { role: 'music-offer' } });
+  const play = h('button.scr-settings__offer-on', { type: 'button', text: 'Play', onclick: () => {
+    done('on');
+    try { snd.music.set({ on: true }); } catch { /* no audio here */ }
+    try { snd.play?.('tap', { haptic: true }); } catch { /* silent */ }
+    box.replaceChildren(h('p.scr-settings__offer-s', { text: 'Music on. Change the mood or turn it off under Sound.' }));
+  } });
+  const no = h('button.scr-settings__offer-no', { type: 'button', text: 'No thanks', onclick: () => { done('off'); box.remove(); } });
+  box.append(
+    h('div.scr-settings__offer-main', null, h('b', { text: 'Play calm music?' }), h('span.scr-settings__offer-s', { text: 'A quiet ambient bed while the app is open. Effects stay as they are.' })),
+    h('div.scr-settings__offer-acts', null, no, play));
+  return box;
 }

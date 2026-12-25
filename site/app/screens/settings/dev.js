@@ -14,5 +14,11 @@ const ctx = {
      haptic: (k) => haptics.push(k), openLink: (u) => haptics.push(`open:${u}`), openTelegramLink: (u) => haptics.push(`open:${u}`) },
   nav() {}, store: { get: () => null, set() {} }, t: (k) => k, signal: null,
 };
+// ?music=offer: a sound whose music is off, so the "Play calm music?" offer shows; its calls are recorded
+const musicCalls = [];
+if (q.get('music') === 'offer') {
+  let on = false;
+  ctx.sound = { muted: false, get: () => ({ music: on, sfx: true }), play: () => false, music: { set: (p) => { musicCalls.push(p); if (typeof p.on === 'boolean') on = p.on; }, moods: [] } };
+}
 const root = document.querySelector('.screen[data-screen="settings"]');
-window.__settings = { calls: stub.calls, haptics, state: stub.state, ctrl: mount(root, ctx) };
+window.__settings = { calls: stub.calls, haptics, musicCalls, state: stub.state, ctrl: mount(root, ctx) };

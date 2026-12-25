@@ -10,7 +10,7 @@ import { midiHz, bell, tone, hiss } from './engine.js';
 // Chords: semitones above the mood's root. next: [index, weight] pairs.
 export const MOODS = Object.freeze({
   night: Object.freeze({
-    id: 'night', title: 'Night shift', sub: 'Warm pads, a slow heartbeat',
+    id: 'night', title: 'Night shift', sub: 'Warm pads, slow and soft',
     root: 50, bpm: 54, bars: [2, 3],
     chords: [
       { n: [0, 7, 14, 16, 23], next: [[1, 3], [2, 3], [4, 2]] },    // Dmaj9
@@ -22,7 +22,7 @@ export const MOODS = Object.freeze({
     scale: [0, 2, 4, 7, 9], melody: { base: 74, span: [0, 9], prob: 0.16, ratio: 2, index: 0.9, tau: 1.1, level: 0.05, send: 0.6 },
     pad: { wave: 'soft', level: 0.05, attack: 3.6, release: 5.5, detune: 7, cutoff: 950, lfo: 420, lfoRate: 0.031, q: 0.6 },
     bass: { level: 0.06 },
-    pulse: { level: 0.08, every: 2, prob: 0.85 },
+    pulse: null, // no heartbeat: a steady low thump every other beat read as a notification ("tu-dum") to owners
     air: { level: 0.014, lo: 500, hi: 1700, rate: 0.021, q: 0.8 },
     drone: null, echo: null,
   }),

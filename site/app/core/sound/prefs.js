@@ -10,7 +10,7 @@ export const DEFAULTS = Object.freeze({
   muted: false,       // the header mute: everything off
   sfx: true,
   sfxVolume: 0.6,     // quiet: gain 0.36 (volGain)
-  music: true,
+  music: false,       // off until the owner turns it on (Settings offers it once: "Play calm music?")
   musicVolume: 0.35,  // very low: gain 0.12, and the bed itself peaks well under -18 dBFS
   mood: 'night',
   reduce: false,      // "Reduce sounds": only verdicts, STOP, approvals and errors, a little quieter

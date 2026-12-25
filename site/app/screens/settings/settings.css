@@ -28,3 +28,13 @@
 .scr-settings .scr-settings__line code { flex: 1; min-width: 0; font: 500 12.5px/1.4 var(--lw-mono, ui-monospace, Menlo, monospace); color: var(--lw-fg, #f4f3f7); white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
 .scr-settings .scr-settings__copy { flex: none; height: 32px; padding: 0 12px; border-radius: var(--lw-r-s, 8px); font-size: 13px; font-weight: 600; color: var(--lw-fg, #f4f3f7); background: rgba(255, 255, 255, .06); border: 1px solid var(--lw-line-2, rgba(255, 255, 255, .12)); }
 .scr-settings .scr-settings__setup { justify-self: start; font-size: 14px; font-weight: 600; color: var(--lw-gold, #e7b94f); text-decoration: none; padding: 4px 0; }
+
+/* "Play calm music?": offered once, music is off by default */
+.scr-settings .scr-settings__offer { display: grid; gap: 12px; padding: 14px 16px; margin-bottom: 10px; border-radius: var(--lw-r-m, 16px); background: var(--lw-surface-1); border: 1px solid var(--lw-line, rgba(255, 255, 255, .07)); }
+.scr-settings .scr-settings__offer-main { display: grid; gap: 3px; }
+.scr-settings .scr-settings__offer-main b { font-size: 15px; font-weight: 600; color: var(--lw-fg, #f4f3f7); }
+.scr-settings .scr-settings__offer-s { margin: 0; font-size: var(--lw-fs-small, 13px); line-height: 1.45; color: var(--lw-mute, #9b9aa8); }
+.scr-settings .scr-settings__offer-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.scr-settings .scr-settings__offer-acts button { height: 36px; padding: 0 14px; border-radius: var(--lw-r-s, 10px); font-size: 14px; font-weight: 600; }
+.scr-settings .scr-settings__offer-no { color: var(--lw-mute, #9b9aa8); background: transparent; }
+.scr-settings .scr-settings__offer-on { color: var(--lw-fg, #f4f3f7); background: rgba(255, 255, 255, .07); border: 1px solid var(--lw-line-2, rgba(255, 255, 255, .12)); }

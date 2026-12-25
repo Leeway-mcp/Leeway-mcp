@@ -136,7 +136,9 @@ const AC = 'window.__acs[0] && window.__acs[0].state';
   check('before any tap: play() is silent and does not throw', (await p.ev(`window.__lwSound.play('paid')`)) === false && (await p.ev('window.__acs.length')) === 0);
   await p.tap('.sb-lead');
   check('first trusted tap: one AudioContext, running', (await p.until(`${AC} === 'running'`, 3000)) && (await p.ev('window.__acs.length')) === 1);
-  check('first tap: music fades in (Night shift)', await p.until(`${ST}.music === 'night'`, 3000));
+  check('first tap: no music yet (off by default)', (await p.ev(`${ST}.music`)) === null);
+  await p.ev(`window.__lwSound.music.set({ on: true })`);
+  check('music on: Night shift fades in', await p.until(`${ST}.music === 'night'`, 3000));
   await p.shot('board-01');
 
   // every effect, through its button (trusted taps)
@@ -228,7 +230,7 @@ const AC = 'window.__acs[0] && window.__acs[0].state';
   check('app: the intro is up, no AudioContext yet', (await p.until('Boolean(window.__lwSound && document.querySelector(".intro__tap"))')) && (await p.ev('window.__acs.length')) === 0);
   await sleep(2400);
   await p.tap('.intro__tap');
-  check('app: the intro tap unlocks audio and the music starts', (await p.until(`${AC} === 'running' && ${ST}.music === 'night'`, 3000)));
+  check('app: the intro tap unlocks audio; the music stays off (off by default)', (await p.until(`${AC} === 'running'`, 3000)) && (await p.ev(`${ST}.music`)) === null);
   await p.until('!document.querySelector("#intro") || document.querySelector("#intro").hidden', 4000);
   check('app: Home opens with a mute button in its header', await p.until('Boolean(document.querySelector(".scr-home .lw-sound-mute"))', 4000));
   await p.tap('.lw-tab[data-tab="check"]'); await sleep(500);
