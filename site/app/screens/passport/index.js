@@ -13,6 +13,7 @@ import * as core from './passport-core.js';
 import * as M from './model.js';
 import { adapters as cryptoAdapters } from './crypto.js';
 import { SAMPLE_TOKEN, SAMPLE_AT, SAMPLE_FINGERPRINT } from './sample.js';
+import { NEEDS_PASSPORT } from '../../core/versions.js';
 
 export const meta = Object.freeze({ id: 'passport', title: 'Agent Passport', icon: 'passport', order: 45, needs: Object.freeze([]), parent: 'more', kicker: 'Signed by the owner', iconPaths: Object.freeze(['M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z', 'M12 13.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M9 17h6']) });
 
@@ -158,7 +159,7 @@ export function mount(root, ctx = {}) {
     const head = header({ kicker: 'Agent Passport', title: 'Your agent\u2019s', accent: 'passport.', back: true });
     if (!s.mine) {
       frame([head,
-        empty({ icon: 'lock', title: 'No passport on this device yet', body: 'The owner issues one in a terminal (leeway-mcp passport issue, with the owner passphrase). Open its link here, or paste it below, then keep it on this device.' }),
+        empty({ icon: 'lock', title: 'No passport on this device yet', body: NEEDS_PASSPORT ? `${NEEDS_PASSPORT} With it, the owner issues one in a terminal (leeway-mcp passport issue, with the owner passphrase). Open its link here, or paste it below, then keep it on this device.` : 'The owner issues one in a terminal (leeway-mcp passport issue, with the owner passphrase). Open its link here, or paste it below, then keep it on this device.' }),
         // who it is for, and what one looks like before you have one (a labelled sample, never kept or pinned)
         h('p.pp-lede', { text: 'Show it to a merchant, a client or an auditor: it proves which limits the owner signed for this agent, and says what it cannot prove.' }),
         h('div.pp-actions.is-col', null, button({ text: 'See a sample passport', kind: 'secondary', icon: 'shield', block: true, onClick: () => { haptic('light'); if (!ctx.nav?.('#/passport/sample')) showSample(); } })),
@@ -260,7 +261,7 @@ export function mount(root, ctx = {}) {
       return;
     }
     frame([head, hero,
-      sample ? h('p.pp-note.pp-sample', { text: `Sample: the sample Research agent's passport (the same limits as the Console preview), signed with a throwaway key, checked as of ${SAMPLE_AT.slice(0, 10)}. It belongs to no real agent. Yours comes from \`leeway-mcp passport issue\` on your machine.` }) : null,
+      sample ? h('p.pp-note.pp-sample', { text: `Sample: the sample Research agent's passport (the same limits as the Console preview), signed with a throwaway key, checked as of ${SAMPLE_AT.slice(0, 10)}. It belongs to no real agent. Yours comes from \`leeway-mcp passport issue\` on your machine${NEEDS_PASSPORT ? ` (${NEEDS_PASSPORT.replace(/\.$/, '').replace(/^A/, 'a')})` : ''}.` }) : null,
       cardEl(r),
       !sample && r.consoleNote ? h('p.pp-note', { text: r.consoleNote }) : null,
       section('Owner key'), sample ? kv([{ label: 'Fingerprint', value: core.shortFingerprint(SAMPLE_FINGERPRINT) }, { label: 'Pinned', value: 'Not for a sample' }]) : ownerEl(r, recheck),

@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CONSOLE_SUMMARY_MS, attentionOf, checkRef, dailyNumber, loadHome, readCheckHistory, readConsoleSummary, readDailyRecord, streakNow } from '../feed.js';
 import { ago, attentionLine, cardsOf, focusOf, homeCards, isTokenUser, kindLabel, leadCard, left, passDeadline, passWord } from '../model.js';
 import { meta } from '../index.js';
-import { meets, NEEDS_CONSOLE, CONSOLE_SINCE, DIGEST_SINCE } from '../../../core/versions.js';
+import { meets, NEEDS_CONSOLE, CONSOLE_SINCE, DIGEST_SINCE, PASSPORT_SINCE, SINCE_ON_NPM, NEEDS_DIGEST, NEEDS_PASSPORT, CONSOLE_PAIR_NOTE } from '../../../core/versions.js';
 import { releaseCard } from '../model.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -207,10 +207,18 @@ const ctxOf = ({ api = API, inTelegram = true, throwCode = null } = {}) => ({ tg
 
 // review 18ba F1: the app ships with leeway-mcp 1.10; a release before it is never presented as enough for pairing
 {
-  check('versions: 1.10 is what the Console and the digest need, said one way', CONSOLE_SINCE === '1.10' && DIGEST_SINCE === '1.10' && NEEDS_CONSOLE === 'Needs leeway-mcp 1.10 or later');
+  check('versions: 1.10 is what the Console, the digest and the passport need', CONSOLE_SINCE === '1.10' && DIGEST_SINCE === '1.10' && PASSPORT_SINCE === '1.10');
+  // the app goes live on 1.9.1: until app/release.json (the homepage's latest release) meets 1.10, every line says the
+  // feature "arrives with" 1.10; once it does, SINCE_ON_NPM must be turned on with it, and the lines say "needs ... or later"
+  const released = JSON.parse(fs.readFileSync(new URL('../../../release.json', import.meta.url), 'utf8')).version;
+  check(`versions: SINCE_ON_NPM (${SINCE_ON_NPM}) agrees with app/release.json ${released}`, SINCE_ON_NPM === meets(released, CONSOLE_SINCE));
+  if (SINCE_ON_NPM) check('versions: on npm, the lines say "needs leeway-mcp 1.10 or later"', NEEDS_CONSOLE === 'Needs leeway-mcp 1.10 or later' && /or later/.test(NEEDS_DIGEST) && NEEDS_PASSPORT === '');
+  else check('versions: before 1.10 is on npm, pairing, the digest and the passport "arrive with leeway-mcp 1.10", never "or later"', NEEDS_CONSOLE === 'Pairing arrives with leeway-mcp 1.10' && NEEDS_DIGEST === 'Arrives with leeway-mcp 1.10.' && NEEDS_PASSPORT === 'Agent Passport arrives with leeway-mcp 1.10.' && /^Pairing arrives with leeway-mcp 1\.10\. /.test(CONSOLE_PAIR_NOTE) && ![NEEDS_CONSOLE, NEEDS_DIGEST, NEEDS_PASSPORT, CONSOLE_PAIR_NOTE].some((t) => /or later/.test(t)));
   check('versions: meets() compares numerically (1.9.0 < 1.10, 1.10.0 and 1.11.2 and 2.0.0 meet it, junk does not)', !meets('1.9.0') && !meets('1.9.12') && meets('1.10.0') && meets('1.11.2') && meets('2.0.0') && !meets(null) && !meets('v') && !meets('1'));
   const old = releaseCard({ state: 'ok', version: '1.9.0', url: 'u' }), now = releaseCard({ state: 'ok', version: '1.10.0', url: 'u' });
-  check('release card: v1.9.0 says the Console and pairing need 1.10 or later', old.value === 'v1.9.0' && /Console and pairing need leeway-mcp 1\.10 or later/.test(old.sub), old.sub);
+  check('release card: v1.9.0 says pairing with the phone Console arrives with 1.10', old.value === 'v1.9.0' && /Pairing with the phone Console arrives with leeway-mcp 1\.10\./.test(old.sub), old.sub);
+  const live = releaseCard({ state: 'ok', version: '1.9.1', url: 'u' });
+  check('release card: v1.9.1 (npm latest at go-live) says the same', live.value === 'v1.9.1' && /arrives with leeway-mcp 1\.10\./.test(live.sub), live.sub);
   check('release card: from v1.10.0 on it says nothing about versions', now.value === 'v1.10.0' && !/1\.10/.test(now.sub), now.sub);
 }
 

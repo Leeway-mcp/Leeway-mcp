@@ -7,6 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startServer, launchChrome, openPage, pageErrors, fakeTelegram, sleep } from '../../../shell/test/_browser.mjs';
+import { CONSOLE_PAIR_NOTE } from '../../../core/versions.js';
+
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const siteDir = path.resolve(here, '../../../..');
@@ -223,7 +225,7 @@ try {
     check('F10 telegram: Next is not blocked by the chat id', await p.until(`${STEP} === "install"`, 4000));
     await pressTg(p, 'MainButton'); await p.until(`${STEP} === "verify"`);
     await pressTg(p, 'MainButton');
-    check('F10 telegram: the last step pairs the phone: the command, "needs leeway-mcp 1.10 or later", "Pair this phone"', await p.until(`${STEP} === "phone" && /leeway-mcp console pair/.test(document.querySelector(".scr-setup").textContent) && /Needs leeway-mcp 1\\.10 or later/.test(document.querySelector(".scr-setup").textContent) && [...document.querySelectorAll(".scr-setup .lw-btn")].some((b) => b.textContent.trim() === "Pair this phone")`, 4000));
+    check(`F10 telegram: the last step pairs the phone: the command, "${CONSOLE_PAIR_NOTE.slice(0, 36)}…", "Pair this phone"`, await p.until(`${STEP} === "phone" && /leeway-mcp console pair/.test(document.querySelector(".scr-setup").textContent) && document.querySelector(".scr-setup").textContent.includes(${JSON.stringify(CONSOLE_PAIR_NOTE)}) && [...document.querySelectorAll(".scr-setup .lw-btn")].some((b) => b.textContent.trim() === "Pair this phone")`, 4000));
     await p.shot('41-telegram-phone-step');
     await p.ev(tapText('.scr-setup .lw-btn', 'Pair this phone'));
     check('F10 telegram: "Pair this phone" opens the Console\'s pairing (#/console/pair, the paste step)', await p.until('location.hash === "#/console/pair" && document.body.dataset.screen === "console" && !!document.querySelector("textarea.cn-input")', 8000), await p.ev('location.hash + " " + document.body.dataset.screen'));

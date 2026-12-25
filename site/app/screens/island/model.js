@@ -5,6 +5,8 @@
 //   govern()         adaptive quality: steps the resolution down (or to 2D) when frames run long, up when they fly
 //   createSim()      the ships: simulated agent requests sailing past the lighthouses, labelled as a simulation
 
+import { NEEDS_CONSOLE, SINCE_ON_NPM } from '../../core/versions.js';
+
 export const SIM_LABEL = 'Simulated traffic';
 export const DAILY_EPOCH = '2026-12-24'; // Daily Break #1 (screens/daily/model.js EPOCH_DAY)
 export const DAILY_KEY = 'leeway.daily.v1'; // the Daily Break screen's own record on this device (localStorage)
@@ -168,7 +170,7 @@ export function windowModel(id, d = {}) {
       const n = num(c.pairings);
       const s = c.summary || null;
       if (n === 0) {
-        return { ...base, state: 'empty', title: 'Pair your', accent: 'Leeway.', line: 'Run `leeway-mcp console pair` on your machine (leeway-mcp 1.10 or later), then approve, deny or stop from this phone.', rows: [], cta: { text: 'Pair your Leeway', nav: 'console' }, pin: null };
+        return { ...base, state: 'empty', title: 'Pair your', accent: 'Leeway.', line: SINCE_ON_NPM ? `Run \`leeway-mcp console pair\` on your machine (${NEEDS_CONSOLE.replace(/^N/, 'n')}), then approve, deny or stop from this phone.` : `${NEEDS_CONSOLE}: then run \`leeway-mcp console pair\` on your machine, and approve, deny or stop from this phone.`, rows: [], cta: { text: 'Pair your Leeway', nav: 'console' }, pin: null };
       }
       const rows = [];
       if (n !== null) rows.push({ k: 'Paired', v: plural(n, 'machine') });

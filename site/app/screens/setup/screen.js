@@ -19,7 +19,7 @@ import { readConsoleState, EVENT } from '../health/bridge.js';
 import { scoreRing, itemCard, cmdLine, statusBadge, svg as svgEl } from '../health/view.js';
 
 import { meta } from './index.js';
-import { NEEDS_CONSOLE } from '../../core/versions.js';
+import { CONSOLE_PAIR_NOTE } from '../../core/versions.js';
 
 export { meta };
 
@@ -361,7 +361,7 @@ export function mount(root, ctx) {
         h('details.su-more', null, h('summary', { text: 'Details: the console is off until you turn it on' }),
           h('p.lw-card__b', { text: 'Leeway keeps the Owner Console off unless the environment it runs in turns it on, for the pair command and for the server:' }),
           cmdLine('LEEWAY_CONSOLE=preview leeway-mcp console pair', { copy }))),
-      note(`${NEEDS_CONSOLE} on your machine. Older releases have no console pair command.`),
+      note(CONSOLE_PAIR_NOTE),
       inTg
         ? button({ text: 'Pair this phone', icon: 'console', block: true, nav: '#/console/pair' })
         : button({ text: 'Open in Telegram to pair', kind: 'secondary', icon: 'console', block: true, onClick: () => { const ok = ctx.tg?.openTelegramLink?.(PAIR_LINK); if (!ok) { try { window.open(PAIR_LINK, '_blank', 'noopener,noreferrer'); } catch { /* blocked */ } } } }),

@@ -12,7 +12,7 @@ import { anim } from '../../ui/fx.js';
 import { BOT_URL } from '../../shell/copy.js';
 import { settingsPanel } from '../../core/sound/ui.js';
 import { createDigestCard } from './digest-card.js';
-import { DIGEST_SINCE } from '../../core/versions.js';
+import { DIGEST_SINCE, NEEDS_DIGEST } from '../../core/versions.js';
 
 export const meta = Object.freeze({ id: 'settings', title: 'Settings', icon: 'gear', order: 70, needs: Object.freeze([]), parent: 'more', kicker: 'Sound, the weekly summaries' });
 
@@ -79,7 +79,7 @@ function agentDigestCard(ctx) {
     h('div.scr-settings__line', null,
       h('code.lw-mono', { text: AGENT_DIGEST_LINE }),
       h('button.scr-settings__copy', { type: 'button', 'aria-label': 'Copy the line', onclick: copy, text: 'Copy' })),
-    h('p.scr-settings__agents-n', { text: `Add this line to your Leeway settings, next to the Telegram approvals you already use. Off by default. Needs leeway-mcp ${AGENT_DIGEST_SINCE} or later.` }),
+    h('p.scr-settings__agents-n', { text: `Add this line to your Leeway settings, next to the Telegram approvals you already use. Off by default. ${NEEDS_DIGEST}` }),
     h('a.scr-settings__setup', { href: '#/setup', dataset: { nav: 'setup' }, text: 'Set up Leeway' }));
 }
 

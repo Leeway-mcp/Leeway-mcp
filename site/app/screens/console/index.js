@@ -11,7 +11,7 @@ import { createDemo, DEMO_PIN } from './demo.js';
 import { DEMO_ROUTE, startLiveDemo, demoWatcher, sendCode, endDemo, demoRibbon, demoTerminal, timelineCard, summaryCard, demoOver, addDemoView } from './livedemo.js';
 import { h, icon, usd, valueText, shortId, shortAddr, hhmm, ago, left, shown, holdable, swipeable, sheet, pinPad, reduced } from './ui.js';
 import { pickActive, sortPending, pendingCount, machineName, fpShort, summaryOf, PAIR_NONCE_MS, PAIR_CONFIRM_MS, WATCH_MS, WATCH_STOP_MS } from './machines.js';
-import { NEEDS_CONSOLE } from '../../core/versions.js';
+import { NEEDS_CONSOLE, CONSOLE_PAIR_NOTE, SINCE_ON_NPM } from '../../core/versions.js';
 
 // the live demo inside Telegram (screens/home/deeplink.js: startapp=console__live-demo -> #/console/live-demo)
 export const LIVE_DEMO_LINK = 'https://t.me/LeewayProBot/app?startapp=console__live-demo';
@@ -1088,9 +1088,10 @@ export function mount(root, ctx) {
         // one way in to try it (polish wave): the choice between the live demo and the sample opens from "Try it now".
         // Pairing needs the Telegram sign-in: outside Telegram it is not the gold button, and it says where it opens
         // (review 18ba F12); "Try it now" (no install) leads there instead.
-        h('div.cn-cta', null, ...(canPair() ? [pairBtn(), tryBtn(false)] : [tryBtn(true), pairBtn()])),
+        // before leeway-mcp 1.10 is on npm nobody can pair yet: "Try it now" leads everywhere (core/versions.js)
+        h('div.cn-cta', null, ...(canPair() && SINCE_ON_NPM ? [pairBtn(), tryBtn(false)] : [tryBtn(true), pairBtn()])),
         S.live?.error ? h('p.cn-mute.cn-try__err', { role: 'status', text: S.live.error }) : null,
-        h('p.cn-mute.cn-needs', { text: `Pairing your own machine: ${NEEDS_CONSOLE.replace(/^N/, 'n')}. Trying it needs nothing.` })),
+        h('p.cn-mute.cn-needs', { text: SINCE_ON_NPM ? `Pairing your own machine: ${NEEDS_CONSOLE.replace(/^N/, 'n')}. Trying it needs nothing.` : `${NEEDS_CONSOLE}: the release on npm today cannot pair yet. Trying it needs nothing.` })),
     ];
   }
   function tryBtn(lead) {
@@ -1191,7 +1192,7 @@ export function mount(root, ctx) {
         h('details.cn-raw.cn-howto__more', null, h('summary', { text: 'Details: the console is off until you turn it on' }),
           h('p.cn-mute', { text: 'Leeway keeps the Owner Console off unless the environment it runs in turns it on, for the pair command and for the server. Set this where Leeway runs, then pair:' }),
           h('code.cn-block', { text: 'LEEWAY_CONSOLE=preview leeway-mcp console pair' })),
-        h('p.cn-mute.cn-needs', { text: `${NEEDS_CONSOLE} on your machine: older releases have no console pair command.` }),
+        h('p.cn-mute.cn-needs', { text: CONSOLE_PAIR_NOTE }),
         p.err ? h('div.cn-banner.cn-banner--no', null, icon('x'), h('div', null, h('b', { text: 'Pairing did not work' }), h('p', { text: p.err }))) : null,
         ta,
         h('div.cn-cta', null,
