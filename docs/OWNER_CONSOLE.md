@@ -192,8 +192,8 @@ When the relay is down, nothing else changes: the terminal, Telegram, decision l
   link off by rewriting its lease. It cannot enroll a device (needs your passphrase), use the phone's key, find the PIN
   (the PIN check key is useless without the phone's secret), or make an approval you did not sign count. OS-user isolation
   (docs/ISOLATION.md) is the fix.
-- **Storage**: `approvals.json` drops finished requests older than 7 days and keeps at most the newest 2 000 finished
-  ones (pending requests always stay); the phone's state is built once per change and shared by every paired phone.
+- **Storage**: on every write, `approvals.json` drops finished requests older than 7 days and keeps at most the newest
+  2 000 finished ones (pending requests always stay); the phone's state is built once per change and shared by every paired phone.
 
 ## Insights (optional)
 

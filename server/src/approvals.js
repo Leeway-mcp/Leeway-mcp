@@ -148,12 +148,12 @@ function sweepTmp(now = Date.now()) {
 }
 // a rename onto a read-only file fails with EPERM like one onto a file another program holds open: tell them apart
 const readOnly = (f) => { try { fs.accessSync(f, fs.constants.W_OK); return false; } catch (e) { return e.code === 'EPERM' || e.code === 'EACCES'; } };
-// approvals.json keeps what is live and the recent history: a request that is finished (denied, expired, or approved and
-// used) is dropped from it once it has been finished for PRUNE_AFTER_MS, and beyond KEEP_FINISHED finished requests the
-// oldest go first (hands-on review F3: the store grew by one entry per held request forever, and every reader parses all
-// of it). The ledger stays the record of every request and decision (approval_requested, approval_decided,
-// approval_used); a pruned id reads as unknown, which refuses it like an expired one. Pending and usable requests are
-// never dropped.
+// approvals.json keeps what is live and the recent history: on every write, a request that is finished (denied, expired,
+// or approved and used) is dropped once it has been finished for PRUNE_AFTER_MS, and beyond KEEP_FINISHED finished
+// requests the oldest go first (hands-on review F3: the store was trimmed only when a request was created, and only of
+// requests older than 7 days, so a busy week grew it to thousands of entries that every reader parses). The ledger stays
+// the record of every request and decision (approval_requested, approval_decided, approval_used); a pruned id reads as
+// unknown, which refuses it like an expired one. Pending and usable requests are never dropped.
 export const PRUNE_AFTER_MS = 7 * 86_400_000;
 export const KEEP_FINISHED = 2000;
 const finishedAt = (a) => {
