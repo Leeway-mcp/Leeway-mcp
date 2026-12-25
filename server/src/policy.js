@@ -7,7 +7,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { CHAINS } from './data.js';
 import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, probationNotCounted, OWNER_KEY_HINT, unsignedNoKeyWhy, ownerKeyRefusedWhy, ownerTrustTag, telegramCanAttest, attestTelegram, ownerKeyFileWaiting, unkeyedOwnerActions } from './owner.js';
 import { resumeWays, NO_RESUME_WAY } from './stopadvice.js';
-import { numEnv, configErrors, ledgerRotateSetting, normCounterparty, counterpartyEntryError, newRecipientSetting, unattendedSetting, parseContractAllowlist, x402PayToSetting } from './config.js';
+import { numEnv, configErrors, ledgerRotateSetting, normCounterparty, counterpartyEntryError, newRecipientSetting, unattendedSetting, parseContractAllowlist, x402PayToSetting, allowlistPartiesSetting } from './config.js';
 import { pinSpenders } from './approvalpins.js';
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
 export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
@@ -178,6 +178,10 @@ export const policy = {
   newRecipient: (() => { const r = newRecipientSetting(env); if (r.error) configErrors.push(r.error); return r.mode; })(),
   // x402 / MPP pay-to look-alikes and seller pay-to changes (LEEWAY_X402_PAYTO_CHECK, env-only): approve (default), deny or off; see payToCheckOf
   x402PayTo: (() => { const r = x402PayToSetting(env); if (r.error) configErrors.push(r.error); return r.mode; })(),
+  // the allowlist binds every party of a spend, not only its counterparty (LEEWAY_ALLOWLIST_PARTIES=on, 1.11, opt-in; see
+  // allowlistPartiesOf). `undefined` when off, so the policy a report returns reads exactly as before 1.11 by default;
+  // anchored in the owner state (ownerstate.js FLAGS): turning it off is a held loosening
+  allowlistParties: (() => { const r = allowlistPartiesSetting(env); if (r.error) configErrors.push(r.error); return r.on || undefined; })(),
 };
 
 // The anchored numbers (ownerstate.js LOWER and HIGHER) and the range each is read with above, from min to max both
@@ -3834,6 +3838,31 @@ export const UNPRICED_REASON = 'outgoing value could not be priced: a human deci
 // `valueUsd` is the unrounded USD value (callers never round it; round only for display). `unpriced`: part of the value
 // could not be priced (valueUsd holds the priced part only). `movesValue` (simulateTx): whether anything leaves at all,
 // from raw amounts (gas left out); undefined for callers without a simulation.
+/**
+ * LEEWAY_ALLOWLIST_PARTIES=on (1.11, opt-in): the parties of one spend that the allowlist binds besides its counterparty
+ * `who` (canonical, each once, `who` left out). Off (the default) the allowlist checks the counterparty only. Which party
+ * counts, by kind of action (docs/POLICY.md, "The allowlist and the parties of a spend"):
+ *   - x402 / MPP: the pay-to the merchant names (the MPP recipient);
+ *   - a transfer, a contract call, an approval: every address the simulation traces receiving value from the wallet, and
+ *     every spender it is granted a right to (approve, setApprovalForAll, Permit2); a plain transfer of a curated token
+ *     already has its payee as the counterparty;
+ *   - a revoke that moves no value: none (it takes a right away and grants nothing);
+ *   - a signed permit (the firewall): every spender it names; an EIP-3009 transfer authorization or a delegation: its
+ *     payee or delegate, the counterparty itself;
+ *   - a swap on Leeway's own route (counterparty `kyberswap`): none. Leeway builds that route, pins the aggregator's
+ *     router and has the bought tokens sent back to the wallet; the pools the route passes through are the aggregator's;
+ *   - an MCP gateway call: the payee the owner's mapping reads and the addresses beside it (where a swap delivers).
+ * The callers pass these as `parties` (the same list the denylist, screening and the counterparty budgets see).
+ */
+export function allowlistPartiesOf({ who = '', parties = [], action = null, valueMoves = false } = {}) {
+  const type = String(action?.type ?? '').toLowerCase();
+  if (who === SWAP_ROUTE_COUNTERPARTY && type === 'swap') return [];
+  if (type === 'revoke' && !valueMoves) return [];
+  return [...new Set((Array.isArray(parties) ? parties : []).filter((x) => typeof x === 'string' && x).map(normCounterparty))].filter((p) => p && p !== who);
+}
+// the counterparty of a swap on Leeway's own route (onchain.js swapQuote): the aggregator, by name
+const SWAP_ROUTE_COUNTERPARTY = 'kyberswap';
+
 function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, movesValue, recipientsIncomplete = false }) {
   const c = readLog();
   const claims = readClaims();
@@ -3888,10 +3917,20 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   const valueMoves = typeof movesValue === 'boolean' ? movesValue : (valueUsd > 0 || unpriced === true);
   const offList = policy.allowlist.length && who && !policy.allowlist.includes(who) ? `${who} is not on the allowlist`
     : A?.allowlist && who && !A.allowlist.includes(who) ? `${who} is not on the allowlist of agent ${agentId}` : null;
-  const allowlistPark = Boolean(offList) && !microExempt && !valueMoves;
-  if (offList && !microExempt) {
-    if (valueMoves) deny(offList);
-    else ask(`${offList}: the call moves no value, so the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'allowlist');
+  // LEEWAY_ALLOWLIST_PARTIES=on (1.11, opt-in): every party of the spend must be on the list too (allowlistPartiesOf), by
+  // the same rule as the counterparty: value moves, refused; nothing moves, parked; a priced payment within the
+  // micro-allowance exempt. Off (the default), nothing below runs.
+  const apParties = policy.allowlistParties && who && (policy.allowlist.length || A?.allowlist) ? allowlistPartiesOf({ who, parties, action, valueMoves }) : [];
+  const offG = policy.allowlist.length ? apParties.filter((p) => !policy.allowlist.includes(p)) : [];
+  const offA = A?.allowlist ? apParties.filter((p) => !A.allowlist.includes(p) && !offG.includes(p)) : [];
+  const names = (xs) => `${xs.slice(0, 3).map(shownParty).join(', ')}${xs.length > 3 ? ` (+${xs.length - 3})` : ''}`;
+  const partyOff = offG.length ? `${names(offG)} ${offG.length > 1 ? 'are' : 'is'} not on the allowlist (a party of this spend; LEEWAY_ALLOWLIST_PARTIES=on)`
+    : offA.length ? `${names(offA)} ${offA.length > 1 ? 'are' : 'is'} not on the allowlist of agent ${agentId} (a party of this spend; LEEWAY_ALLOWLIST_PARTIES=on)` : null;
+  const allowlistPark = Boolean(offList || partyOff) && !microExempt && !valueMoves;
+  for (const why of [offList, partyOff].filter(Boolean)) {
+    if (microExempt) continue;
+    if (valueMoves) deny(why);
+    else ask(`${why}: the call moves no value, so the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'allowlist');
   }
   // a spend that names no counterparty cannot be checked against a configured allowlist or denylist: a human decides
   // (never allowed, micro-payments included; grants and sessions need a counterparty, and mandates never waive this)

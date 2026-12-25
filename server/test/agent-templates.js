@@ -118,9 +118,9 @@ check('every template setting is a known Leeway setting and none is env-only', O
 {
   // --loosen may loosen only what the owner state anchors: TRACKED must match ownerstate.js (in a child: it reads the state paths)
   const H = home('tracked');
-  const r = script(H.env, `import { LOWER, HIGHER } from 'SRC/ownerstate.js'; console.log(JSON.stringify({ lower: Object.values(LOWER), higher: Object.values(HIGHER).map((x) => x.env) }));`);
-  const want = [...(r.lower ?? []), ...(r.higher ?? []), 'LEEWAY_REQUIRE_APPROVAL', 'LEEWAY_COUNTERPARTY_LIMITS', 'LEEWAY_ALLOWLIST', 'LEEWAY_DENYLIST', 'LEEWAY_NEW_RECIPIENT', 'LEEWAY_EXECUTION'].sort();
-  check('the settings --loosen may loosen are exactly the ones the owner state anchors (ownerstate.js LOWER, HIGHER, lists, new recipient, execution)', JSON.stringify([...T.TRACKED].sort()) === JSON.stringify(want), JSON.stringify(r).slice(0, 300));
+  const r = script(H.env, `import { LOWER, HIGHER, FLAGS } from 'SRC/ownerstate.js'; console.log(JSON.stringify({ lower: Object.values(LOWER), higher: Object.values(HIGHER).map((x) => x.env), flags: Object.values(FLAGS).map((x) => x.env) }));`);
+  const want = [...(r.lower ?? []), ...(r.higher ?? []), ...(r.flags ?? []), 'LEEWAY_REQUIRE_APPROVAL', 'LEEWAY_COUNTERPARTY_LIMITS', 'LEEWAY_ALLOWLIST', 'LEEWAY_DENYLIST', 'LEEWAY_NEW_RECIPIENT', 'LEEWAY_EXECUTION'].sort();
+  check('the settings --loosen may loosen are exactly the ones the owner state anchors (ownerstate.js LOWER, HIGHER, FLAGS, lists, new recipient, execution)', JSON.stringify([...T.TRACKED].sort()) === JSON.stringify(want), JSON.stringify(r).slice(0, 300));
   check('the tool profile is not among them (a template never loosens it)', !T.TRACKED.includes('LEEWAY_PROFILE') && !T.TRACKED.includes('LEEWAY_TOOLS'));
 }
 
