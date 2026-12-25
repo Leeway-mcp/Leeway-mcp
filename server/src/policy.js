@@ -3863,7 +3863,7 @@ export function allowlistPartiesOf({ who = '', parties = [], action = null, valu
 // the counterparty of a swap on Leeway's own route (onchain.js swapQuote): the aggregator, by name
 const SWAP_ROUTE_COUNTERPARTY = 'kyberswap';
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, movesValue, recipientsIncomplete = false }) {
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], receivers = null, screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, movesValue, recipientsIncomplete = false }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateSeen(c, now, claims);
@@ -3898,7 +3898,10 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // `alsoScreen`: other addresses the call carries (the MCP gateway: every address in a held call's arguments): only the
   // denylist and the lists below see them, so a listed one is refused by name (red team 1.8.0 round 3, R3-3)
   const extraScreen = Array.isArray(alsoScreen) ? alsoScreen : [];
-  for (const p of new Set([...parties, ...extraScreen].map(normCounterparty))) { const e = p && p !== who && deniedBy(p); if (e) deny(deniedWhy(p, e, shownParty(p))); }
+  // `receivers` (the simulation): every address that receives value in the transaction, value a called contract passes on
+  // included (onchain.js); the denylist checks each one
+  const received = Array.isArray(receivers) ? receivers.filter((x) => typeof x === 'string' && x) : [];
+  for (const p of new Set([...parties, ...extraScreen, ...received].map(normCounterparty))) { const e = p && p !== who && deniedBy(p); if (e) deny(deniedWhy(p, e, shownParty(p))); }
   // recipient screening (sanctions.js, LEEWAY_SANCTIONS): a listed counterparty or recipient is a hard deny, like the
   // denylist; deny is sticky, so no owner approval, grant, session or mandate covers it. `screen` (the simulation) lists the
   // every from and to of every traced transfer and the spenders that receive rights (a plain revoke's spender is left

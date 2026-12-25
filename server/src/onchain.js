@@ -1826,6 +1826,10 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const noCode = tooManyToRead ? [] : untraced.filter((a) => isNoCode(a === to ? code : codeOf.get(a)));
   const recipientCandidates = swapRoute ? null : [...new Set([...traced, ...bridgeTo, ...plainTo, ...outflowPayees, ...noCode, ...unverified])];
   const recipientsIncomplete = lookalikeIncomplete || tooManyToRead;
+  // Every address that receives value in this transaction (policy.js `receivers`, the denylist): the receiving side of every
+  // traced transfer, whoever moved it (value a called contract passes on, shares minted to someone, a forwarder's payout),
+  // and the destination-chain recipients of known bridge calls. Never the sender, its measured accounts or a burn address
+  const receivers = [...new Set([...tracedTo, ...recipients, ...agentCalls.filter((x) => !revokeOnly(x)).flatMap((x) => bridgeRecipients(x.data).addresses)])].filter(payable_);
   // contracts the agent calls with calldata other than a plain token transfer: an allowlisted or pinned contract counts as
   // known only there, never as the payee of a plain transfer (red team AL-2)
   // (the token of a plain transfer is called; its payee never counts as called, nor a native transfer's target)
@@ -1838,7 +1842,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // call that moves nothing is parked). The new-recipient rule and the ledger check apply to every such spend, however
   // small its USD estimate (red team AM-3).
   const movesValue = outs.length > 0 || nfts.length > 0 || agentCalls.some((x) => BigInt(x.value || 0) > 0n);
-  let policy = ctx.evaluate({ valueUsd: outUsd, unpriced, movesValue, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates, called: calledContracts, ...(recipientsIncomplete && { recipientsIncomplete: true }) }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
+  let policy = ctx.evaluate({ valueUsd: outUsd, unpriced, movesValue, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], receivers, screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates, called: calledContracts, ...(recipientsIncomplete && { recipientsIncomplete: true }) }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   const park = (reason) => {

@@ -9,6 +9,9 @@ Not on npm yet. New settings are off by default; with them off, the tool list is
 **Added**
 - `LEEWAY_ALLOWLIST_PARTIES` (off by default): with `on`, `LEEWAY_ALLOWLIST` and an agent's own allowlist bind every party of a spend, not only its counterparty (the x402 / MPP pay-to, the recipients and granted spenders the simulation traces, every spender of a signed permit, an MCP gateway payee; a swap on Leeway's own route counts as its aggregator). An off-list party is refused when value moves and parked when nothing moves; a priced payment within the micro allowance is exempt, as for the counterparty. Anchored in the owner state: turning it off is held until the owner confirms, turning it on applies at once; a config file can turn it on, never off; an invalid value stops the server. `doctor` shows what the allowlist checks. Docs: docs/POLICY.md, "The allowlist and the parties of a spend" (with the policy-file alternative, `counterparty not_in`). Tests: `test/allowlist-parties.js`, `test/allowlist-parties-ownerstate.js`, `test/round1-allowlist-parties.js`
 
+**Changed**
+- The denylist checks more of a transaction's receivers: every address the simulation traces receiving value, and the recipient of a known bridge call. Test: `test/denylist-receivers.js`
+
 ### Unreleased (1.10.0)
 
 Not on npm yet. New settings are off by default, except the x402 pay-to check (`LEEWAY_X402_PAYTO_CHECK`, `approve`), which holds a look-alike or changed pay-to for the owner. With every preview off, the tool list is the one of 1.9.1 (36 tools by default, 32 with the `payments` profile, 26 with `readonly`; the chain lists of the tools add `hyperevm`, `elysium` and `elysium-testnet`). Two changes can break a script or an old approver: every command now rejects an unknown option (exit 2), and team servers refuse version 1 approver signatures. A rotated ledger needs `ledger join` before going back to 1.9.x. The Owner Console needs the matching Mini App and relay.
