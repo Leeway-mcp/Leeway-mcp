@@ -124,7 +124,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createServer } from './tools.js';
 import { initWallet, loadAccount, execution, keyFile, keyStore, signerSettings } from './wallet.js';
-import { decide, listApprovals, getApproval, approvalArguments } from './approvals.js';
+import { decide, listApprovals, olderPendingApprovals, getApproval, approvalArguments } from './approvals.js';
 import { screeningOffWarning } from './sanctions.js';
 import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull, rewindProtectionOff, bookLapsedReservations } from './policy.js';
 import { startTelegramPolling, notifyOwnerChange, notifyKeyConfirm } from './telegram.js';
@@ -637,16 +637,19 @@ switch (cmd) {
       }
       break;
     }
-    let items;
+    let items, older;
     // a damaged approvals.json is refused with a message that names it (hands-on review 1.5.0, P3-6): no stack trace
-    try { items = listApprovals(); } catch (e) { console.error(e.message); process.exit(1); }
+    try { items = listApprovals(); older = olderPendingApprovals(); } catch (e) { console.error(e.message); process.exit(1); }
     if (!items.length) console.log('No approval requests.');
-    for (const a of items) {
+    const show = (a) => {
       say(`${a.id}  ${(a.effective_status === 'used' ? 'used' : a.status).padEnd(9)} ${valueText(a).padEnd(9)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : a.agent_label ? `[${a.agent_label}] ` : ''}${a.summary}`);
       if (a.not_usable) say(`    not usable: ${a.not_usable}`);
       // pending requests: the same detail lines as the notifications (Out / In, allowances, risk, why)
       if (a.status === 'pending') for (const l of requestLines(a).slice(a.agent_id || a.agent_label ? 2 : 1)) say(`    ${l}`);
-    }
+    };
+    items.forEach(show);
+    // every request still pending is listed, also one older than the 20 above (hands-on review v3 N2)
+    if (older.length) { console.log(`\n${older.length} older ${older.length === 1 ? 'request is' : 'requests are'} still pending (largest value first):`); older.forEach(show); }
     break;
   }
   case 'approve':

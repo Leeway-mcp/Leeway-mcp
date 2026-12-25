@@ -14,7 +14,7 @@ import path from 'node:path';
 import { machine, activeDevice, deviceKeyOf, claimNonce, nonceSeen, nextSeq, notePinFail, notePinOk, updateDevices, approveSetting, consoleDir, PIN_TRIES } from './store.js';
 import { shapeProblem, freshnessProblem, stopFreshnessProblem, envelopeSigned, openBody, seal, verifyWith, decisionPayloadOf, stopPayloadOf, pinOk, unb64u, SKEW_MS, STOP_WINDOW_MS, NOTE_MAX_MS, ID_RE, STATE_MAX } from './wire.js';
 import { approveRuleProblem } from './proof.js';
-import { getApprovalRecord, decide, recentApprovalRecords, APPROVAL_ID_RE, approvalUseMin, approvalsFile } from '../approvals.js';
+import { getApprovalRecord, decide, consoleApprovalRecords, consolePendingOrder, APPROVAL_ID_RE, approvalUseMin, approvalsFile } from '../approvals.js';
 import { contentDigest } from '../decisions.js';
 import { teamEnabled, teamRequested } from '../team.js';
 // team mode for the console, as for decision links: any team setting in the environment, also one that does not load (a
@@ -252,14 +252,16 @@ export async function refreshPassportState({ maxAgeMs = 30_000, now = Date.now()
 }
 
 const insightsOn = () => insightsSetting() === 'on';
+/** The most pending requests one state carries (PROTOCOL 4.1); `pending_total` counts them all. */
+export const PENDING_MAX = 50;
 const num = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
 /**
  * What every device's state shares (protocol section 4.1), built once per change for all devices (hands-on review F3):
  * one read of approvals.json (not one per pending request), the stop, the ledger check, today's report, sessions, trust.
  */
 export function stateShared(now = Date.now()) {
-  let items = [];
-  try { items = recentApprovalRecords(); } catch { items = []; }
+  let items = [], pendingOmitted = 0;
+  try { ({ items, pendingOmitted } = consoleApprovalRecords({ pendingMax: PENDING_MAX })); } catch { items = []; pendingOmitted = 0; }
   let stop = null, ledger = { ok: false, entries: null, error: 'unknown' }, today = null, sessions = [];
   try { const s = spendStop(now); stop = s ? { since: s.since, by: s.by, reason: s.reason ?? null, until: s.until ?? null, count: s.count ?? 1 } : null; } catch { stop = null; }
   try { const v = verifyLedger(); ledger = { ok: Boolean(v.ok), entries: Number.isSafeInteger(v.entries) ? v.entries : null, error: v.ok ? null : clean(v.error, 160) }; } catch (e) { ledger = { ok: false, entries: null, error: clean(e.message, 160) }; }
@@ -270,7 +272,7 @@ export function stateShared(now = Date.now()) {
     sessions = (r.sessions ?? []).slice(0, 20).map((x) => ({ id: x.id, merchants: x.merchants ?? [], budget_usd: num(x.maxUsdTotal), left_usd: num(x.remainingUsd), per_payment_usd: num(x.maxUsdPerPayment), expires_at: x.expiresAt ?? null, agent_id: x.agentId ?? null }));
   } catch { today = null; }
   const t = ownerTrustNow();
-  return { now, items, stop, ledger, today, sessions, trust: t ? { label: t.label ?? null, probation: Boolean(t.probation) } : null, team: teamOn(), ownerKey: ownerKeyConfigured(), insights: ledger.ok && insightsOn() ? stateInsights({ now }) : null, passport: passportState };
+  return { now, items, pendingOmitted, stop, ledger, today, sessions, trust: t ? { label: t.label ?? null, probation: Boolean(t.probation) } : null, team: teamOn(), ownerKey: ownerKeyConfigured(), insights: ledger.ok && insightsOn() ? stateInsights({ now }) : null, passport: passportState };
 }
 /** The state body for device `dev` (protocol section 4.1). Display data only; nothing in it decides anything. */
 export function stateBody(dev, now = Date.now(), shared = stateShared(now)) {
@@ -278,14 +280,21 @@ export function stateBody(dev, now = Date.now(), shared = stateShared(now)) {
   const d = activeDevice(dev);
   const set = approveSetting(d.entry ?? null);
   const { team } = shared;
-  const pending = [], recent = [];
-  for (const { view: a, record: rec } of shared.items) {
-    if (a.status === 'pending' && a.kind !== 'roster') {
-      if (!rec || rec.status !== 'pending') continue;
-      const req = ledgerApprovalRequest(a.id);
-      const why = !d.entry ? `this device cannot approve now: ${d.problem}` : team ? 'team approvals are on: the console can only deny' : !shared.ownerKey ? 'no owner key on this machine' : approveRuleProblem({ usd: req?.usd ?? null, unpriced: !req || req.unpriced, entry: d.entry });
-      pending.push({ id: a.id, kind: a.kind, chain: a.chain ?? null, summary: a.summary, value_usd: num(a.value_usd), counterparty: a.counterparty ?? null, reasons: a.reasons ?? [], details: a.details ?? null, agent_id: a.agent_id ?? null, agent_name: a.agent_name ?? null, agent_label: a.agent_label ?? null, session_host: a.session_host ?? null, sessions: a.sessions ?? [], created_at: a.created_at, expires_at: a.expires_at, params_hash: rec.paramsHash, c: contentDigest(rec), can_approve: !why, why_not: why || null });
-    } else if (recent.length < 10 && a.status !== 'pending') recent.push({ id: a.id, status: a.effective_status ?? a.status, decided_by: a.decided_by ?? null, summary: a.summary, value_usd: num(a.value_usd) });
+  const held = [], recent = [];
+  for (const it of shared.items) {
+    const { view: a, record: rec } = it;
+    if (a.status === 'pending' && a.kind !== 'roster') { if (rec && rec.status === 'pending') held.push(it); }
+    else if (recent.length < 10 && a.status !== 'pending') recent.push({ id: a.id, status: a.effective_status ?? a.status, decided_by: a.decided_by ?? null, summary: a.summary, value_usd: num(a.value_usd) });
+  }
+  // every pending request counts (hands-on review v3 N2); the phone gets the PENDING_MAX most important ones in
+  // consolePendingOrder (value, then age) and `pending_total`, so it can say how many more wait in the terminal
+  held.sort((x, y) => consolePendingOrder(x.view, y.view));
+  const pendingTotal = held.length + (Number(shared.pendingOmitted) || 0);
+  const pending = [];
+  for (const { view: a, record: rec } of held.slice(0, PENDING_MAX)) {
+    const req = ledgerApprovalRequest(a.id);
+    const why = !d.entry ? `this device cannot approve now: ${d.problem}` : team ? 'team approvals are on: the console can only deny' : !shared.ownerKey ? 'no owner key on this machine' : approveRuleProblem({ usd: req?.usd ?? null, unpriced: !req || req.unpriced, entry: d.entry });
+    pending.push({ id: a.id, kind: a.kind, chain: a.chain ?? null, summary: a.summary, value_usd: num(a.value_usd), counterparty: a.counterparty ?? null, reasons: a.reasons ?? [], details: a.details ?? null, agent_id: a.agent_id ?? null, agent_name: a.agent_name ?? null, agent_label: a.agent_label ?? null, session_host: a.session_host ?? null, sessions: a.sessions ?? [], created_at: a.created_at, expires_at: a.expires_at, params_hash: rec.paramsHash, c: contentDigest(rec), can_approve: !why, why_not: why || null });
   }
   // label and PIN count also for a device that can only stop now (the ledger fails verification: RT-C7)
   const view = d.entry ? d : activeDevice(dev, { forStop: true });
@@ -294,7 +303,7 @@ export function stateBody(dev, now = Date.now(), shared = stateShared(now)) {
     kind: 'state', generated_at: now,
     machine: { id: m?.id ?? null, label: m?.label ?? null },
     console: { mode: team ? 'deny-only' : set.mode, approve_max_usd: set.maxUsd, use_min: approvalUseMin(), device: { id: dev, label: view.entry?.record?.label ?? null }, pin_tries_left: Math.max(0, PIN_TRIES - fails) },
-    stop: shared.stop, ledger: { ...shared.ledger }, trust: shared.trust, today: shared.today, sessions: shared.sessions, pending: pending.slice(0, 50), recent,
+    stop: shared.stop, ledger: { ...shared.ledger }, trust: shared.trust, today: shared.today, sessions: shared.sessions, pending, pending_total: pendingTotal, recent,
     // opt-in (LEEWAY_CONSOLE_INSIGHTS=on): the last 14 days aggregated and capped (insights.js); absent otherwise
     ...(shared.insights && { insights: shared.insights }),
     // the Agent Passport's policy hash, when that module exists here (refreshPassportState)
@@ -321,6 +330,11 @@ export function sealedState(dev, now = Date.now(), shared = null) {
   if (Buffer.byteLength(JSON.stringify(env)) > STATE_MAX) {
     body.pending = body.pending.map((x) => ({ ...x, details: null, truncated: true }));
     env = seal({ kind: 'state', from: m.id, to: dev, seq: nextSeq(dev), body, signPriv: m.signPriv, toBoxPub: d.boxPub, now, ttlMs: NOTE_MAX_MS });
+    // still too large (up to 50 long summaries): fewer of them, the most important kept; pending_total still counts all
+    while (Buffer.byteLength(JSON.stringify(env)) > STATE_MAX && body.pending.length > 1) {
+      body.pending = body.pending.slice(0, Math.ceil(body.pending.length / 2));
+      env = seal({ kind: 'state', from: m.id, to: dev, seq: nextSeq(dev), body, signPriv: m.signPriv, toBoxPub: d.boxPub, now, ttlMs: NOTE_MAX_MS });
+    }
   }
   return env;
 }

@@ -262,7 +262,7 @@ await section('F2 flood', async () => {
   for (let i = 0; i < 300; i++) mk(1 + (i % 5));
   const stops = [], decs = [], junk = [];
   for (let i = 0; i < 50; i++) stops.push(await A.stop('earlier', { now: Date.now() - 400_000 }));
-  const R = mk(3); const it = itemOf(A, R.a.id);
+  const R = mk(60); const it = itemOf(A, R.a.id); // above the 300 small ones: the state lists the 50 largest (N2)
   for (let i = 0; i < 50; i++) decs.push(await A.decision(it, 'deny', { now: Date.now() - 400_000 }));
   for (let i = 0; i < 50; i++) { const e = await A.decision(it, 'deny'); junk.push({ ...e, sig: pb64u(randomBytes(64)) }); }
   for (let i = 0; i < 50; i++) { const e = await A.stop('x'); junk.push({ ...e, sig: pb64u(randomBytes(64)) }); }
@@ -282,6 +282,31 @@ await section('F2 flood', async () => {
   t0 = performance.now(); for (let i = 0; i < 50; i++) H(A, jd); const perDec = (performance.now() - t0) / 50;
   const worst = 50 * perStop + 50 * perDec;
   check('p3b/F2: the worst junk batch a relay can hand over per poll (50 stop + 50 other) blocks the loop under 100 ms', worst < 100, `${worst.toFixed(1)} ms (v2: 310-430 ms)`);
+});
+
+/* ---------- hands-on review v3 N2 (p11): every pending request reaches the phone, not only those among the 20 newest ---------- */
+await section('N2', async () => {
+  const N = await Phone.create({ label: 'Phone N' });
+  await pair(N);
+  const big = mk(900);
+  for (let i = 0; i < 20; i++) mk(1);
+  const pendingInStore = () => JSON.parse(fs.readFileSync(process.env.LEEWAY_APPROVALS, 'utf8')).items.filter((a) => a.status === 'pending' && a.kind !== 'roster' && Date.parse(a.expiresAt) > Date.now()).length;
+  let st = core.stateBody(N.id);
+  check('N2 (p11): a $900 request held before 20 newer $1 requests is still on the phone', st.pending.some((x) => x.id === big.a.id), `${st.pending.length} listed`);
+  check('N2: the state counts every pending request (pending_total), and lists them all while they are at most 50', st.pending_total === pendingInStore() && st.pending.length === Math.min(core.PENDING_MAX, st.pending_total), `${st.pending_total} vs ${pendingInStore()}`);
+  check('N2: `leeway-mcp approvals` lists it too, after the 20 newest (olderPendingApprovals)', approvals.olderPendingApprovals().some((x) => x.id === big.a.id) && !approvals.listApprovals().some((x) => x.id === big.a.id));
+  const ordered = st.pending.every((x, i, xs) => i === 0 || approvals.consolePendingOrder(xs[i - 1], x) <= 0);
+  check('N2: listed by value (largest first, unknown value first), then oldest first', ordered && st.pending.findIndex((x) => x.id === big.a.id) <= st.pending.findIndex((x) => x.value_usd != null && x.value_usd < 900));
+  for (let i = 0; i < core.PENDING_MAX + 5; i++) mk(2);
+  st = core.stateBody(N.id);
+  check(`N2: past ${core.PENDING_MAX} pending requests the state lists ${core.PENDING_MAX}, the most important ones, and still counts all of them`, st.pending.length === core.PENDING_MAX && st.pending_total === pendingInStore() && st.pending_total > core.PENDING_MAX && st.pending.some((x) => x.id === big.a.id), `${st.pending.length} listed, ${st.pending_total} counted`);
+  check('N2: the requests left out are the least important (none listed is below one left out)', (() => { const low = st.pending.at(-1); return st.pending.every((x) => approvals.consolePendingOrder(x, low) <= 0); })());
+  const env = core.sealedState(N.id);
+  check('N2: the sealed state with 50 pending requests stays under the state cap', env && Buffer.byteLength(JSON.stringify(env)) <= wire.STATE_MAX);
+  // the order itself: unknown value first, then by value, then the older first
+  const t = (m) => new Date(Date.now() - m * 60_000).toISOString();
+  const xs = [{ id: 'a', value_usd: 5, created_at: t(1) }, { id: 'b', value_usd: null, created_at: t(1) }, { id: 'c', value_usd: 900, created_at: t(1) }, { id: 'd', value_usd: 5, created_at: t(9) }].sort(approvals.consolePendingOrder);
+  check('N2: consolePendingOrder = unknown value, then largest value, then oldest', xs.map((x) => x.id).join('') === 'bcda', xs.map((x) => x.id).join(''));
 });
 
 /* ---------- p3c / F3: an honest relay, two phones, 3 000 stored requests ---------- */

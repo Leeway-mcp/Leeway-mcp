@@ -464,19 +464,54 @@ export function getApprovalRecord(id) {
 /** Pending roster changes (team.js), over the whole store: the cap on proposals (teamhttp.js). */
 export const pendingRosterChanges = () => read().items.filter((a) => a?.kind === 'roster' && refresh(a).status === 'pending').length;
 /**
- * The 20 most recent requests as listApprovals shows them, each with its full stored record (null when two stored
- * requests share the id, as getApprovalRecord): one read of the store for the Owner Console state (hands-on review F3:
- * a read per pending request made each state cost O(n^2) in the size of approvals.json).
+ * The order the Owner Console shows pending requests in (hands-on review v3 N2): the largest value first, a request with
+ * no known value before every priced one (it can be anything), then the oldest first (it expires first). Works on stored
+ * records (valueUsd, createdAt) and on views (value_usd, created_at).
  */
-export function recentApprovalRecords() {
+export function consolePendingOrder(a, b) {
+  const v = (x) => { const n = x?.valueUsd ?? x?.value_usd; return n == null || !Number.isFinite(Number(n)) ? Infinity : Number(n); };
+  const t = (x) => { const n = Date.parse(x?.createdAt ?? x?.created_at); return Number.isFinite(n) ? n : 0; };
+  const va = v(a), vb = v(b);
+  if (va !== vb) return va === Infinity ? -1 : vb === Infinity ? 1 : vb - va;
+  return t(a) - t(b);
+}
+/**
+ * The Owner Console's view of the store, in one read (hands-on review F3: a read per pending request made each state
+ * cost O(n^2) in the size of approvals.json): the 20 most recent requests as listApprovals shows them, plus every older
+ * request that is still pending (hands-on review v3 N2: 20 later requests must not push an older pending one off the
+ * phone), the `pendingMax` most important of them in consolePendingOrder; `pendingOmitted` counts the older pending
+ * requests left out beyond that. Each item carries its full stored record (null when two stored requests share the id,
+ * as getApprovalRecord; such a request is neither listed among the older ones nor counted).
+ */
+export function consoleApprovalRecords({ pendingMax = 50 } = {}) {
   const items = read().items;
   const count = new Map();
   for (const a of items) if (typeof a?.id === 'string') count.set(a.id, (count.get(a.id) ?? 0) + 1);
-  return items.slice(-20).reverse().map((a) => { refresh(a); return { view: pub(a, approvalUsedInLedger(a.id)), record: count.get(a.id) === 1 ? { ...a } : null }; });
+  const view = (a) => { refresh(a); return { view: pub(a, approvalUsedInLedger(a.id)), record: count.get(a.id) === 1 ? { ...a } : null }; };
+  const cut = Math.max(0, items.length - 20);
+  const older = [];
+  for (let i = 0; i < cut; i++) {
+    const a = items[i];
+    if (a && typeof a === 'object' && a.kind !== 'roster' && count.get(a.id) === 1 && refresh({ ...a }).status === 'pending') older.push(a);
+  }
+  older.sort(consolePendingOrder);
+  const keep = Math.max(0, Math.min(older.length, Number(pendingMax) || 0));
+  return { items: [...items.slice(cut).reverse().map(view), ...older.slice(0, keep).map(view)], pendingOmitted: older.length - keep };
 }
+/** The 20 most recent requests, plus the older pending ones (consoleApprovalRecords), each with its stored record. */
+export const recentApprovalRecords = () => consoleApprovalRecords().items;
 /** The 20 most recent approval requests (`agent`: only that agent's). */
 export function listApprovals({ agent } = {}) {
   return read().items.filter((a) => mineOnly(a, agent)).map(refresh).slice(-20).reverse().map((a) => pub(a, approvalUsedInLedger(a.id)));
+}
+/**
+ * The requests still pending that are older than the 20 listApprovals shows, in consolePendingOrder: `leeway-mcp
+ * approvals` lists them after those 20, so 20 later requests never push a pending one out of the terminal either
+ * (hands-on review v3 N2; the Owner Console points there for the requests beyond the 50 it shows).
+ */
+export function olderPendingApprovals({ agent } = {}) {
+  const items = read().items.filter((a) => mineOnly(a, agent));
+  return items.slice(0, Math.max(0, items.length - 20)).map(refresh).filter((a) => a.status === 'pending').sort(consolePendingOrder).map((a) => pub(a, approvalUsedInLedger(a.id)));
 }
 
 /**
