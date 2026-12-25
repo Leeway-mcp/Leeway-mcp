@@ -22,7 +22,7 @@ import { CHAINS, CHAIN_NAMES, rpc, RPC_OVERRIDDEN, scrubRpcUrls, X402_USDC, pinS
 import { RPC_ENV, rpcHost, maskKeyHost } from './rpcenv.js';
 import { ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, ownerKeyFingerprint, unkeyedOwnerActions, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { resumeAdvice } from './stopadvice.js';
-import { configErrors, elicitSetting, mcpAppsSetting } from './config.js';
+import { configErrors, elicitSetting, mcpAppsSetting, ledgerRotateSetting, LEDGER_ROTATE_FIX } from './config.js';
 import { checkDecisionPage } from './decisions.js';
 import { teamHostSetting } from './teamhttp.js';
 import { shownText } from './content.js';
@@ -767,6 +767,12 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     // disk, permissions) and a rewind to an entry after it would not be seen until it is written again (review 1.5.0 P3-10)
     else if (head && v.ok && Number.isInteger(v.entries) && head.seq < v.entries) warn('ledger head', `entry ${head.seq}, but the ledger has ${v.entries} entries: the head marker is ${v.entries - head.seq} behind (ledger.head.json could not be written?); a truncation back to entry ${head.seq} would not be detected`, 'check free disk space and that this user can write ledger.head.json next to the ledger; the next spend writes it again');
     else if (head) ok('ledger head', `entry ${head.seq} · matches the ledger${head.acknowledged ? ' · reset by `ledger acknowledge-rewind`' : ''}`);
+  }
+  // LEEWAY_LEDGER_ROTATE_MB (hands-on review 1.10, F7): a row only when it is set; below 1 MB it is ignored (no rotation)
+  {
+    const rs = ledgerRotateSetting(env);
+    if (rs.warning) warn('ledger rotation', rs.warning, LEDGER_ROTATE_FIX);
+    else if (!rs.error && rs.mb > 0) ok('ledger rotation', `the active ledger file is rotated into a segment at ${rs.mb} MB (LEEWAY_LEDGER_ROTATE_MB); a rotated ledger needs \`leeway-mcp ledger join\` before going back to 1.9.x`);
   }
   if (tga) {
     const local = 'the ledger head is checked against the local copies only, which the same OS user can rewrite';

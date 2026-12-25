@@ -120,7 +120,7 @@ async function main() {
   check('hash: on a value that is not an entry it throws (or not) exactly as the original, with the same hash', differ.length === 0, JSON.stringify(differ));
 
   const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-ledger-scale-'));
-  const names = ['rotate', 'cli', 'continue', 'concurrent', 'tamper-segment-edit', 'tamper-segment-delete', 'tamper-segment-size', 'tamper-segment-rechained', 'tamper-checkpoint', 'rewind', 'crash', 'older', 'parallel', 'stop-rotated', 'tamper-stop', 'probation-rotated', 'fresh-folder-rotated', 'scan-race', 'deep-line', 'segment-limit', 'marker-era-rotated', 'rename-retry'];
+  const names = ['rotate', 'cli', 'continue', 'concurrent', 'tamper-segment-edit', 'tamper-segment-delete', 'tamper-segment-size', 'tamper-segment-rechained', 'tamper-checkpoint', 'rewind', 'crash', 'older', 'parallel', 'stop-rotated', 'tamper-stop', 'probation-rotated', 'fresh-folder-rotated', 'scan-race', 'deep-line', 'segment-limit', 'marker-era-rotated', 'rename-retry', 'rotate-floor'];
   const only = process.env.LEDGER_SCALE_ONLY ? new Set(process.env.LEDGER_SCALE_ONLY.split(',')) : null;
   const run = (name) => new Promise((res) => {
     const home = path.join(ROOT, name);
@@ -154,14 +154,17 @@ async function main() {
 
 async function scenario(name) {
   const D = path.join(process.env.HOME, '.leeway-mcp'), LOG = path.join(D, 'ledger.jsonl'), SEG = path.join(D, 'ledger.segments'), HEAD = path.join(D, 'ledger.head.json');
-  const env = (extra = {}) => ({ ...process.env, ...extra });
+  // __rotateBytes: a rotation threshold below the 1 MB floor of LEEWAY_LEDGER_ROTATE_MB (hands-on review 1.10, F7), set
+  // through the in-process test hook policy.js _rotateBytesForTest (not a setting), right after import
+  const env = (extra = {}) => { const e = { ...process.env, ...extra }; delete e.__rotateBytes; return e; };
+  const pre = (extra) => (extra.__rotateBytes ? `P._rotateBytesForTest(${Number(extra.__rotateBytes)}); ` : '');
   // code run in a fresh process (P: this tree's policy.js); its last stdout line is JSON
   const fresh = (code, extra = {}, policyUrl = srcUrl('policy.js')) => {
-    const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const P = await import(${JSON.stringify(policyUrl)}); const out = await (async () => { ${code} })(); console.log(JSON.stringify(out)); process.exit(0);`], { env: env(extra), encoding: 'utf8', timeout: 5 * 60_000 });
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const P = await import(${JSON.stringify(policyUrl)}); ${pre(extra)}const out = await (async () => { ${code} })(); console.log(JSON.stringify(out)); process.exit(0);`], { env: env(extra), encoding: 'utf8', timeout: 5 * 60_000 });
     try { return JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { return { error: `exit ${r.status}: ${r.stdout}${r.stderr}`.slice(-1500) }; }
   };
   const freshAsync = (code, extra = {}) => new Promise((res) => {
-    const c = spawn(process.execPath, ['--input-type=module', '-e', `const P = await import(${JSON.stringify(srcUrl('policy.js'))}); const out = await (async () => { ${code} })(); console.log(JSON.stringify(out)); process.exit(0);`], { env: env(extra), stdio: ['ignore', 'pipe', 'pipe'] });
+    const c = spawn(process.execPath, ['--input-type=module', '-e', `const P = await import(${JSON.stringify(srcUrl('policy.js'))}); ${pre(extra)}const out = await (async () => { ${code} })(); console.log(JSON.stringify(out)); process.exit(0);`], { env: env(extra), stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
     c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { err += d; });
     c.on('exit', (code2) => { try { res(JSON.parse(out.trim().split('\n').at(-1))); } catch { res({ error: `exit ${code2}: ${out}${err}`.slice(-1500) }); } });
@@ -205,7 +208,7 @@ async function scenario(name) {
   switch (name) {
     case 'rotate': {
       // automatic rotation: a child process with a small threshold, writing in bursts (the rotation runs after the burst)
-      const w = fresh("for (let b = 0; b < 4; b++) { for (let i = 0; i < 80; i++) P.record({ valueUsd: 0.01, counterparty: `m${i % 5}.example`, memo: `burst ${b} ${i} ${'x'.repeat(120)}` }); await new Promise((r) => setTimeout(r, 100)); } return { ok: P.verifyLedgerFull().ok };", { LEEWAY_LEDGER_ROTATE_MB: '0.02' });
+      const w = fresh("for (let b = 0; b < 4; b++) { for (let i = 0; i < 80; i++) P.record({ valueUsd: 0.01, counterparty: `m${i % 5}.example`, memo: `burst ${b} ${i} ${'x'.repeat(120)}` }); await new Promise((r) => setTimeout(r, 100)); } return { ok: P.verifyLedgerFull().ok };", { __rotateBytes: Math.round(0.02 * 2 ** 20) });
       const segs = segFiles();
       check('auto rotation: LEEWAY_LEDGER_ROTATE_MB seals the active file into segments after the bursts that cross it', w.ok === true && segs.length >= 2, S(w, segs));
       const lines = linesOf(logicalBytes());
@@ -214,7 +217,7 @@ async function scenario(name) {
       const first = JSON.parse(fs.readFileSync(LOG, 'utf8').split('\n')[0]);
       check('ledger.jsonl starts with the rotation entry that names the newest segment (its range, size, SHA-256 and last hash)', first.kind === 'ledger_rotated' && first.segment.name === segs.at(-1) && first.segment.lastSeq === first.seq - 1 && first.segment.bytes === fs.statSync(path.join(SEG, segs.at(-1))).size && first.segment.sha256 === createHash('sha256').update(fs.readFileSync(path.join(SEG, segs.at(-1)))).digest('hex'), JSON.stringify(first.segment));
       check('every rotation entry is in the chain and every spend is in exactly one file', rot.length === segs.length && lines.filter((l) => JSON.parse(l).valueUsd === 0.01).length === 320, S(rot.length, segs.length));
-      const v = view(), v2 = view({ LEEWAY_LEDGER_ROTATE_MB: '0.02' });
+      const v = view(), v2 = view({ __rotateBytes: Math.round(0.02 * 2 ** 20) });
       check('a restart (without and with rotation on) verifies it, counts every spend and allows a small spend', v.ok && v.segments === segs.length && Math.abs(v.spent - 3.2) < 1e-9 && !denies(v) && v2.ok && v2.summary === v.summary, S(v, v2.ok));
       // the same entries as one file: what a never-rotated ledger holds gives the same cache
       const flat = path.join(process.env.HOME, 'flat');
@@ -226,7 +229,7 @@ async function scenario(name) {
       const snap = fresh('const s = P.ledgerSnapshot(); const f = P.verifyLedger(); return { ok: s.ok, n: s.entries.length, last: s.entries.at(-1)?.hash, head: s.head, vok: f.ok, ventries: f.entries, vhead: f.head };');
       check('ledgerSnapshot and verifyLedger (cache-backed) give every entry and the head of the logical ledger', snap.ok && snap.n === lines.length && snap.last === JSON.parse(lines.at(-1)).hash && snap.vok && snap.ventries === lines.length && snap.vhead === snap.head, S(snap));
       // a process that keeps rotating continues the chain after a restart
-      const more = fresh("for (let i = 0; i < 200; i++) P.record({ valueUsd: 0.01, counterparty: 'm9.example', memo: `after restart ${i} ${'y'.repeat(120)}` }); await new Promise((r) => setTimeout(r, 300)); const v = P.verifyLedgerFull(); return { ok: v.ok, entries: v.entries, segments: v.segments };", { LEEWAY_LEDGER_ROTATE_MB: '0.02' });
+      const more = fresh("for (let i = 0; i < 200; i++) P.record({ valueUsd: 0.01, counterparty: 'm9.example', memo: `after restart ${i} ${'y'.repeat(120)}` }); await new Promise((r) => setTimeout(r, 300)); const v = P.verifyLedgerFull(); return { ok: v.ok, entries: v.entries, segments: v.segments };", { __rotateBytes: Math.round(0.02 * 2 ** 20) });
       check('after a restart, writing on goes on rotating and the chain still verifies', more.ok && more.segments > segs.length && chainFromOne(linesOf(logicalBytes())) === 0, S(more));
       check('the active file alone does not start at entry 1 (why a version without rotation refuses it: see older)', JSON.parse(fs.readFileSync(LOG, 'utf8').split('\n')[0]).seq > 1);
       break;
@@ -276,7 +279,7 @@ async function scenario(name) {
       void p;
       // four processes append at once, each rotating whenever its writes cross 4 KiB
       const code = (k) => `for (let i = 0; i < 80; i++) { P.record({ valueUsd: 0.01, counterparty: 'w${k}.example', memo: 'writer ${k} ' + i + ' ${'z'.repeat(100)}' }); if (i % 10 === 9) await new Promise((r) => setTimeout(r, 5)); } await new Promise((r) => setTimeout(r, 300)); return { ok: P.ledgerChainState().chainOk };`;
-      const rs = await Promise.all([0, 1, 2, 3].map((k) => freshAsync(code(k), { LEEWAY_LEDGER_ROTATE_MB: '0.004' })));
+      const rs = await Promise.all([0, 1, 2, 3].map((k) => freshAsync(code(k), { __rotateBytes: Math.round(0.004 * 2 ** 20) })));
       const lines = linesOf(logicalBytes());
       const per = [0, 1, 2, 3].map((k) => lines.filter((l) => JSON.parse(l).counterparty === `w${k}.example`).length);
       check('processes appending at once while each rotates: every process finished on a chain that verifies', rs.every((x) => x.ok === true), S(rs));
@@ -802,6 +805,38 @@ async function scenario(name) {
         const j = run((t) => t === out, 60, () => p.joinLedger(out));
         check('ledger join: 100 retries 10 ms apart (60 refusals are waited out and the joined file is written)', j.tries === 60 && JSON.stringify(j.waits) === '[10]' && j.nwaits === 60 && !j.err && fs.existsSync(out) && fs.readFileSync(out).equals(logicalBytes()), S({ ...j, r: j.r?.entries }));
       } finally { fs.renameSync = realRename; Atomics.wait = realWait; }
+      break;
+    }
+    case 'rotate-floor': {
+      // hands-on review 1.10, F7: LEEWAY_LEDGER_ROTATE_MB=0.0001 (105 bytes) turned 300 appends into 194 segments. Below
+      // 1 MB the setting is ignored (no rotation, the default), with a warning at start and a doctor row; also from config.env
+      const t = fresh("for (let i = 0; i < 300; i++) P.record({ valueUsd: 0.01, counterparty: 'tiny.example', memo: `tiny ${i}` }); await new Promise((r) => setTimeout(r, 300)); const v = P.verifyLedgerFull(); return { ok: v.ok, bytes: P.ledgerRotateBytes(), segments: v.segments ?? 0 };", { LEEWAY_LEDGER_ROTATE_MB: '0.0001' });
+      check('F7: LEEWAY_LEDGER_ROTATE_MB=0.0001 is ignored: 300 appends, no segment, no rotation entry', t.ok === true && t.bytes === 0 && segFiles().length === 0 && !linesOf(logicalBytes()).some((l) => JSON.parse(l).kind === 'ledger_rotated'), S(t, segFiles().length));
+      const C = await import(srcUrl('config.js'));
+      const vals = ['0.0001', '0.5', '0.999', '1', '1.5', '0', ''].map((x) => [x, C.ledgerRotateSetting({ LEEWAY_LEDGER_ROTATE_MB: x })]);
+      check('F7: below 1 MB (and above 0) a warning and 0; 1 MB and more as set; 0 or empty: off without a word', vals.slice(0, 3).every(([, r]) => r.mb === 0 && /below the minimum of 1 MB/.test(r.warning ?? '') && !r.error) && vals[3][1].mb === 1 && vals[4][1].mb === 1.5 && vals.slice(3).every(([, r]) => !r.warning && !r.error) && vals[5][1].mb === 0, S(vals));
+      check('F7: an invalid value is still a configuration error (abc, -1)', ['abc', '-1', '0x10'].every((x) => C.ledgerRotateSetting({ LEEWAY_LEDGER_ROTATE_MB: x }).error));
+      // the full doctor (--health prints only problems), every RPC pointed at a closed local port (offline)
+      const OFF = { LEEWAY_RPC_BASE: 'http://127.0.0.1:9', LEEWAY_RPC_BASE_SEPOLIA: 'http://127.0.0.1:9', LEEWAY_RPC_ETHEREUM: 'http://127.0.0.1:9' };
+      const d = cli(['doctor'], { ...OFF, LEEWAY_LEDGER_ROTATE_MB: '0.0001' });
+      check('F7: doctor shows the ignored value as a warning row with the fix', /! ledger rotation\s+LEEWAY_LEDGER_ROTATE_MB=0\.0001 is below the minimum of 1 MB: ignored, the ledger is not rotated/.test(d.stdout) && /set LEEWAY_LEDGER_ROTATE_MB to 1 or more/.test(d.stdout), d.stdout.split('\n').filter((l) => /rotat/.test(l)).join(' | ') || d.stdout.slice(-600));
+      const d1 = cli(['doctor'], { ...OFF, LEEWAY_LEDGER_ROTATE_MB: '2' }), d0 = cli(['doctor'], OFF);
+      check('F7: doctor: a ✓ row at 2 MB, and no row when unset', /✓ ledger rotation\s+the active ledger file is rotated into a segment at 2 MB/.test(d1.stdout) && !/ledger rotation/.test(d0.stdout), d1.stdout.split('\n').filter((l) => /rotat/.test(l)).join(' | '));
+      const cfg = path.join(process.env.HOME, 'tiny.env');
+      fs.writeFileSync(cfg, 'LEEWAY_LEDGER_ROTATE_MB=0.5\n');
+      const fc = fresh('return { bytes: P.ledgerRotateBytes() };', { LEEWAY_CONFIG: cfg });
+      const dc = cli(['doctor'], { ...OFF, LEEWAY_CONFIG: cfg });
+      // an untrusted config.env cannot set it at all (configfile.js: client env or a trusted file only); a trusted file
+      // hands the value to the same setting, so the floor holds there too
+      check('F7: from an untrusted config.env: not applied (no rotation)', fc.bytes === 0 && !/! ledger rotation/.test(dc.stdout), S(fc, dc.stdout.split('\n').filter((l) => /rotat/.test(l)).join(' | ')));
+      const CF = await import(srcUrl('configfile.js'));
+      const m = {};
+      CF.mergeConfig(m, { LEEWAY_LEDGER_ROTATE_MB: '0.5' }, { trusted: true });
+      const tr = C.ledgerRotateSetting(m);
+      check('F7: from a trusted config file: the floor holds (ignored, the warning)', m.LEEWAY_LEDGER_ROTATE_MB === '0.5' && tr.mb === 0 && /below the minimum of 1 MB/.test(tr.warning ?? ''), S(m, tr));
+      // the server says it at start (stdio, closed at once: the startup warnings are written before it reads stdin)
+      const st = spawnSync(process.execPath, [path.join(SERVER, 'src', 'index.js')], { env: env({ LEEWAY_LEDGER_ROTATE_MB: '0.0001' }), input: '', encoding: 'utf8', timeout: 60_000 });
+      check('F7: the server warns at start', /WARNING: LEEWAY_LEDGER_ROTATE_MB=0\.0001 is below the minimum of 1 MB: ignored, the ledger is not rotated \(the default\)\. Fix: set LEEWAY_LEDGER_ROTATE_MB to 1 or more/.test(st.stderr), st.stderr.slice(-800));
       break;
     }
     default: throw new Error(`unknown scenario ${name}`);

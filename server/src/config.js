@@ -125,6 +125,23 @@ export function readNumEnv(name, def, { min = 0, max = Number.MAX_SAFE_INTEGER, 
   return { value: n, error: null };
 }
 
+/**
+ * LEEWAY_LEDGER_ROTATE_MB (policy.js ROTATE_BYTES, docs/LEDGER-SCALE.md): the size in MB at which the active ledger file is
+ * rotated into a segment; 0 or unset: never (the default). A value that is not a number from 0 up to 1048576 is a
+ * configuration error, as before. A value above 0 and below 1 MB is ignored with a warning (hands-on review 1.10, F7:
+ * 0.0001 turned 300 appends into 194 segments, and config.env, which the agent can write, could set it): rotation stays
+ * off, the default. `warning` is said at server start and in doctor.
+ * @returns {{mb: number, error: string|null, warning: string|null}}
+ */
+export const LEDGER_ROTATE_MIN_MB = 1;
+export function ledgerRotateSetting(env = process.env) {
+  const r = readNumEnv('LEEWAY_LEDGER_ROTATE_MB', 0, { min: 0, max: 1 << 20, failClosed: 0 }, env);
+  if (r.error) return { mb: 0, error: r.error, warning: null };
+  if (r.value > 0 && r.value < LEDGER_ROTATE_MIN_MB) return { mb: 0, error: null, warning: `LEEWAY_LEDGER_ROTATE_MB=${String(env.LEEWAY_LEDGER_ROTATE_MB).trim().slice(0, 24)} is below the minimum of ${LEDGER_ROTATE_MIN_MB} MB: ignored, the ledger is not rotated (the default)` };
+  return { mb: r.value, error: null, warning: null };
+}
+export const LEDGER_ROTATE_FIX = `set LEEWAY_LEDGER_ROTATE_MB to ${LEDGER_ROTATE_MIN_MB} or more (rotation at that size), or to 0 or unset it (no rotation)`;
+
 // canonCounterparty, normCounterparty and counterpartyEntryError: the rules are in hosts-core.js (isomorphic, also run by
 // the site's policy playground), here over node:url's domainToASCII. Pure (no environment): the config-file merge
 // (configfile.js) uses them before any other module loads.

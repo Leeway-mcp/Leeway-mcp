@@ -150,7 +150,7 @@ const printOut = (s) => console.log(printableText(s));
 const printErr = (s) => console.error(printableText(s));
 import { teamGrantsEnabled, proposeTeamGrant, voteTeamGrant, revokeTeamGrant, listTeamGrantProposals, teamGrantInfo, termsProblem, normalizedTerms, TEAM_GRANT_ID_RE } from './teamgrants.js';
 import { remoteGrantVote, remoteGrantPropose, remoteGrantRevoke, remoteGrantWithdraw, remoteGrantProposals, revokeReport, recordedReport, UNCONFIRMED_EXIT } from './teamhttp.js';
-import { configErrors, mcpAppsSetting } from './config.js';
+import { configErrors, mcpAppsSetting, ledgerRotateSetting, LEDGER_ROTATE_FIX } from './config.js';
 import { unknownOption } from './cliopts.js';
 import { elicitSetting, elicitStartupProblem } from './elicit.js';
 import { activeTools } from './profiles.js';
@@ -390,6 +390,9 @@ function ownerStateStartup(logRaw) {
   // a bundled screening list turned off in the environment (1.5.3, review P3-7): not anchored, so said at every start
   const so = screeningOffWarning();
   if (so) logf(`WARNING: ${so}`);
+  // LEEWAY_LEDGER_ROTATE_MB above 0 and below 1 MB: ignored (no rotation), said at every start (hands-on review 1.10, F7)
+  const rot = ledgerRotateSetting().warning;
+  if (rot) logf(`WARNING: ${rot}. Fix: ${LEDGER_ROTATE_FIX}`);
   // team mode with a roster chain that does not verify (team.js rosterChain, 1.5.3): no approver's vote counts. Said at
   // every start and sent to the owner's channels (Telegram owner chat, webhooks), like the owner key alerts
   const rs = rosterStartWarning();

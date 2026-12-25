@@ -90,7 +90,7 @@ that many large external buffers cause next to a 550 MB heap.
 
 ### 3. Segment rotation (opt-in)
 
-`LEEWAY_LEDGER_ROTATE_MB=<size>` (fractions allowed; `0` or unset: off; an invalid value stops the server) or `leeway-mcp ledger rotate`:
+`LEEWAY_LEDGER_ROTATE_MB=<size>` (at least 1; fractions above 1 allowed; `0` or unset: off; a value above 0 and below 1 is ignored with a warning at start and in `doctor`, and the ledger is not rotated; an invalid value stops the server) or `leeway-mcp ledger rotate`:
 
 ```
 ~/.leeway-mcp/ledger.jsonl                          the active file: appends go here, as before
@@ -275,7 +275,7 @@ expected and unrelated to rotation.)
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `LEEWAY_LEDGER_ROTATE_MB` | `0` (off) | Rotate when the active ledger file reaches this many MiB (fractions allowed, at most 1,048,576). An invalid value stops the server, as for any number setting. Can be set in the config file |
+| `LEEWAY_LEDGER_ROTATE_MB` | `0` (off) | Rotate when the active ledger file reaches this many MiB (at least 1, at most 1,048,576; fractions above 1 allowed). A value above 0 and below 1 is ignored (no rotation) with a warning at start and a `doctor` row: 0.0001 would rotate after every few appends. An invalid value stops the server, as for any number setting. Can be set in the client config env or a trusted config file (an untrusted `config.env` cannot set it) |
 | `LEEWAY_LEDGER_VERIFY_THREADS` | `0` (off) | Worker threads for the start-up verification: `1` to `16`, or `auto`. Anything else is off. Can be set in the config file |
 
 CLI: `leeway-mcp ledger rotate [--json]` rotates now (no owner key needed: a rotation adds one entry and changes no

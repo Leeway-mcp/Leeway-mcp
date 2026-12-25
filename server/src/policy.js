@@ -7,7 +7,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { CHAINS } from './data.js';
 import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, probationNotCounted, OWNER_KEY_HINT, unsignedNoKeyWhy, ownerKeyRefusedWhy, ownerTrustTag, telegramCanAttest, attestTelegram, ownerKeyFileWaiting, unkeyedOwnerActions } from './owner.js';
 import { resumeWays, NO_RESUME_WAY } from './stopadvice.js';
-import { numEnv, configErrors, normCounterparty, counterpartyEntryError, newRecipientSetting, unattendedSetting, parseContractAllowlist, x402PayToSetting } from './config.js';
+import { numEnv, configErrors, ledgerRotateSetting, normCounterparty, counterpartyEntryError, newRecipientSetting, unattendedSetting, parseContractAllowlist, x402PayToSetting } from './config.js';
 import { pinSpenders } from './approvalpins.js';
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
 export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
@@ -250,8 +250,14 @@ const logFile = env.LEEWAY_LEDGER_LOG || path.join(path.dirname(ledgerFile), pat
 export const ledgerPaths = () => ({ log: logFile, legacy: ledgerFile });
 // LEEWAY_LEDGER_ROTATE_MB (ledgersegments.js, docs/LEDGER-SCALE.md): when the active ledger file reaches this size after an
 // append, it is sealed into the next segment (off the request path: the append that crosses it schedules the rotation).
-// 0 or unset: never (the default). `leeway-mcp ledger rotate` rotates at once.
-const ROTATE_BYTES = Math.round(numEnv('LEEWAY_LEDGER_ROTATE_MB', 0, { min: 0, max: 1 << 20, failClosed: 0 }) * 2 ** 20);
+// 0 or unset: never (the default); below 1 MB: ignored with a warning (config.js ledgerRotateSetting, hands-on review 1.10,
+// F7). `leeway-mcp ledger rotate` rotates at once.
+const ROTATE = ledgerRotateSetting();
+if (ROTATE.error) configErrors.push(ROTATE.error);
+let ROTATE_BYTES = Math.round(ROTATE.mb * 2 ** 20);
+// test hook (in process only, never a setting): a rotation threshold below the 1 MB floor, so test/ledger-scale.js can
+// rotate small ledgers. Call it right after import, before the ledger is read
+export function _rotateBytesForTest(n) { ROTATE_BYTES = Math.max(0, Math.round(Number(n) || 0)); }
 const GENESIS = '0'.repeat(64);
 const HOUR_MS = 60 * 60 * 1000;
 const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
