@@ -166,8 +166,10 @@ envelopes between your machine and your phone. Every envelope is **encrypted end
   and what is left of the daily limit, like a passkey enrolled by that key.
 - **Settings list** (1.11.0): the state carries `settings`, a list of rows the phone shows (display only, nothing in it
   decides anything). Today one row, the circuit breaker: `{ id: "circuit_breaker", label, on, value, owner_protected,
-  held, note }`, where `value` is what trips it in this process, `owner_protected` says whether the owner state holds it
-  (loosening it needs the owner key: [BREAKER.md](BREAKER.md#owner-protected-1110)), `held` lists held changes that
+  protected_by, held, note }`, where `value` is what trips it in this process, `owner_protected` says whether it is
+  held so that only the owner can loosen it ([BREAKER.md](BREAKER.md#owner-protected-1110)), `protected_by` says by
+  what (`owner_key`; `probation`, the bound after an owner-state reset; `telegram`, the Telegram owner chat only, which
+  anything that reads its bot token can answer, so `owner_protected` is false; or null), `held` lists held changes that
   would loosen it and `note` is the same sentence `doctor` prints. It is meant for the Mini App's settings list.
 
 ## Trust model

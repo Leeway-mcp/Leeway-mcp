@@ -278,19 +278,23 @@ export function stateShared(now = Date.now()) {
 }
 /**
  * The settings list the phone shows (1.11): today the circuit breaker, as in force in this process, and whether the owner
- * state protects it (only the owner key loosens it: docs/BREAKER.md). Display only.
+ * state protects it (docs/BREAKER.md). `owner_protected` is true only where the owner key (or the probation bound after an
+ * owner-state reset) keeps it; `protected_by` says which: 'owner_key', 'probation', 'telegram' (the Telegram owner chat
+ * only, which anything that reads its bot token can answer: owner_protected false), or null. Display only.
  */
 let settingsCache = null;
+const SETTINGS_MS = 60_000;
 function settingsRows() {
-  // evaluateOwnerState reads and checks the whole owner state chain: build the rows again only when that file, the owner key
-  // or the breaker in force changed, not on every state the phone is sent (a replay flood builds several a second)
+  // evaluateOwnerState reads and checks the whole owner state chain (and the owner trust, the ledger's reset and recorded
+  // bounds): build the rows again when that file, the owner key or the breaker in force changed, and at most once a
+  // SETTINGS_MS otherwise, not on every state the phone is sent (a replay flood builds several a second)
   const key = `${fileStamp(ownerStateFile)}|${ownerKeyConfigured()}|${JSON.stringify(breakerConfig)}`;
-  if (settingsCache?.key === key) return settingsCache.rows;
+  if (settingsCache?.key === key && Date.now() - settingsCache.at < SETTINGS_MS) return settingsCache.rows;
   let bp = null;
   try { bp = breakerProtection(evaluateOwnerState()); } catch { bp = null; }
   const on = Boolean(breakerConfig.enabled);
-  const rows = [{ id: 'circuit_breaker', label: 'Circuit breaker', on, value: on ? clean(`on: stops spending at ${breakerSummary(breakerConfig)}`, 300) : 'off', owner_protected: Boolean(bp?.protected), held: (bp?.held ?? []).slice(0, 5), note: bp ? clean(bp.text, 300) : null }];
-  settingsCache = { key, rows };
+  const rows = [{ id: 'circuit_breaker', label: 'Circuit breaker', on, value: on ? clean(`on: stops spending at ${breakerSummary(breakerConfig)}`, 300) : 'off', owner_protected: Boolean(bp?.protected), protected_by: bp?.protectedBy ?? null, held: (bp?.held ?? []).slice(0, 5), note: bp ? clean(bp.text, 300) : null }];
+  settingsCache = { key, rows, at: Date.now() };
   return rows;
 }
 /** The state body for device `dev` (protocol section 4.1). Display data only; nothing in it decides anything. */

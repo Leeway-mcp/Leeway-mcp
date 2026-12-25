@@ -6,8 +6,8 @@
 
 Not on npm yet.
 
-- The circuit breaker settings are part of the owner state: tightening applies at the next start, turning the breaker off or loosening a threshold is held until the owner key confirms it (`leeway-mcp owner-key confirm <id>`; with an owner key, not from Telegram). `doctor` and the Owner Console settings list say whether it is owner-protected; older versions read the new owner state records unchanged and keep the breaker from their own settings ([BREAKER.md](docs/BREAKER.md#owner-protected-1110)).
-- `/stopcard` in the Telegram owner chat sends a card with one "Stop all spending" button: a press from the owner chat stops every spend like `/stop`; lifting the stop still needs the owner key where one is set ([STOP.md](docs/STOP.md#the-stop-card-1110)).
+- The circuit breaker settings are part of the owner state: tightening applies at the next start, turning the breaker off or loosening a threshold is held until the owner key confirms it (`leeway-mcp owner-key confirm <id>`; with an owner key, not from Telegram). After an owner-state reset the probation bound keeps the strictest breaker the ledger recorded, as it keeps the limits. A server also checks the breaker over the spends and refusals other processes write. `doctor` and the Owner Console settings list say whether it is owner-protected (a `!` row where only the Telegram owner chat protects it); older versions read the new owner state records unchanged and keep the breaker from their own settings ([BREAKER.md](docs/BREAKER.md#owner-protected-1110)).
+- `/stopcard` in the Telegram owner chat sends a card with one "Stop all spending" button (Leeway also sends it once after each circuit breaker trip): a press from the owner chat stops every spend like `/stop` and records who pressed it; lifting the stop still needs the owner key where one is set ([STOP.md](docs/STOP.md#the-stop-card-1110)).
 
 ### Unreleased (1.10.0)
 

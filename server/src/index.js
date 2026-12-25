@@ -1477,6 +1477,7 @@ switch (cmd) {
       if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('owner-state reset is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
       console.error(`This resets the owner state: ${ownerStateFile} is moved aside, and its copies outside the state folder (with the ledger head they keep) are cleared.`);
       console.error('The next server start anchors the settings it starts with (owner key, Telegram owner chat, limits, chains), with a WARNING. A held owner change is dropped, not applied.');
+      console.error('Until probation is lifted, the limits, the chains and the circuit breaker in force stay bounded by the strictest the ledger recorded: a breaker that was on stays on (docs/AGENT_PROOF.md, "What lifts probation"; not with LEEWAY_OWNER=self).');
       console.error('The reset is recorded in the ledger and sent to the owner channels. If you did not mean to start over, press Ctrl+C.');
       const answer = await promptLine('Type "reset owner state" to go on: ');
       if (answer.trim().toLowerCase() !== 'reset owner state') throw new Error('not reset: nothing was changed');

@@ -40,10 +40,10 @@ import {
   verifyOwnerSigBy, proofFor,
 } from './owner.js';
 // an import cycle (ownertrust.js imports this module): neither uses the other's bindings while it is evaluated
-import { ownerTrust, probationMayConfirm } from './ownertrust.js';
+import { ownerTrust, probationMayConfirm, recordedBreaker } from './ownertrust.js';
 import { PROBATION_WHY, PROBATION_HOW } from './probation.js';
 import { printableText } from './teamlog.js';
-import { breakerConfigured, breakerStateOf, breakerStateInvalid, breakerLooser, breakerStricter, applyBreakerState } from './breaker.js';
+import { breakerConfigured, breakerStateOf, breakerStateInvalid, breakerLooser, breakerStricter, breakerCarry, breakerKnown, applyBreakerState, breakerSummary } from './breaker.js';
 
 const env = process.env;
 const ledgerLog = stateFiles.ledgerLog;
@@ -1002,8 +1002,8 @@ export function evaluateOwnerState(opts = {}) {
   return opts.write ? withLock(() => evaluateUnlocked(opts)) : evaluateUnlocked(opts);
 }
 function evaluateUnlocked({ write = false, follow = false, now = Date.now(), file = ownerStateFile } = {}) {
-  const cur = configuredState();
-  const curHash = stateHash(cur);
+  let cur = configuredState();
+  let curHash = stateHash(cur);
   let { records, bad, missing, lines } = readRecords(file);
   const ownerFileMissing = missing;
   const notes = [], warnings = [];
@@ -1071,6 +1071,12 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
         warnings.push(`${what}${moved.unreadable ? ` and ${moved.unreadable} line(s) that cannot be read` : ''} are ignored and were taken out of ${path.basename(file)}, but could not be written to ${aside} (${moved.error}), and ${path.basename(file)} could not be put back as it was either (${moved.restoreError}): those lines could not be kept in either file. Every other record in ${path.basename(file)} is kept as it was, and Leeway starts. Free disk space and check ${path.basename(aside)}. ${why}`);
       } else warnings.push(`${what} are ignored, but could not be moved to ${aside} (${moved.error}). Leeway starts and keeps ignoring them; Leeway 1.5.2 still reads them from ${path.basename(file)}. Make ${path.basename(aside)} a plain file or move it away, make ${path.basename(file)} writable, and restart. ${why}`);
     } else warnings.push(`${what} are ignored. ${why}`);
+  }
+  // 1.11 forward compatibility (breaker.js breakerCarry): a breaker field or signal of a later version that this version
+  // does not know is kept in what this start writes, so a start here never drops it (it is ignored for every decision)
+  if (cur.limits?.breaker && f.accepted?.limits?.breaker) {
+    const carried = breakerCarry(f.accepted.limits.breaker, cur.limits.breaker);
+    if (carried !== cur.limits.breaker) { cur = { ...cur, limits: { ...cur.limits, breaker: carried } }; curHash = stateHash(cur); }
   }
   let anchoredNow = false, exemptAlert = null;
   const newlyHeld = [];
@@ -1202,7 +1208,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   if (CORROBORATE && L.resetSeq) {
     const seen = readAnchors(ledgerLog).resetSeen;
     reset = { seq: L.resetSeq, at: L.resetAt, by: L.resetBy, accepted: seen >= L.resetSeq };
-    if (write && !reset.accepted) warnings.push(`the owner state was reset at ${String(L.resetAt ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${L.resetSeq}), and the settings anchored after it are in force: ${describe(fRec.accepted ?? cur)}. If you did not run \`leeway-mcp owner-state reset\`, something running as your OS user (the agent?) replaced what the owner set up: stop the agent and see docs/AGENT_PROOF.md. Once you have checked these settings, run \`leeway-mcp owner-state accept-reset\` in your own terminal (this warning repeats at every start until then)`);
+    if (write && !reset.accepted) warnings.push(`the owner state was reset at ${String(L.resetAt ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${L.resetSeq}), and the settings anchored after it are in force: ${describe(fRec.accepted ?? cur)}${resetBreakerNote(fRec.accepted ?? cur)}. If you did not run \`leeway-mcp owner-state reset\`, something running as your OS user (the agent?) replaced what the owner set up: stop the agent and see docs/AGENT_PROOF.md. Once you have checked these settings, run \`leeway-mcp owner-state accept-reset\` in your own terminal (this warning repeats at every start until then)`);
   }
   return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow, exemptAlert };
 }
@@ -1275,6 +1281,15 @@ export function unpinnedCustomLedger(ev = null, e = env) {
 }
 
 /** One line for a state: owner, Telegram, the main limits, execution. */
+// After an owner-state reset (or an anchor on a used ledger) the probation bound keeps the strictest circuit breaker the
+// ledger recorded (ownertrust.js recordedBreaker, red team 1.11 RT-1): the reset warning says so when the state anchored
+// after it has the breaker off or looser, so it never reads as if the reset had turned the breaker off
+export function resetBreakerNote(s) {
+  let rb = null;
+  try { rb = recordedBreaker(); } catch { rb = null; }
+  if (!rb || !breakerLooser(rb, s?.limits?.breaker ?? null).length) return '';
+  return `; the circuit breaker stays on under probation, at the strictest the ledger recorded before (${breakerSummary({ ...breakerStricter(rb, s?.limits?.breaker ?? null), enabled: true })}), until probation is lifted (docs/AGENT_PROOF.md, "What lifts probation")`;
+}
 export function describe(s) {
   const o = s.owner.mode === 'key' ? `owner key ${fp(s.owner.key)}` : s.owner.mode === 'opt-out' ? `no owner key, ${UNKEYED_ENV}=${UNKEYED_VALUE}` : 'no owner key';
   const l = s.limits ?? {};
@@ -1396,15 +1411,30 @@ export const allHeld = (ev) => [...ev.held, ...(ev.recordedHeld ?? []).filter((r
 export function breakerProtection(ev) {
   const acc = ev?.recorded?.accepted ?? null;
   const held = ev ? allHeld(ev).filter((h) => (h.items ?? []).some((i) => /^LEEWAY_BREAKER/.test(i))).map((h) => h.change) : [];
-  if (!acc) return { protected: false, anchoredOn: false, anchored: null, by: null, held, text: 'not owner-protected yet: the first server start anchors the owner state' };
+  if (!acc) return { protected: false, protectedBy: null, anchoredOn: false, anchored: null, inForce: null, probation: false, by: null, held, text: 'not owner-protected yet: the first server start anchors the owner state' };
   const anchoredOn = Boolean(acc.limits?.breaker), anchored = anchoredOn ? acc.limits.breaker : null;
-  if (acc.owner?.mode === 'opt-out') return { protected: false, anchoredOn, anchored, by: null, held, text: `not owner-protected: ${UNKEYED_ENV}=${UNKEYED_VALUE} is anchored, so a change to it applies without confirmation` };
+  // on probation (an owner-state reset, a used ledger, an unconfirmed key) the bound's breaker is in force too: the
+  // strictest the ledger recorded (red team 1.11 RT-1)
+  let shadow = null;
+  try { shadow = ownerTrust({ records: ev.records })?.shadow?.limits?.breaker ?? null; } catch { shadow = null; }
+  const bound = shadow && breakerLooser(shadow, anchored).length ? shadow : null;
+  const inForce = bound ? breakerStricter(anchored, bound) : anchored;
+  const probationText = bound ? `kept on by the probation bound (an owner-state reset, or an owner state anchored on a used ledger): the strictest breaker the ledger recorded stays in force until probation is lifted (docs/AGENT_PROOF.md, "What lifts probation")${anchoredOn ? '' : ', although the owner state anchored after it has the breaker off'}` : null;
+  if (acc.owner?.mode === 'opt-out') return { protected: Boolean(bound), protectedBy: bound ? 'probation' : null, anchoredOn, anchored, inForce, probation: Boolean(bound), by: null, held, text: probationText ?? `not owner-protected: ${UNKEYED_ENV}=${UNKEYED_VALUE} is anchored, so a change to it applies without confirmation` };
   const by = acc.owner?.mode === 'key' ? 'owner key' : acc.telegram ? 'Telegram owner chat' : null;
   const who = by === 'owner key' ? 'the owner key' : by ? 'the Telegram owner chat' : 'an owner (no owner key or Telegram owner chat is anchored yet, so nothing can confirm it)';
-  const text = anchoredOn
-    ? `owner-protected: on in the owner state; turning it off or loosening it is held until ${who} confirms it${held.length ? ` (held now: ${held.join(', ')})` : ''}`
-    : `off in the owner state: turning it on is recorded at the next server start (free), and from then on loosening it needs ${who}`;
-  return { protected: anchoredOn, anchoredOn, anchored, by, held, text };
+  // without an owner key the Telegram owner chat confirms: anything that reads its bot token (the MCP client config, which
+  // an agent with a shell may read) can confirm a loosening too (red team 1.11 RT-3), so that is not owner protection
+  const tgOnly = by === 'Telegram owner chat';
+  const tgNote = 'protected by the Telegram owner chat only: anything that can read its bot token can confirm a loosening. Set an owner key (`leeway-mcp owner-key init`) so that only the owner key loosens it';
+  let text;
+  if (probationText) text = `${probationText}${anchoredOn ? `; loosening the owner state's breaker is held until ${who} confirms it` : ''}`;
+  else if (anchoredOn) text = tgOnly
+    ? `${tgNote}: on in the owner state; turning it off or loosening it is held until the Telegram owner chat confirms it${held.length ? ` (held now: ${held.join(', ')})` : ''}`
+    : `owner-protected: on in the owner state; turning it off or loosening it is held until ${who} confirms it${held.length ? ` (held now: ${held.join(', ')})` : ''}`;
+  else text = `off in the owner state: turning it on is recorded at the next server start (free), and from then on loosening it needs ${who}${tgOnly ? ` (${tgNote})` : ''}`;
+  const protectedBy = bound ? 'probation' : anchoredOn ? (by === 'owner key' ? 'owner_key' : tgOnly ? 'telegram' : null) : null;
+  return { protected: protectedBy === 'owner_key' || protectedBy === 'probation', protectedBy, anchoredOn, anchored, inForce, probation: Boolean(bound), by, held, text };
 }
 /**
  * Confirms (or rejects) a held change: `signer` is the anchored owner key's private key (CLI) or 'telegram' (the server,

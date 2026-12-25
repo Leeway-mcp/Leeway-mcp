@@ -41,6 +41,7 @@ import { configErrors } from './config.js';
 import { recordEvent, withLock, stateFiles, ledgerOwnerTrust, probationDailyProblem, probationPerTx } from './policy.js';
 import { setOwnerTrust } from './probation.js';
 import { execution } from './wallet.js';
+import { breakerKnown, breakerStricter } from './breaker.js';
 
 const env = process.env;
 /** The declaration that the agent may be its own owner: LEEWAY_OWNER=self, environment only (config.env cannot set it). */
@@ -140,7 +141,9 @@ export function markSeen(head, { now = Date.now() } = {}) {
 
 // The limits in force as a ledger entry records them (owner_limits_recorded): the numbers, the approval rule, the
 // new-recipient rule, execution, the denylist and the counterparty budgets (the allowlist is left out: its stricter form
-// over time is an intersection that would block everything)
+// over time is an intersection that would block everything). 1.11: and the circuit breaker while it is on (`br`, the
+// part of it this version knows: breaker.js breakerKnown), so a state anchored after an owner-state reset keeps the
+// strictest breaker the ledger recorded, as it keeps the strictest limits (red team 1.11 RT-1). Older versions ignore `br`
 const LIST_MAX = 64;
 export function compactBound(s) {
   const l = s?.limits ?? {};
@@ -151,6 +154,7 @@ export function compactBound(s) {
     ex: { on: Boolean(s?.execution?.enabled), chains: [...(s?.execution?.chains ?? [])].filter((c) => typeof c === 'string').slice(0, LIST_MAX).sort() },
     deny: [...(l.denylist ?? [])].filter((x) => typeof x === 'string').slice(0, LIST_MAX).sort(),
     cp: Object.fromEntries(Object.entries(l.counterpartyLimits ?? {}).filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v >= 0).slice(0, LIST_MAX).sort()),
+    ...(breakerKnown(l.breaker) && { br: breakerKnown(l.breaker) }),
   };
 }
 // a recorded bound as an owner state, for stricterOf (null when it is not one Leeway wrote)
@@ -160,9 +164,18 @@ function boundState(b) {
   for (const k of Object.keys(LOWER)) if (typeof b.l[k] === 'number' && Number.isFinite(b.l[k]) && b.l[k] >= 0) lim[k] = b.l[k];
   return {
     v: 1, owner: { mode: 'strict', key: null }, telegram: null,
-    limits: { ...lim, requireApproval: b.ra === true, newRecipient: ['deny', 'approve', 'off'].includes(b.nr) ? b.nr : 'off', allowlist: [], denylist: Array.isArray(b.deny) ? b.deny.filter((x) => typeof x === 'string') : [], counterpartyLimits: b.cp && typeof b.cp === 'object' && !Array.isArray(b.cp) ? Object.fromEntries(Object.entries(b.cp).filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) : {} },
+    limits: { ...lim, requireApproval: b.ra === true, newRecipient: ['deny', 'approve', 'off'].includes(b.nr) ? b.nr : 'off', allowlist: [], denylist: Array.isArray(b.deny) ? b.deny.filter((x) => typeof x === 'string') : [], counterpartyLimits: b.cp && typeof b.cp === 'object' && !Array.isArray(b.cp) ? Object.fromEntries(Object.entries(b.cp).filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) : {}, ...(breakerKnown(b.br) && { breaker: breakerKnown(b.br) }) },
     execution: { enabled: b.ex?.on === true, chains: Array.isArray(b.ex?.chains) ? b.ex.chains.filter((c) => typeof c === 'string') : [] },
   };
+}
+/**
+ * The strictest circuit breaker the ledger's owner_limits_recorded entries hold (owner state form), or null when none
+ * recorded one on: what bounds the breaker of a state anchored after an owner-state reset or on a used ledger.
+ */
+export function recordedBreaker(ledger = readLedgerTrust()) {
+  let b = null;
+  for (const x of ledger?.bounds ?? []) { const k = breakerKnown(x?.br); if (k) b = breakerStricter(b, k); }
+  return b;
 }
 /** Records the limits in force at a server start in the ledger when they differ from the last recorded ones. */
 export function recordLimitsInForce(state, { now = Date.now() } = {}) {

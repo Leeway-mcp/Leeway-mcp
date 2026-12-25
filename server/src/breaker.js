@@ -123,10 +123,19 @@ export function breakerStateOf(cfg = breakerConfigured) {
 }
 /**
  * Why an anchored breaker value is not one Leeway writes (`limits.breaker` of a record), or null: anything but an object
- * with on: true, every threshold a number inside the breaker's own range (an integer where the setting is one; the USD
- * amount may be null), and a non-empty list of known signals. A record with one is never accepted (ownerstate.js
- * invalidSetting), as for every other anchored setting.
+ * with on: true, every threshold this version knows a number inside the breaker's own range (an integer where the setting
+ * is one; the USD amount may be null), and a non-empty list of distinct signal names. A record with one is never accepted
+ * (ownerstate.js invalidSetting), as for every other anchored setting.
+ *
+ * Forward compatibility (red team 1.11 RT-7): a field or a signal this version does not know is not a reason to set the
+ * record aside. It is ignored for every decision here (breakerKnown), so it never makes the breaker looser or stricter
+ * than what this version can read, and the strictness it does know holds. A recording start carries such fields over
+ * into what it writes (breakerCarry), so this version never drops a later version's setting. The shape of
+ * `limits.breaker` is still meant to stay as it is: a later version that adds a threshold should add it as its own
+ * owner state field with its own `knows` entry (ownerstate.js KNOWS), which every version already handles.
  */
+const SIGNAL_NAME_RE = /^[a-z][a-z0-9_]{0,39}$/;
+const FIELD_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 export function breakerStateInvalid(b) {
   if (!isObj(b)) return 'not an object';
   if (b.on !== true) return 'on is not true';
@@ -135,9 +144,38 @@ export function breakerStateInvalid(b) {
     if (k === 'outflowUsd' && v === null) continue;
     if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max || (int && !Number.isInteger(v))) return k;
   }
-  if (!Array.isArray(b.signals) || !b.signals.length || !b.signals.every((x) => typeof x === 'string' && SIGNALS.includes(x)) || new Set(b.signals).size !== b.signals.length) return 'signals';
-  for (const k of Object.keys(b)) if (k !== 'on' && k !== 'signals' && !(k in NUMS)) return k;
+  if (!Array.isArray(b.signals) || !b.signals.length || !b.signals.every((x) => typeof x === 'string' && SIGNAL_NAME_RE.test(x)) || new Set(b.signals).size !== b.signals.length) return 'signals';
+  const extra = Object.keys(b).filter((k) => k !== 'on' && k !== 'signals' && !(k in NUMS));
+  if (extra.length > 16 || extra.some((k) => !FIELD_NAME_RE.test(k))) return 'unknown fields';
   return null;
+}
+/**
+ * The part of anchored breaker `b` this version knows (owner state form), or null when `b` is not a valid one: every
+ * threshold, and the signals this version knows. When none of its signals is one this version knows, every signal
+ * counts (it fails closed: a later version's breaker is never read as one that watches nothing).
+ */
+export function breakerKnown(b) {
+  if (breakerStateInvalid(b)) return null;
+  const s = { on: true };
+  for (const k of Object.keys(NUMS)) s[k] = b[k] ?? null;
+  const known = SIGNALS.filter((x) => b.signals.includes(x));
+  s.signals = known.length ? known : [...SIGNALS];
+  return s;
+}
+/**
+ * Breaker `cur` (what this process would write) with the fields and signals of anchored breaker `acc` that this
+ * version does not know carried over, when `cur` is on and keeps every part this version knows the same or stricter.
+ * Otherwise `cur` as it is (an off or looser breaker is held for the owner anyway, and the owner sees what changes).
+ */
+export function breakerCarry(acc, cur) {
+  if (!isObj(cur) || breakerStateInvalid(acc)) return cur;
+  const extra = Object.keys(acc).filter((k) => k !== 'on' && k !== 'signals' && !(k in NUMS));
+  const extraSignals = acc.signals.filter((x) => !SIGNALS.includes(x));
+  if (!extra.length && !extraSignals.length) return cur;
+  if (breakerLooser(breakerKnown(acc), cur).length) return cur;
+  const out = { ...Object.fromEntries(extra.map((k) => [k, acc[k]])), ...cur };
+  out.signals = [...(cur.signals ?? []), ...extraSignals.filter((x) => !(cur.signals ?? []).includes(x))];
+  return out;
 }
 const nameOf = (k) => NUMS[k][0];
 const val = (k, v) => (v == null ? 'none' : String(v));
@@ -149,6 +187,7 @@ const cap = (v) => (v == null ? Infinity : v); // the USD amount: none is the lo
 export function breakerLooser(a, b) {
   if (!isObj(a)) return [];
   if (!isObj(b)) return ['LEEWAY_BREAKER on -> off (the circuit breaker turned off)'];
+  a = breakerKnown(a) ?? a; b = breakerKnown(b) ?? b;
   const out = [];
   for (const k of LOWER_IS_STRICTER) if (cap(b[k]) > cap(a[k])) out.push(`${nameOf(k)} ${val(k, a[k])} -> ${val(k, b[k])}`);
   for (const k of LONGER_IS_STRICTER) if (b[k] < a[k]) out.push(`${nameOf(k)} ${a[k]} -> ${b[k]}`);
@@ -158,6 +197,8 @@ export function breakerLooser(a, b) {
 }
 /** The stricter of breakers `a` and `b` in every part (owner state form, null: off), or null when both are off. */
 export function breakerStricter(a, b) {
+  if (isObj(a)) a = breakerKnown(a) ?? a;
+  if (isObj(b)) b = breakerKnown(b) ?? b;
   if (!isObj(a)) return isObj(b) ? { ...b, signals: [...(b.signals ?? SIGNALS)] } : null;
   if (!isObj(b)) return { ...a, signals: [...(a.signals ?? SIGNALS)] };
   const s = { on: true };
@@ -166,14 +207,17 @@ export function breakerStricter(a, b) {
   s.signals = SIGNALS.filter((x) => (a.signals ?? []).includes(x) || (b.signals ?? []).includes(x));
   return s;
 }
+// Leeway's default breaker, on (the recommended thresholds, every signal)
+const DEFAULT_ON = Object.freeze(breakerStateOf({ ...loadBreakerConfig({ LEEWAY_BREAKER: 'on' }).cfg }));
 /**
  * Puts the breaker of the owner state in force (`b`, owner state form, or null) in this process: the stricter of it and
  * the configured settings (ownerstate.js applyOwnerState passes the state in force, which already is). An anchored value
- * Leeway never writes turns the breaker on with the configured thresholds (it fails closed).
+ * Leeway never writes turns the breaker on at the stricter of Leeway's defaults and the configured thresholds (it fails
+ * closed, and never at thresholds only this process's settings chose: red team 1.11 RT-8).
  */
 export function applyBreakerState(b) {
   const cfg = { ...breakerConfigured, signals: [...breakerConfigured.signals] };
-  const s = b == null ? null : breakerStateInvalid(b) ? { ...(breakerStateOf({ ...cfg, enabled: true })) } : b;
+  const s = b == null ? null : breakerStateInvalid(b) ? { ...DEFAULT_ON, signals: [...SIGNALS] } : breakerKnown(b);
   const eff = breakerStricter(s, breakerStateOf(cfg));
   if (eff) { cfg.enabled = true; for (const k of Object.keys(NUMS)) cfg[k] = eff[k]; cfg.signals = [...eff.signals]; }
   Object.assign(breakerConfig, cfg);

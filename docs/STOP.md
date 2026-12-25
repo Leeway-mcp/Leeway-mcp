@@ -48,12 +48,15 @@ In a group owner chat, any member can send them, as any member can press the app
 ### The stop card (1.11.0)
 
 Send `/stopcard` in the Telegram owner chat: the bot answers with one message and one button, **⛔ Stop all spending**.
-Pin it to keep it at hand. A press stops every spend exactly as `/stop` does (a `spend_stop` entry by
-`telegram:stop-card`, every Leeway process on the ledger, revokes still pass), and the chat is told how to lift it.
+Leeway also sends it once after each circuit breaker trip ([BREAKER.md](BREAKER.md)), after the breaker's message. Pin it
+to keep it at hand. A press stops every spend exactly as `/stop` does (a `spend_stop` entry by `telegram:stop-card`,
+every Leeway process on the ledger, revokes still pass), and the chat is told how to lift it. The entry records the
+chat, the card's message id and the Telegram user id of who pressed it.
 
-- Only a press in the owner chat counts, with the checks every approval button passes (the chat the message is in, and
-  the bot and chat the owner state anchored). A press from any other chat is answered "Not authorised" and stops
-  nothing; `/stopcard` from another chat gets no card.
+- Only a press in the owner chat counts: the same check as `/stop` (the chat the message is in). The card works wherever
+  `/stop` does, also while a changed bot or chat is held for the owner (the approval buttons are refused then): a stop
+  only tightens. A press from any other chat is answered "Not authorised" and stops nothing; `/stopcard` from another
+  chat gets no card.
 - A press while spending is stopped writes nothing. The card keeps its button (it is never edited), so the same pinned
   card stops again after a resume.
 - There is no resume button. Lifting the stop is what it always was ([Who can resume](#who-can-resume)): with an owner

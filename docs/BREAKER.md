@@ -39,7 +39,8 @@ Not chosen, and why:
 
 ## What happens when it trips
 
-1. Right after the spend or refusal that crossed the threshold, in the same ledger lock, Leeway writes a `spend_stop`
+1. Right after the spend or refusal that crossed the threshold, in the same ledger lock (or, for spends and refusals
+   another process wrote, at the server's next check: every 15 seconds), Leeway writes a `spend_stop`
    entry `by: "breaker"` with the reason (`circuit breaker: <what crossed which threshold>`) and
    `breaker: { signal, evidence }` (the ledger seq numbers that counted, up to ten). It is the stop switch's own entry:
    no new mechanism, nothing new to trust, and it is copied outside the state folder like any stop.
@@ -48,7 +49,8 @@ Not chosen, and why:
    through: the breaker reacts to the rate, the limits still cap each spend.
 3. The process that wrote the stop sends one message to every owner channel (the Telegram owner chat, Slack, Discord,
    email, the approval webhook with `type: "spend_stop"`, `by: "breaker"`): the reason, the signal, the evidence
-   seqs and how to resume.
+   seqs and how to resume. After it, the Telegram owner chat also gets the stop card once
+   ([STOP.md](STOP.md#the-stop-card-1110)): the one-tap button to stop everything again after you resume.
 4. `leeway-mcp stop --status`, `doctor` (the ✗ stop switch row), Telegram `/status` and `my_budget.stopped` show it
    as a stop by `breaker`, its reason labelled `reason (from Leeway)`: the breaker is Leeway, so its words are not
    labelled as someone else's (a reason the agent wrote is labelled `[agent-written, not from Leeway]`, one given with
@@ -131,18 +133,33 @@ they are part of the owner state ([AGENT_PROOF.md](AGENT_PROOF.md)), like the sp
   client config, which the agent may read. Without an owner key the Telegram owner chat confirms it (it is the owner
   channel there, as for `/resume`); without either, nothing can confirm it until you run `leeway-mcp owner-key init`.
   To undo a change you made by mistake, set the old value back and restart: that withdraws it.
+- **An owner-state reset keeps it.** After `leeway-mcp owner-state reset` (or an owner state anchored on a ledger that
+  already had entries) the state anchored next is on probation, and its bound keeps the strictest breaker the ledger
+  recorded (`owner_limits_recorded` entries carry it while it is on), as it keeps the strictest limits. A breaker that was
+  on stays on until probation is lifted ([AGENT_PROOF.md](AGENT_PROOF.md), "What lifts probation"), whatever the new
+  settings say. The reset prompt, the start WARNING and the doctor row say so.
 - **`doctor` says whether it is protected.** The circuit breaker row ends with "owner-protected: on in the owner state;
-  turning it off or loosening it is held until the owner key confirms it" (and names a held change), or why not
-  ("not owner-protected yet" before the first start, "not owner-protected" with `LEEWAY_UNKEYED_OWNER=agent-can-approve`
-  anchored, where nothing is protected). Where the terminal's own settings are looser, the row shows the breaker a
-  server keeps in force. The Owner Console's settings list (the `settings` rows of the state the phone gets,
-  [OWNER_CONSOLE.md](OWNER_CONSOLE.md)) shows the same.
+  turning it off or loosening it is held until the owner key confirms it" (and names a held change), "kept on by the
+  probation bound" after a reset, or why not ("not owner-protected yet" before the first start, "not owner-protected"
+  with `LEEWAY_UNKEYED_OWNER=agent-can-approve` anchored, where nothing is protected). Without an owner key, where only
+  the Telegram owner chat confirms a loosening, the row is a `!`: anything that can read the bot token can confirm too,
+  so set an owner key. Where the terminal's own settings are looser, the row shows the breaker a server keeps in force.
+  The Owner Console's settings list (the `settings` rows of the state the phone gets,
+  [OWNER_CONSOLE.md](OWNER_CONSOLE.md)) shows the same, with `protected_by`: `owner_key`, `probation`, `telegram` or
+  none.
 
 How it is stored: the owner state holds the breaker as `limits.breaker` while it is on, with every threshold and the
 signals (off is the default and holds nothing, so an owner state anchored by 1.10 or earlier reads as off). A record
-Leeway never writes (a threshold out of the breaker's range, an unknown signal or field) is set aside like any other
-invalid record. A confirmation counts for the breaker only with its own signature (`proof.sigBreaker`, which binds the
-held change and says the writer showed the breaker), and with an owner key anchored only when the owner key made it.
+Leeway never writes (a threshold out of the breaker's range or of the wrong type, a malformed signal or field name) is
+set aside like any other invalid record; an anchored value that is not valid puts the breaker on at Leeway's defaults
+(or stricter settings), never at thresholds only the running process chose. A confirmation counts for the breaker only
+with its own signature (`proof.sigBreaker`, which binds the held change and says the writer showed the breaker), and
+with an owner key anchored only when the owner key made it.
+
+A field or a signal of a later version inside `limits.breaker` is not a reason to set a record aside: this version
+ignores it for every decision (it compares only the thresholds and signals it knows, and a breaker whose signals are all
+unknown to it watches every signal it knows), and a start of this version keeps it in what it writes. A later version
+should still add a new setting as an owner state field of its own.
 
 Older versions on the same state folder fail closed:
 
@@ -155,6 +172,9 @@ Older versions on the same state folder fail closed:
 - An older version you run on purpose against the state folder runs with the breaker its own settings give it: the
   protection holds in the versions that have it. Pin the version in the MCP client config
   (`npx -y leeway-mcp@<version>`).
+- A server of this version on the same folder also checks the breaker over the spends and refusals other processes
+  write (every 15 seconds, and right after it starts), not only after its own: what an older version writes there trips
+  it, and every process then refuses every spend.
 
 ## Limits
 
@@ -210,4 +230,8 @@ key, only by the owner key); with `LEEWAY_TEST_OLDER_110` (an extracted 1.10 `se
 record to the same head; end to end on a default state folder: the breaker deleted from `config.env` stays on and trips,
 a raised count and a shorter window are held, tightening is recorded, a Telegram Confirm is refused and the owner key
 confirms, `doctor` and the Owner Console settings list say whether it is protected; and the one-tap stop card
-([STOP.md](STOP.md#the-stop-card-1110)).
+([STOP.md](STOP.md#the-stop-card-1110)). Also: an owner-state reset with the breaker removed keeps it on through the
+probation bound (and 1.10 reads that folder to the same head), refusals another process wrote with the breaker off trip
+an idle server (with `LEEWAY_TEST_OLDER_110`, the writer is the real 1.10), a trip sends the stop card once,
+Telegram-only protection is a `!` row, a later version's
+breaker field is ignored but never loosens it, and an invalid anchored value runs at Leeway's defaults.

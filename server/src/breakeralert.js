@@ -3,7 +3,7 @@
 // trip), to every owner channel notify.js has (Telegram owner chat, Slack, Discord, email, the approval webhook).
 // Only checked ledger fields reach it: the stop's reason (built by breaker.js from amounts, counts and minutes), the
 // signal name and the evidence seq numbers; never a URL, a memo, a key or a token.
-import { onLedgerAppend } from './policy.js';
+import { onLedgerAppend, breakerCheckNow } from './policy.js';
 import { breakerConfig } from './breaker.js';
 import { notifyOwner } from './notify.js';
 import { ownerKeyConfigured } from './owner.js';
@@ -35,18 +35,32 @@ export function breakerMessage(e) {
   return { html: lines.join('\n'), webhook: { type: 'spend_stop', by: 'breaker', signal, seq: e.seq, evidence: seqs, alerts: [`Spending STOPPED by the circuit breaker: ${reason}`] } };
 }
 
+// how often a server checks the breaker over entries other processes wrote (policy.js breakerCheckNow: an older Leeway on
+// the same folder runs its own settings, red team 1.11 RT-2). Cheap when nothing new was written: one read of the ledger tail
+export const BREAKER_CHECK_MS = 15_000;
+// the stop card (telegram.js, docs/STOP.md#the-stop-card-1110) after a trip, to the Telegram owner chat: loaded when it is
+// sent, so this module does not load the Telegram one
+const sendCardDefault = () => import('./telegram.js').then((t) => t.sendStopCard()).catch(() => false);
+
 let started = false;
 /**
  * Starts the owner message in a server process (stdio, HTTP, Firewall, gateway). Returns false when the breaker is off.
- * `send` is injectable for tests.
+ * After each trip this process writes (one breaker stop entry), the Telegram owner chat also gets the stop card, once:
+ * the one-tap button to stop again after the owner resumes. `send`, `sendCard` and `checkMs` (0: no timer) are
+ * injectable for tests.
  */
-export function startBreakerAlerts({ cfg = breakerConfig, send = notifyOwner } = {}) {
+export function startBreakerAlerts({ cfg = breakerConfig, send = notifyOwner, sendCard = sendCardDefault, checkMs = BREAKER_CHECK_MS } = {}) {
   if (started || !cfg.enabled) return false;
   started = true;
   onLedgerAppend((e) => {
     if (e?.kind !== 'spend_stop' || e.by !== 'breaker') return;
     const m = breakerMessage(e);
-    setImmediate(() => { Promise.resolve().then(() => send(m)).catch(() => {}); });
+    setImmediate(() => { Promise.resolve().then(() => send(m)).catch(() => {}).then(() => sendCard()).catch(() => {}); });
   });
+  if (checkMs > 0) {
+    // first right after start (spends an older version wrote while this server was not running), then on the timer
+    setTimeout(() => breakerCheckNow(), 1000).unref?.();
+    setInterval(() => breakerCheckNow(), checkMs).unref?.();
+  }
   return true;
 }

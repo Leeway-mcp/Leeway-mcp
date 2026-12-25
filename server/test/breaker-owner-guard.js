@@ -14,7 +14,12 @@
 //      does; doctor and the Owner Console settings list say whether it is owner-protected;
 //   4. the one-tap stop card in the Telegram owner chat: only a press from the owner chat stops (a stranger's is
 //      ignored), a press while stopped writes nothing, the polling loop answers it and keeps the button, and resuming
-//      still needs the owner key (an unsigned, a Telegram or a wrong-passphrase resume is refused).
+//      still needs the owner key (an unsigned, a Telegram or a wrong-passphrase resume is refused);
+//   5. the red team 1.11 round 1 regressions: an owner-state reset keeps the breaker on through the probation bound
+//      (RT-1), spends and refusals another process wrote trip it (RT-2), Telegram-only protection is a `!` row (RT-3),
+//      the stop card works wherever /stop does and
+//      records who pressed it (RT-5, RT-6), a later version's breaker field is ignored but never loosens it (RT-7), an
+//      invalid anchored value fails closed to Leeway's defaults (RT-8), and a trip sends the stop card once.
 // Offline; every case has its own scratch HOME.
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -83,9 +88,23 @@ const brkOf = (f) => f.accepted?.limits?.breaker ?? null;
   check('fold: a record that tightens it is taken (no owner needed)', brkOf(fDown)?.denials === 2 && brkOf(fDown).denialsMin === 30 && !fDown.ignored.length);
   const fOn = O.fold([anchor(off), rec('tightened', H(off), on)]);
   check('fold: turning it on is taken (no owner needed)', brkOf(fOn)?.on === true && !fOn.ignored.length);
-  const badRecs = [BRK({ denials: 1 }), BRK({ denials: 2.5 }), BRK({ outflowPct: 0 }), BRK({ signals: [] }), BRK({ signals: ['outflow', 'bogus'] }), BRK({ on: false }), BRK({ extra: 1 }), 'on', null];
+  const badRecs = [BRK({ denials: 1 }), BRK({ denials: 2.5 }), BRK({ outflowPct: 0 }), BRK({ signals: [] }), BRK({ signals: ['outflow', 'Bad Name'] }), BRK({ signals: ['outflow', 'outflow'] }), BRK({ on: false }), BRK({ 'bad key': 1 }), BRK({ denials: '5' }), 'on', null];
   const fBad = badRecs.map((b) => O.fold([a, rec('tightened', a.hash, st(KEYED, { breaker: b }))]));
-  check('fold: a breaker value Leeway never writes is set aside as invalid (out of range, unknown signal, unknown field, not an object)', fBad.every((f) => f.ignored.length === 1 && f.ignored[0].invalid === true && brkOf(f)?.denials === 5), fBad.map((f) => f.ignored[0]?.why).join(' | '));
+  check('fold: a breaker value Leeway never writes is set aside as invalid (out of range, a malformed or repeated signal, a malformed field name, a string count, not an object)', fBad.every((f) => f.ignored.length === 1 && f.ignored[0].invalid === true && brkOf(f)?.denials === 5), fBad.map((f) => f.ignored[0]?.why).join(' | '));
+
+  // forward compatibility (red team 1.11 RT-7): a later version's field or signal is ignored here, never a reason to set
+  // the record aside, and never makes the breaker looser
+  const FUT_SIGNALS = ['outflow', 'denials', 'new_payees', 'failed_payments', 'future_signal'];
+  const fut = BRK({ denials: 4, futureThreshold: 7, signals: FUT_SIGNALS });
+  const fFut = O.fold([a, rec('tightened', a.hash, st(KEYED, { breaker: fut }))]);
+  const known = B.breakerKnown(brkOf(fFut));
+  check('RT-7: a breaker record with a field and a signal this version does not know is taken (not set aside); what it knows holds', !fFut.ignored.length && brkOf(fFut)?.denials === 4 && known?.denials === 4 && known.signals.length === 4 && !('futureThreshold' in known), JSON.stringify(fFut.ignored.map((x) => x.why)));
+  const fFutLoose = O.fold([a, rec('tightened', a.hash, st(KEYED, { breaker: BRK({ denials: 9, futureThreshold: 1 }) }))]);
+  check('RT-7: an unknown field never makes it looser: a "tightened" record that raises a known count is still ignored', fFutLoose.ignored.length === 1 && !fFutLoose.ignored[0].invalid && brkOf(fFutLoose)?.denials === 5);
+  check('RT-7: a breaker whose signals are all unknown here watches every signal this version knows (fails closed)', B.breakerKnown(BRK({ signals: ['future_signal'] }))?.signals.length === 4);
+  const carried = B.breakerCarry(fut, BRK({ denials: 4 }));
+  check('RT-7: a start here carries the unknown field and signal into what it writes (never drops them); not into a looser breaker', carried.futureThreshold === 7 && carried.signals.includes('future_signal') && B.breakerCarry(fut, BRK({ denials: 9 })).futureThreshold === undefined && B.breakerCarry(BRK(), BRK({ denials: 3 })).futureThreshold === undefined);
+  check('RT-7: looser and stricter compare only what this version knows', !B.breakerLooser(fut, BRK({ denials: 4 })).length && B.breakerStricter(fut, BRK({ denials: 6 }))?.denials === 4 && !('futureThreshold' in B.breakerStricter(fut, null)));
 
   // records an older version writes: no breaker field (1.10 knows only the TTL; 1.5.x writes no `knows`)
   const old110 = st(KEYED, { dailyLimitUsd: 40 });
@@ -128,6 +147,7 @@ const brkOf = (f) => f.accepted?.limits?.breaker ?? null;
   check('applyBreakerState: the anchored breaker is put in force in a process configured with it off', B.breakerConfig.enabled === true && B.breakerConfig.denials === 4 && B.breakerConfig.denialsMin === 20);
   B.applyBreakerState({ on: true, denials: 'x' });
   check('applyBreakerState: an anchored value Leeway never writes turns it on (fails closed)', B.breakerConfig.enabled === true);
+  check('RT-8: ... at Leeway\'s default thresholds and every signal, not at thresholds this process picked', B.breakerConfig.denials === 15 && B.breakerConfig.denialsMin === 10 && B.breakerConfig.newPayees === 3 && B.breakerConfig.signals.length === 4, JSON.stringify(B.breakerConfig));
   B.applyBreakerState(null);
   check('applyBreakerState: none anchored: the configured settings', B.breakerConfig.enabled === cfg0.enabled);
 
@@ -143,6 +163,7 @@ const brkOf = (f) => f.accepted?.limits?.breaker ?? null;
       'Telegram confirm, owner key anchored': [aTg, hTg, conf(hTg, tgProof)],
       'Telegram confirm, no owner key': [aTg2, hTg2, conf(hTg2, tg2)],
       '1.10 record after a 1.11 anchor': [a, rec('tightened', a.hash, old110, ['limits.reservationTtlSeconds'])],
+      'a later version\'s breaker field (RT-7)': [a, rec('tightened', a.hash, st(KEYED, { breaker: fut }))],
     };
     for (const [name, records] of Object.entries(corpus)) {
       const f11 = O.fold(records), f10 = O10.fold(records);
@@ -179,8 +200,10 @@ function script(X, env, code) {
 const ledger = (X) => { try { return fs.readFileSync(path.join(X.d, 'ledger.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 // a server start as far as the owner state goes (index.js commitOwnerState): records, then puts the state in force
 // load-config.js first, as the entry point does: the config file is merged into the environment before any setting is read
-const START = `import 'SRC/load-config.js'; import { evaluateOwnerState } from 'SRC/ownerstate.js'; import { applyOwnerStateWithTrust } from 'SRC/ownertrust.js'; import { breakerConfig } from 'SRC/breaker.js';
-  const ev = evaluateOwnerState({ write: true }); applyOwnerStateWithTrust(ev);
+// (and, as commitOwnerState does, the first-seen head and the limits in force in the ledger: ownertrust.js)
+const START = `import 'SRC/load-config.js'; import { evaluateOwnerState } from 'SRC/ownerstate.js'; import { applyOwnerStateWithTrust, markSeen, recordLimitsInForce, probationEffective } from 'SRC/ownertrust.js'; import { breakerConfig } from 'SRC/breaker.js';
+  const before = evaluateOwnerState()?.recorded?.head ?? null;
+  const ev = evaluateOwnerState({ write: true }); try { markSeen(before); } catch {} const tr = applyOwnerStateWithTrust(ev); try { recordLimitsInForce(probationEffective(tr, ev)); } catch {}
   const out = { held: ev.held.map((x) => ({ change: x.change, items: x.items, breakerKey: x.breakerKey ?? false })), breaker: { enabled: breakerConfig.enabled, denials: breakerConfig.denials, denialsMin: breakerConfig.denialsMin }, anchored: ev.recorded.accepted?.limits?.breaker ?? null, warnings: ev.warnings };`;
 const startOf = (X, env, more = '') => script(X, env, `${START}\n${more}\nconsole.log(JSON.stringify(out));`);
 
@@ -293,6 +316,110 @@ check('`leeway-mcp resume` with the owner key lifts the card\'s stop', okR.statu
   check('polling: the stranger\'s press is answered "Not authorised"; the owner\'s stops spending once', answers.find((a) => a.body.callback_query_id === 'q-stranger')?.body.text === 'Not authorised' && answers.find((a) => a.body.callback_query_id === 'q-owner')?.body.text === '⛔ Spending STOPPED' && stopStops.length === 1 && pl.stop?.by === 'telegram:stop-card', JSON.stringify(answers.map((a) => a.body)).slice(0, 300));
   check('polling: the card keeps its button (never edited) and the owner chat is told how to lift the stop', !calls.some((c) => c.method === 'editMessageReplyMarkup') && calls.some((c) => c.method === 'sendMessage' && /Spending STOPPED/.test(c.body?.text ?? '') && /leeway-mcp resume/.test(c.body.text)));
   ttyCli(OWNER, `${PASS}\n`, 'resume');
+}
+
+/* ---------- 5. red team 1.11 round 1 regressions ---------- */
+// a script run with the sources of another server/ folder (the 1.10 candidate)
+function scriptAt(srcDir, X, env, code) {
+  const f = path.join(X.h, `s${Math.random().toString(36).slice(2)}.mjs`);
+  fs.writeFileSync(f, code.replaceAll('SRC/', pathToFileURL(srcDir).href + '/'));
+  const r = spawnSync(process.execPath, ['--import', MOCK, f], { env, encoding: 'utf8', timeout: 120000, cwd: path.dirname(srcDir) });
+  try { return JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { return { error: `${r.stdout}${r.stderr}`.slice(-900) }; }
+}
+const ownerOf = (X) => {
+  const kf = path.join(X.h, 'keys', 'owner-key.json');
+  const kk = script(X, X.env, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(PASS)}, ${JSON.stringify(kf)})));`);
+  return { ...X.env, LEEWAY_OWNER_KEY_FILE: kf, LEEWAY_OWNER_PUBKEY: kk.publicKey };
+};
+const readOwnerRecords = (X) => { try { return fs.readFileSync(path.join(X.d, 'ledger.owner.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+const DENY6 = `for (let i = 0; i < 6; i++) P.recordEvent('policy_denied', { counterparty: 'shop.example', usd: 2, reasons: ['over the limit'] });`;
+
+// RT-1: `owner-state reset` (an agent with a pseudo-terminal), then a restart with the breaker removed from config.env
+{
+  const R = home('rt1-reset');
+  const RO = ownerOf(R);
+  fs.writeFileSync(R.cfg, 'LEEWAY_BREAKER=on\nLEEWAY_BREAKER_DENIALS=5\nLEEWAY_DAILY_LIMIT_USD=20\n');
+  startOf(R, RO); startOf(R, RO);
+  const rr = ttyCli(RO, 'reset owner state\n', 'owner-state', 'reset');
+  fs.writeFileSync(R.cfg, 'LEEWAY_DAILY_LIMIT_USD=500\n');
+  const r2 = startOf(R, RO, `const P = await import('SRC/policy.js'); out.daily = P.policy.dailyLimitUsd; ${DENY6} out.stop = P.spendStop();`);
+  check('RT-1: after `owner-state reset` and a restart with LEEWAY_BREAKER removed, the probation bound keeps the breaker on (5 refusals in 10 min) and the daily limit at $20', rr.status === 0 && r2.anchored === null && r2.breaker?.enabled === true && r2.breaker.denials === 5 && r2.daily === 20, JSON.stringify({ rc: rr.status, b: r2.breaker, daily: r2.daily, err: r2.error }).slice(0, 400));
+  check('RT-1: ... and refusals trip it in that process', r2.stop?.by === 'breaker' && /5 refused attempts/.test(r2.stop.reason ?? ''), JSON.stringify(r2.stop));
+  check('RT-1: the ledger records the breaker with the limits in force (owner_limits_recorded, `br`)', ledger(R).some((e) => e.kind === 'owner_limits_recorded' && e.bound?.br?.denials === 5));
+  check('RT-1: the reset prompt and the start warning say the circuit breaker stays on under probation', /circuit breaker in force stay bounded by the strictest the ledger recorded: a breaker that was on stays on/.test(rr.stderr) && (r2.warnings ?? []).some((w) => /owner state was reset/.test(w) && /circuit breaker stays on under probation, at the strictest the ledger recorded before \([^)]*5 refusals in 10 min/.test(w)), (r2.warnings ?? []).find((w) => /was reset/.test(w))?.slice(0, 300));
+  const rd = cli(RO, 'doctor');
+  check('RT-1: doctor shows the breaker on, kept on by the probation bound', /^✓ circuit breaker\s+on: stops spending at[^\n]*5 refusals in 10 min[^\n]*keeps the probation bound's breaker in force[^\n]*kept on by the probation bound/.test(row(rd.stdout)), row(rd.stdout));
+  if (OLDER) {
+    const recs = readOwnerRecords(R);
+    const f11 = O.fold(recs), f10 = O10.fold(recs);
+    check('RT-1 older reader: 1.10 folds the owner state after the reset to the same head', recs.length > 0 && f10.head === f11.head && f10.acceptedHash === f11.acceptedHash);
+    const o10 = scriptAt(path.join(OLDER, 'src'), R, RO, `import 'SRC/load-config.js'; import { evaluateOwnerState } from 'SRC/ownerstate.js'; import { applyOwnerStateWithTrust } from 'SRC/ownertrust.js'; import { policy } from 'SRC/policy.js';
+      const ev = evaluateOwnerState({ write: true }); const tr = applyOwnerStateWithTrust(ev); console.log(JSON.stringify({ head: ev.recorded.head, daily: policy.dailyLimitUsd }));`);
+    check('RT-1 older reader: a 1.10 start on that folder (ledger entries with `br`) starts, keeps the bounded limit and the same head', o10.head === O.fold(readOwnerRecords(R)).head && o10.daily === 20, JSON.stringify(o10).slice(0, 300));
+  }
+}
+
+// RT-2: a process that runs its own settings (an older Leeway on the same folder, breaker off there) writes refusals
+// while a 1.11 server is up; the server's check trips on them. A trip also sends the stop card once (owner decision)
+{
+  const F = home('rt2-foreign');
+  fs.writeFileSync(F.cfg, 'LEEWAY_BREAKER=on\nLEEWAY_BREAKER_DENIALS=5\n');
+  startOf(F, F.env);
+  const writer = path.join(F.h, 'older-writer.mjs');
+  const writerSrc = OLDER ? path.join(OLDER, 'src') : SRC;
+  // no load-config.js, no owner state applied: the breaker is off in this process, as in a version that runs its own settings
+  fs.writeFileSync(writer, `const P = await import(${JSON.stringify(pathToFileURL(path.join(writerSrc, 'policy.js')).href)}); const B = await import(${JSON.stringify(pathToFileURL(path.join(writerSrc, 'breaker.js')).href)}); ${DENY6} console.log(JSON.stringify({ on: B.breakerConfig.enabled, stop: P.spendStop() }));`);
+  const f2 = script(F, F.env, `${START}
+    const P = await import('SRC/policy.js'); const A = await import('SRC/breakeralert.js'); const { spawnSync } = await import('node:child_process');
+    let msgs = 0; A.startBreakerAlerts({ send: async () => { msgs++; }, checkMs: 0 });
+    out.idle = P.breakerCheckNow();
+    const w = spawnSync(process.execPath, ['--import', ${JSON.stringify(MOCK)}, ${JSON.stringify(writer)}], { env: { ...process.env, LEEWAY_BREAKER: 'off', LEEWAY_CONFIG: 'none' }, encoding: 'utf8' });
+    try { out.writer = JSON.parse(w.stdout.trim().split('\\n').at(-1)); } catch { out.writer = { error: (w.stdout + w.stderr).slice(-300) }; }
+    out.before = P.spendStop();
+    out.trip = P.breakerCheckNow()?.by ?? null; out.stop = P.spendStop();
+    out.again = P.breakerCheckNow();
+    await new Promise((ok) => setTimeout(ok, 1500)); out.msgs = msgs; console.log(JSON.stringify(out)); process.exit(0);`);
+  check('RT-2: the other process runs with the breaker off and 6 refusals trip nothing there', f2.writer?.on === false && f2.writer.stop === null && f2.before === null, JSON.stringify(f2.writer ?? f2.error).slice(0, 300));
+  check(`RT-2: the idle 1.11 server's check trips on them (a stop by breaker) and a second check writes nothing${OLDER ? ' (the writer is the real 1.10)' : ''}`, f2.idle === null && f2.trip === 'breaker' && /\d+ refused attempts within 10 min/.test(f2.stop?.reason ?? '') && f2.again === null && ledger(F).filter((e) => e.kind === 'spend_stop' && e.by === 'breaker').length === 1, JSON.stringify({ idle: f2.idle, trip: f2.trip, stop: f2.stop, err: f2.error }).slice(0, 400));
+  const calls = mockState(F).calls ?? [];
+  const cards = calls.filter((c) => c.method === 'sendMessage' && c.body?.reply_markup?.inline_keyboard?.flat().some((b) => b.callback_data === 'sa:all'));
+  check('a trip sends the stop card to the Telegram owner chat once, after the breaker message', f2.msgs === 1 && cards.length === 1 && String(cards[0].body.chat_id) === '4242', `msgs=${f2.msgs} cards=${cards.length}`);
+}
+
+// RT-3: no owner key, only the Telegram owner chat: doctor `!`, the console says protected_by telegram
+{
+  const T3 = home('rt3-tg-only');
+  fs.writeFileSync(T3.cfg, 'LEEWAY_BREAKER=on\n');
+  const t3 = script(T3, T3.env, `${START}\n const C = await import('SRC/ownerconsole/core.js'); out.settings = C.stateShared().settings; console.log(JSON.stringify(out));`);
+  const d3 = row(cli(T3.env, 'doctor').stdout);
+  check('RT-3: Telegram-only protection: doctor shows `!` and says anything that reads the bot token can confirm; set an owner key', /^! circuit breaker/.test(d3) && /protected by the Telegram owner chat only: anything that can read its bot token can confirm a loosening/.test(d3) && !/owner-protected:/.test(d3), d3);
+  check('RT-3: the console row says protected_by telegram and owner_protected false', t3.settings?.[0]?.protected_by === 'telegram' && t3.settings[0].owner_protected === false, JSON.stringify(t3.settings ?? t3.error).slice(0, 300));
+  check('RT-3: with an owner key the console row says protected_by owner_key', sRow?.protected_by === 'owner_key' && sRow.owner_protected === true);
+}
+
+// RT-5, RT-6: the stop card where /stop works (the Telegram owner chat held by another chat id), and who pressed it
+{
+  const S5 = home('rt5-card');
+  const SO = ownerOf(S5);
+  startOf(S5, SO);
+  const other = { ...SO, LEEWAY_TELEGRAM_CHAT_ID: '4343' };
+  const r5 = startOf(S5, other, `const T = await import('SRC/telegram.js'); const P = await import('SRC/policy.js'); const { telegramTrustedNow } = await import('SRC/owner.js');
+    out.trusted = telegramTrustedNow(); out.card = Boolean(T.handleStopCardCommand({ chat: { id: 4343 }, text: '/stopcard' }));
+    out.approval = T.handleCallback({ data: 'a:x:y', message: { message_id: 6, chat: { id: 4343 } }, from: { id: 1 } });
+    out.stranger = T.handleCallback({ data: 'sa:all', message: { message_id: 7, chat: { id: 4242 } }, from: { id: 4343 } }); out.afterStranger = P.spendStop();
+    out.press = T.handleCallback({ data: 'sa:all', message: { message_id: 7, chat: { id: 4343 } }, from: { id: 555 } }); out.after = P.spendStop()?.by ?? null;`);
+  check('RT-5: with the Telegram owner chat held, /stopcard and a press in the configured chat stop spending, as /stop does (approval buttons stay refused)', r5.trusted === false && r5.card === true && /^Not authorised: this bot or chat/.test(String(r5.approval)) && r5.stranger === 'Not authorised' && r5.afterStranger === null && r5.after === 'telegram:stop-card', JSON.stringify(r5).slice(0, 400));
+  const e6 = ledger(S5).filter((e) => e.kind === 'spend_stop' && e.by === 'telegram:stop-card').at(-1);
+  const eX = ledger(X).find((e) => e.kind === 'spend_stop' && e.by === 'telegram:stop-card');
+  check('RT-6: the stop entry records the chat, the card\'s message id and who pressed it (attested where the owner chat is trusted, plain where it is held)', e6?.tg?.chat === '4343' && e6.tg.msg === 7 && e6.tg.from === 555 && !('att' in e6.tg) && eX?.tg?.chat === '4242' && eX.tg.msg === 7 && eX.tg.from === 1 && typeof eX.tg.att === 'string', JSON.stringify({ held: e6?.tg, trusted: eX?.tg }));
+  ttyCli(SO, `${PASS}\n`, 'resume');
+}
+
+// RT-8 end to end: an invalid anchored breaker under loose settings of this process
+{
+  const H8 = home('rt8');
+  const I8 = script(H8, { ...H8.env, LEEWAY_CONFIG: 'none', LEEWAY_BREAKER: 'on', LEEWAY_BREAKER_DENIALS: '2000', LEEWAY_BREAKER_DENIALS_MIN: '1', LEEWAY_BREAKER_SIGNALS: 'failed_payments' }, `import { applyBreakerState, breakerConfig } from 'SRC/breaker.js'; applyBreakerState({ on: true, denials: 'x' }); console.log(JSON.stringify({ d: breakerConfig.denials, m: breakerConfig.denialsMin, s: breakerConfig.signals }));`);
+  check('RT-8: an anchored value Leeway never writes, under 2000 refusals in 1 min and one signal here: the breaker runs at the defaults (15 in 10 min, every signal)', I8.d === 15 && I8.m === 10 && I8.s?.length === 4, JSON.stringify(I8));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

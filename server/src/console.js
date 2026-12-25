@@ -901,11 +901,16 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   let bp = null;
   try { bp = breakerProtection(evaluateOwnerState()); } catch { bp = null; }
   const mine = breakerStateOf(breakerConfig);
-  const kept = bp?.anchored && breakerLooser(bp.anchored, mine).length ? breakerStricter(bp.anchored, mine) : null;
+  // in force: the owner state's breaker, and on probation the bound's (the strictest the ledger recorded: red team 1.11 RT-1)
+  const kept = bp?.inForce && breakerLooser(bp.inForce, mine).length ? breakerStricter(bp.inForce, mine) : null;
   const bc = kept ? { ...kept, enabled: true } : breakerConfig;
-  const bpText = `${kept ? ` · these settings ${mine ? 'are looser' : 'have it off'}: a server started with them keeps the owner state's breaker in force` : ''}${bp ? ` · ${bp.text}` : ' · owner protection unknown (the owner state cannot be read: see the owner state row)'}`;
+  const bpText = `${kept ? ` · these settings ${mine ? 'are looser' : 'have it off'}: a server started with them keeps ${bp.probation ? 'the probation bound\'s' : 'the owner state\'s'} breaker in force` : ''}${bp ? ` · ${bp.text}` : ' · owner protection unknown (the owner state cannot be read: see the owner state row)'}`;
+  // protected by the Telegram owner chat only (no owner key): `!`, not ✓ (red team 1.11 RT-3)
+  const tgOnly = bp?.protectedBy === 'telegram';
+  const tgFix = 'set an owner key (`leeway-mcp owner-key init`): then only the owner key turns the breaker off or loosens it';
   if (!bc.enabled) ok('circuit breaker', `off (LEEWAY_BREAKER=off, the default): spending stops only when you stop it${bpText}`);
-  else if (!rch.length) warn('circuit breaker', `on: stops spending at ${breakerSummary(bc)}; no channel, so a trip is only seen here and in \`leeway-mcp stop --status\`${bpText}`, 'set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID (or Slack, Discord, email, an https LEEWAY_APPROVAL_WEBHOOK) to be told when it trips');
+  else if (!rch.length) warn('circuit breaker', `on: stops spending at ${breakerSummary(bc)}; no channel, so a trip is only seen here and in \`leeway-mcp stop --status\`${bpText}`, `set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID (or Slack, Discord, email, an https LEEWAY_APPROVAL_WEBHOOK) to be told when it trips${tgOnly ? `; ${tgFix}` : ''}`);
+  else if (tgOnly) warn('circuit breaker', `on: stops spending at ${breakerSummary(bc)} · tells ${rch.join(' + ')}${bpText}`, tgFix);
   else ok('circuit breaker', `on: stops spending at ${breakerSummary(bc)} · tells ${rch.join(' + ')}${bpText}`);
   const pz = typeof ledger.radarPause === 'function' ? ledger.radarPause() : null;
   if (pz) warn('radar pause', `every action needs your approval until ${pz.until.slice(0, 16).replace('T', ' ')} UTC (rule ${pz.rules.join(', ')}, evidence seq ${pz.seqs.join(', ')})`, 'run `leeway-mcp radar` to see why; it ends on its own');

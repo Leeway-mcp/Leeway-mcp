@@ -454,7 +454,7 @@ let cache = null, cacheGen = 0;
 // agent id the ledger cache keeps for an approval_used entry (agent ids are 1-32 characters; LEEWAY_AGENT_ID labels are short)
 const LEDGER_APPROVAL_ID_RE = /^(?:[0-9A-F]{16}|[0-9A-F]{6})$/i;
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0 });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -957,7 +957,7 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
       else if (OWNER_TRUST_KINDS.has(e.kind)) noteOwnerTrust(c, e);
       // the loss-rate circuit breaker's rolling windows (breaker.js): spends and refusals of the verified chain, every
       // process's, each folded once here; nothing is kept while the breaker is off
-      if (breakerConfig.enabled) breakerFold(c.brk, e);
+      if (breakerConfig.enabled) { breakerFold(c.brk, e); c.brkEv = e.seq; }
     }
   }
   if (mark && c.lines === mark.seq) c.hashAtMark = e?.hash;
@@ -2658,13 +2658,17 @@ function tgTag(t) {
   if (!t || typeof t !== 'object') return {};
   const chat = String(t.chat ?? ''), msg = Number(t.msg);
   if (!(/^-?\d{1,20}$/.test(chat) && Number.isSafeInteger(msg) && msg > 0)) return {};
-  return { tg: { chat, msg, ...(typeof t.att === 'string' && /^[A-Za-z0-9+/=]{20,64}$/.test(t.att) && { att: t.att }) } };
+  return { tg: { chat, msg, ...(Number.isSafeInteger(t.from) && t.from > 0 && { from: t.from }), ...(typeof t.att === 'string' && /^[A-Za-z0-9+/=]{20,64}$/.test(t.att) && { att: t.att }) } };
 }
 const tgCmdPayload = (chat, msg, kind) => ({ v: 'leeway-telegram-command-1', chat: String(chat), msg: Number(msg), kind });
 function tgStamp(t, kind) {
   const x = tgTag(t).tg;
   const att = x ? attestTelegram(tgCmdPayload(x.chat, x.msg, kind)) : null;
-  return att ? { tg: { chat: x.chat, msg: x.msg, att } } : {};
+  // `from` (1.11, the stop card): the Telegram user id of who pressed it, display only (not attested, never matched). A
+  // stop-card press is recorded with its chat, message and presser even where this process cannot attest (a held
+  // Telegram owner chat): nothing matches a stop-card tag, it only says who pressed
+  if (!att) return kind === 'stop-card' && x ? { tg: { chat: x.chat, msg: x.msg, ...(x.from && { from: x.from }) } } : {};
+  return { tg: { chat: x.chat, msg: x.msg, ...(x.from && { from: x.from }), att } };
 }
 /**
  * The ledger seq of the stop (kind 'stop') or resume (kind 'resume') that this exact Telegram message (chat, message id)
@@ -2788,14 +2792,14 @@ export function stopSpending(opts = {}, now = Date.now()) {
 }
 // stopSpending under the ledger lock (the circuit breaker writes its stop from appendEntry, where the lock is held).
 // `breaker`: the signal that tripped and its evidence (ledger seqs), kept in the entry
-function stopLocked({ by = 'cli', reason = '', minutes = null, tg = null, breaker = null } = {}, now = Date.now()) {
+function stopLocked({ by = 'cli', reason = '', minutes = null, tg = null, tgKind = 'stop', breaker = null } = {}, now = Date.now()) {
   const who = STOP_BY_RE.test(String(by)) ? String(by) : 'unknown';
   const why = stopText(reason, STOP_REASON_MAX);
   // never in the future (red team R2 I-3: a stop dated a year ahead made every /resume "sent before the stop")
   const t = Math.min(new Date(now).getTime(), Date.now());
   const at = new Date(t).toISOString();
   const until = Number(minutes) > 0 ? new Date(t + Math.min(Number(minutes), 366 * 24 * 60) * 60_000).toISOString() : null;
-  const e = appendEntry({ at, day: dayOf(at), kind: 'spend_stop', by: who, ...(why && { reason: why }), ...(until && { until }), ...tgStamp(tg, 'stop'), ...(breaker && { breaker }) });
+  const e = appendEntry({ at, day: dayOf(at), kind: 'spend_stop', by: who, ...(why && { reason: why }), ...(until && { until }), ...tgStamp(tg, tgKind === 'stop-card' ? 'stop-card' : 'stop'), ...(breaker && { breaker }) });
   // the stop in force, outside the state folder too (a verified resume clears it). A later stop replaces it unless it
   // ends sooner: a stop already over, or a timed one while the copy holds one in force that lasts as long or longer, never
   // replaces it (red team R2-8)
@@ -2814,17 +2818,36 @@ function stopLocked({ by = 'cli', reason = '', minutes = null, tg = null, breake
  * its threshold writes a stop by `breaker`. Only evidence written after the owner's last resume counts, so a resume is
  * not undone by the evidence the owner already saw; a resume nobody could prove (resumeValid) does not reset it. Nothing
  * is written while a stop is in force. The owner is told by the append listener (breakeralert.js) of the process that tripped.
+ * 1.11 (red team RT-2): entries other processes wrote are checked too (breakerCheckNow, which a server runs on a timer),
+ * so a server trips on spends and refusals an older Leeway on the same folder wrote (one that runs its own settings),
+ * not only at its own next write.
  */
+let brkChecked = 0;
+function breakerEval(c, now) {
+  brkChecked = Math.max(brkChecked, c.brkEv ?? 0);
+  const trip = breakerTrip(c.brk, { now, cutoff: resumeCutoff(c), dailyLimitUsd: policy.dailyLimitUsd, known: (cp) => configCpSet().has(normCounterparty(cp)), perAgent: policyMultiAgent() });
+  if (!trip || stopIn(c, now)) return null;
+  return stopLocked({ by: 'breaker', reason: `circuit breaker: ${trip.text}`, breaker: { signal: trip.signal, evidence: trip.seqs, ...(trip.agent && { agent: trip.agent }) } }, now);
+}
 function breakerAfter(c, entry) {
   if (!breakerConfig.enabled || !c?.chainOk) return;
   const spend = typeof entry.valueUsd === 'number' && (!entry.kind || entry.kind === 'mandate_used');
   if (!spend && entry.kind !== 'policy_denied') return;
+  try { breakerEval(c, Date.now()); } catch { /* never breaks the write that triggered it: the next spend or refusal checks again */ }
+}
+/**
+ * Checks the circuit breaker over the entries folded since the last check, whoever wrote them (another process, an
+ * older Leeway on the same folder): a trip writes the stop as after this process's own write. Takes the ledger lock only
+ * when there is something new to check. Returns the stop entry it wrote, or null. Never throws.
+ */
+export function breakerCheckNow(now = Date.now()) {
+  if (!breakerConfig.enabled) return null;
   try {
-    const now = Date.now();
-    const trip = breakerTrip(c.brk, { now, cutoff: resumeCutoff(c), dailyLimitUsd: policy.dailyLimitUsd, known: (cp) => configCpSet().has(normCounterparty(cp)), perAgent: policyMultiAgent() });
-    if (!trip || stopIn(c, now)) return;
-    stopLocked({ by: 'breaker', reason: `circuit breaker: ${trip.text}`, breaker: { signal: trip.signal, evidence: trip.seqs, ...(trip.agent && { agent: trip.agent }) } }, now);
-  } catch { /* never breaks the write that triggered it: the next spend or refusal checks again */ }
+    const c0 = sync();
+    if (!c0?.chainOk || !((c0.brkEv ?? 0) > brkChecked)) return null;
+    if (stopIn(c0, now)) { brkChecked = Math.max(brkChecked, c0.brkEv ?? 0); return null; }
+    return withLock(() => { const c = sync(); return c?.chainOk ? breakerEval(c, now) : null; });
+  } catch { return null; }
 }
 // The breaker's evidence cutoff: the seq of the latest resume that verifies and lifted a breaker stop (0: none). A resume
 // of another stop (the CLI's, Telegram's, the agent's own) leaves it where it was: the evidence the owner saw when lifting
