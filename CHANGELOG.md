@@ -39,7 +39,10 @@
 **Fitted to 1.9.0**
 - With the owner key on probation, `--loosen` is refused in the plan: `owner-key confirm` cannot confirm a loosening with that key, so the looser value would never apply. A Telegram owner chat anchored before the key still can, and then the plan says to confirm there. The owner-state reader reports probation from ownertrust.js; trust that cannot be read counts as probation
 - An allowlist set where there was none, or a budget for a new counterparty, restricts spending from the next start, but 1.9.0 holds that part until the owner confirms it (round 1, item 72: those counterparties would count as known to the owner). The plan row and the closing lines say so; `--json` lists the keys as `known`
-- Tests: `test/agent-templates.js` (98 checks: validation, plans, CLI, a scripted MCP server run per template, the loosen, hold and owner-key confirm flow, the probation refusal through the real owner state, and the allowlist hold the engine applies)
+- Tests: `test/agent-templates.js` (117 checks: validation, plans, CLI, a scripted MCP server run per template, the loosen, hold and owner-key confirm flow, the probation refusal through the real owner state, and the allowlist hold the engine applies)
+
+**Fixed**
+- **docs/TEMPLATES.md and the `trading-bot` and `devops-agent` explanations said a spend below the per-transaction limit passes; it asks the owner.** No template turns off `LEEWAY_REQUIRE_APPROVAL` (a config file can only turn it on), so every spend above the micro-allowance asks unless a grant, budget session or intent mandate covers it: a $10 trade under `trading-bot` and a $2 charge under `devops-agent` ask too, only trades up to $1 and charges up to 25 cents pass on their own. The behaviour is unchanged (the safe one); the docs, `template show` and the "In short" table now say so, and "What no template does" says how the owner turns the rule off in the MCP client config env (held until confirmed). Tests: a template that sets `LEEWAY_REQUIRE_APPROVAL=false` is refused; every shipped template leaves the rule on; a $10 trade and a $2 charge to a known provider ask with the owner rule, a 50-cent trade and a 20-cent charge pass
 
 ### 1.9.0 · The owner is a person (2026-12-24)
 
