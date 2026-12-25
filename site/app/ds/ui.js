@@ -199,7 +199,8 @@ export function createToaster(host) {
  * on the grabber. Resolves `closed` with the value passed to close(v).
  * takeBack(fn|null): the shell's hook to route Back to this sheet while it is open.
  */
-export function createSheets(host, { takeBack = null, haptic = null } = {}) {
+// onClose: called as a sheet starts to close (the shell plays its close sound there)
+export function createSheets(host, { takeBack = null, haptic = null, onClose = null } = {}) {
   return function sheet({ title = '', body = null, actions = [], label = '' } = {}) {
     let done, closing = false;
     const closed = new Promise((r) => { done = r; });
@@ -221,6 +222,7 @@ export function createSheets(host, { takeBack = null, haptic = null } = {}) {
     const close = async (v) => {
       if (closing) return; closing = true;
       takeBack?.(null);
+      try { onClose?.(); } catch { /* a sound hook never breaks a sheet */ }
       removeEventListener('keydown', onKey);
       await Promise.all([
         anim(back, [{ opacity: 1 }, { opacity: 0 }], { duration: 220 }),

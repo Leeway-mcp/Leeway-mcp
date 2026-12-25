@@ -6,11 +6,12 @@ import { createCtx } from './ctx.js';
 import { COPY, BOT_URL } from './copy.js';
 import { icon, iconFromPaths } from './icons.js';
 import { h, ico, empty, button, skeleton, createToaster, createSheets } from '../ds/ui.js';
+import { silentSound } from '../core/sound/index.js';
 import { anim, settle, EASE, reduced } from '../ui/fx.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 
-export function createShell({ registry, tg, session, aliases = new Map(), defaultId, els, storage = null, onNavigate = null, preview = false }) {
+export function createShell({ registry, tg, session, aliases = new Map(), defaultId, els, storage = null, onNavigate = null, preview = false, sound = silentSound() }) {
   const { stage, tabsEl, sheetHost, toastHost, mainHost } = els;
   const toast = createToaster(toastHost);
   const live = new Map(); // id -> { root, inst, facade, abort, mounted, route, kind }
@@ -48,7 +49,7 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
     syncBack();
   }
   function back() {
-    tg.haptic('light');
+    sound.play('tap', { pan: -0.2 }); // with its light haptic (core/sound)
     const top = backOverrides[backOverrides.length - 1];
     if (top) { try { top[1](); } catch (e) { console.error(e); } return true; }
     if (backStack.length) { const r = backStack.pop(); go(r, { kind: 'pop', fromBack: true }); return true; }
@@ -61,7 +62,7 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
   }
 
   /* ── sheets and toasts for screens ── */
-  const sheet = createSheets(sheetHost, { haptic: tg.haptic, takeBack: (fn) => takeBack('sheet', fn) });
+  const sheet = createSheets(sheetHost, { haptic: () => sound.play('sheetOpen'), onClose: () => sound.play('sheetClose'), takeBack: (fn) => takeBack('sheet', fn) });
 
   /* ── tab bar ── */
   const tabs = registry.tabs();
@@ -98,7 +99,7 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
       else live.get(id)?.root.scrollTo({ top: 0, behavior: reduced.matches ? 'auto' : 'smooth' });
       return;
     }
-    tg.haptic('select');
+    sound.play('tab', { index: tabs.findIndex((s) => s.meta.id === id) }); // with its select haptic (core/sound)
     go({ id, sub: [], path: formatRoute(id) }, { kind: 'tab' });
   }
   function badge(tabId, text) {
@@ -168,7 +169,7 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
     s.abort = new AbortController();
     s.facade = tg.forScreen(id, { onBack: (fn) => takeBack(id, fn ? () => fn() : null) });
     const ctx = createCtx({
-      screen: id, route, session, tg: s.facade, nav, storage, copy: COPY, screenCopy: entry.copy, signal: s.abort.signal, preview,
+      screen: id, route, session, tg: s.facade, nav, storage, copy: COPY, screenCopy: entry.copy, signal: s.abort.signal, preview, sound,
       ui: Object.freeze({ toast, sheet, badge: (text) => badge(registry.tabOf(id), text) }),
     });
     try {

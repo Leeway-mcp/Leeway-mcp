@@ -140,3 +140,4 @@
   .scr-home .hm-skel i { animation: none; }
   .scr-home .hm-btn, .scr-home .hm-focus__go { transition: none; }
 }
+.scr-home .hm-head__row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

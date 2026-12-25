@@ -23,6 +23,7 @@ export function mount(root, ctx = {}) {
   const local = ctx.localStorage !== undefined ? ctx.localStorage : safeLocal();
   let alive = true, M = null, ENGINE = null, run = null, last = null, board = null, timer = 0, busy = false;
   const haptic = (k) => { try { tg.haptic?.(k); } catch { /* not in Telegram */ } };
+  const sfx = (name) => { try { ctx.sound?.play?.(name, { haptic: false }); } catch { /* sound is optional */ } };
   const store = {
     get: (k) => { try { return ctx.store?.get ? ctx.store.get(k) : ctx.store?.getItem?.(k) ?? null; } catch { return null; } },
     set: (k, v) => { try { if (ctx.store?.set) ctx.store.set(k, v); else ctx.store?.setItem?.(k, v); } catch { /* ignore */ } },
@@ -70,6 +71,8 @@ export function mount(root, ctx = {}) {
       last = M.play(run, id);
       const tones = last.results.map((r) => statusOf(r.status).tone);
       haptic(tones.includes('ok') ? 'light' : tones.includes('hold') ? 'warning' : 'error');
+      // the verdict's sound; the haptic above stays as the game's own (core/sound would fire success for paid)
+      sfx(tones.includes('ok') ? 'paid' : tones.includes('hold') ? 'held' : 'refused');
       persist();
       if (run.over) end(); else render();
     } catch (e) { last = { card: id, results: [{ status: 'blocked', line: String(e.message) }], outUsd: 0 }; render(); }
@@ -81,6 +84,7 @@ export function mount(root, ctx = {}) {
     const s = M.score(run);
     if (local) M.saveRun(local, s);
     haptic(s.perfect ? 'success' : 'medium');
+    sfx(s.perfect ? 'sparkle' : 'tick');
     render();
     submit();
   }

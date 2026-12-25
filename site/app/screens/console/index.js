@@ -33,8 +33,11 @@ export function startParamOf(initData) {
 
 export function mount(root, ctx) {
   const tg = ctx?.tg || {};
+  const sound = ctx?.sound || null;
   const store = ctx?.store || { get: (k, d) => d, set() {}, remove() {} };
   const haptic = (k) => { try { tg.haptic?.(k); } catch { /* not in Telegram */ } };
+  // a new request: its chime with the warning haptic it always had (only the haptic without ctx.sound)
+  const incoming = () => { if (sound) { try { sound.play('incoming', { haptic: 'warning' }); } catch { haptic('warning'); } } else haptic('warning'); };
   root.classList.add('scr-console');
   const scroll = h('div.cn-scroll');
   const layer = h('div.cn-layer');
@@ -126,7 +129,7 @@ export function mount(root, ctx) {
   function onStatus(s) {
     const was = S.status;
     S.status = { ...S.status, ...s };
-    if (s.arrived) { haptic('warning'); toast('A new request is waiting for you', 'gold'); }
+    if (s.arrived) { incoming(); toast('A new request is waiting for you', 'gold'); }
     if (was.relay !== S.status.relay || was.online !== S.status.online) render();
   }
   function publishSummary(pending) {
@@ -147,7 +150,7 @@ export function mount(root, ctx) {
       // the Health screen (site/app/screens/health/bridge.js) mirrors the live state; a no-op where that screen is absent
       if (!S.demo) import('../health/bridge.js').then((b) => b.publishConsoleState(m.body)).catch(() => {});
       const fresh = (m.body?.pending || []).filter((a) => !before.has(a.id));
-      if (before.size && fresh.length) { haptic('warning'); toast(fresh.length > 1 ? `${fresh.length} new requests are waiting` : 'A new request is waiting for you', 'gold'); }
+      if (before.size && fresh.length) { incoming(); toast(fresh.length > 1 ? `${fresh.length} new requests are waiting` : 'A new request is waiting for you', 'gold'); }
       render(); return;
     }
     if (m.kind === 'result') onResult(m.body);
@@ -221,8 +224,9 @@ export function mount(root, ctx) {
       h('p', { text: 'Every payment, transfer, swap and signature on this Leeway is refused until you resume.' }),
       h('p.cn-mute', null, 'Resume only from your terminal: ', h('code', { text: 'leeway-mcp resume' }), '. The phone cannot resume.'),
       hold), { tone: 'stop', label: 'Stop all spending' });
+    try { sound?.play('stopArm'); } catch { /* sound is optional */ }
     holdable(hold, {
-      ms: 1200, haptic,
+      ms: 1200, haptic, voice: sound ? () => sound.hold('stopConfirm') : null,
       onDone: async () => {
         try {
           const c = await sendCmd((seq, iat) => makeStop(pairingOf(), { reason: 'from the Owner Console', seq, iat }), { kind: 'stop' });
@@ -445,7 +449,7 @@ export function mount(root, ctx) {
     const mode = S.state?.console?.mode;
     const canApprove = a.can_approve && mode !== 'deny-only' && !S.state?.stop;
     const hold = h('button.cn-hold', { type: 'button', disabled: !canApprove || Boolean(c), 'aria-label': `Hold to approve ${valueText(a)}` }, h('i.cn-hold__fill'), h('span.cn-hold__txt', null, icon('key'), h('b', { text: canApprove ? `Hold to approve ${valueText(a)}` : 'Approve in your terminal' })));
-    if (canApprove && !c) holdable(hold, { ms: 800, haptic, onDone: () => { approveFlow(a); setTimeout(() => hold.classList.remove('is-done'), 400); } });
+    if (canApprove && !c) holdable(hold, { ms: 800, haptic, voice: sound ? () => sound.hold('approve') : null, onDone: () => { approveFlow(a); setTimeout(() => hold.classList.remove('is-done'), 400); } });
     const deny = h('button.cn-btn.cn-btn--deny', { type: 'button', disabled: Boolean(c), on: { click: () => denyFlow(a) } }, icon('x'), h('span', { text: 'Deny' }));
     const tries = Number(S.state?.console?.pin_tries_left);
     return [

@@ -194,5 +194,10 @@ function fakeStorage({ throws = false } = {}) {
   check('ctx.t reads screen copy then shared', ctx.t('b') === 'own' && ctx.t('a') === 'shared');
   ctx.store.set('x', 1);
   check('ctx.store is namespaced by the screen id', ctx.store.keys().join() === 'x');
+  // ctx.sound: the shell's sound when given, a silent stand-in (same API, never throws) when not
+  const quiet = ctx.sound;
+  check('ctx.sound without one: a silent stand-in with play/hold/music', typeof quiet?.play === 'function' && quiet.play('paid') === false && typeof quiet.hold('approve').complete === 'function' && typeof quiet.music === 'object');
+  const mine = { play: () => true, hold: () => ({}) };
+  check('ctx.sound is the shell\'s sound when given', C.createCtx({ screen: 'crew', route: { id: 'crew', sub: [], path: '#/crew' }, session, tg: {}, nav, sound: mine }).sound === mine);
 }
 done();

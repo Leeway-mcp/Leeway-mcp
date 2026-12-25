@@ -12,6 +12,7 @@
 // sub segment as a string, '' for none: #/crew/watch gives 'watch'), ctx.signal (aborted on unmount; ctx.api calls of
 // the screen use it).
 
+import { silentSound } from '../core/sound/index.js';
 export const API_BASE = '/app-api';
 export const API_TIMEOUT_MS = 15000;
 const API_PATH = /^\/[A-Za-z0-9/_.-]{0,200}(?:\?[A-Za-z0-9_.~%=&+-]{0,400})?$/;
@@ -172,11 +173,11 @@ export function createT(...tables) {
 }
 
 /** Builds the frozen ctx a screen's mount() receives. */
-export function createCtx({ screen, route, session, tg, nav, ui = null, storage = null, copy = {}, screenCopy = null, signal = null, preview = false }) {
+export function createCtx({ screen, route, session, tg, nav, ui = null, storage = null, copy = {}, screenCopy = null, signal = null, preview = false, sound = null }) {
   const api = (path, opts = {}) => session.api(path, { ...opts, signal: opts.signal || signal });
   return Object.freeze({
     // preview: the local ?demo=1 run (shell/demo.js), where the sample session answers as if signed in inside Telegram
-    preview: Boolean(preview), api, tg, nav, ui, signal, route: Object.freeze({ ...route, sub: Object.freeze([...(route?.sub || [])]) }),
+    preview: Boolean(preview), sound: sound || silentSound(), api, tg, nav, ui, signal, route: Object.freeze({ ...route, sub: Object.freeze([...(route?.sub || [])]) }),
     sub: typeof route?.sub?.[0] === 'string' ? route.sub[0] : '',
     screen, store: createStore(screen, storage), t: createT(screenCopy, copy),
   });

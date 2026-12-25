@@ -92,21 +92,32 @@ export function shown(v, max = 400) {
  * Hold-to-confirm on a button: fills over `ms`, fires onDone once; releasing early cancels. Keyboard: hold Enter/Space.
  * The button gets --p (0..1) for its fill.
  */
-export function holdable(btn, { ms = 900, onDone, haptic } = {}) {
-  let raf = 0, t0 = 0, done = false, ticks = 0;
+export function holdable(btn, { ms = 900, onDone, haptic, voice } = {}) {
+  // voice: optional () => { progress(p), complete(), cancel() } (core/sound hold). It plays the rising tone and fires the
+  // quarter and completion haptics itself, so they are not doubled here.
+  let raf = 0, t0 = 0, done = false, ticks = 0, v = null;
   const set = (p) => btn.style.setProperty('--p', String(p));
-  const stop = () => { cancelAnimationFrame(raf); raf = 0; if (!done) { set(0); btn.classList.remove('is-holding'); } };
+  const stop = () => {
+    cancelAnimationFrame(raf); raf = 0;
+    if (!done) { set(0); btn.classList.remove('is-holding'); try { v?.cancel(); } catch { /* sound is optional */ } v = null; }
+  };
   const frame = (t) => {
     const p = Math.min(1, (t - t0) / ms); set(p);
-    const k = Math.floor(p * 4); if (k > ticks) { ticks = k; haptic?.('light'); }
-    if (p >= 1) { done = true; raf = 0; btn.classList.remove('is-holding'); btn.classList.add('is-done'); haptic?.('heavy'); onDone?.(); return; }
+    if (v) { try { v.progress(p); } catch { /* sound is optional */ } } else { const k = Math.floor(p * 4); if (k > ticks) { ticks = k; haptic?.('light'); } }
+    if (p >= 1) {
+      done = true; raf = 0; btn.classList.remove('is-holding'); btn.classList.add('is-done');
+      if (v) { try { v.complete(); } catch { /* sound is optional */ } v = null; } else haptic?.('heavy');
+      onDone?.(); return;
+    }
     raf = requestAnimationFrame(frame);
   };
   const start = (e) => {
     if (btn.disabled || raf || done) return;
     if (e.type === 'pointerdown') { if (e.button !== 0) return; btn.setPointerCapture?.(e.pointerId); }
     e.preventDefault?.();
-    ticks = 0; t0 = performance.now(); btn.classList.add('is-holding'); haptic?.('medium'); raf = requestAnimationFrame(frame);
+    ticks = 0; t0 = performance.now(); btn.classList.add('is-holding'); haptic?.('medium');
+    try { v = voice ? voice() : null; } catch { v = null; }
+    raf = requestAnimationFrame(frame);
   };
   btn.addEventListener('pointerdown', start);
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) btn.addEventListener(ev, stop);

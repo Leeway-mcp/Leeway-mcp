@@ -15,6 +15,7 @@ import { h, icon, ICON_PATHS } from './dom.js';
 import { loadHome, readCheckHistory, readDailyRecord, dailyNumber, dayKey } from './feed.js';
 import { cardsOf, focusOf, greeting, left, ago, kindLabel, kindTone, VERDICT } from './model.js';
 import { dayOf, segToHost } from './deeplink.js';
+import { muteButton } from '../../core/sound/ui.js';
 
 export const meta = { id: 'home', title: 'Home', icon: 'sail', iconPaths: ICON_PATHS.lighthouse, order: 0, needs: [], tab: true, kicker: 'Your harbour' };
 const REFRESH_MS = 60_000;
@@ -27,6 +28,8 @@ export function mount(root, ctx) {
   root.classList.add('scr-home');
   const hero = h('div.hm-hero', { attrs: { 'data-island-slot': '' } });
   const body = h('div.hm-body');
+  // the sound on/off switch in Home's header (core/sound; settings in More > Sound)
+  const mute = ctx?.sound ? muteButton(ctx.sound) : null;
   const wrap = h('div.hm', {}, [hero, body]);
   root.replaceChildren(wrap);
 
@@ -64,7 +67,7 @@ export function mount(root, ctx) {
     const name = tg.user?.firstName;
     const hr = new Date().getHours();
     return h('header.hm-head', {}, [
-      h('p.hm-kicker', { text: 'Leeway \u00b7 Home' }),
+      h('div.hm-head__row', {}, [h('p.hm-kicker', { text: 'Leeway \u00b7 Home' }), mute]),
       h('h1.hm-title', {}, name ? [`${greeting(hr)}, `, h('em.hm-serif', { text: name })] : ['Your ', h('em.hm-serif', { text: 'harbour' })]),
     ]);
   }
@@ -240,6 +243,6 @@ export function mount(root, ctx) {
     show() { if (sub.length === 0 && Date.now() - loadedAt > REFRESH_MS) refresh(false); },
     feed: () => feed,
     hero,
-    unmount() { ac.abort(); clearInterval(tick); clearInterval(auto); tg.backButton?.(null); },
+    unmount() { ac.abort(); clearInterval(tick); clearInterval(auto); mute?.destroy?.(); tg.backButton?.(null); },
   };
 }

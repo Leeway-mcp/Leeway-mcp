@@ -22,6 +22,10 @@ export async function loadShell(name) {
   if (!fs.existsSync(d)) {
     fs.mkdirSync(d);
     for (const f of fs.readdirSync(shellDir)) if (f.endsWith('.js')) fs.copyFileSync(path.join(shellDir, f), path.join(d, f));
+    // ctx.js gives screens a silent ctx.sound by default (core/sound/index.js)
+    const soundDir = path.join(shellDir, '..', 'core', 'sound'), sd = path.join(tmp(), 'core', 'sound');
+    fs.mkdirSync(sd, { recursive: true });
+    for (const f of fs.readdirSync(soundDir)) if (f.endsWith('.js')) fs.copyFileSync(path.join(soundDir, f), path.join(sd, f));
   }
   return import(pathToFileURL(path.join(d, `${name}.js`)).href);
 }

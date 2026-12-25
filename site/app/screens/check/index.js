@@ -43,6 +43,9 @@ const EXAMPLES = [
 export function mount(root, ctx) {
   const store = ctx.store;
   const tg = ctx.tg || {};
+  // ctx.sound from the shell; a stand-in that only fires the haptics when there is none (dev pages, node tests)
+  const HAPTIC = { paid: 'success', held: 'warning', refused: 'error', error: 'error' };
+  const sound = ctx.sound || { play: (n) => { tg.haptic?.(HAPTIC[n]); return false; } };
   const read = (k, d) => { try { const v = store?.get?.(k); return v == null ? d : (typeof v === 'string' ? JSON.parse(v) : v); } catch { return d; } };
   const write = (k, v) => { try { store?.set?.(k, JSON.stringify(v)); } catch { /* storage full or off */ } };
   let history = read('history', []);
@@ -125,11 +128,12 @@ export function mount(root, ctx) {
       showResult(text, r);
       history = [{ input: text, verdict: r.verdict, title: short(summarize(r).subject), at: Date.now() }, ...history.filter((x) => x.input !== text)].slice(0, HISTORY_MAX);
       write('history', history); drawHistory();
-      tg.haptic?.(r.verdict === 'ok' ? 'success' : r.verdict === 'careful' ? 'warning' : 'error');
+      // the verdict's sound with its paired haptic (core/sound: paid = success, held = warning, refused = error)
+      sound.play(r.verdict === 'ok' ? 'paid' : r.verdict === 'careful' ? 'held' : 'refused');
     } catch (e) {
       if (!alive) return;
       showError(e);
-      tg.haptic?.('error');
+      sound.play('error');
     } finally { busy = false; go.disabled = false; root.dataset.state = 'idle'; }
   }
 

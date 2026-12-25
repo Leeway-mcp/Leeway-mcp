@@ -3,4 +3,5 @@ import { mountPlay } from '../../ui/play.js';
 import { legacy } from '../legacy.js';
 
 export const meta = { id: 'play', title: 'Play', icon: 'play', order: 40, needs: [], tab: true, keep: true, css: false };
-export const mount = legacy(mountPlay);
+// the game's verdict haptics (ui/play.js) get their sounds: paid, held, refused
+export const mount = legacy(mountPlay, { sounds: { success: 'paid', warning: 'held', error: 'refused' } });

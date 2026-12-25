@@ -46,6 +46,14 @@ The bottom bar has five tabs: **Home, Console, Check, Crew, More**. Home is the 
 Tools (Policy Builder, Merchants, Verify), Play (Daily Break, Break the Limit), then Burns, Receipts and About. Screens
 other than Home's first paint load on first open (`lazyScreen` in screens/index.js).
 
+Sound (`core/sound/`, Web Audio synthesis, no audio files): main.js makes one `createSound({ win, tg })` and hands it to
+the shell (`ctx.sound`; a silent stand-in without one). Tab, back and sheet sounds come from the shell; screens play
+their events (Check verdicts paid / held / refused, a new Console request, the hold-to-approve and hold-to-stop rise,
+Daily and Play verdicts). Each sound fires its paired Telegram haptic, so screens do not fire both. Defaults: effects on
+at 60%, music on at 35% that starts only after the first tap, mood Night shift. A mute button sits in the Home and More
+headers; More > App > Sound opens the full settings (moods, volumes, reduced sound). Preferences live in localStorage
+`lw_sound_v1`. The sound board for tuning is `core/sound/dev/` (not deployed with the app's test and dev folders).
+
 Data flows one way: `core/` never touches the DOM except `tg.js` setting four CSS variables on `<html>`
 (`--lw-inset-*`, below). The UI must render every number it shows from `data.js` or `game.js`, never type one in:
 `check-site-claims` fails on a burn figure or burn transaction hash anywhere in `site/app/`.
@@ -259,6 +267,8 @@ node site/app/shell/test/router.test.mjs  # odd hashes, registry refusals, icon 
 node site/app/shell/test/ctx.test.mjs     # api paths, sign-in, bearer, one re-auth on session codes, store, t
 node site/app/shell/test/tgx.test.mjs     # the Telegram wrapper over the real core/tg.js, main/back buttons, links
 LEEWAY_CHROME=<chrome> node site/app/shell/test/shell.smoke.mjs [--shots <dir>]  # tabs, push/pop, gates, sheets
+node site/app/core/test/sound.test.mjs  # the sound module over a fake Web Audio: unlock, mute, hidden, prefs, every effect
+LEEWAY_CHROME=<chrome> node site/app/core/test/sound.browser.mjs [--previews <dir>] [--shots <dir>]  # real Chromium audio, CPU
 
 # the game's lines against another leeway-mcp source, e.g. a release candidate (server/src and server/package.json):
 LEEWAY_GAME_SERVER_SRC=<checkout of the candidate>/server/src node site/app/core/test/game.test.mjs

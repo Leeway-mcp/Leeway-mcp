@@ -9,6 +9,7 @@ import { createSession } from './shell/ctx.js';
 import { createShell } from './shell/shell.js';
 import { SCREENS, DEFAULT_SCREEN, ALIASES } from './screens/index.js';
 import { resolveStart } from './screens/home/deeplink.js';
+import { createSound } from './core/sound/index.js';
 import { demoMode, createDemoSession, demoScreens, demoTag } from './shell/demo.js';
 import { anim, EASE, reduced, sleep } from './ui/fx.js';
 
@@ -27,8 +28,11 @@ const registry = createRegistry(demo ? demoScreens(SCREENS) : SCREENS);
 // initData goes to POST /app-api/auth only (shell/ctx.js); nothing else reads it
 const session = demo ? createDemoSession() : createSession({ fetch: (...a) => window.fetch(...a), initData: tg.initData });
 if (demo) demoTag(document);
+// sound effects and the ambient music (core/sound): synthesized on the phone, nothing before the first tap, fades out
+// when the app is hidden; screens get it as ctx.sound, the shell plays the tab, back and sheet sounds
+const sound = createSound({ win: window, tg });
 const shell = createShell({
-  registry, tg, session, aliases: ALIASES, defaultId: DEFAULT_SCREEN, storage, preview: demo,
+  registry, tg, session, aliases: ALIASES, defaultId: DEFAULT_SCREEN, storage, preview: demo, sound,
   els: { stage: $('#stage'), tabsEl: $('#tabs'), sheetHost: $('#sheets'), toastHost: $('#toasts'), mainHost: $('#mainbtn') },
 });
 
@@ -112,4 +116,6 @@ const first = startRoute();
 if (first && !forced) shell.start(first);
 else if (introSeen() && !forced) shell.start(null);
 else intro();
-window.__app = { shell, nav: shell.nav, registry, session, tg, formatRoute };
+window.__app = { shell, nav: shell.nav, registry, session, tg, formatRoute, sound };
+// the sound browser test (core/test/sound.browser.mjs) and the dev panel read this
+window.__lwSound = sound;
