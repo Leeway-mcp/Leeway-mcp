@@ -42,7 +42,7 @@ function render() {
   txs.forEach((tx, i) => {
     const sent = state.sent.get(i);
     list.append(h(`li.${P}__tx${sent ? '.is-sent' : ''}`, {},
-      h(`div.${P}__txtop`, {}, h('b', { text: `${i + 1}. ${CHAIN_NAMES[tx.chainId] || `Chain ${tx.chainId}`}` }), h(`span.${P}__badge${sent ? '.is-ok' : ''}`, { text: sent ? 'Sent' : 'Not sent' })),
+      h(`div.${P}__txtop`, {}, h('b', { text: `${i + 1}. ${CHAIN_NAMES[tx.chainId] || `Unknown network (id ${tx.chainId})`}` }), h(`span.${P}__badge${sent ? '.is-ok' : ''}`, { text: sent ? 'Sent' : 'Not sent' })),
       h(`p.${P}__call`, { text: describe(tx.decoded) }),
       h(`p.${P}__mono.is-small`, { text: `to ${tx.to}` }),
       tx.decoded.kind === 'lockdown' ? h(`ul.${P}__pairs`, {}, ...tx.decoded.pairs.map((p) => h('li', { text: `token ${short(p.token)} · spender ${short(p.spender)}` }))) : null,

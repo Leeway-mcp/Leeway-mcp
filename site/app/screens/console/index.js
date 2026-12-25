@@ -808,6 +808,11 @@ export function mount(root, ctx) {
     return h('span.cn-ring', { dataset: { exp: a.expires_at, total: String(total) }, 'aria-label': 'Time left' },
       h('svg', null), h('b.num', { text: left(Date.parse(a.expires_at) - Date.now()) }));
   }
+  // review 18ba F7: the card's risk chip is the short tag ("new recipient"); the full line is on the request page
+  function riskTag(risk) {
+    const t = String(risk ?? ''); const i = t.indexOf(': ');
+    return shown(i > 0 && i <= 32 ? t.slice(0, i) : t, 48);
+  }
   function approvalCard(a) {
     const c = cmdFor(a.id);
     const risk = a.details?.risk || (a.details?.warnings || [])[0];
@@ -824,7 +829,7 @@ export function mount(root, ctx) {
           h('span.cn-chip', { text: KIND_LABEL[a.kind] || shown(a.kind, 24) }),
           a.chain ? h('span.cn-chip', { text: shown(a.chain, 32) }) : null,
           a.agent_name || a.agent_label ? h('span.cn-chip', null, icon('agent'), shown(a.agent_name || a.agent_label, 32)) : null,
-          risk ? h('span.cn-chip.cn-chip--risk', { text: shown(risk, 48) }) : null),
+          risk ? h('span.cn-chip.cn-chip--risk', { text: riskTag(risk), title: shown(risk, 200) }) : null),
         a.reasons?.length ? h('p.cn-appr__why', null, h('b', { text: 'Held: ' }), shown(a.reasons[0], 160)) : null,
         c ? h('div.cn-appr__wait', null, h('i.cn-spin'), h('span', { text: c.status === 'sending' ? 'Signing and sending…' : `${c.decision === 'approve' ? 'Approval' : 'Deny'} sent · waiting for your Leeway` })) : null,
         !a.can_approve ? h('p.cn-appr__note', { text: a.why_not ? `Deny only: ${shown(plainEngine(a.why_not), 140)}` : 'Deny only from the phone' }) : null));
@@ -861,7 +866,7 @@ export function mount(root, ctx) {
   // LEEWAY_CONSOLE_INSIGHTS=on on his Leeway, so the line says what the phone will find there
   function insightsTile() {
     const ins = S.state?.insights, paid = ins?.totals?.paid;
-    const sub = !S.state ? '…' : paid ? `${Number(ins.days_window || 14)} days · ${Number(paid.count || 0)} paid · ${usd(paid.usd)}` : S.demo ? 'The last 14 days' : 'Off: set LEEWAY_CONSOLE_INSIGHTS=on on your Leeway';
+    const sub = !S.state ? '…' : paid ? `${Number(ins.days_window || 14)} days · ${Number(paid.count || 0)} paid · ${usd(paid.usd)}` : S.demo ? 'The last 14 days' : 'Insights are off on this Leeway · how to turn on';
     return h('button.cn-tile.cn-tile--wide', { type: 'button', on: { click: () => { haptic('select'); location.hash = '#/insights'; } } }, icon('insights'), h('b', { text: 'Insights' }), h('span', { text: sub }));
   }
   /**
@@ -989,9 +994,10 @@ export function mount(root, ctx) {
         : h('div.cn-list', null, s.sessions.map((x) => {
           const p = Number(x.budget_usd) > 0 ? Math.max(0, Math.min(1, Number(x.left_usd) / Number(x.budget_usd))) : 0;
           return h('div.cn-card.cn-sess', null,
-            h('div.cn-card__row', null, h('b', { text: (x.merchants || []).slice(0, 3).map((m) => shown(m, 48)).join(', ') || 'Any merchant' }), h('code.cn-mute', { text: shortId(x.id, 5) })),
+            // review 18ba F7: no session id on the phone (it is for the terminal); the merchants name the session
+            h('div.cn-card__row', null, h('b', { text: (x.merchants || []).slice(0, 3).map((m) => shown(m, 48)).join(', ') || 'Any merchant' })),
             h('div.cn-gauge.cn-gauge--thin', { style: { '--p': String(p) } }, h('i')),
-            h('div.cn-card__row.cn-mute', null, h('span.num', { text: `${usd(x.left_usd)} of ${usd(x.budget_usd)} left` }), h('span.num', { text: `max ${usd(x.per_payment_usd)} · ends ${hhmm(x.expires_at)}` })));
+            h('div.cn-card__row.cn-mute', null, h('span.num', { text: `${usd(x.left_usd)} of ${usd(x.budget_usd)} left` }), h('span.num', { text: `${Number.isFinite(Number(x.per_payment_usd)) ? `max ${usd(x.per_payment_usd)} per payment · ` : ''}ends ${hhmm(x.expires_at)}` })));
         })),
       h('p.cn-foot', { text: 'The console can see budgets but never change them: limits, sessions and grants are set at the machine.' })];
   }
@@ -1162,8 +1168,12 @@ export function mount(root, ctx) {
       return [head,
         h('h2.cn-h2', null, 'Bring the code ', h('span.serif.gold', { text: 'from your terminal' })),
         h('ol.cn-howto', null,
-          h('li', null, 'On your machine run ', h('code', { text: 'LEEWAY_CONSOLE=preview leeway-mcp console pair' })),
+          h('li', null, 'On your machine run ', h('code', { text: 'leeway-mcp console pair' })),
           h('li', { text: 'Open the link it prints in Telegram, scan its QR code, or paste the lc2_ line here.' })),
+        // review 18ba F7: plain words first; the setting that turns the console on is behind Details
+        h('details.cn-raw.cn-howto__more', null, h('summary', { text: 'Details: the console is off until you turn it on' }),
+          h('p.cn-mute', { text: 'Leeway keeps the Owner Console off unless the environment it runs in turns it on, for the pair command and for the server. Set this where Leeway runs, then pair:' }),
+          h('code.cn-block', { text: 'LEEWAY_CONSOLE=preview leeway-mcp console pair' })),
         h('p.cn-mute.cn-needs', { text: `${NEEDS_CONSOLE} on your machine: older releases have no console pair command.` }),
         p.err ? h('div.cn-banner.cn-banner--no', null, icon('x'), h('div', null, h('b', { text: 'Pairing did not work' }), h('p', { text: p.err }))) : null,
         ta,

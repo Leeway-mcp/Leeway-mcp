@@ -95,5 +95,8 @@ const hosts = new Set(real.endpoints.map((e) => { try { const u = new URL(e.key 
 check(`the published index: ${rl.length} merchants, one per https host, every endpoint kept`, rl.length === hosts.size && rl.reduce((a, m) => a + m.endpoints.length, 0) === real.endpoints.filter((e) => { try { return new URL(e.key ?? e.url).protocol === 'https:'; } catch { return false; } }).length);
 check('the published index: some merchants Leeway pays in, some it does not', M.filterMerchants(rl, { payable: true }, tables).length > 0 && M.filterMerchants(rl, { payable: true }, tables).length < rl.length);
 
+// review 18ba F7: no bare chain ids or unit counts
+check('F7: a chain id with no name reads "Unknown network (id …)"; a service\'s "Chain 123" too', M.netLabel('eip155:1187947933') === 'Unknown network (id 1187947933)' && M.netLabel('eip155:8453') === 'Base' && M.chainName('Chain 1187947933') === 'Unknown network (id 1187947933)' && M.chainName('Base') === 'Base');
+check('F7: an amount Leeway does not value is grouped and says so', M.rawAmount({ amount: '40000' }) === '40,000 base units, no USD value' && M.groupDigits('1234567890123456789') === '1,234,567,890,123,456,789');
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

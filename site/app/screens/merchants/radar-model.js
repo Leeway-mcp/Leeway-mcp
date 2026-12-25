@@ -67,11 +67,12 @@ export const fmtUsd = (n) => (!Number.isFinite(n) ? '' : n === 0 ? '$0' : n < 0.
 export function costText(cost) {
   if (!cost) return '—';
   if (cost.unit === 'usd') return cost.min === cost.max ? fmtUsd(cost.min) : `${fmtUsd(cost.min)}–${fmtUsd(cost.max)}`;
-  if (cost.unit === 'atomic') return `${String(cost.atomic).length > 9 ? `${String(cost.atomic).slice(0, 6)}…` : cost.atomic} units`;
+  if (cost.unit === 'atomic') return 'No USD price'; // review 18ba F7: no bare "40000 units"; the detail page has the amount
   return '—';
 }
 /** One option's cost, as text. */
-export const optionCost = (o) => (o.usd != null ? `${fmtUsd(o.usd)} ${o.symbol || ''}`.trim() : o.amountAtomic != null ? `${o.amountAtomic} atomic units` : 'no amount');
+export const optionCost = (o) => (o.usd != null ? `${fmtUsd(o.usd)} ${o.symbol || ''}`.trim() : o.amountAtomic != null ? `${groupUnits(o.amountAtomic)} base units${o.symbol ? ` of ${o.symbol}` : ''}, no USD value` : 'no amount');
+const groupUnits = (d) => String(d ?? '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 /** "3 min ago", "2 h ago", "4 days ago" (from now). */
 export function ago(iso, now = Date.now()) {

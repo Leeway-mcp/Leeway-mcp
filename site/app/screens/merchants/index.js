@@ -256,7 +256,7 @@ export function mount(root, ctx = {}) {
     } else card.append(h('p.xp-mute', { text: 'No payment options recorded for this endpoint.' }));
     if (ep.prices.length) {
       card.append(h('p.xp-label.xp-mono', { text: 'Observed cost range (index method 2.1.0)' }));
-      card.append(h('ul.xp-opts', {}, ep.prices.map((p) => { const lo = tables ? M.usdOf({ ...p, amount: p.min }, tables) : null, hi = tables ? M.usdOf({ ...p, amount: p.max }, tables) : null; return h('li.xp-opt', {}, [h('p.xp-opt__line.xp-mono', { text: `${M.netLabel(p.network)} · ${lo && hi ? `${M.fmtUsd(lo.usd)}–${M.fmtUsd(hi.usd)} ${lo.symbol}` : `${p.min}–${p.max} atomic units`} · ${fmtDay(p.first)}–${fmtDay(p.last)}` })]); })));
+      card.append(h('ul.xp-opts', {}, ep.prices.map((p) => { const lo = tables ? M.usdOf({ ...p, amount: p.min }, tables) : null, hi = tables ? M.usdOf({ ...p, amount: p.max }, tables) : null; return h('li.xp-opt', {}, [h('p.xp-opt__line.xp-mono', { text: `${M.netLabel(p.network)} · ${lo && hi ? `${M.fmtUsd(lo.usd)}–${M.fmtUsd(hi.usd)} ${lo.symbol}` : `${M.groupDigits(p.min)}–${M.groupDigits(p.max)} base units, no USD value`} · ${fmtDay(p.first)}–${fmtDay(p.last)}` })]); })));
     }
     card.append(historyStrip(ep));
     card.append(h('div.xp-actions', {}, [h('button.xp-btn', { attrs: { type: 'button' }, on: { click: () => { haptic('light'); if (typeof ctx.nav === 'function') ctx.nav(M.checkRoute(ep.key)); } } }, [icon('shield'), h('span', { text: 'Check this endpoint' })])]));

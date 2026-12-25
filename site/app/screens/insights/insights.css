@@ -5,6 +5,8 @@
 .scr-insights .ins-note { color: var(--lw-mute); font-size: var(--lw-fs-small); line-height: 1.5; }
 .scr-insights .ins-live b { display: block; font-weight: 600; margin-bottom: 4px; }
 .scr-insights .ins-live p { color: var(--lw-mute); font-size: var(--lw-fs-small); line-height: 1.5; overflow-wrap: anywhere; }
+.scr-insights .ins-how { margin-top: 6px; }
+.scr-insights .ins-how > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--lw-gold, #e7b94f); font-size: var(--lw-fs-small); font-weight: 600; }
 .scr-insights .ins-btns { display: flex; gap: var(--lw-s3); }
 .scr-insights .ins-btns > * { flex: 1; }
 .scr-insights .ins-filebtn { position: relative; overflow: hidden; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }

@@ -21,7 +21,12 @@ const NET_LABELS = Object.freeze({
   'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp': 'Solana', 'stellar:pubnet': 'Stellar', 'hedera:mainnet': 'Hedera', 'algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k': 'Algorand',
   'stacks:1': 'Stacks', 'voi:mainnet': 'Voi',
 });
-export const netLabel = (n) => NET_LABELS[n] ?? (/^eip155:\d+$/.test(String(n)) ? `Chain ${String(n).slice(7)}` : str(n, 40) || 'unknown');
+// review 18ba F7: a chain id Leeway has no name for reads "Unknown network (id …)", never a bare "Chain 1187947933"
+export const netLabel = (n) => NET_LABELS[n] ?? (/^eip155:\d+$/.test(String(n)) ? `Unknown network (id ${String(n).slice(7)})` : str(n, 40) || 'Unknown network');
+/** A chain name as a service wrote it: "Chain 123" (no name known) becomes "Unknown network (id 123)". */
+export const chainName = (c) => { const s = String(c ?? ''); const m = /^Chain (\d+)$/.exec(s); return m ? `Unknown network (id ${m[1]})` : s; };
+/** "40000" -> "40,000" (any length; the digits are kept as they are). */
+export const groupDigits = (d) => String(d ?? '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 export const shortAddr = (a) => { const s = String(a ?? ''); return s.length > 18 ? `${s.slice(0, 8)}…${s.slice(-6)}` : s; };
 
 /** Reads the published index (same origin). `fetchImpl` for tests. Throws {code, message} on a bad answer. */
@@ -131,8 +136,8 @@ export function priceRange(m, tables) {
   if (!v.length) return null;
   return { min: Math.min(...v), max: Math.max(...v), n: v.length };
 }
-/** A plain-units amount for an option Leeway does not value: "5000 atomic units". */
-export const rawAmount = (o) => (o.amount ? `${o.amount} atomic units` : 'no amount');
+/** An amount for an option Leeway does not value: "5,000 base units, no USD value" (the token's own smallest unit). */
+export const rawAmount = (o) => (o.amount ? `${groupDigits(o.amount)} base units, no USD value` : 'no amount');
 export const fmtUsd = (n) => (!Number.isFinite(n) ? '' : n === 0 ? '$0' : n < 0.01 ? `$${Number(n.toPrecision(2))}` : `$${n < 1 ? n.toFixed(3).replace(/(\.\d\d)0$/, '$1') : n.toFixed(2)}`);
 
 /**

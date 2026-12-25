@@ -143,6 +143,7 @@ try {
   await pg.clickText('look at a sample');
   check('demo: the inbox fills from the simulated Leeway', await pg.until('document.querySelectorAll(".cn-appr").length >= 2', 8000));
   check('demo: clearly labelled Demo', await pg.ev('document.querySelector(".cn-demo")?.textContent.includes("simulated Leeway") && document.querySelector(".cn-pill--demo")?.textContent === "Demo"'));
+  check('F7: the risk chip is the short tag ("new recipient"), never cut with an ellipsis', await pg.ev('(() => { const c = [...document.querySelectorAll(".cn-chip--risk")]; return c.length > 0 && c.every((x) => !x.textContent.includes("\u2026") && x.scrollWidth <= x.clientWidth + 1) && c.some((x) => x.textContent === "new recipient"); })()'), await pg.ev('[...document.querySelectorAll(".cn-chip--risk")].map((x) => x.textContent).join(" | ")'));
   await pg.ev('document.querySelector(".cn-scroll").scrollTop = 0');
   await pg.shot('02-demo-home');
   await pg.ev('document.querySelector(".cn-scroll").scrollTop = 99999');
@@ -187,6 +188,7 @@ try {
     await pg.ev('document.querySelector(".cn-scroll").scrollTop = 99999');
     await pg.clickText(tile);
     check(`${tile}: renders`, await pg.until(`!!document.querySelector(${JSON.stringify(test)})`));
+    if (tile === 'Budgets') check('F7: budgets show no session id, and the per-payment maximum is labelled', await pg.ev('(() => { const t = [...document.querySelectorAll(".cn-sess")].map((x) => x.innerText).join(" "); return t.length > 0 && !/S-demo|\\bS-[a-z0-9]/i.test(t) && /max \\$[\\d.]+ per payment/.test(t); })()'), await pg.ev('[...document.querySelectorAll(".cn-sess")].map((x) => x.innerText).join(" | ")'));
     await pg.shot(name);
   }
   await health(pg, 'demo');
@@ -205,6 +207,7 @@ try {
   await live.go(`${DEV}?api=1&user=1001`);
   await live.clickText('Pair with my Leeway');
   check('pair: the paste step', await live.until('!!document.querySelector("textarea.cn-input")'));
+  check('F7: the paste step says "leeway-mcp console pair" in plain words; the setting is behind Details', await live.ev('(() => { const o = document.querySelector(".cn-howto"); const d = document.querySelector(".cn-howto__more"); return /leeway-mcp console pair/.test(o.innerText) && !/LEEWAY_/.test(o.innerText) && !!d && !d.open && /LEEWAY_CONSOLE=preview/.test(d.textContent) && !/LEEWAY_/.test(document.querySelector(".cn-page").innerText); })()'));
   await live.shot('15-pair-paste');
   await live.ev(`document.querySelector("textarea.cn-input").value = ${JSON.stringify(str)}`);
   await live.clickText('Continue');
@@ -264,6 +267,7 @@ try {
   await rc('POST', `/m/${mbox}/outbox`, { env: await sealTo('result', { ref: confirmEnv.n, kind: 'pair', ok: true, code: 'ok', message: 'paired' }) });
   await rc('PUT', `/m/${mbox}/state`, { env: await sealTo('state', stateBody(pendingList)) });
   check('live: paired, the inbox shows the machine\'s request', await live.until('document.querySelectorAll(".cn-appr").length === 1 && document.querySelector(".cn-pill--live")', 15000));
+  check('F7: with insights off, the Insights tile says so in plain words (no setting name)', await live.until('/Insights are off on this Leeway/.test([...document.querySelectorAll(".cn-tile--wide")].map((x) => x.innerText).join(" ")) && !/LEEWAY_/.test(document.querySelector(".cn-page").innerText)', 5000), await live.ev('[...document.querySelectorAll(".cn-tile--wide")].map((x) => x.innerText).join(" | ")'));
   check('live (F1): the screen names the machine it shows once, in the header (name and key fingerprint; no second chip on home)', await live.until(`document.querySelector(".cn-title")?.textContent.includes("Studio laptop") && document.querySelector(".cn-topfp")?.textContent === ${JSON.stringify('key ' + fpM)} && !document.querySelector(".cn-stopwrap .cn-mchip")`));
   await live.shot('18-live-home');
   // approve: the phone sends, the mock has not answered yet

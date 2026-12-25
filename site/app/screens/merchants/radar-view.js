@@ -288,7 +288,7 @@ export function createRadarView(env) {
     const w = M.DECISION_WORDS[dec.decision] || M.DECISION_WORDS.needs_approval;
     card.append(h('div.xp-verdict__top', {}, [stamp(w.word, w.tone), h('div', {}, [
       h('p.xp-h3', { text: w.line }),
-      h('p.xp-mute', { text: `${R.optionCost(pick.option)} on ${pick.option.chain} for ${pick.endpoint.path}, as its live 402 asked ${R.ago(pick.endpoint.last?.at, now())}` }),
+      h('p.xp-mute', { text: `${R.optionCost(pick.option)} on ${M.chainName(pick.option.chain)} for ${pick.endpoint.path}, as its live 402 asked ${R.ago(pick.endpoint.last?.at, now())}` }),
     ])]));
     card.append(h('ul.xp-reasons', {}, dec.reasons.map((r) => h('li', {}, [icon(dec.decision === 'allow' ? 'check' : dec.decision === 'deny' ? 'x' : 'alert'), h('span', { text: r })]))));
     const L = t.tables.limits || {};
@@ -313,7 +313,7 @@ export function createRadarView(env) {
       const to = Math.floor(now() / 1000), from = to - 7 * 86_400;
       const W = 320, H = 96;
       const p = R.stepPath(ep.costs, from, to, W, H);
-      const fmt = (v) => (p.unit === 'usd' ? R.fmtUsd(v) : `${v} units`);
+      const fmt = (v) => (p.unit === 'usd' ? R.fmtUsd(v) : `${Math.round(v).toLocaleString('en-US')} base units`);
       const hist = R.historyCells(ep.history);
       const fails = hist.filter((x) => x.kind !== 'valid' && x.kind !== 'robots');
       const xOf = (t) => 6 + ((t - from) / (to - from)) * (W - 12);
@@ -355,7 +355,7 @@ export function createRadarView(env) {
       card.append(h('p.xp-label.xp-mono', { text: ep.terms.current ? `Live terms · x402 v${ep.terms.x402Version ?? '?'} · unchanged since ${R.dayTime(ep.terms.since)}` : `Last valid terms, seen ${R.dayTime(ep.terms.seenAt)} (not current)` }));
       card.append(h('ul.xp-opts', {}, ep.terms.options.map((o, i) => h('li.xp-opt', {}, [
         h('div.xp-opt__top', {}, [h('span.xp-opt__price.xp-num', { text: R.optionCost(o) }), pill(o.payable ? (i === ep.terms.settle ? 'Leeway pays this one' : 'Leeway pays in this') : 'Leeway does not pay this', o.payable ? 'ok' : 'mute')]),
-        h('p.xp-opt__line.xp-mono', { text: `${o.scheme || '?'}${o.upto ? ' (maximum)' : ''} · ${o.chain || M.netLabel(o.network)} · ${o.symbol || M.shortAddr(o.asset)}${o.payTo ? ` · to ${M.shortAddr(o.payTo)}` : ''}` }),
+        h('p.xp-opt__line.xp-mono', { text: `${o.scheme || '?'}${o.upto ? ' (maximum)' : ''} · ${o.chain ? M.chainName(o.chain) : M.netLabel(o.network)} · ${o.symbol || M.shortAddr(o.asset)}${o.payTo ? ` · to ${M.shortAddr(o.payTo)}` : ''}` }),
         !o.payable && o.problem ? h('p.xp-opt__why', { text: o.problem }) : null,
       ]))));
     }

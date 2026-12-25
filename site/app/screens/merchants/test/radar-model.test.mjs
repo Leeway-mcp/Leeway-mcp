@@ -39,8 +39,8 @@ check('filter watching', hosts(R.filterRows(rows, { watching: new Set(['beta.exa
 
 /* text */
 check('fmtUsd', [R.fmtUsd(0), R.fmtUsd(0.001), R.fmtUsd(0.0015), R.fmtUsd(0.1), R.fmtUsd(0.125), R.fmtUsd(2.5), R.fmtUsd(NaN)].join('|') === '$0|$0.001|$0.0015|$0.10|$0.125|$2.50|', [R.fmtUsd(0), R.fmtUsd(0.001), R.fmtUsd(0.0015), R.fmtUsd(0.1), R.fmtUsd(0.125), R.fmtUsd(2.5)].join('|'));
-check('costText: one cost, a range, atomic, none', R.costText({ min: 0.1, max: 0.1, unit: 'usd' }) === '$0.10' && R.costText({ min: 0.001, max: 0.5, unit: 'usd' }) === '$0.001–$0.50' && R.costText({ unit: 'atomic', atomic: '12345678901234' }) === '123456… units' && R.costText(null) === '—');
-check('optionCost', R.optionCost({ usd: 0.1, symbol: 'USDG' }) === '$0.10 USDG' && R.optionCost({ usd: null, amountAtomic: '77' }) === '77 atomic units' && R.optionCost({}) === 'no amount');
+check('costText: one cost, a range, atomic, none', R.costText({ min: 0.1, max: 0.1, unit: 'usd' }) === '$0.10' && R.costText({ min: 0.001, max: 0.5, unit: 'usd' }) === '$0.001–$0.50' && R.costText({ unit: 'atomic', atomic: '12345678901234' }) === 'No USD price' && R.costText(null) === '—');
+check('optionCost', R.optionCost({ usd: 0.1, symbol: 'USDG' }) === '$0.10 USDG' && R.optionCost({ usd: null, amountAtomic: '77' }) === '77 base units, no USD value' && R.optionCost({ usd: null, amountAtomic: '40000', symbol: 'XYZ' }) === '40,000 base units of XYZ, no USD value' && R.optionCost({}) === 'no amount');
 const now = Date.parse('2026-12-24T12:00:00Z');
 check('ago', [R.ago('2026-12-24T11:59:30Z', now), R.ago('2026-12-24T11:57:00Z', now), R.ago('2026-12-24T09:00:00Z', now), R.ago('2026-12-23T12:00:00Z', now), R.ago('2026-12-20T12:00:00Z', now), R.ago(null, now), R.ago('2026-12-25T00:00:00Z', now)].join('|') === 'just now|3 min ago|3 h ago|1 day ago|4 days ago|never|just now');
 check('hhmm and dayTime are UTC', R.hhmm('2026-12-24T09:05:00Z') === '09:05 UTC' && R.dayTime('2026-12-24T09:05:00Z') === '2026-12-24 09:05 UTC' && R.hhmm('x') === '');

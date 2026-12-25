@@ -20,7 +20,8 @@ const LIVE_TEXT = {
   unpaired: ['Pair this phone in Console first', 'Insights reads the state your Leeway signs for this phone. Pair in Console, then come back.'],
   telegram: ['Open this in Telegram', 'The link to your Leeway needs your Telegram session.'],
   'no-state': ['Your Leeway has not sent a state yet', 'Is it running with the Console on? Try again in a minute.'],
-  off: ['Your Leeway does not send insights', 'Turn them on where Leeway runs: LEEWAY_CONSOLE_INSIGHTS=on (Leeway with the Owner Console). Or open a ledger export below.'],
+  // review 18ba F7: plain words first; the setting itself is behind "How to turn on"
+  off: ['Insights are off on this Leeway', 'Your Leeway sends these figures only once you turn insights on where it runs. Or open a ledger export below.', 'Set LEEWAY_CONSOLE_INSIGHTS=on in the environment Leeway runs in (with the Owner Console on), then restart it.'],
   refused: ['This state did not pass the checks', ''],
   error: ['The relay did not answer', ''],
 };
@@ -133,7 +134,8 @@ export function mount(root, ctx) {
   function pickSource() {
     const live = S.live;
     const liveBody = live.status === 'loading' ? skeleton({ lines: 2, label: 'Reading your Leeway' })
-      : LIVE_TEXT[live.status] ? h('div.ins-live', null, h('b', { text: LIVE_TEXT[live.status][0] }), h('p', { text: live.message ? String(live.message).slice(0, 200) : LIVE_TEXT[live.status][1] }))
+      : LIVE_TEXT[live.status] ? h('div.ins-live', null, h('b', { text: LIVE_TEXT[live.status][0] }), h('p', { text: live.message ? String(live.message).slice(0, 200) : LIVE_TEXT[live.status][1] }),
+        LIVE_TEXT[live.status][2] ? h('details.ins-how', null, h('summary', { text: 'How to turn on' }), h('p.ins-note', { text: LIVE_TEXT[live.status][2] })) : null)
         : h('p.ins-note', { text: 'The figures your Leeway signs for this phone: today, the last 14 days, and the requests it held.' });
     return [
       h('p.lw-lede', { text: 'Spend over time, where it went, and what Leeway held for you or refused, from your own ledger.' }),
