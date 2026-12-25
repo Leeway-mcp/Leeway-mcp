@@ -72,6 +72,23 @@ export function readConsoleSummary(storage, now) {
 }
 
 /**
+ * Which machines those requests wait on (the console publishes `machines: [{name, pending}]` with the count since it can
+ * be the console of several machines): "2 on Studio laptop · 1 on Office", or null. Names come from the machines' signed
+ * states; shown as text only.
+ */
+export function readConsoleWhere(storage, now) {
+  try {
+    let v = JSON.parse(storage?.getItem('lw:console:summary') ?? 'null');
+    if (typeof v === 'string') v = JSON.parse(v);
+    if (readConsoleSummary(storage, now) == null || !Array.isArray(v?.machines)) return null;
+    const xs = v.machines.filter((m) => m && typeof m.name === 'string' && m.name.trim() && Number.isInteger(m.pending) && m.pending > 0 && m.pending < 1000);
+    if (!xs.length) return null;
+    const head = xs.slice(0, 3).map((m) => `${m.pending} on ${m.name.trim().slice(0, 40)}`).join(' \u00b7 ');
+    return xs.length > 3 ? `${head} \u00b7 +${xs.length - 3} more` : head;
+  } catch { return null; }
+}
+
+/**
  * The health facts the Owner Console last handed the Health screen (health/bridge.js: 'lw:health:console', this tab's
  * sessionStorage, at most a day old), scored by health/score.js on its own (no doctor paste): null when there are none.
  */
@@ -95,7 +112,7 @@ function consoleSection(api, local, now) {
   const s = api.console;
   const st = okState(s);
   if (st !== 'ok' && st !== 'empty') return { ...base, state: st };
-  return { ...base, state: st, paired: Number(s.paired) || 0, online: s.online ?? null, lastStateAt: s.lastStateAt ?? null, stopQueued: s.stopQueued ?? null, pending: st === 'ok' ? readConsoleSummary(local.session, now) : null };
+  return { ...base, state: st, paired: Number(s.paired) || 0, online: s.online ?? null, lastStateAt: s.lastStateAt ?? null, stopQueued: s.stopQueued ?? null, pending: st === 'ok' ? readConsoleSummary(local.session, now) : null, pendingWhere: st === 'ok' ? readConsoleWhere(local.session, now) : null };
 }
 function alertsSection(api) {
   const base = { link: linkOf('alerts') };
