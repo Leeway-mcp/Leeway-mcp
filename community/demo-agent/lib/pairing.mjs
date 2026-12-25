@@ -11,18 +11,22 @@
 //
 // v2 (next/1.10-owner-console-v2, PAIR_V 2): commit -> signed nonce -> reveal, then the phone's code is typed into the
 //   terminal; `console pair --approve full --max-usd N`.
-// v3 (next/1.10-owner-console-v3, not landed yet): add an adapter below once its interface is known; the expected shape
-//   is the same three steps, with awaitPhone() also returning the machine's confirmation code (flow.machineCode).
+// v3 (next/1.10-owner-console-v3, PAIR_PV 3; the lc2_ string is unchanged, PAIR_V stays 2): two-way codes. After the
+//   phone's code matched (link.confirmCode), the machine shows its own code (code2); the owner types it into the phone,
+//   which proves it in a pair-confirm (with its PIN key, chosen only then); link.awaitConfirm waits for that, then
+//   link.completePairing enrolls. The machine code exists only after the phone's code was checked, so confirm() hands it
+//   over through `onMachineCode` (awaitPhone() still returns machineCode null).
 
 /**
  * @param {{link: object, store: object, wire: object}} mods  leeway-mcp's ownerconsole/link.js, store.js and wire.js
  * @returns {{version: number, flow: {phoneCode: boolean, machineCode: boolean},
  *   open(): Promise<{pairing: string, exp: number, machine: object, mbox: string, tok: string}>,
  *   awaitPhone(o: {waitS?: number, onCommit?: Function}): Promise<{hello: object, device: object, machineCode: string|null}>,
- *   confirm(hello: object, o: {code: string, signer: object, maxUsd: number}): Promise<void>}}
+ *   confirm(hello: object, o: {code: string, signer: object, maxUsd: number, onMachineCode?: Function, waitS?: number}): Promise<void>}}
  */
 export function createPairing({ link, store, wire }) {
-  const v = Number(wire?.PAIR_V);
+  // the pairing exchange version: PAIR_PV from v3 on (the string layout PAIR_V stayed 2), else PAIR_V
+  const v = Number(wire?.PAIR_PV ?? wire?.PAIR_V);
   const make = ADAPTERS[v];
   if (!make) throw new Error(`this leeway-mcp tree speaks Owner Console pairing v${Number.isFinite(v) ? v : '?'}; the demo knows v${Object.keys(ADAPTERS).join(', v')}`);
   return make({ link, store });
@@ -43,6 +47,20 @@ const ADAPTERS = {
     },
     async confirm(hello, { code, signer, maxUsd }) {
       await link.completePairing(hello, { code, signer, approve: { mode: 'full', maxUsd } });
+    },
+  }),
+  3: ({ link, store }) => ({
+    version: 3,
+    flow: { phoneCode: true, machineCode: true },
+    open: ADAPTERS[2]({ link, store }).open,
+    awaitPhone: ADAPTERS[2]({ link, store }).awaitPhone,
+    // link.confirmCode: one try; a wrong code throws "the code does not match the one on the phone..." and ends the
+    // pairing. Then the machine code goes to the page, and the phone has until the pairing expires to confirm it
+    async confirm(hello, { code, signer, maxUsd, onMachineCode, waitS = 20 }) {
+      const machineCode = link.confirmCode(hello, code);
+      await onMachineCode?.(machineCode);
+      await link.awaitConfirm(hello, { waitS });
+      await link.completePairing(hello, { signer, approve: { mode: 'full', maxUsd } });
     },
   }),
 };

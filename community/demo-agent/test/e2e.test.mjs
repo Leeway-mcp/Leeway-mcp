@@ -9,7 +9,8 @@
 // from the phone stops the burst; the summary; two visitors are isolated (machines, folders, mailboxes, ledgers,
 // status); TTL expiry removes the instance folder and the relay mailbox; the kill switch and the code rules.
 //
-// Needs a leeway-mcp tree with the Owner Console pairing v2: DEMO_MCP_DIR, else <repo>/server. Without one the test
+// Needs a leeway-mcp tree with the Owner Console pairing v2 or v3 (two-way codes: the phone types the machine's code too):
+// DEMO_MCP_DIR, else <repo>/server. A v3 tree needs a relay that accepts pair-confirm (DEMO_TEST_RELAY_MODULE). Without one the test
 // says so and exits 0 (skipped), so the community CI job stays honest until 1.10 lands on main.
 // Run: node demo-agent/test/e2e.test.mjs (from community/)
 import fs from 'node:fs';
@@ -84,9 +85,21 @@ check('pairing: the phone committed, got Leeway\'s signed nonce, revealed; the d
 let wrong = null;
 try { supA.code(UA, 'not a code'); } catch (e) { wrong = e.code; }
 check('code: a malformed code is refused before it reaches Leeway (no try used)', wrong === 'bad_code' && supA.status(UA).codeTried === false);
+// pairing v3 (lib/pairing.mjs flow.machineCode): once the phone's code matched, the demo terminal shows the machine's
+// own code; the visitor types it into the phone, which sends pair-confirm (with its PIN key, only now)
+async function phoneConfirms(sup, user, phone, rc, mbox) {
+  if (!sup.status(user)?.flow?.machineCode) return 'v2';
+  const mc = await until(() => sup.status(user)?.machineCode, 20_000);
+  if (!mc) return null;
+  await phone.confirmThrough(rc, mbox, mc);
+  return mc;
+}
 supA.code(UA, pa.code);
+const mcA = await phoneConfirms(supA, UA, phoneA, rcA, pa.mbox);
 await until(() => supB.status(UB).phase === 'code', 20_000);
 supB.code(UB, pb.code);
+const mcB = await phoneConfirms(supB, UB, phoneB, rcB, pb.mbox);
+check(`pairing: ${supA.status(UA).flow?.v === 3 ? 'v3: the demo terminal shows the machine\'s own code once the phone\'s matched; the phone confirms it' : 'v2: no machine code'}`, supA.status(UA).flow?.v === 3 ? /^[A-Z0-9]{5}-[A-Z0-9]{5}$/.test(mcA ?? '') && /^[A-Z0-9]{5}-[A-Z0-9]{5}$/.test(mcB ?? '') && mcA !== pa.code : mcA === 'v2', JSON.stringify({ mcA, mcB, flow: supA.status(UA).flow }));
 const paired = await until(() => ['paired', 'running'].includes(supA.status(UA).phase), 20_000);
 check('pairing: the code the phone shows is accepted by Leeway; the enrollment is signed with the approve-full rule', Boolean(paired) && supA.status(UA).rule?.mode === 'full' && supA.status(UA).rule?.maxUsd === 10);
 let again = null;

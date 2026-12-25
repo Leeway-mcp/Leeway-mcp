@@ -234,7 +234,22 @@ function fakeFork(behave = {}) {
   check('pairing: v2 adapter reports the phone\'s device (id cut to 8) and no machine code', a.device.id === 'dev01234' && a.device.fingerprint === 'FP' && a.machineCode === null && committed && calls[1][1] === 7);
   check('pairing: v2 confirm is `--approve full --max-usd N` with the demo owner\'s signer', calls[2][1].approve.mode === 'full' && calls[2][1].approve.maxUsd === 10 && calls[2][1].signer === 'S' && calls[2][1].code === 'ABCDE-FGHJK');
   check('pairing: v2 flow: the phone shows the code, the machine none', p.flow.phoneCode === true && p.flow.machineCode === false);
-  check('pairing: an unknown pairing version is refused (v1, v3 until its adapter exists)', [1, 3, undefined].every((v) => { try { createPairing({ link, store, wire: { PAIR_V: v } }); return false; } catch (e) { return /pairing v/.test(e.message); } }) && PAIRING_VERSIONS.join() === '2');
+  check('pairing: an unknown pairing version is refused (v1, v4)', [1, 4, undefined].every((v) => { try { createPairing({ link, store, wire: { PAIR_V: v } }); return false; } catch (e) { return /pairing v/.test(e.message); } }) && PAIRING_VERSIONS.join() === '2,3');
+  // v3: PAIR_PV 3 (the string layout PAIR_V stays 2); confirm = confirmCode -> the machine code to the page -> awaitConfirm -> completePairing
+  const calls3 = [];
+  const link3 = {
+    ...link,
+    confirmCode: (h, c) => { calls3.push(['code', c]); if (c !== 'ABCDE-FGHJK') throw new Error('the code does not match the one on the phone'); return 'MNPQR-STUVW'; },
+    awaitConfirm: async (h, o) => { calls3.push(['await', o.waitS]); },
+    completePairing: async (h, o) => { calls3.push(['complete', o]); },
+  };
+  const p3 = createPairing({ link: link3, store, wire: { PAIR_V: 2, PAIR_PV: 3 } });
+  const shown = [];
+  await p3.confirm({ dev: 'd' }, { code: 'ABCDE-FGHJK', signer: 'S', maxUsd: 10, onMachineCode: (c) => { shown.push(c); calls3.push(['shown', c]); } });
+  check('pairing: v3 adapter (PAIR_PV 3): confirmCode, then the machine code to the page, then awaitConfirm, then completePairing with --approve full --max-usd N and no code', p3.version === 3 && p3.flow.machineCode === true && calls3.map((c) => c[0]).join() === 'code,shown,await,complete' && shown[0] === 'MNPQR-STUVW' && calls3[3][1].approve.mode === 'full' && calls3[3][1].approve.maxUsd === 10 && calls3[3][1].signer === 'S' && !('code' in calls3[3][1]));
+  let mism = '';
+  try { await p3.confirm({ dev: 'd' }, { code: 'ZZZZZ-ZZZZZ', signer: 'S', maxUsd: 10, onMachineCode: () => calls3.push(['shown-bad']) }); } catch (e) { mism = e.message; }
+  check('pairing: v3 adapter: a wrong phone code throws "does not match" (code_mismatch in instance.mjs) and shows no machine code', /does not match/.test(mism) && !calls3.some((c) => c[0] === 'shown-bad'));
   // the supervisor passes a machine-shown code (v3-shaped instance) on to the page while it is asked for, validated
   const fk = fakeFork();
   const sup = createSupervisor({ mcpDir: '/nowhere', relayUrl: 'http://127.0.0.1:1/x', dataDir: path.join(tmp, 'supflow'), key: 'k'.repeat(32), log: () => {}, forkImpl: fk });

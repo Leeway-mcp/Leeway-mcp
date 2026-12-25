@@ -159,7 +159,8 @@ async function main() {
   if (ending) return;
   if (!code) { send({ t: 'error', code: 'pair_expired', message: 'the pairing expired before the code was typed' }); return finish(1, 'pair_expired'); }
   try {
-    await pairing.confirm(hello, { code, signer, maxUsd: cfg.approveMaxUsd });
+    // v3: the machine's own code goes to the page (the demo terminal's output) while it waits for the phone to confirm it
+    await pairing.confirm(hello, { code, signer, maxUsd: cfg.approveMaxUsd, onMachineCode: (c) => send({ t: 'phase', phase: 'code', device, machineCode: c }) });
   } catch (e) { send({ t: 'error', code: /does not match/.test(e.message) ? 'code_mismatch' : 'pair_failed', message: e.message }); return finish(1, 'pair_failed'); }
   send({ t: 'phase', phase: 'paired', rule: { mode: 'full', maxUsd: cfg.approveMaxUsd } });
   emit({ kind: 'demo', status: 'info', text: `Paired. Your phone can approve held requests up to $${cfg.approveMaxUsd} each with its PIN, deny, and STOP.` });

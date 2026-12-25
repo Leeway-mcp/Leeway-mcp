@@ -52,7 +52,7 @@ export function checkMcpDir(dir) {
   const need = ['package.json', 'src/tools.js', 'src/ownerconsole/link.js', 'src/ownerconsole/wire.js', 'node_modules/viem/package.json', 'node_modules/@modelcontextprotocol/sdk/package.json'];
   for (const f of need) if (!fs.existsSync(path.join(d, f))) throw new Error(`DEMO_MCP_DIR=${d} is not a leeway-mcp tree with the Owner Console (missing ${f})`);
   const w = fs.readFileSync(path.join(d, 'src/ownerconsole/wire.js'), 'utf8');
-  const v = Number(/export const PAIR_V\s*=\s*(\d+)\b/.exec(w)?.[1]);
+  const v = Number(/export const PAIR_PV\s*=\s*(\d+)\b/.exec(w)?.[1] ?? /export const PAIR_V\s*=\s*(\d+)\b/.exec(w)?.[1]);
   if (!PAIRING_VERSIONS.includes(v)) throw new Error(`DEMO_MCP_DIR=${d}: its Owner Console pairing is v${v || '?'}; the demo knows v${PAIRING_VERSIONS.join(', v')} (lib/pairing.mjs)`);
   return d;
 }
