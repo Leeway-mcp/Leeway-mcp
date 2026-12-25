@@ -196,6 +196,8 @@ jobs:
           node site/app/engine/test/replay.test.mjs --random 10
           node site/app/screens/lab/test/rules.test.mjs
           node site/app/screens/lab/test/model.test.mjs
+      - name: "Mini App Agent Passport (offline: server/src's verdicts on the 269 passport test vectors through WebCrypto and the plain-JS fallback, keeping, pinning, the stale check)"
+        run: node site/app/screens/passport/test/core.test.mjs
       - name: Extension package validates
         run: node extension/scripts/pack.mjs
   policy-check-pinned-engine:

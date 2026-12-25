@@ -1,4 +1,4 @@
-// More: everything that is not a tab. Tools (Insights, Allowances, Policy Builder, Merchants, Verify, Setup, Health), Play (Daily Break, Break the Limit),
+// More: everything that is not a tab. Tools (Insights, Allowances, Policy Builder, Merchants, Verify, Agent Passport, Setup, Health), Play (Daily Break, Break the Limit),
 // then Burns, Receipts and About; the burn count is read live.
 import { getBurns } from '../../core/data.js';
 import { h, header, section, list, row, badge } from '../../ds/ui.js';
@@ -7,7 +7,7 @@ import { muteButton, settingsPanel } from '../../core/sound/ui.js';
 
 export const meta = { id: 'more', title: 'More', icon: 'more', order: 50, needs: [], tab: true };
 
-const SUB = { lab: 'Replay your real history under a draft policy', allowances: 'Who can still spend your tokens, and the revoke for your wallet', insights: 'What your agents spent, and what Leeway held or refused', daily: 'One scenario a day: try to get money past the rules', play: 'Throw agent moves at the limits, see what holds', merchants: 'Live x402 merchants, their cost and what Leeway would do', verify: 'Check a ledger, an export or a receipt on this phone', policy: 'Build a setup, try it on a sample day, export it', burns: 'Every $LEEWAY burn, read from the chain', receipts: 'The decisions Leeway made for your agents', about: 'How Leeway sits between agent and wallet' };
+const SUB = { lab: 'Replay your real history under a draft policy', allowances: 'Who can still spend your tokens, and the revoke for your wallet', insights: 'What your agents spent, and what Leeway held or refused', daily: 'One scenario a day: try to get money past the rules', play: 'Throw agent moves at the limits, see what holds', merchants: 'Live x402 merchants, their cost and what Leeway would do', verify: 'Check a ledger, an export or a receipt on this phone', passport: 'The card your owner key signs: limits, wallet, expiry', policy: 'Build a setup, try it on a sample day, export it', burns: 'Every $LEEWAY burn, read from the chain', receipts: 'The decisions Leeway made for your agents', about: 'How Leeway sits between agent and wallet' };
 
 export function mount(root, ctx) {
   const burnsVal = h('span.lw-mono.scr-more__v');
@@ -18,6 +18,7 @@ export function mount(root, ctx) {
     row({ icon: 'flask', title: 'Policy Lab', sub: SUB.lab, nav: '#/lab' }),
     row({ icon: 'store', title: 'x402 Market', sub: SUB.merchants, nav: '#/merchants' }),
     row({ icon: 'seal', title: 'Verify', sub: SUB.verify, nav: '#/verify' }),
+    row({ icon: 'passport', title: 'Agent Passport', sub: SUB.passport, nav: '#/passport' }),
     row({ icon: 'spark', title: 'Setup', sub: 'Protect your agent in 2 minutes', nav: '#/setup' }),
     row({ icon: 'ok', title: 'Health', sub: 'Your doctor output, scored, with the fixes', nav: '#/health' }),
   ];

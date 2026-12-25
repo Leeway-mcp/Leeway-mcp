@@ -149,6 +149,8 @@ export function mount(root, ctx) {
       if (m.online === true) S.clock = noteClock(S.clock, m.body?.generated_at, S.stateAt);
       // the Health screen (site/app/screens/health/bridge.js) mirrors the live state; a no-op where that screen is absent
       if (!S.demo) import('../health/bridge.js').then((b) => b.publishConsoleState(m.body)).catch(() => {});
+      // the Agent Passport (screens/passport/bridge.js): the policy hash this machine reports, for the stale check
+      if (!S.demo) import('../passport/bridge.js').then((b) => b.publishConsoleState(m.body, S.rec?.machine?.id)).catch(() => {});
       const fresh = (m.body?.pending || []).filter((a) => !before.has(a.id));
       if (before.size && fresh.length) { incoming(); toast(fresh.length > 1 ? `${fresh.length} new requests are waiting` : 'A new request is waiting for you', 'gold'); }
       render(); return;

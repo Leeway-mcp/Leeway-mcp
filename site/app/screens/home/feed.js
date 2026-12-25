@@ -17,7 +17,7 @@ const VERDICTS = ['ok', 'careful', 'stop'];
 const ROUTES = {
   console: ['#/console', 'console'], alerts: ['#/crew/alerts', 'crew__alerts'], crew: ['#/crew/pass', 'crew__pass'],
   check: ['#/check', 'check'], daily: ['#/daily', 'daily'], burns: ['#/burns', 'burns'], release: ['#/about', 'about'],
-  health: ['#/health', 'health'], setup: ['#/setup', 'setup'],
+  health: ['#/health', 'health'], setup: ['#/setup', 'setup'], passport: ['#/passport', 'passport'],
 };
 const link = (route, startapp) => ({ route, startapp });
 const linkOf = (id) => link(...ROUTES[id]);
@@ -141,6 +141,25 @@ function burnsSection(b) {
   const row = (x) => ({ n: x.n, amount: x.amount, at: x.at, url: x.url });
   return { state: b.count ? 'ok' : 'empty', link: linkOf('burns'), source: b.source, count: b.count, totalTokensText: b.totalTokensText, pctText: b.pctText, last: b.last ? row(b.last) : null, latest: (b.list || []).slice(0, 3).map(row) };
 }
+/**
+ * The Agent Passport kept on this device (localStorage 'leeway.passport.v1', written by screens/passport/model.js):
+ * label, agent, expiry and owner fingerprint only. The passport screen verifies the signature again when it opens.
+ */
+export function readPassport(storage) {
+  let d = null;
+  try { d = JSON.parse(storage?.getItem('leeway.passport.v1') ?? 'null'); } catch { d = null; }
+  const m = d && d.v === 1 ? d.mine : null;
+  if (!m || typeof m.token !== 'string' || !m.token.startsWith('lp1_')) return null;
+  const exp = typeof m.expires_at === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(m.expires_at) ? Date.parse(m.expires_at) : NaN;
+  const fp = typeof m.fingerprint === 'string' && /^[0-9A-F]{64}$/.test(m.fingerprint) ? m.fingerprint : null;
+  if (!Number.isFinite(exp) || !fp) return null;
+  const text = (x, n) => String(x ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+  return { label: text(m.label, 40) || null, agent: text(m.agent, 64) || 'default', expiresAt: exp, fingerprint: fp };
+}
+function passportSection(local) {
+  const p = readPassport(local.local);
+  return p ? { state: 'ok', link: linkOf('passport'), ...p } : { state: 'empty', link: linkOf('passport') };
+}
 function releaseSection(r) {
   if (!r || !r.version) return { state: 'error', link: linkOf('release'), source: r?.source ?? 'unavailable', version: null, url: r?.url ?? null };
   return { state: 'ok', link: linkOf('release'), source: r.source, version: r.version, url: r.url };
@@ -197,6 +216,7 @@ export async function loadHome(ctx, o = {}) {
     burns: burnsSection(burnsR.status === 'fulfilled' ? burnsR.value : null),
     release: releaseSection(releaseR.status === 'fulfilled' ? releaseR.value : null),
     health: healthR.status === 'fulfilled' ? healthR.value : { state: 'none', link: linkOf('health') },
+    passport: passportSection(local),
   };
   f.attention = attentionOf(f, now);
   return f;

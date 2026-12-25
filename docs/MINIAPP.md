@@ -43,7 +43,7 @@ use `startapp=<id>__<sub>` (screens/home/deeplink.js checks them; anything else 
 `<tag>.<payload>` segment (`ctx.route.tail`, e.g. `#/policy/p1.<token>`); the address bar keeps only the path.
 
 The bottom bar has five tabs: **Home, Console, Check, Crew, More**. Home is the first screen. More holds the rest:
-Tools (Insights, Allowances, Policy Builder, Policy Lab, x402 Market, Verify, Setup, Health), Play (Daily Break, Break the Limit), then Burns,
+Tools (Insights, Allowances, Policy Builder, Policy Lab, x402 Market, Verify, Agent Passport, Setup, Health), Play (Daily Break, Break the Limit), then Burns,
 Receipts and About. Check has two segments: Payment (the check before you pay) and Approvals (Allowance Guard,
 screens/allowances: who can still spend your tokens, and the revoke handed to your own wallet; also `#/guard`). Screens
 other than Home's first paint load on first open (`lazyScreen` in screens/index.js). Home's hero is the island
@@ -53,6 +53,11 @@ the crew routes when a feed section fails); the 2D sea draws first and three.js 
 Policy Lab (`#/lab`, `#/lab/<policy token>`; screens/lab, engine/replay-engine.js) replays a real payment history
 (Insights' source or a ledger file) under a draft policy, on the device: what would have passed, been held or refused,
 per day, with the rule that decided each change. Policy Builder's "Test this policy on my history" opens it.
+Agent Passport (`#/passport`; screens/passport) shows the passport kept on this device (the card the owner key signs:
+limits, wallets, expiry), its QR code and share link; Home shows a card while one is kept. `#/passport/verify?p=lp1_…`
+is the public check and works in any browser, outside Telegram too: the signature is verified on the device (WebCrypto
+Ed25519, or the engine's plain-JS Ed25519), nothing is sent. screens/passport/passport-core.js is a vendored copy of
+the server's site/js/passport-core.js and must stay byte-identical (core.test.mjs compares it, or its SHA-256).
 x402 Market (`#/merchants`, `#/merchants/<host>`; the code and the env say radar: screens/merchants/radar-*.js,
 community/crew/lib/miniapp/radar*.mjs, `CREW_X402_RADAR`, `CREW_X402_RADAR_ALERTS`, both off by default) shows the live,
 unpaid probes of the x402 index endpoints: cost now, a 7-day sparkline, changes, and "Watch this merchant" alerts in

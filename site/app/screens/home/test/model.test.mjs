@@ -139,6 +139,20 @@ const ctxOf = ({ api = API, inTelegram = true, throwCode = null } = {}) => ({ tg
   check('passWord / passDeadline: grace and paused have their deadlines', passWord({ pass: 'grace' }).word === 'Grace' && passDeadline({ pass: 'grace', graceEnds: 9 }, 0).until === 9 && passDeadline({ pass: 'active' }, 0) === null && passWord({ pass: 'x', preview: true }).word === 'Coming soon');
   check('ago / left / kindLabel', ago(NOW - 90_000, NOW) === '1 min ago' && ago(NOW - 30 * H, NOW) === 'yesterday' && left(3_723_000) === '1:02:03' && left(-1) === '0:00:00' && kindLabel('blocklist') === 'Flagged spender' && kindLabel('constructor') === 'Constructor');
 }
+/* model: the Agent Passport card (only when one is kept on this device) */
+{
+  const FP = 'AB'.repeat(32);
+  const kept = (over = {}) => mem({ 'leeway.passport.v1': JSON.stringify({ v: 1, mine: { token: 'lp1_x', id: 'lp_0123456789abcdef', label: 'Research \u202ebot', agent: 'default', expires_at: new Date(NOW + 3 * 86_400_000).toISOString().replace('.000Z', 'Z'), fingerprint: FP, saved_at: NOW, ...over }, pins: [] }) });
+  const f = await loadHome(ctxOf(), { data: data(), storage: { local: kept(), session: mem() }, now: () => NOW });
+  const cards = cardsOf(f, NOW);
+  const pc = cards.find((c) => c.id === 'passport');
+  check('passport: a kept passport adds its card after the console card, to #/passport', cards.map((c) => c.id).slice(0, 2).join() === 'console,passport' && pc.cta.route === '#/passport');
+  check('passport card: the label (bidi stripped), the short owner key, a countdown to the expiry, "Kept here"', pc.title === 'Research bot' && /Owner key AB:AB:AB:AB\u2026AB:AB/.test(pc.sub) && pc.countdown.until === f.passport.expiresAt && pc.badge.text === 'Kept here');
+  const old = cardsOf(await loadHome(ctxOf(), { data: data(), storage: { local: kept({ expires_at: new Date(NOW - 1000).toISOString().replace(/\.\d{3}Z$/, 'Z') }), session: mem() }, now: () => NOW }), NOW).find((c) => c.id === 'passport');
+  check('passport card: expired says so, no countdown', old.badge.text === 'Expired' && old.countdown === null && old.tone === 'hold');
+  const bad = await loadHome(ctxOf(), { data: data(), storage: { local: kept({ fingerprint: 'nope' }), session: mem() }, now: () => NOW });
+  check('passport: a malformed record shows no card', !cardsOf(bad, NOW).some((c) => c.id === 'passport') && bad.passport.state === 'empty');
+}
 /* meta against the shell's registry rules (shell/registry.js, shell/icons.js) */
 {
   check('meta: id home, order 0, a tab, no needs (works logged out)', meta.id === 'home' && meta.order === 0 && meta.tab === true && Array.isArray(meta.needs) && meta.needs.length === 0);
