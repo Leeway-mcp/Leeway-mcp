@@ -288,6 +288,46 @@ for (const [i, c] of calls.entries()) {
   check('R1: stop --reason a --reason b -> stopped, both reasons recorded, a warning', r3.code === 0 && stops().at(-1).reason === 'a / b' && /--reason given 2 times/.test(r3.err), `${r3.code} ${JSON.stringify(stops().at(-1))}`);
 }
 
+// hands-on review 1.10.0, L2: a refused command changes nothing in the state folder. The one file a run can create is the
+// ledger head marker, which every start (`--version` included) writes once on a state folder that has none: the CHANGELOG
+// says so. Default state paths (no LEEWAY_LEDGER), as a new user has them
+{
+  const fresh = (name) => {
+    const h = path.join(scratch, name);
+    for (const x of ['.leeway-mcp', 'AppData/Local', 'AppData/Roaming', 'tmp']) fs.mkdirSync(path.join(h, x), { recursive: true });
+    const e = { ...env, HOME: h, USERPROFILE: h, APPDATA: path.join(h, 'AppData/Roaming'), LOCALAPPDATA: path.join(h, 'AppData/Local'), XDG_CONFIG_HOME: path.join(h, '.config') };
+    for (const k of Object.keys(e)) if (/^LEEWAY_(LEDGER|LEDGER_LOG|GRANTS|SESSIONS|APPROVALS|AGENT_KEY_FILE|OWNER_KEY_FILE)$/.test(k)) delete e[k];
+    return { h, e };
+  };
+  const runIn = (e, args) => new Promise((resolve) => {
+    const p = spawn(process.execPath, [INDEX, ...args], { env: e, cwd: scratch, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    p.stdout.on('data', (x) => { out += x; }); p.stderr.on('data', (x) => { err += x; });
+    p.on('close', (code) => resolve({ code, out, err }));
+  });
+  // every file under the home folder (the state folder and the head copies outside it), with its bytes
+  const snap = (h) => { const m = {}; const walk = (d) => { for (const n of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, n.name); if (n.isDirectory()) walk(f); else m[path.relative(h, f).replace(/\\/g, '/')] = fs.readFileSync(f).toString('base64'); } }; walk(h); return m; };
+  const REFUSED = [['grant', 'api.example.com', '5', '2', '--pertx', '0.5'], ['ledger', 'verify', '--bogus'], ['approvals', '--bogus'], ['session', 'start', '--budget', '5', '--per-payment', '1', '--merchant', 'l2.example', '--hours', '1', '--ttl', '5m']];
+  // a state folder that has its marker already (one start before): every refused command leaves it exactly as it was
+  const A = fresh('l2-used');
+  const v = await runIn(A.e, ['--version']);
+  const before = snap(A.h);
+  const codes = [];
+  for (const args of REFUSED) codes.push((await runIn(A.e, args)).code);
+  const after = snap(A.h);
+  check('L2: (setup) one start wrote the ledger head marker into the state folder', v.code === 0 && Object.keys(before).includes('.leeway-mcp/ledger.head.json'), Object.keys(before).join(', '));
+  check('L2: refused commands (exit 2) on a state folder with its marker: no file created, changed or removed', codes.every((c) => c === 2) && JSON.stringify(after) === JSON.stringify(before), `${codes.join(',')} · ${Object.keys(after).filter((k) => after[k] !== before[k]).concat(Object.keys(before).filter((k) => !(k in after))).join(', ')}`);
+  // a state folder with no marker: a refused command writes the marker and nothing else, as `--version` does
+  const B = fresh('l2-new'), C = fresh('l2-version');
+  const g = await runIn(B.e, REFUSED[0]);
+  await runIn(C.e, ['--version']);
+  const sb = snap(B.h), sc = snap(C.h);
+  check('L2: on a state folder with no marker, a refused command creates only ledger.head.json, the same file `--version` creates', g.code === 2 && JSON.stringify(Object.keys(sb)) === JSON.stringify(['.leeway-mcp/ledger.head.json']) && JSON.stringify(Object.keys(sc)) === JSON.stringify(Object.keys(sb)), `${g.code} · ${Object.keys(sb).join(', ')} · --version: ${Object.keys(sc).join(', ')}`);
+  // the repository's CHANGELOG, or the copy next to src/ in the installed package
+  const cl = fs.readFileSync([path.join(SRC, '..', '..', 'CHANGELOG.md'), path.join(SRC, '..', 'CHANGELOG.md')].find((f) => fs.existsSync(f)), 'utf8');
+  check('L2: the CHANGELOG no longer says "before anything is read or written" for unknown options, and names the head marker', !/usage of the command, before anything is read or written/.test(cl) && /the one file such a run can create is `ledger\.head\.json`/.test(cl));
+}
+
 // known options still work
 {
   const [g, lv, ss, tl, it, ap] = await all([['grant', 'api.example.com', '5', '2', '--per-tx', '0.5'], ['ledger', 'verify', '--json'], ['stop', '--status', '--json'], ['template', 'list', '--json'], ['init', '--template', 'read-only', '--dry-run'], ['approvals']]);
