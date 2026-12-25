@@ -55,7 +55,7 @@ async function payloadFor(k, o = {}) {
     issued_at: iso(iat), expires_at: iso(o.exp ?? iat + 7 * DAY), owner: { public_key: k.pub },
     agent: { id: 'default', label: o.label === undefined ? 'Research bot' : o.label, mode: 'single-agent' },
     machine: o.machine === undefined ? { id: 'm1Q2w3E4r5T6y7U8i9O0pA', sign_pub: `B${'A'.repeat(86)}` } : o.machine,
-    leeway: { version: '1.10.0' },
+    leeway: { version: '1.9.0' },
     setup: { profile: 'full', can_sign: true, execution: true, isolation: o.isolation ?? 'container', isolation_detail: 'docker, root filesystem read-only, uid 65532', owner_trust: 'confirmed', probation: false, team: false },
     limits, policy_hash: '', wallets: o.wallets ?? ['0x1111111111111111111111111111111111111111'],
   };

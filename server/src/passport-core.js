@@ -113,7 +113,7 @@ const DICT_TEXT = [
   'leeway-mcp isolate is set up but not healthy: ', ', root filesystem read-only, uid ', ', Docker socket present', 'runs as uid ', ', started via sudo by uid ',
   '{"daily_usd":', ',"monthly_usd":', ',"over":"needs_approval"', ',"over":"deny"', ',"per":["agent","counterparty"]', ',"per_tx_usd":', ',"rule":"', ',"weekly_usd":', ',"window":"calendar"}', ',"window":"rolling"}',
   '"base-sepolia","base","arbitrum","optimism","polygon","ethereum","avalanche","hyperevm","solana","sepolia"',
-  '{"passport":{"agent":{"id":"default","label":null,"mode":"single-agent"},"expires_at":"2026-12-31T00:00:00Z","id":"lp_","issued_at":"2026-12-24T00:00:00Z","leeway":{"version":"1.10.0"},',
+  '{"passport":{"agent":{"id":"default","label":null,"mode":"single-agent"},"expires_at":"2026-12-31T00:00:00Z","id":"lp_","issued_at":"2026-12-24T00:00:00Z","leeway":{"version":"1.",',
   '"limits":{"allowlist":0,"approval":{"above_usd":1,"denied_above_usd":500,"every_payment":true,"new_recipient":"off"},"assets":{"base":"USDC","base-sepolia":"USDC"},"budgets":[],"chains":["base","base-sepolia"],',
   '"counterparty_budgets":0,"daily_usd":20,"denylist":0,"hard_cap_usd":500,"micro_allowance_usd":1,"per_hour":{"micro":10,"payments":20},"per_payment_usd":5,"policy_file":null,',
   '"pre_approval":{"grant_max_usd":20,"intent_daily_cap_usd":20,"session_daily_cap_usd":20}},"machine":null,"nonce":"","owner":{"public_key":"MCowBQYDK2VwAyEA"},"policy_hash":"',
