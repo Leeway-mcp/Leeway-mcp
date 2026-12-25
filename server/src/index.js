@@ -38,7 +38,7 @@
 //   leeway-mcp try [--yes | --no] [--json] [--keep]   60-second guided demo: a scripted agent against the real policy
 //                                    engine and tools, offline, on a throwaway state folder (docs/TRY.md)
 //   leeway-mcp try --scenario <name>|list [--json] [--keep]   a cited public incident (freysa, otp-self-raise,
-//                                    x402-overcharge) replayed offline on synthetic fixtures (tryscenario.js)
+//                                    x402-overcharge, aixbt-dashboard) replayed offline on synthetic fixtures (tryscenario.js)
 //   leeway-mcp try --gateway [--fast] [--json] [--keep]   one budget across two wallets: a scripted agent splits
 //                                    payments over two wallet MCP servers behind the MCP gateway, then a stop freezes
 //                                    both; offline, throwaway state folder and owner key (trygateway.js, docs/TRY.md)

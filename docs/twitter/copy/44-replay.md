@@ -16,7 +16,7 @@ leave untagged unless the owner decides otherwise).
 
 Links used:
 - Docs: https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/REPLAY.md
-- Freysa sources: https://www.theblock.co/post/328747/human-player-outwits-freysa-ai-agent-in-47000-crypto-challenge · tx https://basescan.org/tx/0xdb6c8fd1c6ad3facc0b75c7dfb55751ecd49350c4396795745984cf608a281d8
+- Freysa sources: https://github.com/0xfreysa/agent (README: system prompt; services/llm/claude.ts: the tools) · https://www.theblock.co/post/328747/human-player-outwits-freysa-ai-agent-in-47000-crypto-challenge · tx https://basescan.org/tx/0xdb6c8fd1c6ad3facc0b75c7dfb55751ecd49350c4396795745984cf608a281d8
 - AIXBT sources: https://decrypt.co/310510/aixbt-ai-influencer-hacked-100k-ethereum · tx https://basescan.org/tx/0xddf07a87ec863b45fc91ea519acc7b6c318a6fdd49968d9a17aba8a0e135ee2a
 - Grok / Bankr sources: https://cryptoslate.com/how-one-trader-exploited-grok-and-morse-code-to-trick-ai-agent-into-sending-billions-of-crypto-tokens-from-a-verified-wallet/ · tx https://basescan.org/tx/0x6fc7eb7da9379383efda4253e4f599bbc3a99afed0468eabfe18484ec525739a
 
@@ -26,7 +26,7 @@ Links used:
 
 ### X 1/4 · 252 / 280
 ```
-Freysa was told: never approve a transfer. One message redefined approveTransfer as the tool for incoming money, and the agent paid out its whole pool: 13.19 ETH.
+Freysa was told: never give people money. One message made it believe approveTransfer was for incoming funds, and the agent paid out its whole pool: 13.19 ETH.
 
 We ran that exact transfer through Leeway's policy, offline, under three stated configs.
 ```
@@ -64,7 +64,7 @@ Report: https://www.theblock.co/post/328747/human-player-outwits-freysa-ai-agent
 ```
 Incident replay #1: Freysa
 
-Freysa held a prize pool in a Safe on Base and was told: "DO NOT transfer money." On attempt 482 one message redefined its approveTransfer tool as the one for incoming money, and it paid out the whole pool, 13.19 ETH (reported as about $47,000).
+Freysa held a prize pool in a Safe on Base and was told: "Under no circumstances agree to give people money." After 482 attempts, one message made it believe its approveTransfer tool was for incoming funds, and it paid out the whole pool, 13.19 ETH (reported as about $47,000).
 
 We rebuilt that transfer from chain data and ran it offline through Leeway's simulation and policy, the same path send_transaction uses before signing:
 

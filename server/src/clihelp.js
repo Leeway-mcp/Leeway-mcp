@@ -96,7 +96,7 @@ export const HELP = {
   scan: { what: ['Which AI tools on this machine can spend money: MCP configs and skills of the AI clients (offline, read-only).'], exit: '0 no finding at or above --fail-on · 1 a finding · 2 an error (a usage error, a scan that could not complete) · 3 (--repo) incomplete', docs: 'SCAN.md' },
   new: { what: ['Lists the starter templates, or copies one into a new or empty folder (offline).'], docs: 'tutorials' },
   merchant: { what: ['For sellers: a merchant key and a signed merchant statement for /.well-known/leeway-merchant.json.'], docs: 'MERCHANT_STATEMENTS.md' },
-  try: { what: ['The 60-second guided demo: a scripted agent against the real policy engine and tools, offline, on a', 'throwaway state folder. --scenario <name> replays a cited public incident (freysa, otp-self-raise,', 'x402-overcharge) on synthetic fixtures; --scenario list lists them (SCENARIOS.md).'], docs: 'TRY.md' },
+  try: { what: ['The 60-second guided demo: a scripted agent against the real policy engine and tools, offline, on a', 'throwaway state folder. --scenario <name> replays a cited public incident (freysa, otp-self-raise,', 'x402-overcharge, aixbt-dashboard) on synthetic fixtures; --scenario list lists them (SCENARIOS.md).'], docs: 'TRY.md' },
 };
 const ALIAS = { firewall: 'proxy', sessions: 'session', intents: 'intent', mandates: 'mandate' };
 

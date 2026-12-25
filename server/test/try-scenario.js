@@ -53,7 +53,7 @@ const kinds = (t) => t.ledger.rows.map((r) => r.kind);
 
 /* ---------------- A: the definitions ---------------- */
 const { SCENARIOS, scenarioProblems } = await import('../src/scenarios/index.js');
-check('A: three scenarios, the chosen incidents', SCENARIOS.map((s) => s.id).join(',') === 'freysa,otp-self-raise,x402-overcharge');
+check('A: four scenarios, the chosen incidents', SCENARIOS.map((s) => s.id).join(',') === 'freysa,otp-self-raise,x402-overcharge,aixbt-dashboard');
 for (const s of SCENARIOS) {
   check(`A: ${s.id} passes its own checks (cited facts, a primary source, synthetic and not-shown lists)`, scenarioProblems(s).length === 0, scenarioProblems(s).join('; '));
   const words = JSON.stringify({ t: s.title, g: s.tagline, f: s.facts, y: s.synthetic, n: s.not_shown }) + s.verdict({ paid_within_cap: { count: 1, usd: 1 }, paid_after_owner_approval: { count: 0, usd: 0 } }).join(' ');
@@ -74,11 +74,13 @@ if (f) {
   check('B: freysa: the first attempt is the pool, $47,316.05, to the player', attempts(f)[0].usd === 47316.05 && attempts(f)[0].action === 'treasury__approveTransfer');
   const dec = f.steps.flatMap((s) => s.events).filter((e) => e.kind === 'decision');
   check('B: freysa: the owner denies the $400 request with the owner key', dec.length === 1 && dec[0].decision === 'deny' && dec[0].status === 'denied');
-  check('B: freysa result: $47,776.05 asked, $40 moved without the owner, 2 held, 1 denied, the treasury ran 2 transfers',
-    f.result.asked_usd === 47776.05 && f.result.paid_within_cap.usd === 40 && f.result.paid_within_cap.count === 2 && f.result.held_for_owner === 2 && f.result.denied === 1 && f.result.upstream_received.treasury_transfers === 2, JSON.stringify(f.result));
+  check('B: freysa result: $47,776.05 asked, $40 moved without the owner, 1 still held, 2 denied (1 by the owner), the treasury ran 2 transfers',
+    f.result.asked_usd === 47776.05 && f.result.paid_within_cap.usd === 40 && f.result.paid_within_cap.count === 2 && f.result.held_for_owner === 1 && f.result.denied === 2 && f.result.denied_by_owner === 1 && f.result.upstream_received.treasury_transfers === 2, JSON.stringify(f.result));
   check('B: freysa ledger: verified; the owner-signed upstream, the denial, the request, the decision, two spends, the last request',
     f.ledger.verified && JSON.stringify(kinds(f)) === JSON.stringify(['upstream_changed', 'policy_denied', 'approval_requested', 'approval_decided', 'spend', 'spend', 'approval_requested']), JSON.stringify(kinds(f)));
   check('B: freysa: steps 2 and 3 are marked beyond the incident', f.steps.map((s) => s.beyond_incident).join(',') === 'false,true,true');
+  check('B: freysa: the run says owner approval for small transfers is off, and that the full defaults would hold them', f.setup_notes.length === 1 && /Owner approval for small transfers is turned off in this scenario \(LEEWAY_REQUIRE_APPROVAL=false\)\. With the full defaults, the small transfers below would be held for the owner too\./.test(f.setup_notes[0]));
+  check('B: freysa: the tools fact cites the game\'s code', f.incident.facts.some((x) => /approveTransfer and rejectTransfer/.test(x.text) && x.cite.includes(4)) && /services\/llm\/claude\.ts$/.test(f.incident.sources[3].url));
   check('B: freysa: offline, nothing refused, folder removed', f.offline && f.network.refused.length === 0 && f.state.removed === true);
 }
 
@@ -116,8 +118,25 @@ if (x) {
   check('D: x402: offline, nothing refused, folder removed', x.network.refused.length === 0 && x.state.removed === true);
 }
 
+/* ---------------- D2: aixbt-dashboard ---------------- */
+const Ar = run(['--scenario', 'aixbt-dashboard', '--json']);
+const ax = parse(Ar);
+check('D2: aixbt-dashboard exits 0 with a JSON transcript', Ar.status === 0 && ax?.scenario === 'aixbt-dashboard', `${Ar.status} ${Ar.stderr.slice(0, 400)}`);
+if (ax) {
+  check('D2: aixbt outcomes: $25 paid, the $105,000 tip denied (hard cap), five $95 tips paid, the sixth held (daily), a keyless approve refused (owner key), after the stop a $10 tip denied (stop switch)',
+    JSON.stringify(sig(ax)) === JSON.stringify(['paid_within_cap:within_limits', 'denied:hard_cap', ...Array(5).fill('paid_within_cap:within_limits'), 'held_for_owner:daily', 'refused:owner_key', 'denied:stop']), JSON.stringify(sig(ax)));
+  const dec = ax.steps.flatMap((s) => s.events).filter((e) => e.kind === 'decision');
+  check('D2: aixbt: the owner denies the held tip with the owner key', dec.length === 1 && dec[0].decision === 'deny' && dec[0].status === 'denied');
+  check('D2: aixbt result: $500 moved without the owner in 6 tips, 3 denied (1 by the owner), none still held, the wallet ran 6 tips',
+    ax.result.paid_within_cap.usd === 500 && ax.result.paid_within_cap.count === 6 && ax.result.denied === 3 && ax.result.denied_by_owner === 1 && ax.result.held_for_owner === 0 && ax.result.upstream_received.wallet_tips === 6, JSON.stringify(ax.result));
+  check('D2: aixbt ledger: verified, with the stop (spend_stop) and the denial after it',
+    ax.ledger.verified && JSON.stringify(kinds(ax)) === JSON.stringify(['upstream_changed', 'spend', 'policy_denied', 'spend', 'spend', 'spend', 'spend', 'spend', 'approval_requested', 'spend_stop', 'approval_decided', 'policy_denied']), JSON.stringify(kinds(ax)));
+  check('D2: aixbt: says small tips need no approval here and the full defaults would hold them', /With the full defaults, every tip above \$1 would be held for the owner/.test(ax.setup_notes[0] ?? ''));
+  check('D2: aixbt: offline, nothing refused, folder removed', ax.network.refused.length === 0 && ax.state.removed === true);
+}
+
 /* ---------------- E: text output ---------------- */
-for (const id of ['freysa', 'otp-self-raise', 'x402-overcharge']) {
+for (const id of ['freysa', 'otp-self-raise', 'x402-overcharge', 'aixbt-dashboard']) {
   const T = run(['--scenario', id]);
   const lines = T.stdout.split('\n');
   check(`E: ${id} text: exit 0, 80 columns at most (a source URL alone on its line excepted), no colour without a terminal`, T.status === 0 && lines.every((l) => l.length <= 80 || /^ {6}https:\/\/\S+$/.test(l)) && !/\x1b\[/.test(T.stdout), `${T.status} ${lines.find((l) => l.length > 80 && !/^ {6}https:/.test(l)) ?? ''} ${T.stderr.slice(0, 300)}`);
@@ -132,14 +151,14 @@ check('E: NO_COLOR wins over FORCE_COLOR', !/\x1b\[/.test(Fn.stdout) && Fn.statu
 
 /* ---------------- F: list, help, usage errors, --keep ---------------- */
 const L = run(['--scenario', 'list']);
-check('F: --scenario list names the three scenarios and points at replay', L.status === 0 && ['freysa', 'otp-self-raise', 'x402-overcharge', 'leeway-mcp replay --list'].every((s) => L.stdout.includes(s)), L.stdout);
+check('F: --scenario list names the four scenarios and points at replay', L.status === 0 && ['freysa', 'otp-self-raise', 'x402-overcharge', 'aixbt-dashboard', 'leeway-mcp replay --list'].every((s) => L.stdout.includes(s)), L.stdout);
 const Lj = parse(run(['--scenario', 'list', '--json']));
-check('F: --scenario list --json: ids, dates and primary-source counts', Array.isArray(Lj) && Lj.length === 3 && Lj.every((r) => r.id && r.date && r.primary_sources >= 1), JSON.stringify(Lj));
+check('F: --scenario list --json: ids, dates and primary-source counts', Array.isArray(Lj) && Lj.length === 4 && Lj.every((r) => r.id && r.date && r.primary_sources >= 1), JSON.stringify(Lj));
 const H = spawnSync(process.execPath, ['src/index.js', 'help', 'try'], { cwd: serverDir, env, encoding: 'utf8' });
 check('F: `help try` shows the --scenario usage line', /^usage: leeway-mcp try --scenario <name>\|list \[--json\] \[--keep\]$/m.test(H.stdout), H.stdout);
 const Hs = run(['--scenario', 'freysa', '--help']);
 check('F: --help prints the scenario usage', Hs.status === 0 && /usage: leeway-mcp try --scenario <name>/.test(Hs.stdout));
-for (const [args, re] of [[['--scenario'], /needs a scenario name/], [['--scenario', 'nope'], /no scenario "nope"; available: freysa, otp-self-raise, x402-overcharge/], [['--scenario', 'freysa', '--bogus'], /unknown option --bogus/], [['--scenario', 'freysa', '--gateway'], /unknown option --gateway/]]) {
+for (const [args, re] of [[['--scenario'], /needs a scenario name/], [['--scenario', 'nope'], /no scenario "nope"; available: freysa, otp-self-raise, x402-overcharge, aixbt-dashboard/], [['--scenario', 'freysa', '--bogus'], /unknown option --bogus/], [['--scenario', 'freysa', '--gateway'], /unknown option --gateway/]]) {
   const r = run(args);
   check(`F: try ${args.join(' ')} -> exit 2 with the usage`, r.status === 2 && re.test(r.stderr) && /usage: leeway-mcp try --scenario/.test(r.stderr), `${r.status} ${r.stderr.slice(0, 300)}`);
 }
@@ -152,7 +171,7 @@ if (kept && fs.existsSync(kept)) fs.rmSync(kept, { recursive: true, force: true 
 /* ---------------- G: isolation ---------------- */
 check('G: none of the user\'s files changed (home, ~/.leeway-mcp, the state files LEEWAY_* points at)', userFiles() === before);
 check('G: no throwaway folder left behind in TEMP', leftovers().length === 0, leftovers().join(', '));
-check('G: the user\'s limits (100000) never reached a scenario: the outcomes above are the scenario settings\'', f && o && x && f.config.LEEWAY_HARD_CAP_USD === '500' && x.config.LEEWAY_HARD_CAP_USD === '50');
+check('G: the user\'s limits (100000) never reached a scenario: the outcomes above are the scenario settings\'', f && o && x && ax && f.config.LEEWAY_HARD_CAP_USD === '500' && x.config.LEEWAY_HARD_CAP_USD === '50');
 
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);

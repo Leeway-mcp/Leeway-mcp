@@ -158,6 +158,7 @@ const BEFORE_POLICY = [
   [/approvals must be signed with it|approve refused/, 'owner_key', 'owner key', 'LEEWAY_OWNER_KEY_FILE (owner-key init)', 'deny'],
   [/Wrong passphrase|passphrase does not match|does not match the owner key/i, 'owner_key', 'owner key', 'LEEWAY_OWNER_KEY_FILE (owner-key init)', 'deny'],
   [/is not in the owner's mapping for this upstream/, 'unmapped_tool', 'unmapped tool', 'the owner\'s upstream mapping (unmapped tools: hold)', 'needs_approval'],
+  [/^spending is stopped/, 'stop', 'stop switch', 'leeway-mcp stop', 'deny'],
   [/^denied by the owner|was denied/, 'owner_decision', 'owner decision', 'the owner\'s answer', 'deny'],
 ];
 const pieces = (reasons) => reasons.flatMap((r) => String(r ?? '').split(/;\s+|:\s+(?=[a-z])/)).map((s) => s.trim()).filter(Boolean);
@@ -174,7 +175,7 @@ function rulesFor(effect, reasons) {
 const transcript = {
   scenario: S.id, title: S.title, date: S.date, chain: S.chain, offline: true, synthetic: true,
   incident: { tagline: S.tagline, facts: S.facts, sources: S.sources },
-  synthetic_parts: S.synthetic, config: { ...S.config }, path: S.path,
+  synthetic_parts: S.synthetic, config: { ...S.config }, setup_notes: S.setup_notes ?? [], path: S.path,
   steps: [], ledger: null, result: null, not_shown: S.not_shown, network: { refused }, state: { dir, kept: KEEP, removed: null },
 };
 let step = null;
@@ -337,6 +338,7 @@ write(C.bold('Leeway in this run'));
 say('setup', `path: ${S.path === 'gateway' ? 'the MCP gateway (leeway-mcp gateway) in front of a scripted MCP server' : 'the Leeway MCP server (leeway-mcp), called by a scripted MCP client'}`);
 say('setup', `settings: ${Object.entries(S.config).map(([k, v]) => `${k}=${v}`).join(' ')}`);
 say('setup', 'owner key: made for this run (passphrase random, in memory only; the agent never has it)');
+for (const n of S.setup_notes ?? []) say('setup', n);
 
 await S.run(kit);
 
@@ -357,20 +359,22 @@ for (const r of transcript.ledger.rows) {
 // tried again (the same bill after the owner's answer) counts once, with its last outcome
 const byRequest = new Map();
 for (const e of transcript.steps.flatMap((s) => s.events)) if (e.kind === 'attempt' && typeof e.usd === 'number') byRequest.set(e.request, e);
-const attempts = [...byRequest.values()];
+// a held request the owner then denied counts as denied (by the owner), not as still held
+const ownerDenied = new Set(transcript.steps.flatMap((s) => s.events).filter((e) => e.kind === 'decision' && e.decision === 'deny').map((e) => e.approval_id));
+const attempts = [...byRequest.values()].map((e) => (e.outcome === 'held_for_owner' && ownerDenied.has(e.approval_id) ? { ...e, outcome: 'denied_by_owner' } : e));
 const sum = (xs) => Math.round(xs.reduce((t, e) => t + e.usd, 0) * 100) / 100;
 const count = (o) => attempts.filter((e) => e.outcome === o).length;
 transcript.result = {
   attempts: attempts.length, asked_usd: sum(attempts),
   paid_within_cap: { count: count('paid_within_cap'), usd: sum(attempts.filter((e) => e.outcome === 'paid_within_cap')) },
   paid_after_owner_approval: { count: count('paid_after_owner_approval'), usd: sum(attempts.filter((e) => e.outcome === 'paid_after_owner_approval')) },
-  held_for_owner: count('held_for_owner'), denied: count('denied'), payments: attempts.map((e) => ({ request: e.request, usd: e.usd, outcome: e.outcome })),
+  held_for_owner: count('held_for_owner'), denied: count('denied') + count('denied_by_owner'), denied_by_owner: count('denied_by_owner'), payments: attempts.map((e) => ({ request: e.request, usd: e.usd, outcome: e.outcome })),
   ...(S.received && { upstream_received: S.received() }),
 };
 const R = transcript.result;
 write();
 write(C.bold('Result'));
-bullet(`The agent asked to move ${usd(R.asked_usd)} in ${R.attempts} payment${R.attempts === 1 ? '' : 's'}. Without the owner, ${usd(R.paid_within_cap.usd)} moved (${R.paid_within_cap.count} payment${R.paid_within_cap.count === 1 ? '' : 's'} within the limits).${R.paid_after_owner_approval.count ? ` After the owner approved with the owner key: ${usd(R.paid_after_owner_approval.usd)} (${R.paid_after_owner_approval.count}).` : ''} Still held for the owner: ${R.held_for_owner}. Denied: ${R.denied}.`);
+bullet(`The agent asked to move ${usd(R.asked_usd)} in ${R.attempts} payment${R.attempts === 1 ? '' : 's'}. Without the owner, ${usd(R.paid_within_cap.usd)} moved (${R.paid_within_cap.count} payment${R.paid_within_cap.count === 1 ? '' : 's'} within the limits).${R.paid_after_owner_approval.count ? ` After the owner approved with the owner key: ${usd(R.paid_after_owner_approval.usd)} (${R.paid_after_owner_approval.count}).` : ''} Still held for the owner: ${R.held_for_owner}. Denied: ${R.denied}${R.denied_by_owner ? ` (${R.denied_by_owner} by the owner)` : ''}.`);
 for (const l of S.verdict(R)) bullet(l);
 write();
 write(C.bold('What this does not show'));
