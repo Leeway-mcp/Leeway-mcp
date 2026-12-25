@@ -60,7 +60,8 @@
 //      wording the English page would never use (offline, i18n-claims.mjs; see docs/i18n.md).
 //  19. the homepages' JSON-LD gives Leeway Guard the version in extension/manifest.json (the store build; offline).
 // Runs in CI so the site can never again advertise an install command or a release that does not exist.
-// Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline)
+// Usage: node server/scripts/check-site-claims.mjs [--base <rev>|none] [--retries <n>]   (exit 1 on any mismatch, exit 0 with a note when offline and --allow-offline;
+//   --retries: tries of the network checks while the only failures are the version being released not on npm or GitHub yet)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -80,6 +81,7 @@ import { checkLabClaims, readLabPages, labPublished } from './lab-claims.mjs';
 import { catalogue } from '../src/profiles.js';
 import { MCPB_URL } from './mcpb-config.mjs';
 import { checkI18n, readI18nFiles, HOME_PATTERNS, availableFrom } from './i18n-claims.mjs';
+import { retryTransient, retriesArg, retryDelaysArg, onlyReleaseMissing, releaseAssetPending } from './site-claims-retry.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const allowOffline = process.argv.includes('--allow-offline');
@@ -216,87 +218,107 @@ for (const [name, ok, extra] of checkMerchantClaims(readMerchantFiles(root))) ch
 // Translated homepages: same structure, figures and labels as index.html, hreflang on all, no bigger claims.
 for (const [name, ok, extra] of checkI18n(readI18nFiles(root))) check(name, ok, ok ? '' : extra);
 
-let registry;
-try {
-  const meta = {};
+// The network checks (npm registry, release downloads) run as one pass. A failure that can only be the version being
+// released not visible yet (its npm version, a release asset answering 404) is retried with backoff (site-claims-retry.mjs,
+// --retries; CI passes 6), and only while every offline check above passed. Anything else fails at once.
+const releaseVersion = JSON.parse(fs.readFileSync(path.join(root, 'server', 'package.json'), 'utf8')).version;
+async function networkPass() {
+  const out = [];
+  const chk = (name, ok, extra = '', retryable = false) => { out.push({ name, ok: Boolean(ok), extra, retryable: Boolean(retryable) }); };
+  let registry;
+  try {
+    const meta = {};
+    for (const n of names) {
+      const r = await fetch(`https://registry.npmjs.org/${n.replace('/', '%2f')}`, { signal: AbortSignal.timeout(15000) });
+      meta[n] = r.ok ? await r.json() : { status: r.status };
+    }
+    registry = meta;
+  } catch (e) {
+    return { unreachable: e };
+  }
+
+  chk('site has at least one npx install snippet', names.size > 0, [...names].join(', '));
   for (const n of names) {
-    const r = await fetch(`https://registry.npmjs.org/${n.replace('/', '%2f')}`, { signal: AbortSignal.timeout(15000) });
-    meta[n] = r.ok ? await r.json() : { status: r.status };
+    const m = registry[n];
+    const latest = m?.['dist-tags']?.latest;
+    chk(`npm: ${n} exists`, Boolean(latest), latest ? `latest ${latest}` : `HTTP ${m?.status}`);
+    if (latest) chk(`npm: ${n}@latest is a real release, not a staged placeholder`, !/stage|placeholder/i.test(latest) && Boolean(m.versions?.[latest]?.bin), latest);
   }
-  registry = meta;
-} catch (e) {
-  if (allowOffline) { console.log(`- npm registry unreachable (${e.name}), skipped`); process.exit(failed ? 1 : 0); }
-  console.log(`✕ npm registry unreachable: ${e.message}`); process.exit(1);
-}
+  const main = registry['leeway-mcp'];
+  {
+    // the try command ships in 1.2.0: until npm has a version at or above it, an npx snippet for it must say so
+    const atLeast = (minor) => Object.keys(main?.versions ?? {}).some((v) => { const [a, b] = v.split(/[.-]/).map(Number); return !/-/.test(v) && (a > 1 || (a === 1 && b >= minor)); });
+    const tryOut = atLeast(2);
+    const newOut = atLeast(4); // the new command and its starter projects ship in 1.4.0
+    const v15Out = Object.keys(main?.versions ?? {}).some((v) => { const [x, y] = v.split(/[.-]/).map(Number); return !/-/.test(v) && (x > 1 || (x === 1 && y >= 5)); });
+    const V15 = /verify-export|--format ndjson|LEEWAY_SANCTIONS_FILE_SHA256|LEEWAY_SANCTIONS_ON_ERROR|pay_to_seen_for_(?:endpoint|host)|price_over_max_pct|pay_to_changed_days/;
+    for (const f of [...fs.readdirSync(path.join(root, 'site')).filter((x) => x.endsWith('.html')), ...translated.map(([x]) => x)]) {
+      const html = fs.readFileSync(path.join(root, 'site', f), 'utf8');
+      if (/npx\s+(?:-y\s+)?leeway-mcp\s+try\b/.test(html)) chk(`${f}: npx -y leeway-mcp try is marked "available from 1.2.0" until it is on npm`, tryOut || availableFrom(html, '1.2.0'), tryOut ? 'published' : 'not on npm yet');
+      if (/npx\s+(?:-y\s+)?leeway-mcp\s+new\b/.test(html)) chk(`${f}: npx -y leeway-mcp new is marked "available from 1.4.0" until it is on npm`, newOut || availableFrom(html, '1.4.0'), newOut ? 'published' : 'not on npm yet');
+      // per section (the text between two <section> or <h2>/<h3> openings), so a label elsewhere on the page does not count
+      const unlabelled = html.split(/(?=<section\b|<h[23]\b)/).filter((part) => V15.test(part) && !availableFrom(part, '1.5.0'));
+      // 11d: "pending" labels for versions npm already has (or a later one)
+      const stale = staleNpmLabels(html, main?.versions, { html: true }).map((l) => l.version);
+      if (v15Out && /Not in the version on npm today/.test(html)) stale.push('1.5.0 ("Not in the version on npm today")');
+      if (main?.versions) chk(`${f}: no "npm publish pending" or "not on npm yet" label for a version npm has`, stale.length === 0, stale.length ? `stale: ${[...new Set(stale)].join(', ')}` : '');
+      if (V15.test(html)) chk(`${f}: 1.5.0 features (NDJSON, manifest, verify-export, sanctions pin, Trust Index facts) are marked "available from 1.5.0" until it is on npm`, v15Out || unlabelled.length === 0, v15Out ? 'published' : unlabelled.length ? `${unlabelled.length} unlabelled: ${unlabelled.map((u) => u.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 50)).join(' | ')}` : 'not on npm yet');
+    }
+    // 11e. 1.6.0 to 1.8.0 lab features: labelled per section until a release at or above 1.9.0 is on npm (lab-claims.mjs)
+    for (const [name, ok, extra] of checkLabClaims({ pages: readLabPages(root), published: labPublished(main?.versions) })) chk(name, ok, ok ? '' : extra);
+    // 11d for the READMEs (the repository's front page and the npm package page)
+    if (main?.versions) for (const { name, text } of npmLabelFiles(root).filter((x) => !x.html)) {
+      const stale = staleNpmLabels(text, main.versions);
+      chk(`${name}: no "npm publish pending" or "not on npm yet" label for a version npm has`, stale.length === 0, stale.map((l) => `${l.version} ("${l.context}")`).join(' | '));
+    }
+  }
+  // Break Leeway reports list: a report is public as fixed only once the release with its fix is on npm
+  for (const { file, versions } of reportsReleases(root)) {
+    const missing = versions.filter((v) => !main?.versions?.[v]);
+    chk(`${file}: every release it names (latest ${versions.at(-1) ?? 'none'}, fixes) is published on npm`, versions.length > 0 && missing.length === 0, missing.length ? `not on npm: ${missing.join(', ')}` : '', onlyReleaseMissing(missing, releaseVersion));
+  }
+  chk('homepage shows a "latest release" version', Boolean(shown), shown ? `v${shown}` : 'pattern not found');
+  if (shown && main?.versions) chk(`homepage v${shown} is published on npm`, Boolean(main.versions[shown]), `npm latest ${main['dist-tags']?.latest}`, onlyReleaseMissing([shown], releaseVersion));
+  for (const [name, html] of translated) {
+    const v = html.match(HOME_PATTERNS[name].latest)?.[1];
+    chk(`${name} shows the same "latest release" version as index.html`, Boolean(v) && v === shown, v ? `v${v} (index.html v${shown})` : 'pattern not found');
+  }
+  for (const [name, html] of devPages) {
+    // Leeway's own versions only (a third-party "v0.1.0" in a source link is not ours).
+    const vs = new Set([...html.matchAll(/(?:Developers · |repository at <b>|Leeway )v(\d+\.\d+\.\d+)\b/g)].map((m) => m[1]));
+    chk(`${name}: names the Leeway version it describes`, vs.size > 0);
+    for (const v of vs) chk(`${name}: v${v} is published on npm`, Boolean(main?.versions?.[v]), `npm latest ${main?.['dist-tags']?.latest}`, onlyReleaseMissing([v], releaseVersion));
+  }
 
-check('site has at least one npx install snippet', names.size > 0, [...names].join(', '));
-for (const n of names) {
-  const m = registry[n];
-  const latest = m?.['dist-tags']?.latest;
-  check(`npm: ${n} exists`, Boolean(latest), latest ? `latest ${latest}` : `HTTP ${m?.status}`);
-  if (latest) check(`npm: ${n}@latest is a real release, not a staged placeholder`, !/stage|placeholder/i.test(latest) && Boolean(m.versions?.[latest]?.bin), latest);
-}
-const main = registry['leeway-mcp'];
-{
-  // the try command ships in 1.2.0: until npm has a version at or above it, an npx snippet for it must say so
-  const atLeast = (minor) => Object.keys(main?.versions ?? {}).some((v) => { const [a, b] = v.split(/[.-]/).map(Number); return !/-/.test(v) && (a > 1 || (a === 1 && b >= minor)); });
-  const tryOut = atLeast(2);
-  const newOut = atLeast(4); // the new command and its starter projects ship in 1.4.0
-  const v15Out = Object.keys(main?.versions ?? {}).some((v) => { const [x, y] = v.split(/[.-]/).map(Number); return !/-/.test(v) && (x > 1 || (x === 1 && y >= 5)); });
-  const V15 = /verify-export|--format ndjson|LEEWAY_SANCTIONS_FILE_SHA256|LEEWAY_SANCTIONS_ON_ERROR|pay_to_seen_for_(?:endpoint|host)|price_over_max_pct|pay_to_changed_days/;
-  for (const f of [...fs.readdirSync(path.join(root, 'site')).filter((x) => x.endsWith('.html')), ...translated.map(([x]) => x)]) {
-    const html = fs.readFileSync(path.join(root, 'site', f), 'utf8');
-    if (/npx\s+(?:-y\s+)?leeway-mcp\s+try\b/.test(html)) check(`${f}: npx -y leeway-mcp try is marked "available from 1.2.0" until it is on npm`, tryOut || availableFrom(html, '1.2.0'), tryOut ? 'published' : 'not on npm yet');
-    if (/npx\s+(?:-y\s+)?leeway-mcp\s+new\b/.test(html)) check(`${f}: npx -y leeway-mcp new is marked "available from 1.4.0" until it is on npm`, newOut || availableFrom(html, '1.4.0'), newOut ? 'published' : 'not on npm yet');
-    // per section (the text between two <section> or <h2>/<h3> openings), so a label elsewhere on the page does not count
-    const unlabelled = html.split(/(?=<section\b|<h[23]\b)/).filter((part) => V15.test(part) && !availableFrom(part, '1.5.0'));
-    // 11d: "pending" labels for versions npm already has (or a later one)
-    const stale = staleNpmLabels(html, main?.versions, { html: true }).map((l) => l.version);
-    if (v15Out && /Not in the version on npm today/.test(html)) stale.push('1.5.0 ("Not in the version on npm today")');
-    if (main?.versions) check(`${f}: no "npm publish pending" or "not on npm yet" label for a version npm has`, stale.length === 0, stale.length ? `stale: ${[...new Set(stale)].join(', ')}` : '');
-    if (V15.test(html)) check(`${f}: 1.5.0 features (NDJSON, manifest, verify-export, sanctions pin, Trust Index facts) are marked "available from 1.5.0" until it is on npm`, v15Out || unlabelled.length === 0, v15Out ? 'published' : unlabelled.length ? `${unlabelled.length} unlabelled: ${unlabelled.map((u) => u.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 50)).join(' | ')}` : 'not on npm yet');
+  // The Claude Desktop bundle button must never point at a file that is not on GitHub yet.
+  const assets = new Set();
+  for (const [, html] of pages) for (const m of html.matchAll(/href="([^"]+)"/g)) if (/\.mcpb(?:[?#]|$)|\/releases\/(?:latest\/)?download\//.test(m[1])) assets.add(m[1].replace(/&amp;/g, '&'));
+  if (!assets.size) {
+    let status = 0;
+    try { status = (await fetch(MCPB_URL, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(15000) })).status; } catch (e) { status = e.name; }
+    console.log(status === 200
+      ? `- note: ${MCPB_URL} downloads now; switch the button with node server/scripts/mcpb-button.mjs`
+      : `- no downloadable bundle linked yet (the .mcpb button says "coming with the next release"; ${MCPB_URL} answers HTTP ${status})`);
   }
-  // 11e. 1.6.0 to 1.8.0 lab features: labelled per section until a release at or above 1.9.0 is on npm (lab-claims.mjs)
-  for (const [name, ok, extra] of checkLabClaims({ pages: readLabPages(root), published: labPublished(main?.versions) })) check(name, ok, ok ? '' : extra);
-  // 11d for the READMEs (the repository's front page and the npm package page)
-  if (main?.versions) for (const { name, text } of npmLabelFiles(root).filter((x) => !x.html)) {
-    const stale = staleNpmLabels(text, main.versions);
-    check(`${name}: no "npm publish pending" or "not on npm yet" label for a version npm has`, stale.length === 0, stale.map((l) => `${l.version} ("${l.context}")`).join(' | '));
+  for (const u of assets) {
+    let status = 0;
+    try { status = (await fetch(u, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(15000) })).status; } catch (e) { status = e.name; }
+    chk(`download exists: ${u}`, status === 200, `HTTP ${status}`, releaseAssetPending(u, status));
   }
+  return { results: out };
 }
-// Break Leeway reports list: a report is public as fixed only once the release with its fix is on npm
-for (const { file, versions } of reportsReleases(root)) {
-  const missing = versions.filter((v) => !main?.versions?.[v]);
-  check(`${file}: every release it names (latest ${versions.at(-1) ?? 'none'}, fixes) is published on npm`, versions.length > 0 && missing.length === 0, missing.length ? `not on npm: ${missing.join(', ')}` : '');
+let unreachable = null;
+const { results: netResults, attempts } = await retryTransient(async () => {
+  const r = await networkPass();
+  if (r.unreachable) { unreachable = r.unreachable; return []; }
+  return r.results;
+}, { tries: failed ? 1 : retriesArg(process.argv), delays: retryDelaysArg(process.argv), log: (line) => console.log(line) });
+if (unreachable) {
+  if (allowOffline) { console.log(`- npm registry unreachable (${unreachable.name}), skipped`); process.exit(failed ? 1 : 0); }
+  console.log(`✕ npm registry unreachable: ${unreachable.message}`); process.exit(1);
 }
-check('homepage shows a "latest release" version', Boolean(shown), shown ? `v${shown}` : 'pattern not found');
-if (shown && main?.versions) check(`homepage v${shown} is published on npm`, Boolean(main.versions[shown]), `npm latest ${main['dist-tags']?.latest}`);
-for (const [name, html] of translated) {
-  const v = html.match(HOME_PATTERNS[name].latest)?.[1];
-  check(`${name} shows the same "latest release" version as index.html`, Boolean(v) && v === shown, v ? `v${v} (index.html v${shown})` : 'pattern not found');
-}
-for (const [name, html] of devPages) {
-  // Leeway's own versions only (a third-party "v0.1.0" in a source link is not ours).
-  const vs = new Set([...html.matchAll(/(?:Developers · |repository at <b>|Leeway )v(\d+\.\d+\.\d+)\b/g)].map((m) => m[1]));
-  check(`${name}: names the Leeway version it describes`, vs.size > 0);
-  for (const v of vs) check(`${name}: v${v} is published on npm`, Boolean(main?.versions?.[v]), `npm latest ${main?.['dist-tags']?.latest}`);
-}
-
-// The Claude Desktop bundle button must never point at a file that is not on GitHub yet.
-const assets = new Set();
-for (const [, html] of pages) for (const m of html.matchAll(/href="([^"]+)"/g)) if (/\.mcpb(?:[?#]|$)|\/releases\/(?:latest\/)?download\//.test(m[1])) assets.add(m[1].replace(/&amp;/g, '&'));
-if (!assets.size) {
-  let status = 0;
-  try { status = (await fetch(MCPB_URL, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(15000) })).status; } catch (e) { status = e.name; }
-  console.log(status === 200
-    ? `- note: ${MCPB_URL} downloads now; switch the button with node server/scripts/mcpb-button.mjs`
-    : `- no downloadable bundle linked yet (the .mcpb button says "coming with the next release"; ${MCPB_URL} answers HTTP ${status})`);
-}
-for (const u of assets) {
-  let status = 0;
-  try { status = (await fetch(u, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(15000) })).status; } catch (e) { status = e.name; }
-  check(`download exists: ${u}`, status === 200, `HTTP ${status}`);
-}
+for (const r of netResults) check(r.name, r.ok, r.extra);
+if (attempts > 1) console.log(`- network checks: ${attempts} tries`);
 
 console.log(failed ? `\n${failed} site claim(s) do not match npm` : '\nsite claims match npm');
 process.exitCode = failed ? 1 : 0;

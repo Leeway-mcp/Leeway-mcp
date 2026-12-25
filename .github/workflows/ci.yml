@@ -42,9 +42,12 @@ jobs:
       - name: Site claims match npm (install command and latest release exist)
         # base: the target branch of a pull request, the previous head of a push (all zeros for a new branch = no base);
         # passed through env, never interpolated into the script
+        # --retries 6: a push of a release commit starts this run and the Release workflow together, so the new version
+        # can be missing on npm or GitHub for a few minutes (v1.9.1). Only that is retried, about 5 minutes; the step
+        # still fails on it after the last try, and on anything else at once (site-claims-retry.mjs)
         env:
           ROUNDS_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
-        run: node server/scripts/check-site-claims.mjs --base "$ROUNDS_BASE"
+        run: node server/scripts/check-site-claims.mjs --base "$ROUNDS_BASE" --retries 6
       - name: One-click install links and Claude Desktop bundle settings (offline)
         run: node server/test/install-links.js
       - name: "Translated homepages (site/zh/, site/ko/) stay in step with the English one (offline)"
