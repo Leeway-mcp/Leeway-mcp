@@ -13,6 +13,9 @@
   color: var(--hm-fg); font-family: var(--hm-sans);
 }
 .scr-home .hm { padding: calc(var(--lw-sat, 0px) + 14px) var(--hm-pad) calc(var(--lw-tabs-h, 0px) + var(--lw-sab, 0px) + 28px); max-width: 560px; margin: 0 auto; }
+/* in the app the screen (section.screen, app.css) already clears the safe area, Telegram's controls and the tab bar:
+   padding them again here doubled the top inset in Telegram's fullscreen (deploy-110 phone check). The dev page keeps both. */
+.scr-home.screen .hm { padding-top: 0; padding-bottom: 0; }
 .scr-home .mono { font-family: var(--hm-mono); }
 .scr-home .hm-hero:empty { display: none; }
 .scr-home .hm-hero { margin: 0 calc(var(--hm-pad) * -1) 8px; }
