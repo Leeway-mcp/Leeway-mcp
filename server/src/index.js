@@ -135,7 +135,7 @@ import { applyOwnerStateWithTrust, selfDeclared, markSeen, ownerTrust, alertDue,
 import { resumeAdvice } from './stopadvice.js';
 import { onProbation, ownerTrustNow, PROBATION_WHY, PROBATION_HOW, PROBATION_RESUME, probationRosterSignProblem, probationVetoOffProblem, probationGrantProblem } from './probation.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
-import { evaluateOwnerState, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords } from './ownerstate.js';
+import { evaluateOwnerState, configuredStateWithKey, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
@@ -1515,9 +1515,16 @@ switch (cmd) {
         console.log(`  public key ${k.publicKey}`);
         console.log(`  fingerprint ${ownerKeyFingerprint(k.publicKey)}`);
         console.log('From the next server start, approvals and grants count only when signed with it (CLI, with your passphrase) or pressed in the Telegram owner chat. Keep the passphrase to yourself: it, not the terminal, is what tells you apart from the agent.');
-        // Leeway already ran on this state folder without an owner key: this key is adopted on probation (P3-1)
+        // Leeway already ran on this state folder without an owner key: this key is adopted on probation (P3-1). On a state
+        // folder nothing anchored yet, `accepted` is only the anchor this command computed: the NOTE then says what the next
+        // start does with this key, as doctor does (hands-on review 1.10.0, L1): a brand-new folder confirms it at its first
+        // start; a ledger with entries, or an owner-state reset, puts it on probation. A check that fails keeps the NOTE
         const acc0 = ownerEval?.accepted ?? null;
-        if (acc0 && acc0.owner?.mode !== 'key' && !selfDeclared()) console.log(`NOTE: probation. Leeway already ran on this state folder without an owner key, so this key starts UNCONFIRMED, on probation, at the next server start: it can approve and tighten, but it cannot loosen limits, chains, large grants or the micro daily cap, and it lifts no stop. ${PROBATION_HOW[0].toUpperCase()}${PROBATION_HOW.slice(1)}. \`leeway-mcp doctor\` shows the owner trust row.`);
+        const onProbationNext = () => {
+          if (!ownerEval.anchoredNow) return true;
+          try { const ev = evaluateOwnerState({ configuredAs: configuredStateWithKey(k.publicKey) }); return ownerTrust({ records: ev.records }).probation === true; } catch { return true; }
+        };
+        if (acc0 && acc0.owner?.mode !== 'key' && !selfDeclared() && onProbationNext()) console.log(`NOTE: probation. Leeway already ran on this state folder without an owner key, so this key starts UNCONFIRMED, on probation, at the next server start: it can approve and tighten, but it cannot loosen limits, chains, large grants or the micro daily cap, and it lifts no stop. ${PROBATION_HOW[0].toUpperCase()}${PROBATION_HOW.slice(1)}. \`leeway-mcp doctor\` shows the owner trust row.`);
         console.log('Pin it in the MCP client config env (not in config.env) so a changed key file is not trusted: LEEWAY_OWNER_PUBKEY=' + k.publicKey);
         console.log('Team approvals: a team roster set up before this key does not count once the key is in force (it is not signed with it). After the restart, check the approvers (`leeway-mcp team show`, `leeway-mcp doctor`) and sign the roster once: `leeway-mcp team sign` shows every approver with their key fingerprint and any version you did not approve before it asks for the passphrase.');
       } else if (argv[1] === 'confirm') {

@@ -106,7 +106,15 @@ let configured = null; // the state as configured when this process first looked
 /** The owner state as this process's settings configure it. */
 export function configuredState() {
   if (configured) return configured;
-  const key = configuredOwnerKeyB64();
+  configured = stateWithKey(configuredOwnerKeyB64());
+  return configured;
+}
+/**
+ * The owner state these settings configure with owner key `keyB64` in force (base64 SPKI): what the next start sees right
+ * after `owner-key init` made it. Read only (evaluateOwnerState `configuredAs`): never anchored or recorded.
+ */
+export const configuredStateWithKey = (keyB64) => stateWithKey(keyB64);
+function stateWithKey(key) {
   const lim = {};
   for (const k of Object.keys(LOWER)) if (policy[k] != null) lim[k] = Number(policy[k]);
   // the micro daily cap (1.5.3): its default follows the owner mode (the daily limit with a key or the opt-out, $5 without
@@ -121,14 +129,13 @@ export function configuredState() {
   lim.newRecipient = policy.newRecipient ?? 'off';
   const ttl = Math.round(reservationTtlMs() / 1000);
   if (ttl !== HIGHER.reservationTtlSeconds.def) lim.reservationTtlSeconds = ttl;
-  configured = {
+  return {
     v: 1,
     owner: key ? { mode: 'key', key } : { mode: unkeyedOptOutConfiguredNow() ? 'opt-out' : 'strict', key: null },
     telegram: telegramIdentity(),
     limits: lim,
     execution: { enabled: Boolean(execution.enabled), chains: [...new Set(execution.chains)].sort() },
   };
-  return configured;
 }
 
 // The micro daily cap of state `s` is at its default: not set (`microDailyDefault`) and equal to the default that the
@@ -947,10 +954,12 @@ function moveAside(file, aside, lines, drop) {
 /** The start of the warning an adoption of the first owner key gives (doctor shows it in the owner trust row instead). */
 export const ADOPTED_WARNING_RE = /^the first owner key \([^)]*\) was accepted without confirmation/;
 export function evaluateOwnerState(opts = {}) {
+  // `configuredAs` (configuredStateWithKey): another configured state, to read what a start with it would see; never written
+  if (opts.write && opts.configuredAs) throw new Error('evaluateOwnerState: configuredAs is read only');
   return opts.write ? withLock(() => evaluateUnlocked(opts)) : evaluateUnlocked(opts);
 }
-function evaluateUnlocked({ write = false, follow = false, now = Date.now(), file = ownerStateFile } = {}) {
-  const cur = configuredState();
+function evaluateUnlocked({ write = false, follow = false, now = Date.now(), file = ownerStateFile, configuredAs = null } = {}) {
+  const cur = configuredAs ?? configuredState();
   const curHash = stateHash(cur);
   let { records, bad, missing, lines } = readRecords(file);
   const ownerFileMissing = missing;
