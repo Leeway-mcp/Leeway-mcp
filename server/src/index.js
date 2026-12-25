@@ -125,7 +125,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { createServer } from './tools.js';
 import { initWallet, loadAccount, execution, keyFile, keyStore, signerSettings } from './wallet.js';
-import { decide, listApprovals, olderPendingApprovals, getApproval, approvalArguments } from './approvals.js';
+import { decide, listApprovals, olderPendingApprovals, OLDER_PENDING_ORDER, getApproval, approvalArguments } from './approvals.js';
 import { screeningOffWarning } from './sanctions.js';
 import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull, rewindProtectionOff, bookLapsedReservations } from './policy.js';
 import { startTelegramPolling, notifyOwnerChange, notifyKeyConfirm } from './telegram.js';
@@ -692,7 +692,7 @@ switch (cmd) {
     };
     items.forEach(show);
     // every request still pending is listed, also one older than the 20 above (hands-on review v3 N2)
-    if (older.length) { console.log(`\n${older.length} older ${older.length === 1 ? 'request is' : 'requests are'} still pending (largest value first):`); older.forEach(show); }
+    if (older.length) { console.log(`\n${older.length} older ${older.length === 1 ? 'request is' : 'requests are'} still pending (${OLDER_PENDING_ORDER}):`); older.forEach(show); }
     break;
   }
   case 'approve':

@@ -307,6 +307,20 @@ await section('N2', async () => {
   const t = (m) => new Date(Date.now() - m * 60_000).toISOString();
   const xs = [{ id: 'a', value_usd: 5, created_at: t(1) }, { id: 'b', value_usd: null, created_at: t(1) }, { id: 'c', value_usd: 900, created_at: t(1) }, { id: 'd', value_usd: 5, created_at: t(9) }].sort(approvals.consolePendingOrder);
   check('N2: consolePendingOrder = unknown value, then largest value, then oldest', xs.map((x) => x.id).join('') === 'bcda', xs.map((x) => x.id).join(''));
+  // hands-on review 1.10 F10: the terminal header says that order (it said "largest value first", and an unpriced request
+  // came first); the order itself is unchanged. An unpriced request is pushed to the older ones by 20 newer ones.
+  const unpriced = approvals.createApproval({ kind: 'tx', params: { chain: 'base', to: '0x2222222222222222222222222222222222222222', valueWei: '1' }, summary: 'unpriced token', valueUsd: null, reasons: ['value unknown'], counterparty: '0x2222222222222222222222222222222222222222' });
+  for (let i = 0; i < 20; i++) mk(1);
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync(process.execPath, [(await import('node:url')).fileURLToPath(new URL('../src/index.js', import.meta.url)), 'approvals'], { encoding: 'utf8', env: process.env, timeout: 60_000 });
+  const out = r.stdout ?? '';
+  const header = out.split('\n').find((l) => / older requests? (is|are) still pending/.test(l)) ?? '';
+  check('F10: `leeway-mcp approvals` heads the older pending requests with the order it uses', r.status === 0 && header.includes(`(${approvals.OLDER_PENDING_ORDER}):`) && !header.includes('(largest value first)'), header || (r.stderr ?? '').slice(0, 200));
+  const after = out.slice(out.indexOf(header) + header.length);
+  const listed = [...after.matchAll(/^([0-9A-Za-z]{6,})\s{2}pending/gm)].map((m) => m[1]);
+  const expect = approvals.olderPendingApprovals().map((x) => x.id);
+  check('F10: the older requests are listed in that order: the unpriced one first, then the $900, then the rest', listed.length === expect.length && listed.every((id, i) => id === expect[i]) && listed[0] === unpriced.id && listed[1] === big.a.id, `${listed.length} listed, first ${listed.slice(0, 2).join(' ')}`);
+  check('F10: the order is consolePendingOrder, unchanged', expect.every((id, i, xs) => i === 0 || approvals.consolePendingOrder(approvals.olderPendingApprovals().find((x) => x.id === xs[i - 1]), approvals.olderPendingApprovals().find((x) => x.id === id)) <= 0));
 });
 
 /* ---------- p3c / F3: an honest relay, two phones, 3 000 stored requests ---------- */

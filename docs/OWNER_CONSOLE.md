@@ -210,7 +210,8 @@ When the relay is down, nothing else changes: the terminal, Telegram, decision l
   with no known value counts as the largest), then the oldest, and says how many are pending in all (`pending_total`):
   the phone shows "+N more waiting" for the rest. A request is never left out because newer requests arrived; only 50
   more important ones can push it into "+N more". `leeway-mcp approvals` lists the 20 newest requests and then every
-  older request that is still pending.
+  older request that is still pending, in the same order (its header says so: unknown value first, then the largest
+  value, then the oldest).
 - **Clock offset after a long relay delay**: the phone takes Leeway's clock from signed samples. A relay that held back
   three of Leeway's states for hours and then hands them over at once, while it reports Leeway online, can shift that
   offset by those hours. Then the phone shows the state as stale, a STOP still counts (7-day window), and the first

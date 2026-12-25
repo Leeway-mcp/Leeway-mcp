@@ -473,6 +473,8 @@ export const pendingRosterChanges = () => read().items.filter((a) => a?.kind ===
  * no known value before every priced one (it can be anything), then the oldest first (it expires first). Works on stored
  * records (valueUsd, createdAt) and on views (value_usd, created_at).
  */
+/** How `leeway-mcp approvals` describes consolePendingOrder above its older pending requests (hands-on review 1.10, F10). */
+export const OLDER_PENDING_ORDER = 'unknown value first, then the largest value, then the oldest';
 export function consolePendingOrder(a, b) {
   const v = (x) => { const n = x?.valueUsd ?? x?.value_usd; return n == null || !Number.isFinite(Number(n)) ? Infinity : Number(n); };
   const t = (x) => { const n = Date.parse(x?.createdAt ?? x?.created_at); return Number.isFinite(n) ? n : 0; };
