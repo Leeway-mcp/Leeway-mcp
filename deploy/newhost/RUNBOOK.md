@@ -287,6 +287,44 @@ to `0` (or delete it) so pushes stop deploying to Pages.
   rebuild must redo by hand (the `/_stats/` password): [TRAFFIC.md](TRAFFIC.md).
 - Git in `/opt/leeway/repo` only as `leeway`, never with `sudo`.
 
+## Deploying the Mini App
+
+`site/app/` (the Telegram Mini App) keeps its tests, dev pages and build inputs next to the code: `app/**/test/`,
+`app/**/dev/` (the sound board, the living style page), each screen's `dev.html` / `dev.js`, `*.test.mjs`,
+`*.smoke.mjs`, `*.browser.mjs`, fixtures, and the bundle inputs (`app/engine/build.mjs` and `stubs/`,
+`app/screens/verify/build.mjs` and `stubs/`). None of that should be public. `scripts/site-dist.mjs` (zero
+dependencies, Node 18+) copies `site/` into a dist folder without them, and fails if a shipped file still imports,
+loads or links one. The wallet hand-off page `app/screens/allowances/wallet/` ships on purpose. CI runs it in check
+mode ("Site dist" step), so a commit that would ship a test or a dev page is never green.
+
+**`leeway-web-1` should serve the dist output, not `repo/site`.** Today `/opt/leeway/docker-compose.yml` (from
+`docker-compose.web.yml`) mounts `./repo/site:/srv:ro`, which serves everything above. Owner steps on the server, not
+done by any agent:
+
+```sh
+cd /opt/leeway
+# 1. build the dist (as leeway; node on the host, or the same in a throwaway container)
+node repo/scripts/site-dist.mjs --site repo/site --out /opt/leeway/site-dist
+#    without node on the host:
+#    docker run --rm -v /opt/leeway/repo:/repo:ro -v /opt/leeway/site-dist:/out node:22-alpine \
+#      node /repo/scripts/site-dist.mjs --site /repo/site --out /out
+# 2. in docker-compose.yml, service web: replace   - ./repo/site:/srv:ro
+#                                         with      - ./site-dist:/srv:ro
+sudo docker compose up -d web
+# 3. check: the app loads, a test file does not
+curl -s -o /dev/null -w '%{http_code}\n' https://leeway.icu/app/                        # 200
+curl -s -o /dev/null -w '%{http_code}\n' https://leeway.icu/app/core/test/sound.test.mjs # 404
+```
+
+Step 1 must run after every pull: add it to `pull-if-green.py`'s success path (right after the checkout moves), or
+the site stays at the last dist. It only empties a folder it made itself (it leaves a `.site-dist` marker and refuses
+any other non-empty folder), and it empties the folder's contents rather than the folder, so the bind mount stays
+valid. Exit code 1 means it found a problem and wrote nothing: the previous dist keeps being served; the lines
+starting with `✕` say what. Option B (GitHub Pages) should publish the same dist folder.
+
+The local demo (`/app/?demo=1`, loopback hosts only) answers from the screens' test fixtures, so it works from `site/`
+(a local preview), not from the dist; on a deployed host it never runs.
+
 ## Open points
 
 - **Leeway Ops**: the documents do not say whether it ever ran on the shared VPS. The site works without it (analytics

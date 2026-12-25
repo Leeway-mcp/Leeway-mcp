@@ -316,6 +316,8 @@ Only the owner does these. Nothing in this list is done by the merge alone excep
 1. **Merge and publish.** Merge the branch into main. The cron pull on the server publishes main within about 10
    minutes of a green CI, and `/app/` is then served. Check it in a phone browser: https://leeway.icu/app/ loads, the
    intro draws the sail, Home shows the burn count and "v1.9.0", Play runs, and Share copies a line.
+   Before that, switch the web container to the dist copy of the site (`scripts/site-dist.mjs`, without the app's
+   tests, dev pages and build inputs): deploy/newhost/RUNBOOK.md, "Deploying the Mini App".
 2. **Allow Telegram Web to show it (on the server, with whoever deploys).** The web server sends
    `X-Frame-Options: SAMEORIGIN` on every path. The phone and desktop apps open Mini Apps in a web view and are not
    affected. Telegram Web (web.telegram.org) shows them in an iframe, so it gets a blank page. `deploy/newhost/Caddyfile`
