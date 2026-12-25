@@ -43,6 +43,7 @@ check('parseFacts refuses inconsistent supply', throws(() => D.parseFacts({ ...s
 const homeVersion = home.match(HOME_LATEST)?.[1];
 check('data.js HOME_LATEST is the site claims pattern', String(D.HOME_LATEST) === String(HOME_LATEST));
 check('parseRelease reads the homepage "latest release" badge', JSON.stringify(D.parseRelease(home)) === JSON.stringify({ version: homeVersion, url: `https://www.npmjs.com/package/leeway-mcp/v/${homeVersion}` }), JSON.stringify(D.parseRelease(home)));
+check('app/release.json names the homepage badge version (site-dist --check keeps them equal)', json('site/app/release.json').version === homeVersion);
 check('parseRelease refuses a page without the badge', throws(() => D.parseRelease('<html><b>v1.2.3</b></html>')));
 
 // ---- nothing bundled but the token identity -------------------------------------------------------------------------
@@ -99,7 +100,8 @@ const okText = (body) => Promise.resolve({ ok: true, status: 200, text: async ()
 {
   let t = 1_000_000, calls = [];
   const storage = fakeStorage();
-  const fetchImpl = (url) => { calls.push(url); return url.endsWith('token/burns.json') ? ok(burnsDoc) : url.endsWith('api/supply.json') ? ok(supplyDoc) : okText(home); };
+  const releaseDoc = json('site/app/release.json');
+  const fetchImpl = (url) => { calls.push(url); return url.endsWith('token/burns.json') ? ok(burnsDoc) : url.endsWith('api/supply.json') ? ok(supplyDoc) : url.endsWith('app/release.json') ? ok(releaseDoc) : okText(home); };
   const data = D.createData({ fetchImpl, storage, siteRoot: 'https://leeway.icu/', now: () => t });
   const r1 = await data.getBurns();
   check('first read is live from /token/burns.json (site root, not /app/)', r1.source === 'live' && calls[0] === 'https://leeway.icu/token/burns.json' && r1.count === burnsDoc.count);
@@ -113,7 +115,8 @@ const okText = (body) => Promise.resolve({ ok: true, status: 200, text: async ()
   const [a, c] = await Promise.all([data.getFacts(), data.getFacts()]);
   check('concurrent reads share one request', a.source === 'live' && c.source === 'live' && calls.filter((u) => u.endsWith('api/supply.json')).length === 1);
   const rel = await data.getRelease();
-  check('getRelease reads the homepage (leeway.icu/), not npm', rel.version === homeVersion && rel.source === 'live' && calls.includes('https://leeway.icu/'));
+  check('getRelease reads app/release.json (not the 166 KB homepage, not npm), the homepage badge\'s version (review 18ba F11)', rel.version === homeVersion && rel.source === 'live' && calls.includes('https://leeway.icu/app/release.json') && !calls.includes('https://leeway.icu/'));
+  check('parseReleaseFile: a version or nothing', D.parseReleaseFile({ version: '1.2.3' }).url.endsWith('/v/1.2.3') && [null, {}, { version: 'x' }, { version: 3 }, []].every((d) => { try { D.parseReleaseFile(d); return false; } catch { return true; } }));
   check('every request goes to leeway.icu', calls.every((u) => u.startsWith('https://leeway.icu/')), calls.join(', '));
   check('fresh: true skips the cache', (await data.getBurns({ fresh: true })).source === 'live');
 }

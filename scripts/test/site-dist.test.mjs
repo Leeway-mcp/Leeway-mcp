@@ -90,3 +90,32 @@ test('the real site/: nothing left out is loaded by a shipped file, and the Mini
   for (const rel of ['app/index.html', 'app/main.js', 'app/core/sound/index.js', 'app/screens/index.js']) assert.ok(p.ship.includes(rel), rel);
   assert.ok(!p.ship.some((r) => /\/(?:test|dev)\//.test(r)));
 });
+
+// review 18ba F11: the Mini App reads the latest release from app/release.json, not the 166 KB homepage
+const BADGE = (v) => `<p><b>v${v}</b> <span>on npm · <a href="https://www.npmjs.com/package/leeway-mcp">latest release</a></span></p>`;
+const READS = { 'app/core/data.js': "getRelease: (o) => load('release', site('app/release.json'), 'json')\n" };
+test('release file: app/release.json equal to the homepage badge passes', () => {
+  const p = plan(site({ ...FLAG, ...READS, 'index.html': BADGE('1.9.0'), 'app/release.json': '{"version":"1.9.0"}\n' }).dir);
+  assert.deepEqual(p.problems, []);
+  assert.ok(p.ship.includes('app/release.json'));
+});
+test('release file: a version other than the homepage badge fails', () => {
+  const p = plan(site({ ...FLAG, ...READS, 'index.html': BADGE('1.10.0'), 'app/release.json': '{"version":"1.9.0"}\n' }).dir);
+  assert.equal(p.problems.length, 1, p.problems.join('\n'));
+  assert.match(p.problems[0], /release\.json says 1\.9\.0 .* badge says 1\.10\.0/);
+});
+test('release file: missing while data.js reads it, or malformed, fails', () => {
+  const miss = plan(site({ ...FLAG, ...READS, 'index.html': BADGE('1.9.0') }).dir);
+  assert.equal(miss.problems.length, 1, miss.problems.join('\n'));
+  assert.match(miss.problems[0], /release\.json is missing/);
+  for (const bad of ['{"version":"v1.9"}', 'not json', '[]']) {
+    const p = plan(site({ ...FLAG, ...READS, 'index.html': BADGE('1.9.0'), 'app/release.json': bad }).dir);
+    assert.equal(p.problems.length, 1, bad);
+    assert.match(p.problems[0], /must be \{"version": "x\.y\.z"\}/);
+  }
+});
+test('release file: the real site/ ships app/release.json equal to the homepage badge', () => {
+  const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'site', 'app', 'release.json'), 'utf8'));
+  const badge = fs.readFileSync(path.join(ROOT, 'site', 'index.html'), 'utf8').match(/<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*latest release/i)?.[1];
+  assert.equal(doc.version, badge);
+});

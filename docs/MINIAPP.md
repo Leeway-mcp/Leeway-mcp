@@ -48,7 +48,9 @@ Receipts and About, and App (Settings, Replay the intro). Check has two segments
 screens/allowances: who can still spend your tokens, and the revoke handed to your own wallet; also `#/guard`). Screens
 other than Home's first paint load on first open (`lazyScreen` in screens/index.js). Home's hero is the island
 (screens/island, `mountHero`): six lighthouses with live windows, read from Home's own feed (no request of its own but
-the crew routes when a feed section fails); the 2D sea draws first and three.js loads only on capable devices.
+the crew routes when a feed section fails); the 2D sea draws first and three.js (about 670 KB) loads only on capable devices, and only once the island has been
+on screen (a quarter of it visible, the page in front) for 0.7 s: a Home scrolled past the hero, a hidden tab or
+another screen never downloads it (`data-three` on the hero says waiting / loading / loaded / failed / off).
 `#/island/<lighthouse>` (`startapp=island__<lighthouse>`) opens one window, as a screen under Home.
 Policy Lab (`#/lab`, `#/lab/<policy token>`; screens/lab, engine/replay-engine.js) replays a real payment history
 (Insights' source or a ledger file) under a draft policy, on the device: what would have passed, been held or refused,
@@ -192,7 +194,7 @@ so it never shows an old snapshot as if it were current: the Burns screen says t
 | Getter | Shape | Source | Cache |
 |---|---|---|---|
 | `getBurns()` | `{ count, totalTokens, pctOfSupply, last: { amount, at, tx, url }, list: [{ n, amount, at, tx }] }` + *added* `totalTokensText` (grouped whole tokens, as the homepage shows them), `pctText` (two-decimal percent), `last.n`, `last.amountRaw`, `list[].url`, `list[].amountRaw`, `burnedRaw`, `totalSupplyRaw`, `updatedAt`, `ledgerUrl` | `/token/burns.json` (same origin) | 5 min |
-| `getRelease()` | `{ version, url }` (`url`: npm page of that version) | the homepage `/` (its "latest release" badge, the one `check-site-claims` keeps equal to a version on npm) | 30 min |
+| `getRelease()` | `{ version, url }` (`url`: npm page of that version) | `/app/release.json` (`{"version":"x.y.z"}`, a few bytes instead of the 166 KB homepage; `scripts/site-dist.mjs --check` fails unless it equals the homepage "latest release" badge, the one `check-site-claims` keeps equal to a version on npm) | 30 min |
 | `getFacts()` | `{ contract, chain, supplyTotal, burnedPct }` + *added* `chainId`, `supplyTotalText`, `initialSupply`, `burnedPctText`, `contractUrl`, `asOf` | `/api/supply.json`; when unavailable, the token identity only (`TOKEN`: contract, chain, chain id) and `null` figures | 5 min |
 
 - Amounts (`totalTokens`, `amount`, `supplyTotal`) are whole tokens as numbers with 4 decimals; use the `*Text`
@@ -261,8 +263,9 @@ Leeway limits what a tricked agent can spend.
 
 ## Claims policy
 
-- Every number comes from `site/token/burns.json`, `site/api/supply.json` or the homepage at run time. The UI never
-  types one, and the app bundles no copy of the ledger (there is nothing to refresh after a burn or a release).
+- Every number comes from `site/token/burns.json`, `site/api/supply.json` or `site/app/release.json` at run time. The UI never
+  types one, and the app bundles no copy of the ledger (there is nothing to refresh after a burn). A release bumps
+  the homepage badge and `site/app/release.json` together; CI (`site-dist --check`) fails when they differ.
 - `check-site-claims.mjs` (item 20, in CI; also its own CI step) fails when:
   - `core/data.js` does not read `/token/burns.json`, or any file of the app (tests excluded) contains a burn's
     transaction hash or a `fallback.js` (a bundled copy);
@@ -335,8 +338,8 @@ in `.js`). CI runs all three plus `miniapp-claims.mjs` and syntax-checks every s
 `VERSION` in `core/game.js` is the one place the app names a leeway-mcp version (the footnote under the game and the
 `leeway-mcp x.y.z · server/src/…` source under each verdict are built from it). It stays at a release that is on npm:
 `miniapp-claims.mjs` fails when it is newer than the homepage "latest release", and the game test fails when it is
-newer than `server/package.json`. The version chips on Home and About come from the homepage at run time
-(`getRelease()`), so a new release shows there without a change to the app.
+newer than `server/package.json`. The version chips on Home and About come from `app/release.json` at run time
+(`getRelease()`), so a new release shows there without a change to the app's code.
 
 **Now 1.9.0** (npm `latest`, published 2026-12-24). Checked change by change against the 1.9.0 source; no line and no
 verdict of the 1.5.3 game changes:

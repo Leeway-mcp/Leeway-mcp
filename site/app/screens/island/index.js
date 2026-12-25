@@ -246,7 +246,8 @@ export function mount(root, ctx = {}, opts = {}) {
   const tier = pickTier({ force: ctx.island?.tier, reduced, webgl: ctx.island?.tier === '3d' || (!reduced && hasWebGL()), saveData: Boolean(navigator.connection?.saveData), memory: navigator.deviceMemory, cores: navigator.hardwareConcurrency });
   const sim = createSim({ n: tier === '3d' ? 12 : 9, seed: ctx.island?.seed ?? ((Date.now() / 1000) | 0) });
   const now = () => performance.now();
-  let scene = null, alive = true, running = false, raf = 0, last = 0, t = 0, idleAt = now(), heroSeen = true, shown = true;
+  const DWELL_3D = 700; // review 18ba F11: see maybe3d()
+  let scene = null, alive = true, running = false, raf = 0, last = 0, t = 0, idleAt = now(), heroSeen = true, shown = true, heroRatio = 0, load3d = tier === '3d' ? 'wait' : 'no', t3d = 0;
   let gov = { level: startLevel(devicePixelRatio || 1, { phone: Math.min(screen.width || 400, screen.height || 800) < 700 }) };
   if (QUALITY.includes(ctx.island?.quality)) gov.level = QUALITY.indexOf(ctx.island.quality);
   let samples = [], tickerAt = 0, pending = null;
@@ -345,14 +346,28 @@ export function mount(root, ctx = {}, opts = {}) {
     const want = shown && heroSeen && !document.hidden;
     if (want && !running) { running = true; last = 0; samples = []; raf = requestAnimationFrame(frame); }
     else if (!want && running) { running = false; if (raf) cancelAnimationFrame(raf); raf = 0; }
+    maybe3d();
   }
 
   // the light scene first (instant), the 3D one when three has loaded
   try { use(createScene2D({ canvas: c2, sim, lighthouses: LIGHTHOUSES, still: tier === 'still' })); } catch { hero.dataset.renderer = 'none'; }
-  if (tier === '3d') {
-    import('./scene3d.js').then((m) => m.createScene3D({ canvas: c3, sim, lighthouses: LIGHTHOUSES, onLost: () => { if (alive) use(createScene2D({ canvas: c2, sim, lighthouses: LIGHTHOUSES })); } }))
-      .then((s3) => { if (alive) use(s3); else s3.destroy(); })
-      .catch((e) => { hero.dataset.fallback = String(e?.message || e).slice(0, 80); });
+  // review 18ba F11: three.js (about 670 KB) is fetched only once the island is really on screen: at least a quarter of
+  // it in view, the page visible and the screen shown, for DWELL_3D ms. Until then (and on a phone that scrolls past
+  // it) the 2D scene is all there is, and nothing is downloaded for 3D.
+  hero.dataset.three = load3d === 'wait' ? 'waiting' : 'off';
+  function maybe3d() {
+    if (load3d !== 'wait' || !alive) return;
+    const ok = shown && heroRatio >= 0.25 && !document.hidden;
+    if (!ok) { clearTimeout(t3d); t3d = 0; return; }
+    if (t3d) return;
+    t3d = setTimeout(() => {
+      t3d = 0;
+      if (load3d !== 'wait' || !alive || !(shown && heroRatio >= 0.25 && !document.hidden)) return;
+      load3d = 'loading'; hero.dataset.three = 'loading';
+      import('./scene3d.js').then((m) => m.createScene3D({ canvas: c3, sim, lighthouses: LIGHTHOUSES, onLost: () => { if (alive) use(createScene2D({ canvas: c2, sim, lighthouses: LIGHTHOUSES })); } }))
+        .then((s3) => { load3d = 'done'; hero.dataset.three = 'loaded'; if (alive) use(s3); else s3.destroy(); })
+        .catch((e) => { load3d = 'done'; hero.dataset.three = 'failed'; hero.dataset.fallback = String(e?.message || e).slice(0, 80); });
+    }, DWELL_3D);
   }
 
   /* ---------------- input on the sea ---------------- */
@@ -404,7 +419,8 @@ export function mount(root, ctx = {}, opts = {}) {
   const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (!sizeRaf) sizeRaf = requestAnimationFrame(() => { sizeRaf = 0; if (alive) size(); }); }) : null;
   ro?.observe(hero);
   if (!ro) addEventListener('resize', size, sig);
-  const io = typeof IntersectionObserver === 'function' ? new IntersectionObserver((es) => { heroSeen = es.some((x) => x.isIntersecting); kick(); }, { threshold: 0.05 }) : null;
+  const io = typeof IntersectionObserver === 'function' ? new IntersectionObserver((es) => { heroSeen = es.some((x) => x.isIntersecting); heroRatio = Math.max(0, ...es.map((x) => x.intersectionRatio || 0)); kick(); }, { threshold: [0, 0.05, 0.25, 0.5] }) : null;
+  if (!io) heroRatio = 1;
   io?.observe(hero);
   document.addEventListener('visibilitychange', () => { kick(); if (!document.hidden) data.reread(); }, sig);
 
@@ -412,6 +428,7 @@ export function mount(root, ctx = {}, opts = {}) {
     if (!alive) return;
     alive = false; running = false;
     if (raf) cancelAnimationFrame(raf);
+    clearTimeout(t3d);
     clearInterval(clock);
     ac.abort(); ro?.disconnect(); io?.disconnect();
     data.destroy();

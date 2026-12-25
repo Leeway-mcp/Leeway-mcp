@@ -248,6 +248,18 @@ try {
     await P.close();
   }
 
+  /* ---------- 2b. three.js only once the island is on screen (review 18ba F11) ---------- */
+  if (want(2)) {
+    const P = await page();
+    await P.go('?tg=1&fx=full&tier=3d&seed=4&below=1');
+    await sleep(2500);
+    check('F11: below the fold, three.js is not fetched and the 2D sea stands in', !P.requests.some((u) => u.includes('three.module')) && !P.requests.some((u) => u.includes('scene3d')) && (await P.ev('document.querySelector(".isl-hero").dataset.three')) === 'waiting', P.requests.filter((u) => /three|scene3d/.test(u)).join(' '));
+    await P.ev('document.querySelector(".isl-hero").scrollIntoView({ block: "center" })');
+    check('F11: scrolled into view, three.js loads after a short dwell and the 3D scene takes over', await P.until('window.__root.__island.renderer === "3d"', 30000) && P.requests.some((u) => u.includes('three.module')));
+    check('F11: no uncaught error', !(await P.ev('window.__errs.length')) && !P.exceptions.length, P.exceptions.join(' ').slice(0, 300));
+    await P.close();
+  }
+
   /* ---------- 3. A plain browser (no Telegram), 2D ---------- */
   if (want(3)) {
     const P = await page();

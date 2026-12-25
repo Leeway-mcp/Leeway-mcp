@@ -17,7 +17,9 @@
 //   - a file that matches an exclusion would still ship (or is found in the output after a copy);
 //   - a shipped file imports, loads or links an excluded file (static and dynamic imports with a literal path,
 //     export-from, new URL('…', import.meta.url), HTML src/href, CSS @import and url());
-//   - a kept-on-purpose folder is missing from the output.
+//   - a kept-on-purpose folder is missing from the output;
+//   - app/release.json (the Mini App's version source, read by app/core/data.js) is missing, malformed or not the
+//     homepage's "latest release" badge (review 18ba F11).
 //
 // Run:
 //   node scripts/site-dist.mjs --check                 checks only, writes nothing (CI)
@@ -34,6 +36,27 @@ const MARKER = '.site-dist';
 const BUILD_ONLY = Object.freeze(['app/engine/build.mjs', 'app/screens/verify/build.mjs']);
 const BUILD_ONLY_DIRS = Object.freeze(['app/engine/stubs/', 'app/screens/verify/stubs/']);
 export const KEEP_DIRS = Object.freeze(['app/screens/allowances/wallet/']);
+// the Mini App reads the latest release from this small file instead of the homepage; it must say what the homepage says
+export const RELEASE_FILE = 'app/release.json';
+// the homepage's badge: the same pattern as check-site-claims' (i18n-claims.mjs) and app/core/data.js HOME_LATEST
+export const HOME_LATEST = /<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*latest release/i;
+
+/** Problems with app/release.json against the homepage, for a site folder (none when there is no Mini App). */
+export function releaseProblems(siteDir, ship) {
+  const out = [];
+  const read = (rel) => { try { return fs.readFileSync(path.join(siteDir, ...rel.split('/')), 'utf8'); } catch { return null; } };
+  const dataJs = ship.includes('app/core/data.js') ? read('app/core/data.js') : null;
+  const wanted = dataJs != null && dataJs.includes("site('app/release.json')");
+  if (!ship.includes(RELEASE_FILE)) { if (wanted) out.push(`${RELEASE_FILE} is missing: app/core/data.js reads the latest release from it`); return out; }
+  let doc = null;
+  try { doc = JSON.parse(read(RELEASE_FILE)); } catch { /* below */ }
+  const v = doc && typeof doc === 'object' && typeof doc.version === 'string' && /^\d+\.\d+\.\d+$/.test(doc.version) ? doc.version : null;
+  if (!v) { out.push(`${RELEASE_FILE} must be {"version": "x.y.z"}`); return out; }
+  const home = read('index.html');
+  const badge = home ? home.match(HOME_LATEST)?.[1] ?? null : null;
+  if (badge && badge !== v) out.push(`${RELEASE_FILE} says ${v} but the homepage's "latest release" badge says ${badge}: set it to ${badge}`);
+  return out;
+}
 // Shipped files allowed to import() a left-out file: code that runs only on a loopback host. shell/demo.js (?demo=1
 // on 127.0.0.1 / localhost) answers from the screens' test fixtures; served from the dist it never runs (a deployed
 // host is not loopback), so its fixtures are not needed there. A static import from these files still fails.
@@ -125,6 +148,7 @@ export function plan(siteDir) {
     if (has && !ship.some((r) => r.startsWith(d))) problems.push(`${d} must ship (kept on purpose) but nothing in it would`);
   }
   for (const rel of ship) if (excludedBy(rel)) problems.push(`${rel} would ship but matches ${excludedBy(rel)}`);
+  problems.push(...releaseProblems(siteDir, ship));
   // the demo's fixtures are left out, so the dist must turn the demo off (only where the demo exists)
   if (ship.includes(LOCAL_ONLY[0])) {
     let flag = null;

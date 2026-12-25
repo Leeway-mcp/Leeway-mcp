@@ -3,7 +3,9 @@
 //
 //   getBurns()   <- /token/burns.json (the burn ledger, the single source of truth)
 //                -> { count, totalTokens, pctOfSupply, last: { amount, at, tx, url }, list: [{ n, amount, at, tx }] }
-//   getRelease() <- / (the homepage's "latest release" badge, which check-site-claims keeps equal to npm)
+//   getRelease() <- /app/release.json (a few bytes; scripts/site-dist.mjs --check keeps it equal to the homepage's
+//                   "latest release" badge, which check-site-claims keeps equal to npm; review 18ba F11: the app no
+//                   longer downloads the 166 KB homepage for one version number)
 //                -> { version, url }
 //   getFacts()   <- /api/supply.json -> { contract, chain, supplyTotal, burnedPct }
 //
@@ -107,6 +109,13 @@ export function parseRelease(html) {
   return { version, url: `${NPM_PAGE}/v/${version}` };
 }
 
+/** The Mini App's release file (site/app/release.json: { version }) -> { version, url }. Throws on anything else. */
+export function parseReleaseFile(doc) {
+  const version = doc && typeof doc === 'object' ? doc.version : null;
+  if (typeof version !== 'string' || !SEMVER.test(version)) throw new Error('release.json: no version');
+  return { version, url: `${NPM_PAGE}/v/${version}` };
+}
+
 // ---- when nothing could be read ------------------------------------------------------------------------------------
 
 export const UNAVAILABLE = 'unavailable';
@@ -171,7 +180,7 @@ export function createData({ fetchImpl = (...a) => globalThis.fetch(...a), stora
   return {
     getBurns: (o) => load('burns', site('token/burns.json'), 'json', parseBurns, unavailableBurns, o),
     getFacts: (o) => load('facts', site('api/supply.json'), 'json', parseFacts, unavailableFacts, o),
-    getRelease: (o) => load('release', site(''), 'html', parseRelease, unavailableRelease, o),
+    getRelease: (o) => load('release', site('app/release.json'), 'json', parseReleaseFile, unavailableRelease, o),
   };
 }
 
@@ -179,7 +188,7 @@ let shared = null;
 const inst = () => (shared ??= createData());
 /** Burn ledger summary from /token/burns.json. Pass { fresh: true } to skip the cache. */
 export const getBurns = (o) => inst().getBurns(o);
-/** Latest leeway-mcp release, as the homepage names it. */
+/** Latest leeway-mcp release, as the homepage names it (read from app/release.json, kept equal to it). */
 export const getRelease = (o) => inst().getRelease(o);
 /** Token facts from /api/supply.json. */
 export const getFacts = (o) => inst().getFacts(o);

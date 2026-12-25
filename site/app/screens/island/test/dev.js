@@ -73,6 +73,8 @@ const api = async (path) => {
     sound: { play: (k) => (window.__sounds = (window.__sounds || []).concat(k)) },
     island: { tier: q.get('tier') || undefined, seed: Number(q.get('seed') || 7), noGovern: q.get('nogov') === '1', quality: q.get('q') ? Number(q.get('q')) : undefined },
   };
+  // ?below=1: the island starts below the fold (review 18ba F11: three.js waits until it is on screen)
+  if (q.get('below') === '1') { const sp = document.createElement('div'); sp.className = 'dev-below'; sp.style.height = '2400px'; root.before(sp); }
   const scr = mount(root, ctx);
   window.__scr = scr; window.__root = root;
   if (q.get('open')) setTimeout(() => scr.onRoute([q.get('open')]), 600);
