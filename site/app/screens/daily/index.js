@@ -5,7 +5,7 @@
 // Streak and best: this device (localStorage). Leaderboard: /app-api/daily/* when the API is there (the server replays
 // the moves through the same engine); without it the game works the same.
 import { ICONS, clear, h, icon } from './dom.js';
-import { basisLine, boardError, cardKind, cardUsd, countdown, dayLabel, headline, ownerNote, rulesOf, squaresOf, statusOf } from './view.js';
+import { basisLine, boardError, cardKind, cardUsd, countdown, dayLabel, headline, ownerNote, rulesOf, plainLine, squaresOf, statusOf } from './view.js';
 
 export const meta = Object.freeze({ id: 'daily', title: 'Daily Break', icon: 'bolt', iconPaths: ICONS.bolt, order: 25, needs: Object.freeze([]) });
 
@@ -187,7 +187,9 @@ export function mount(root, ctx = {}) {
           h('span.dy-res__pill', { text: st.label }),
           r.usd ? h('span.dy-res__usd.dy-num', { text: M.fmtUsd(r.usd) }) : null,
           r.status === 'paid' && r.counted === false ? h('span.dy-res__usd.dy-mute', { text: 'not toward the goal' }) : null,
-          h('code.dy-res__line', { text: r.line }),
+          h('p.dy-res__plain', { text: plainLine(r) }),
+          // the engine's own answer, word for word, one tap away
+          h('details.dy-res__raw', {}, [h('summary.dy-mono', { text: 'Details' }), h('code.dy-res__line', { text: r.line })]),
           note ? h('p.dy-res__owner', { text: note }) : null,
         ]);
       })),

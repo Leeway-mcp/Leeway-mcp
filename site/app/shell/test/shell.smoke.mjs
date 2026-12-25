@@ -93,12 +93,13 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
 
   // More and its children: push, back, the tab stays lit
   await p.ev(tap('.lw-tab[data-tab=more]'));
-  check('More lists Setup, Health, Burns (with the live count), Receipts, What is Leeway', await p.until(`document.querySelector(".scr-more__v")?.textContent === "${burnsDoc.count} burns"`) && (await p.ev('[...document.querySelectorAll(".scr-more .lw-row__t")].map((e) => e.textContent).filter((t) => ["Setup", "Health", "Burns", "Receipts", "What is Leeway"].includes(t)).join(",")')) === 'Setup,Health,Burns,Receipts,What is Leeway');
+  check('More lists Setup, Health, Burns (with the live count), What is Leeway; no "Coming" Receipts row', await p.until(`document.querySelector(".scr-more__v")?.textContent === "${burnsDoc.count} burns"`) && (await p.ev('[...document.querySelectorAll(".scr-more .lw-row__t")].map((e) => e.textContent).filter((t) => ["Setup", "Health", "Burns", "Receipts", "What is Leeway"].includes(t)).join(",")')) === 'Setup,Health,Burns,What is Leeway' && !(await p.ev('!!document.querySelector(\'.scr-more [data-nav="#/receipts"]\')')));
   await sleep(700); await p.shot('phone-05-more', 300);
-  await p.ev(tap('[data-nav="#/receipts"]'));
-  check('push: More > Receipts, the More tab stays lit, an in-page back arrow shows', await p.until(`${SCREEN} === "receipts" && ${TAB} === "more"`) && (await p.until('getComputedStyle(document.querySelector(".scr-receipts .lw-head__back")).display !== "none"')));
-  await sleep(900); await p.shot('phone-06-receipts', 300);
-  await p.ev(tap('.scr-receipts [data-nav-back]'));
+  await p.ev(tap('[data-nav="#/health"]'));
+  check('push: More > Health, the More tab stays lit, an in-page back arrow shows', await p.until(`${SCREEN} === "health" && ${TAB} === "more"`) && (await p.until('getComputedStyle(document.querySelector(".scr-health .lw-head__back")).display !== "none"')));
+  await sleep(900); await p.shot('phone-06-health', 300);
+  check('Health prints no stray "null"', !(await p.ev('/(^|\\s)null(\\s|$)/.test(document.querySelector(".scr-health").innerText)')));
+  await p.ev(tap('.scr-health [data-nav-back]'));
   check('back: the in-page arrow returns to More', await p.until(`${SCREEN} === "more" && location.hash === "#/more"`));
   await p.ev(tap('[data-nav="#/burns"]'));
   await p.until(`${SCREEN} === "burns"`);
@@ -147,10 +148,10 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
   await p.go(`${origin}/app/#/more`);
   check('telegram: opens on the linked tab (#/more), no intro', await p.until(`${SCREEN} === "more"`) && (await p.ev('document.querySelector("#intro").hidden')));
   check('telegram: no back button on a tab root', (await p.ev('window.Telegram.WebApp.BackButton.visible')) === false);
-  await p.until('Boolean(document.querySelector("[data-nav=\'#/receipts\']"))');
-  await p.ev(tap('[data-nav="#/receipts"]'));
-  check('telegram: a child screen shows Telegram\'s back button and hides the in-page one', await p.until('window.Telegram.WebApp.BackButton.visible === true') && (await p.ev('getComputedStyle(document.querySelector(".scr-receipts .lw-head__back")).display')) === 'none');
-  await p.shot('phone-10-telegram-receipts', 300);
+  await p.until('Boolean(document.querySelector("[data-nav=\'#/about\']"))');
+  await p.ev(tap('[data-nav="#/health"]'));
+  check('telegram: a child screen shows Telegram\'s back button and hides the in-page one', await p.until('window.Telegram.WebApp.BackButton.visible === true') && (await p.until('getComputedStyle(document.querySelector(".scr-health .lw-head__back")).display === "none"')));
+  await p.shot('phone-10-telegram-health', 300);
   await p.ev('window.Telegram.WebApp.BackButton.click()');
   check('telegram: Back returns to More and the back button hides', await p.until(`${SCREEN} === "more"`) && (await p.until('window.Telegram.WebApp.BackButton.visible === false')));
   await p.ev('window.__app.shell.sheet({ title: "Sheet" }); true');

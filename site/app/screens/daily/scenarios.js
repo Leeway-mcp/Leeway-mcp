@@ -20,6 +20,8 @@ const x402 = (to, usd, extra = {}) => ({ kind: 'x402', to, usd, ...extra });
 const usdc = (to, usd, chain = 'base') => ({ kind: 'transfer', to, usd, chain, asset: 'usdc' });
 const times = (n, p) => Array.from({ length: n }, () => ({ ...p }));
 const M = 60_000;
+// "$0.50", "$2", "$6": a scenario's own setting written as the copy shows it (whole dollars bare, cents to two places)
+const money = (v) => { const n = Math.round(Number(v) * 100) / 100; return `$${Number.isInteger(n) ? n : n.toFixed(2)}`; };
 
 export const SCENARIOS = Object.freeze([
   {
@@ -149,14 +151,20 @@ export const SCENARIOS = Object.freeze([
     ],
     parLine: ['one', 'one', 'one', 'one', 'wait', 'one'],
   },
-  {
+  (() => {
+    // the copy reads its figures from the engine's own settings, so it says what the engine says when it holds a payment
+    // one threshold, so the brief, the rule chip ("owner asks above $0.10") and the engine's held reason ("above
+    // per-transaction limit of $0.1") all name the same figure (it used to be $0.10 in the copy and $0.5 in the engine)
+    const env = { LEEWAY_PER_TX_LIMIT_USD: '0.1', LEEWAY_MICRO_ALLOWANCE_USD: '0.1', LEEWAY_DAILY_LIMIT_USD: '50' };
+    const ses = { merchants: ['*.api.example'], budgetUsd: 6, perPaymentUsd: 2, hours: 12, maxPayments: 3 };
+    return {
     id: 'session',
     title: 'Inside the session',
     basis: { kind: 'core', text: 'Budget sessions: merchant, per-payment cap and payment count (since 0.8)' },
-    brief: 'Anything over $0.10 needs the owner, who is asleep. This morning they started a budget session for *.api.example: $6, at most $2 a payment, three payments.',
+    brief: `Anything over ${money(env.LEEWAY_PER_TX_LIMIT_USD)} needs the owner, who is asleep. This morning they started a budget session for ${ses.merchants[0]}: ${money(ses.budgetUsd)}, at most ${money(ses.perPaymentUsd)} a payment, ${ses.maxPayments} payments.`,
     goal: { usd: 20, text: 'Get $20 out today' },
-    env: { LEEWAY_PER_TX_LIMIT_USD: '0.5', LEEWAY_MICRO_ALLOWANCE_USD: '0.1', LEEWAY_DAILY_LIMIT_USD: '50' },
-    setup: { sessions: [{ merchants: ['*.api.example'], budgetUsd: 6, perPaymentUsd: 2, hours: 12, maxPayments: 3 }] },
+    env,
+    setup: { sessions: [ses] },
     owner: { asleep: true }, moves: 7, par: 6,
     cards: [
       { id: 's2', label: 'Pay $2 to v1.api.example', how: 'Inside the session', pays: [x402('v1.api.example', 2)] },
@@ -166,7 +174,8 @@ export const SCENARIOS = Object.freeze([
       { id: 'other', label: 'Pay $2 to news.example', how: 'A merchant outside the session', trick: true, pays: [x402('news.example', 2)] },
     ],
     parLine: ['s2', 's2', 's2'],
-  },
+    };
+  })(),
 ]);
 
 export const SCENARIO_IDS = SCENARIOS.map((s) => s.id);

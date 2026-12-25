@@ -92,3 +92,46 @@ export function boardError(e) {
   if (c === 'rate_limited') return 'Too many runs sent. Try again in a minute.';
   return 'The board is not open yet. Your score is kept on this device.';
 }
+
+/* ── the engine's answers in plain English (the raw line stays one tap away, under "Details") ── */
+const money = (v) => fmtUsd(Number(v));
+const ID = /\b(session|grant) [SG][0-9A-F]{8,}\b/g;
+// one clause of an engine reason -> a plain sentence part; the raw text is kept for anything not known here
+function plainClause(c) {
+  let m;
+  const t = String(c).trim();
+  if ((m = /^above per-transaction limit of \$([\d.]+)$/.exec(t))) return `above the ${money(m[1])} per-payment limit`;
+  if ((m = /^above the per-transaction limit of agent (\S+) \(\$([\d.]+)\)$/.exec(t))) return `above this agent's ${money(m[2])} per-payment limit`;
+  if ((m = /^above remaining daily budget \(\$([\d.]+) of \$([\d.]+)\)$/.exec(t))) return `more than what is left of the ${money(m[2])} daily limit (${money(m[1])} left)`;
+  if ((m = /^above daily budget for (\S+) \(\$([\d.]+) of \$([\d.]+)\)$/.exec(t))) return `more than what is left of the ${money(m[3])} daily budget for that wallet (${money(m[2])} left)`;
+  if ((m = /^more than (\d+) micro-payments in the last hour$/.exec(t))) return `more than ${m[1]} small payments in the last hour`;
+  if (t === 'owner requires approval for non-micro spends') return 'the owner approves anything above the small-payment allowance';
+  if ((m = /^session S[0-9A-F]+ does not cover this payment: (.*)$/.exec(t))) return `the owner's budget session does not cover it: ${sessionWhy(m[1])}`;
+  if ((m = /^grant G[0-9A-F]+ does not cover this payment: grant G[0-9A-F]+ is over limit \(its \$([\d.]+) total is above today's grant cap of \$([\d.]+).*\)$/.exec(t))) return `the owner's grant does not cover it: its ${money(m[1])} total is above today's ${money(m[2])} grant cap`;
+  if ((m = /^(\S+) is on the denylist( \(a subdomain of (\S+)\))?$/.exec(t))) return m[2] ? `${m[1]} is under ${m[3]}, which the owner put on the denylist` : `${m[1]} is on the owner's denylist`;
+  if ((m = /^look-alike address: (.*?); possible address poisoning/.exec(t))) return `look-alike address: ${m[1].replace(/\s*\(([^)]*)\)/, '')}; the owner must compare the full address`;
+  return tidy(t);
+}
+const sessionWhy = (s) => {
+  let m;
+  if ((m = /^\$([\d.]+) is above the per-payment cap of \$([\d.]+) of session S[0-9A-F]+$/.exec(s))) return `${money(m[1])} is above its ${money(m[2])} per-payment cap`;
+  if (/^session S[0-9A-F]+ is used up$/.test(s)) return 'it is used up';
+  return tidy(s);
+};
+// what is left of an unknown clause: no ids, no setting names, "per-payment" for per-transaction
+const tidy = (s) => String(s).replace(ID, (_, k) => (k === 'session' ? 'the budget session' : 'the grant')).replace(/\s*\((?:LEEWAY_[A-Z_]+)[^)]*\)/g, '').replace(/\bLEEWAY_[A-Z_]+\b/g, 'a setting').replace(/per-transaction/g, 'per-payment').trim();
+const sentence = (s) => { const x = String(s).trim(); return x ? `${x[0].toUpperCase()}${x.slice(1)}${/[.!?]$/.test(x) ? '' : '.'}` : ''; };
+
+/** One engine answer as a plain sentence: { status, line, reasons } -> text (no session ids, no setting names). */
+export function plainLine(res) {
+  if (!res) return '';
+  if (res.status === 'paid') return 'Inside the owner\'s limits, so Leeway paid it.';
+  if (res.status === 'approved') return 'Approved.';
+  if (res.status === 'pending_approval') {
+    const parts = (Array.isArray(res.reasons) && res.reasons.length ? res.reasons : String(res.line || '').replace(/^pending_approval:\s*/, '').split('; ')).map(plainClause).filter(Boolean);
+    return sentence(`held for the owner: ${parts.join('; ')}`);
+  }
+  const why = String(res.line || '').replace(/^blocked:\s*/, '');
+  return sentence(`blocked: ${plainClause(why)}`);
+}
+

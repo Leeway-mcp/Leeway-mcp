@@ -82,7 +82,8 @@ export function mount(root, ctx) {
       h('div.hl-flag', null, ...sc.flagged.slice(0, 30).map((r) => h(`div.hl-flag__r.is-${r.status}`, null,
         h('div.hl-con__row', null, h('b', { text: r.label }), statusBadge(r.status)), h('p.hl-flag__d', { text: r.detail }), r.fix ? h('p.hl-flag__f', { text: `Fix: ${r.fix}` }) : null, ...r.cmds.slice(0, 2).map((c) => cmdLine(c, { copy })))))] : [];
     body.append(hero, ...(nextCard ? [nextCard] : []), consoleCard(), section('The checklist', saved || con ? 'tap for the fix' : 'not checked yet'), h('div.hl-items', null, ...items), ...flagged, section('Check again'), pasteCard(),
-      saved ? button({ text: 'Forget this output', kind: 'ghost', size: 'm', block: true, onClick: () => { forgetDoctor(); saved = null; render(); } }) : null,
+      // Element.append(null) would print the text "null": the optional button is spread in only when there is one
+      ...(saved ? [button({ text: 'Forget this output', kind: 'ghost', size: 'm', block: true, onClick: () => { forgetDoctor(); saved = null; render(); } })] : []),
       h('p.lw-foot', null, h('span.lw-serif', { text: 'Doctor reads. Leeway enforces.' }), h('span.lw-mono', { text: 'Nothing here leaves your phone' })));
     if (fresh) anim(hero, [{ opacity: 0, transform: 'scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 420 });
     ctx.ui?.badge?.(todo.some((x) => x.status === 'bad') ? '!' : '');

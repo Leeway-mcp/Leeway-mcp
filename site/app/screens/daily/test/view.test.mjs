@@ -1,7 +1,7 @@
 // Daily Break view helpers (what the screen says): rules chips from the real settings, card kinds, headlines, the
 // owner's note, the countdown, the basis line (public wording only), board errors. Offline, no DOM.
-import { SCENARIOS, replay } from '../model.js';
-import { basisLine, boardError, cardKind, cardUsd, countdown, dayLabel, headline, ownerNote, rulesOf, squaresOf, statusOf } from '../view.js';
+import { SCENARIOS, replay, startRun, play } from '../model.js';
+import { basisLine, boardError, cardKind, cardUsd, countdown, dayLabel, headline, ownerNote, rulesOf, squaresOf, statusOf, plainLine } from '../view.js';
 
 let failed = 0, passed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${String(extra).slice(0, 400)}` : ''}`); if (cond) passed++; else failed++; };
@@ -32,6 +32,22 @@ check('squares: one per payment, idle for a move without one', JSON.stringify(sq
 const lines = SCENARIOS.map(basisLine);
 check('basis lines: fixed ones name the release, nothing more than the CHANGELOG words', lines.filter((l) => l.startsWith('From a Break Leeway Round 1 report, fixed in 1.5.4: ')).length === SCENARIOS.filter((s) => s.basis.kind === 'fixed').length && lines.every((l) => !/\(Break Leeway Round 1/.test(l)), lines.join(' | '));
 check('board errors are quiet and specific', /in Telegram/.test(boardError({ code: 'no_session' })) && /not open yet/.test(boardError({ code: 'not_found' })) && /not open yet/.test(boardError(null)));
+
+// plain English (polish wave): every answer of every card, played up to three times, reads without engine strings
+{
+  const raw = [], said = new Map();
+  for (const sc of SCENARIOS) for (const c of sc.cards) for (let k = 0; k < 3; k++) {
+    const run = startRun('2026-12-25', { scenario: sc });
+    try { for (let i = 0; i <= k; i++) for (const r of play(run, c.id).results) said.set(`${sc.id}:${r.line}`, plainLine(r)); } catch { /* a card that needs an earlier one */ }
+  }
+  for (const [k, t] of said) if (!t || /pending_approval|session S[0-9A-F]|grant G[0-9A-F]|LEEWAY_|per-transaction|\{"status"/.test(t)) raw.push(`${k} -> ${t}`);
+  check(`plain lines: ${said.size} engine answers read without ids, setting names or raw JSON`, said.size > 20 && raw.length === 0, raw.join(' | '));
+  const held = [...said.keys()].find((k) => k.startsWith('session:pending_approval: above per-transaction limit of $'));
+  const engineLimit = held && /limit of \$([\d.]+)/.exec(held)[1];
+  const brief = by('session').brief;
+  check('Daily copy comes from the engine scenario: the session brief names the per-payment limit the engine holds at', !!engineLimit && brief.includes(`Anything over $${Number(engineLimit).toFixed(2)} needs the owner`), `${brief} / engine ${engineLimit}`);
+  check('plain line: the session hold says the $0.10 limit and the session cap without its id', [...said.values()].some((t) => t === 'Held for the owner: above the $0.10 per-payment limit; the owner\'s budget session does not cover it: $3 is above its $2 per-payment cap.'));
+}
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

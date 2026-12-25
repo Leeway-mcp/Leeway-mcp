@@ -1,8 +1,8 @@
 // More: everything that is not a tab. Tools (Insights, Allowances, Policy Builder, Policy Lab, x402 Market, Verify, Agent Passport, Setup, Health),
-// Play (Daily Break, Break the Limit), then Burns, Receipts and About, and the App section (Settings: sound, the weekly
+// Play (Daily Break, Break the Limit), then Burns and About (Receipts is not listed until it has data), and the App section (Settings: sound, the weekly
 // summary, privacy; the intro); the burn count is read live.
 import { getBurns } from '../../core/data.js';
-import { h, header, section, list, row, badge } from '../../ds/ui.js';
+import { h, header, section, list, row } from '../../ds/ui.js';
 import { BOT_URL } from '../../shell/copy.js';
 import { muteButton } from '../../core/sound/ui.js';
 
@@ -29,7 +29,7 @@ export function mount(root, ctx) {
   ];
   const rows = [
     row({ icon: 'burns', title: 'Burns', sub: SUB.burns, nav: '#/burns', value: burnsVal }),
-    row({ icon: 'receipts', title: 'Receipts', sub: SUB.receipts, nav: '#/receipts', value: badge(ctx.t('state.coming'), 'gold') }),
+    // Receipts (#/receipts) stays routable but is not listed until it has real data (a "Coming" row is a dead end)
     row({ icon: 'sail', title: 'What is Leeway', sub: SUB.about, nav: '#/about' }),
   ];
   const out = [

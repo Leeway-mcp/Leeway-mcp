@@ -78,12 +78,15 @@ export function lazyScreen(meta, load, adapt = null) {
 const freeze = (o) => Object.freeze({ ...o, needs: Object.freeze([...(o.needs || [])]) });
 const tab = (opts) => (m) => asShellTab(m, opts);
 const child = (opts) => (m) => asChild(m, opts);
+// a tab kept mounted across tab switches (the shell hides it and calls show()/hide()): the Console, so an offline preview,
+// a pairing in progress or an open request is still there when the owner comes back from another tab
+const kept = (m) => Object.freeze({ ...m, meta: freeze({ ...m.meta, keep: true }) });
 
 // The lazy screens: meta (as the module registers it once adapted), loader, adapter.
 // The bottom bar has five tabs: Home, Console, Check, Crew, More (coordinator, 2026-12-25). Everything else is under More:
 // Tools (Policy, Merchants, Verify, ...) and Play (Daily Break, Break the Limit), then Burns, Receipts, About.
 //  home  feat/miniapp-home, already a tab, the first screen
-//  console  feat/miniapp-console, already a tab
+//  console  feat/miniapp-console, already a tab; kept mounted across tab switches (meta.keep, the `kept` adapter)
 //  check, crew  CONTRACT.md modules (feat/miniapp-check, -crew) made tabs with the short tab-bar title
 //  daily  feat/miniapp-daily, under More (Play); its model pulls in the 1.5 MB engine bundle (site/app/engine/leeway-engine.js)
 //  policy  feat/miniapp-policy, under More; its share links are #/policy/p1.<token>
@@ -96,7 +99,7 @@ const child = (opts) => (m) => asChild(m, opts);
 //  settings  feat/miniapp-digest, under More, already a shell screen: the "Weekly summary in the bot" switch
 export const LAZY = Object.freeze([
   { meta: freeze({ id: 'home', title: 'Home', icon: 'sail', iconPaths: HOME_ICONS.lighthouse, order: 0, needs: [], tab: true, kicker: 'Your harbour' }), load: () => import('./home/index.js'), adapt: null },
-  { meta: freeze({ id: 'console', title: 'Console', icon: 'console', order: 10, needs: [], tab: true, kicker: 'Owner console' }), load: () => import('./console/index.js'), adapt: null },
+  { meta: freeze({ id: 'console', title: 'Console', icon: 'console', order: 10, needs: [], tab: true, kicker: 'Owner console', keep: true }), load: () => import('./console/index.js'), adapt: kept },
   { meta: freeze({ id: 'check', title: 'Check', icon: 'shield', order: 20, needs: ['auth'], tab: true }), load: () => import('./check/index.js'), adapt: tab({ order: 20, title: 'Check' }) },
   { meta: freeze({ id: 'daily', title: 'Daily Break', icon: 'bolt', iconPaths: DAILY_ICONS.bolt, order: 60, needs: [], parent: 'more' }), load: () => import('./daily/index.js'), adapt: child({ parent: 'more', order: 60 }) },
   { meta: freeze({ id: 'crew', title: 'Crew', icon: 'shield', iconPaths: CREW_ICONS.shield, order: 30, needs: ['auth'], tab: true }), load: () => import('./crew/index.js'), adapt: tab({ order: 30, title: 'Crew' }) },

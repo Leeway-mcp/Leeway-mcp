@@ -183,3 +183,10 @@
 .scr-daily .dy-season__k { color: var(--dy-mute); }
 .scr-daily .dy-season__t { font-family: var(--lw-sans); font-style: normal; font-weight: 600; font-size: 17px; }
 .scr-daily .dy-season__ico { stroke: var(--lw-gold); }
+
+/* the engine's answer in plain English, the raw line under "Details" (polish wave) */
+.scr-daily .dy-res__plain { flex-basis: 100%; margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--dy-fg-2, var(--lw-fg-2)); }
+.scr-daily .dy-res__raw { flex-basis: 100%; }
+.scr-daily .dy-res__raw > summary { cursor: pointer; font-size: 11.5px; color: var(--lw-mute); list-style: none; padding: 2px 0; }
+.scr-daily .dy-res__raw > summary::-webkit-details-marker { display: none; }
+.scr-daily .dy-res__raw[open] > summary { margin-bottom: 6px; }
