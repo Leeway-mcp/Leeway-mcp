@@ -5,7 +5,7 @@ import { anim } from '../ui/fx.js';
 
 export function comingScreen(root, ctx, { kicker, title, accent, lede, preview = null, features = [], brand = false, back = false }) {
   const name = ctx.tg.user?.firstName;
-  const head = header({ kicker: brand && name ? `Hi, ${name}` : kicker, title, accent, brand, back, aside: badge(ctx.t('state.coming'), 'gold') });
+  const head = header({ kicker: brand && name ? `Hi, ${name}` : kicker, title, accent, brand, back, aside: badge(ctx.t('state.coming')) });
   const body = h('div.lw-stack',
     null,
     h('p.lw-lede', { text: lede }),

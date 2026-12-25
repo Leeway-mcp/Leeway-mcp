@@ -1,7 +1,7 @@
 // Check before you pay: paste an address, a payment link or a paid (x402) URL and get Leeway's own checks before paying.
 // Every verdict comes from the API (/app-api/check, community/crew/lib/miniapp/check.mjs), which runs leeway-mcp's checks;
 // this screen only shows them. Everything from the API or the user is set as textContent, never as HTML.
-import { hintOf, prefillOf, verdictWords, shareText, summarize, levelIcon, short, HISTORY_MAX, SAVED_MAX } from './model.js';
+import { hintOf, prefillOf, verdictWords, shareText, summarize, short, HISTORY_MAX, SAVED_MAX } from './model.js';
 import { drawShareCard } from './share.js';
 import { createSavedStore, cloudStorageOf } from './saved.js';
 
@@ -15,6 +15,11 @@ const SVG = {
   save: '<path d="M6 4h12v16l-6-4-6 4Z"/>',
   back: '<path d="M19 12H5"/><path d="m11 6-6 6 6 6"/>',
   clear: '<path d="m6 6 12 12M18 6 6 18"/>',
+  // reason levels (design pass: SVG marks instead of the glyphs in model.levelIcon)
+  'lv-stop': '<path d="m8 8 8 8M16 8l-8 8"/>',
+  'lv-careful': '<path d="M12 6.5v7"/><path d="M12 17.2v.1"/>',
+  'lv-ok': '<path d="m6.5 12.5 3.5 3.5 7.5-8"/>',
+  'lv-info': '<path d="M12 11v6"/><path d="M12 7.5v.1"/>',
 };
 // static markup only (SVG below): a <template> parses <svg> into the SVG namespace, no namespace URL needed
 const svgOf = (box, inner, cls = '') => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="${box}" aria-hidden="true">${inner}</svg>`; const s = t.content.firstElementChild; if (cls) s.setAttribute('class', cls); return s; };
@@ -150,7 +155,6 @@ export function mount(root, ctx) {
     const s = summarize(r);
     const w = verdictWords(r.verdict);
     const card = h(`article.ck-card.ck-card--${r.verdict}`, {},
-      h('div.ck-card__glow'),
       h('div.ck-card__head', {},
         h('span.ck-stamp.mono', {}, w.stamp),
         h('span.ck-card__kind.mono', {}, s.kindLabel)),
@@ -168,7 +172,7 @@ export function mount(root, ctx) {
     card.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   }
   function reasonRow(x) {
-    const li = h(`li.ck-r.ck-r--${x.level}`, {}, h('span.ck-r__ico', { 'aria-hidden': 'true' }, levelIcon(x.level)), h('div.ck-r__body', {}, h('b.ck-r__t', {}, x.title), h('span.ck-r__d', {}, x.detail),
+    const li = h(`li.ck-r.ck-r--${x.level}`, {}, h('span.ck-r__ico', { 'aria-hidden': 'true' }, icon(SVG[`lv-${x.level}`] ? `lv-${x.level}` : 'lv-info')), h('div.ck-r__body', {}, h('b.ck-r__t', {}, x.title), h('span.ck-r__d', {}, x.detail),
       Array.isArray(x.pair) && x.pair.length === 2 ? h('div.ck-r__pair', {}, h('code', {}, x.pair[0]), h('span.mono', {}, 'vs'), h('code', {}, x.pair[1])) : null,
       x.engine?.length ? h('details.ck-r__engine', {}, h('summary.mono', {}, 'Leeway\'s words'), h('code', {}, x.engine.join('; '))) : null,
       h('span.ck-r__src.mono', {}, x.source)));

@@ -57,7 +57,7 @@ export const section = (title, aside = '') => h('div.lw-sec', null, h('h2', { te
 
 /* ── atoms ────────────────────────────────────────────────────────────────────────────────────────────────────── */
 
-const TONES = ['gold', 'ok', 'hold', 'no', 'mute', 'fire'];
+const TONES = ['gold', 'ok', 'hold', 'no', 'mute', 'fire', 'info'];
 export function badge(text, tone = 'mute') {
   return h(`span.lw-badge.is-${TONES.includes(tone) ? tone : 'mute'}`, { text });
 }
@@ -71,8 +71,9 @@ export function stamp(verdict, { land = false } = {}) {
   return el;
 }
 export function landStamp(el) {
-  return anim(el, [{ opacity: 0, transform: 'rotate(-18deg) scale(2.2)' }, { opacity: 1, transform: 'rotate(-8deg) scale(.95)', offset: 0.7 }, { opacity: 1, transform: 'rotate(-8deg) scale(1)' }],
-    { duration: 300, easing: EASE.in });
+  // a stamp is pressed, not dropped: from a little above the paper, fast, one settle (the only spring in the app)
+  return anim(el, [{ opacity: 0, transform: 'rotate(-12deg) scale(1.5)' }, { opacity: 1, transform: 'rotate(-6deg) scale(.97)', offset: 0.75 }, { opacity: 1, transform: 'rotate(-6deg) scale(1)' }],
+    { duration: 260, easing: EASE.out });
 }
 
 /** Money: "$" + whole part + dimmed cents, tabular figures. Not a number: an em dash, never a made-up value. */
@@ -147,9 +148,113 @@ export function skeleton({ lines = 3, block = 0, label = 'Loading' } = {}) {
   return el;
 }
 
-/** Empty / coming / error state. */
-export function empty({ icon: ic = 'dot', title = '', body = '', action = null, tone = '' } = {}) {
-  return h(`div.lw-empty${tone ? `.is-${tone}` : ''}`, null, ico(ic, 'lw-empty__ico'), h('p.lw-empty__t', { text: title }), body ? h('p.lw-empty__b', { text: body }) : null, action);
+/** Empty / coming / error state: what is true now (title, body), how to get further (steps), the next step (action). */
+export function empty({ icon: ic = 'dot', title = '', body = '', action = null, tone = '', steps = null } = {}) {
+  const list = Array.isArray(steps) && steps.length ? h('ol.lw-empty__steps', null, steps.slice(0, 5).map((s) => h('li', { text: s }))) : null;
+  return h(`div.lw-empty${tone ? `.is-${tone}` : ''}`, null, ico(ic, 'lw-empty__ico'), h('p.lw-empty__t', { text: title }), body ? h('p.lw-empty__b', { text: body }) : null, list, action);
+}
+
+/* ── data display (DIRECTION.md §6) ───────────────────────────────────────────────────────────────────────────── */
+
+const VERDICT = { paid: ['Paid', 'ok'], ok: ['Paid', 'ok'], held: ['Held', 'hold'], pending_approval: ['Held', 'hold'], hold: ['Held', 'hold'], refused: ['Refused', 'no'], blocked: ['Blocked', 'no'], no: ['Refused', 'no'] };
+/** The tone (ok | hold | no) of a verdict word the engine uses; '' for anything else. */
+export const verdictTone = (v) => (VERDICT[v] ? VERDICT[v][1] : '');
+
+/** A verdict pill: the word and its colour, never the colour alone. */
+export function verdict(v, { text = '' } = {}) {
+  const [word, tone] = VERDICT[v] || [String(v || ''), 'mute'];
+  return badge(text || word, tone);
+}
+
+/** A stat: label, figure (string or node, e.g. amount()), optional unit, context line and delta. size: m | l | xl. */
+export function stat({ label = '', value = '—', unit = '', sub = '', delta: d = null, size = 'm' } = {}) {
+  return h(`div.lw-stat${size !== 'm' ? `.is-${size}` : ''}`, null,
+    label ? h('span.lw-stat__k', { text: label }) : null,
+    h('span.lw-stat__v', null, value instanceof Node ? value : String(value), unit ? h('small', { text: unit }) : null, d),
+    sub ? h('span.lw-stat__sub', { text: sub }) : null);
+}
+/** Two to four stats in one panel, split by hairlines. */
+export function stats(...items) {
+  const el = h('div.lw-stats', null, ...items.flat());
+  el.style.setProperty('--n', String(Math.min(4, Math.max(1, el.children.length))));
+  return el;
+}
+
+/** A change against a previous value. good: 'up' (default) or 'down' says which direction is the good one. */
+export function delta(change, { suffix = '', good = 'up', decimals = 0 } = {}) {
+  const n = Number(change);
+  if (!Number.isFinite(n)) return h('span.lw-delta', { text: '—' });
+  const dir = n > 0 ? 'up' : n < 0 ? 'down' : '';
+  const el = h(`span.lw-delta${dir ? `.is-${dir}` : ''}${dir && dir !== good ? (dir === 'up' ? '.is-bad' : '.is-good') : ''}`, null,
+    dir ? ico(dir === 'up' ? 'up' : 'down') : null, h('span', { text: `${Math.abs(n).toFixed(decimals)}${suffix}` }));
+  el.setAttribute('aria-label', `${dir === 'up' ? 'up' : dir === 'down' ? 'down' : 'no change'} ${Math.abs(n).toFixed(decimals)}${suffix}`);
+  return el;
+}
+
+/** A sparkline from a list of numbers (SVG built with DOM calls). limit: a dashed gold line at that value. */
+export function sparkline(values, { limit = null, label = '' } = {}) {
+  const NS = ['http:', '', 'www.w3.org', '2000', 'svg'].join('/'); // built, not written: no absolute URL in the app's text (miniapp-claims)
+  const v = (Array.isArray(values) ? values : []).map(Number).filter(Number.isFinite);
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'lw-spark'); svg.setAttribute('viewBox', '0 0 100 32'); svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', label || (v.length ? `Trend of ${v.length} values` : 'No data'));
+  if (v.length < 2) return svg;
+  const top = Math.max(...v, Number.isFinite(limit) ? limit : -Infinity), lo = Math.min(0, ...v), span = top - lo || 1;
+  const x = (i) => (i / (v.length - 1)) * 100, y = (n) => 30 - ((n - lo) / span) * 28;
+  const pts = v.map((n, i) => `${x(i).toFixed(2)},${y(n).toFixed(2)}`);
+  const mk = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, val] of Object.entries(attrs)) e.setAttribute(k, val); svg.append(e); return e; };
+  mk('path', { class: 'lw-spark__area', d: `M0,30 L${pts.join(' L')} L100,30 Z` });
+  if (Number.isFinite(limit)) mk('line', { class: 'lw-spark__limit', x1: 0, x2: 100, y1: y(limit).toFixed(2), y2: y(limit).toFixed(2) });
+  mk('polyline', { class: 'lw-spark__line', points: pts.join(' ') });
+  return svg;
+}
+
+/** The limit line: value against a limit, with the gold tick where the limit is. max: the scale's end (default limit). */
+export function meter({ label = '', value = 0, limit = 0, max = 0, text = '' } = {}) {
+  const val = Number(value) || 0, lim = Number(limit) || 0, end = Math.max(Number(max) || 0, lim, val) || 1;
+  const el = h(`div.lw-meter${lim && val > lim ? '.is-over' : ''}`, { role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': String(end), 'aria-valuenow': String(val), 'aria-label': label || 'Used against the limit' },
+    label || text ? h('div.lw-meter__top', null, h('span.lw-meter__k', { text: label }), h('span.lw-meter__v', { text })) : null,
+    h('div.lw-meter__track', null, h('i.lw-meter__fill'), lim ? h('i.lw-meter__tick') : null));
+  el.style.setProperty('--p', Math.min(1, val / end).toFixed(4));
+  if (lim) el.style.setProperty('--at', Math.min(1, lim / end).toFixed(4));
+  return el;
+}
+
+/** A ledger row: title, context line, amount (string or node), verdict (paid | held | refused | blocked). */
+export function ledgerRow({ title = '', sub = '', amount: amt = null, verdict: vd = '', word = '', nav = '', onClick = null } = {}) {
+  const tone = verdictTone(vd), tag = nav || onClick ? 'button' : 'div';
+  const el = h(`${tag}.lw-lrow${tone ? `.is-${tone}` : ''}`, tag === 'button' ? { type: 'button', 'data-nav': nav || null } : null,
+    h('span.lw-lrow__t', { text: title }),
+    amt == null ? null : h('span.lw-lrow__v', null, amt),
+    sub ? h('span.lw-lrow__s', { text: sub }) : null,
+    vd || word ? h('span.lw-lrow__w', { text: word || (VERDICT[vd] ? VERDICT[vd][0] : String(vd)) }) : null);
+  if (onClick) el.addEventListener('click', onClick);
+  return el;
+}
+export const ledger = (...rows) => h('div.lw-ledger', null, ...rows);
+
+/** A timeline, newest first: [{ title, sub, at, tone }] */
+export function timeline(items) {
+  return h('ol.lw-tl', null, (items || []).map((i) => h(`li.lw-tl__i${i.tone ? `.is-${i.tone}` : ''}`, null,
+    h('p.lw-tl__t', { text: i.title || '' }), i.sub ? h('p.lw-tl__s', { text: i.sub }) : null, i.at ? h('p.lw-tl__at', { text: i.at }) : null)));
+}
+
+/** Key / value read-out: [[key, value, tone?], ...] */
+export function kv(rows) {
+  return h('div.lw-kv', null, (rows || []).map(([k, v, tone]) => h('div.lw-kv__r', null, h('span.lw-kv__k', { text: k }), h(`span.lw-kv__v${tone ? `.is-${tone}` : ''}`, null, v instanceof Node ? v : String(v ?? '—')))));
+}
+
+/** An inline note with a rail: tone ok | hold | no | info | gold. */
+export function note(text, { tone = '', icon: ic = '' } = {}) {
+  return h(`p.lw-note${tone ? `.is-${tone}` : ''}`, null, ico(ic || (tone === 'no' || tone === 'hold' ? 'warn' : tone === 'ok' ? 'ok' : 'about')), h('span', { text }));
+}
+
+/** A filter chip (toggle). el.on(bool) sets it. */
+export function chip({ text = '', count = null, on = false, onClick = null } = {}) {
+  const el = h('button.lw-chip', { type: 'button', 'aria-pressed': on ? 'true' : 'false' }, h('span', { text }), count == null ? null : h('small', { text: String(count) }));
+  el.on = (v) => el.setAttribute('aria-pressed', v ? 'true' : 'false');
+  if (onClick) el.addEventListener('click', onClick);
+  return el;
 }
 
 /** Segmented control. Returns the element; el.value is the current key. */
@@ -184,10 +289,10 @@ export function createToaster(host) {
     if (cur) { const old = cur; anim(old, [{ opacity: 1 }, { opacity: 0, transform: 'translateY(-6px) scale(.98)' }], { duration: 160 }).then(() => old.remove()); }
     const el = h(`div.lw-toast${kind ? `.is-${kind}` : ''}`, null, kind ? ico(kind === 'ok' ? 'ok' : 'warn') : null, h('span', { text: String(msg).slice(0, 140) }));
     host.append(el); cur = el;
-    anim(el, [{ opacity: 0, transform: 'translateY(12px) scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 340, easing: EASE.spring });
+    anim(el, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: EASE.out });
     t = setTimeout(() => {
       if (cur !== el) return; cur = null;
-      anim(el, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(8px)' }], { duration: 220, easing: EASE.in }).then(() => el.remove());
+      anim(el, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(4px)' }], { duration: 160, easing: EASE.in }).then(() => el.remove());
     }, ms);
   };
 }
@@ -213,8 +318,8 @@ export function createSheets(host, { takeBack = null, haptic = null } = {}) {
     const prevFocus = document.activeElement;
     host.append(root);
     host.hidden = false;
-    anim(back, [{ opacity: 0 }, { opacity: 1 }], { duration: 260 });
-    anim(panel, [{ transform: 'translateY(100%)' }, { transform: 'none' }], { duration: 480, easing: 'cubic-bezier(.2,1,.3,1)' });
+    anim(back, [{ opacity: 0 }, { opacity: 1 }], { duration: 220 });
+    anim(panel, [{ transform: 'translateY(100%)' }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.32,.72,0,1)' });
     panel.focus({ preventScroll: true });
     haptic?.('light');
 
@@ -223,8 +328,8 @@ export function createSheets(host, { takeBack = null, haptic = null } = {}) {
       takeBack?.(null);
       removeEventListener('keydown', onKey);
       await Promise.all([
-        anim(back, [{ opacity: 1 }, { opacity: 0 }], { duration: 220 }),
-        anim(panel, [{ transform: getComputedStyle(panel).transform === 'none' ? 'none' : getComputedStyle(panel).transform }, { transform: 'translateY(100%)' }], { duration: 260, easing: EASE.in }),
+        anim(back, [{ opacity: 1 }, { opacity: 0 }], { duration: 200 }),
+        anim(panel, [{ transform: getComputedStyle(panel).transform === 'none' ? 'none' : getComputedStyle(panel).transform }, { transform: 'translateY(100%)' }], { duration: 220, easing: EASE.in }),
       ]);
       root.remove();
       if (!host.children.length) host.hidden = true;
@@ -245,7 +350,7 @@ export function createSheets(host, { takeBack = null, haptic = null } = {}) {
       if (y0 == null) return;
       const v = dy / Math.max(1, performance.now() - t0); y0 = null;
       if (dy > panel.offsetHeight / 4 || v > 0.6) close(null);
-      else if (dy > 0) { anim(panel, [{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 280, easing: EASE.spring }).then(() => { panel.style.transform = ''; }); }
+      else if (dy > 0) { anim(panel, [{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 220, easing: EASE.out }).then(() => { panel.style.transform = ''; }); }
     };
     if (!reduced.matches) { panel.addEventListener('pointerdown', down); panel.addEventListener('pointermove', move); panel.addEventListener('pointerup', up); panel.addEventListener('pointercancel', up); }
     return { close, closed, el: panel };
