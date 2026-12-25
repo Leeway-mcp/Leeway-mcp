@@ -215,6 +215,17 @@ const scripted = (answers) => { const q = [...answers], asked = []; return { ask
   const CF = await import('../src/configfile.js');
   const u = CF.unknownEnvKeys({ LEEWAY_PROFLE: 'x', LEEWAY_DAILY_LIMIT_USD: '1', LEEWAY_RPC_BASE: 'http://x', NOT_LEEWAY: '1', LEEWAY_SOMETHING_ELSE_ENTIRELY: '1' });
   check('F9: unknownEnvKeys uses the registry: known settings (RPC overrides included) pass, a typo gets its suggestion, a far name none', u.length === 2 && u[0].key === 'LEEWAY_PROFLE' && u[0].suggest === 'LEEWAY_PROFILE' && u[1].key === 'LEEWAY_SOMETHING_ELSE_ENTIRELY' && u[1].suggest === null, JSON.stringify(u));
+  // re-review 1.10, R8: a setting name in lower or mixed case: Windows applies it, macOS and Linux ignore it
+  const cv = CF.caseVariantKeys({ leeway_daily_limit_usd: '5', Leeway_Per_Tx_Limit_Usd: '1', leeway_bogus_thing: '1', leeway_mcp_url: 'x', LEEWAY_DAILY_LIMIT_USD: '9', other: '1' });
+  check('R8: caseVariantKeys names lower/mixed-case LEEWAY_ names with the setting in capitals, a far one with no suggestion; documented ecosystem names and real capitals pass', JSON.stringify(cv) === JSON.stringify([{ key: 'Leeway_Per_Tx_Limit_Usd', suggest: 'LEEWAY_PER_TX_LIMIT_USD', setting: true }, { key: 'leeway_bogus_thing', suggest: null, setting: false }, { key: 'leeway_daily_limit_usd', suggest: 'LEEWAY_DAILY_LIMIT_USD', setting: true }]), JSON.stringify(cv));
+  const P8 = path.join(ROOT, 'proj-r8');
+  fs.mkdirSync(P8, { recursive: true });
+  const f8 = path.join(P8, '.mcp.json');
+  fs.writeFileSync(f8, JSON.stringify({ mcpServers: { leeway: { command: 'npx', args: ['-y', 'leeway-mcp'], env: { leeway_daily_limit_usd: '5', Leeway_Per_Tx_Limit_Usd: '1', LEEWAY_CONFIG: 'none', ...OFFRPC } } } }));
+  const d8 = spawnSync(process.execPath, [path.resolve('src/index.js'), 'doctor'], { cwd: P8, encoding: 'utf8', timeout: 90000, env: { ...env9, LEEWAY_CONFIG: 'none', ...OFFRPC } });
+  check('R8: a plain doctor names them in the client config row, with "did you mean LEEWAY_..." and what each system does', /! client config\s+"leeway" in [^\n]*\.mcp\.json sets Leeway_Per_Tx_Limit_Usd \(did you mean LEEWAY_PER_TX_LIMIT_USD\?\), leeway_daily_limit_usd \(did you mean LEEWAY_DAILY_LIMIT_USD\?\) not in capitals: Windows applies them, macOS and Linux ignore them/.test(d8.stdout), d8.stdout.split('\n').filter((l) => /client config|capitals/.test(l)).join(' | ') || d8.stdout.slice(-400));
+  const c8 = spawnSync(process.execPath, [path.resolve('src/index.js'), 'doctor', '--client', f8], { cwd: P8, encoding: 'utf8', timeout: 90000, env: env9 });
+  check('R8: doctor --client (the entry env as the process env) shows the lower-case row', /! setting names in lower case\s+[^\n]*leeway_daily_limit_usd \(did you mean LEEWAY_DAILY_LIMIT_USD\?\)[^\n]*not in capitals/.test(c8.stdout), c8.stdout.split('\n').filter((l) => /capitals|lower case/.test(l)).join(' | ') || c8.stdout.slice(-400));
 }
 {
   // P2-1 (hands-on review 1.9.0 release, drv/g-planted.mjs): a project .mcp.json whose Leeway entry was planted with keys

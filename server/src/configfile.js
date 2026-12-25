@@ -389,6 +389,16 @@ export function unknownEnvKeys(env = {}) {
   // the documented names of the adapters, compose and maintainer runs are not settings, and not typos either (R2)
   return Object.keys(env ?? {}).filter((k) => k.startsWith('LEEWAY_') && !KNOWN_KEYS.has(k) && !ECOSYSTEM_NAMES.has(k)).sort().map((key) => ({ key, suggest: suggestKey(key) }));
 }
+/**
+ * The names in an environment that are a LEEWAY_* name in another case (`leeway_daily_limit_usd`,
+ * `Leeway_Per_Tx_Limit_Usd`; re-review 1.10, R8): Windows reads environment names in any case, so there it takes
+ * effect, while macOS and Linux ignore it. Each with the name in capitals when that is a setting, else the closest one.
+ * @returns {{key: string, suggest: string|null, setting: boolean}[]}
+ */
+export function caseVariantKeys(env = {}) {
+  return Object.keys(env ?? {}).filter((k) => k !== k.toUpperCase() && k.toUpperCase().startsWith('LEEWAY_') && !ECOSYSTEM_NAMES.has(k.toUpperCase())).sort()
+    .map((key) => { const up = key.toUpperCase(); return KNOWN_KEYS.has(up) ? { key, suggest: up, setting: true } : { key, suggest: suggestKey(up), setting: false }; });
+}
 const unknownKeyError = (k) => {
   const eco = ecosystemName(k);
   if (eco) return `${k} in the config file is not a Leeway server setting: it is read outside the server (documented in ${eco})`;

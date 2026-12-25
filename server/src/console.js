@@ -27,7 +27,7 @@ import { checkDecisionPage } from './decisions.js';
 import { teamHostSetting } from './teamhttp.js';
 import { shownText } from './content.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
-import { loaded as configLoaded, readConfigFile, parseConfig, unknownEnvKeys } from './configfile.js';
+import { loaded as configLoaded, readConfigFile, parseConfig, unknownEnvKeys, caseVariantKeys } from './configfile.js';
 import { clientEnvs, effectiveEnv, readSetting, showSetting } from './agenttemplates.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { approvePinsText } from './approvalpins.js';
@@ -377,6 +377,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const unknownText = (list) => list.map((x) => `${printable(x.key).slice(0, 60)}${x.suggest ? ` (did you mean ${x.suggest}?)` : ''}`).join(', ');
   {
     const u = unknownEnvKeys(env);
+    // a setting name in another case (re-review 1.10, R8): Windows applies it, macOS and Linux do not
+    const cv = caseVariantKeys(env);
+    if (cv.length) warn('setting names in lower case', `${unknownText(cv)} ${cv.length === 1 ? 'is' : 'are'} not in capitals: Windows reads ${cv.length === 1 ? 'it' : 'them'} as the setting, macOS and Linux ignore ${cv.length === 1 ? 'it' : 'them'} (the default applies there)`, 'write each name in capitals (LEEWAY_...), in the MCP client config env or the shell, so it means the same on every system');
     if (u.length) warn('unknown settings', `${unknownText(u)} ${u.length === 1 ? 'is' : 'are'} in the environment but ${u.length === 1 ? 'is no Leeway setting' : 'are no Leeway settings'}: Leeway ignores ${u.length === 1 ? 'it' : 'them'}, so the default applies`, 'rename each to the setting you meant (in the MCP client config env, where `leeway-mcp setup` puts the limits), or remove it');
   }
   const tp = env === process.env ? activeTools : resolveTools(env);
@@ -598,6 +601,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const shell = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('LEEWAY_')));
     for (const c of entries) {
       // an unknown LEEWAY_* name in that entry's env block (F9): named here, as `doctor --client` names it
+      { const cv = caseVariantKeys(c.env ?? {}); if (cv.length) warn('client config', `"${c.entry}" in ${c.file} sets ${unknownText(cv)} not in capitals: Windows applies ${cv.length === 1 ? 'it' : 'them'}, macOS and Linux ignore ${cv.length === 1 ? 'it' : 'them'}`, `write the name in capitals in that file; \`leeway-mcp doctor --client ${c.file}\` shows the rows as that client starts Leeway`); }
       { const u = unknownEnvKeys(c.env ?? {}); if (u.length) warn('client config', `"${c.entry}" in ${c.file} sets ${unknownText(u)}: no Leeway setting, ignored (the default applies)`, `rename it in that file to the setting you meant, or remove it; \`leeway-mcp doctor --client ${c.file}\` shows the rows as that client starts Leeway`); }
       let mine;
       try { const m = effectiveEnv(c.env, values); if (m.status.errors.length) continue; mine = m.env; } catch { continue; }
