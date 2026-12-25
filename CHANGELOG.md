@@ -12,6 +12,9 @@ Not on npm yet. New settings are off by default; with them off, the tool list is
 **Changed**
 - The denylist checks more of a transaction's receivers: every address the simulation traces receiving value, and the recipient of a known bridge call. Test: `test/denylist-receivers.js`
 
+**Fixed**
+- Revoking an allowance (`approve(spender, 0)`) is no longer refused because the spender is on the denylist: a spender counts as a party of a transaction only when it is granted something. Test: `test/denylist-receivers.js`
+
 ### Unreleased (1.10.0)
 
 Not on npm yet. New settings are off by default, except the x402 pay-to check (`LEEWAY_X402_PAYTO_CHECK`, `approve`), which holds a look-alike or changed pay-to for the owner. With every preview off, the tool list is the one of 1.9.1 (36 tools by default, 32 with the `payments` profile, 26 with `readonly`; the chain lists of the tools add `hyperevm`, `elysium` and `elysium-testnet`). Two changes can break a script or an old approver: every command now rejects an unknown option (exit 2), and team servers refuse version 1 approver signatures. A rotated ledger needs `ledger join` before going back to 1.9.x. The Owner Console needs the matching Mini App and relay.
