@@ -134,6 +134,8 @@ export function privacyLines(lang = 'en') {
  *                                keyboard, /burns /bounty /release /guard /faq and their buttons; null = /start shows /help.
  *                                With it, groups get the bot-only service's behaviour (probot/bot.mjs: commands and mentions
  *                                only, never personal data), so taking the token over from leeway-probot changes nothing there
+ * @param {Function} [o.forgetElsewhere] (telegramId) -> true when it held data: /delete also clears what other modules keep
+ *                                outside crew.db (the x402 Radar watch list, lib/miniapp/radar.mjs forgetUser)
  * @param {boolean} [o.setMenu] set the command menu at start (crewMenus; default true)
  * @param {Function} [o.launched] -> true once Crew Pass is launched (default: front.crewLaunched(), which re-reads
  *                                community/crew/config.json "launched", else cfg.launched). While false, the Crew Pass
@@ -505,7 +507,9 @@ export function createCrewBot(o) {
         for (const d of gone.moved || []) { await notifyMember(d.to, (lang) => moveMessage('done-to', { address: d.address, lang })); evaluateMember({ store, holding, cfg, exclusions, memberId: d.to, reason: 'link', now, log }).catch(() => {}); }
         if (gone.scrub && gone.scrub.vacuum !== true) { log(`delete: database rewrite ${gone.scrub.vacuum}`); notifyOwner(`Leeway Crew: after a /delete the database could not be rewritten (VACUUM ${gone.scrub.vacuum}). Deleted rows are zeroed (secure_delete), but run the VACUUM by hand: docs/OPS-DEPLOY.md, "Crew alarms".`); }
       }
-      return gone ? t('cw.delete.done') : t('cw.delete.nothing');
+      let elsewhere = false;
+      try { elsewhere = o.forgetElsewhere?.(key) === true; } catch (e) { log(`delete elsewhere failed: ${String(e.message).slice(0, 120)}`); }
+      return gone || elsewhere ? t('cw.delete.done') : t('cw.delete.nothing');
     }
     confirmDelete.set(key, now() + BOT_LIMITS.deleteConfirmMs);
     return [

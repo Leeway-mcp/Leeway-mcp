@@ -6,6 +6,7 @@
 //   GET  /app-api/session       -> { ok, expiresAt }   (is my token still good?)
 //   *    /app-api/<module>/...  every other route needs the session (auth.requireSession). Modules register below:
 //          crew  lib/miniapp/crew.mjs
+//          radar lib/miniapp/radar.mjs (x402 Radar; passed in o.modules by server.mjs)
 //        another screen's backend passes its module in o.modules (one line in server.mjs)
 // Errors: { error: <machine code>, message: <for people> }; 429 adds Retry-After.
 // Off (503 auth_off) until both CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET are set.
