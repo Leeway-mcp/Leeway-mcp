@@ -283,13 +283,22 @@ To let value reach only listed addresses, there are two ways:
 
   Any value other than `on` or `off` stops the server (and reads as `on`). A config file can turn it on, never off.
   Turning it off after the first start is held until you confirm it with the owner key or the Telegram owner chat
-  ([AGENT_PROOF.md](AGENT_PROOF.md)); turning it on applies at once. `leeway-mcp doctor` shows an `allowlist parties`
+  ([AGENT_PROOF.md](AGENT_PROOF.md)); turning it on applies at once. The switch is confirmed like a limit: with an owner
+  key, the Telegram owner chat can confirm turning it off too. The circuit breaker is different: with an owner key only
+  the owner key loosens it, and the Telegram owner chat never does ([BREAKER.md](BREAKER.md#owner-protected-1110)).
+  Without an owner key the Telegram owner chat confirms both, and so can anything that reads its bot token (the MCP
+  client config), so set an owner key. Confirm with this version's CLI (the advice names it,
+  `npx -y leeway-mcp@<version> owner-key confirm <id>`): an older CLI cannot show the switch, so a held change it
+  confirms never turns the switch off, and the switch stays on. `leeway-mcp doctor` shows an `allowlist parties`
   row whenever an allowlist is set or the switch is on: the setting in force (the anchored owner state, not the
-  terminal's environment), and what it binds. An older version (1.10 or earlier) that starts on the same state folder
+  terminal's environment), and what it binds. Without an owner key, where only the Telegram owner chat confirms turning
+  it off, the row is a `!` and says so, as the circuit breaker row does; the Owner Console's settings list shows it with
+  `protected_by: "telegram"` ([OWNER_CONSOLE.md](OWNER_CONSOLE.md)). An older version (1.10 or earlier) that starts on the same state folder
   does not enforce the switch, though the state keeps it. Every start of 1.11 then warns about it (doctor shows it
   too), so you can review what that version decided. Leeway reads the whole owner-state history for it, so a record
   appended later does not hide it. The warning clears after an owner-state change you confirm on 1.11 with the owner
-  key or the Telegram owner chat, or after `leeway-mcp owner-state reset`; with `LEEWAY_UNKEYED_OWNER=agent-can-approve`
+  key or the Telegram owner chat (a confirmation an older CLI made does not clear it: only one that binds the switch
+  does), or after `leeway-mcp owner-state reset`; with `LEEWAY_UNKEYED_OWNER=agent-can-approve`
   (no owner proof exists) the next start of 1.11 clears it. Leeway can tell only from a record the older version
   writes.
 - **A policy-file rule** with `counterparty` `not_in` ([above](#allow-lists-in-and-not_in)), which matches the

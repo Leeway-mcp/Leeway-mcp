@@ -165,7 +165,8 @@ envelopes between your machine and your phone. Every envelope is **encrypted end
 - **Probation** (1.9.0): a device enrolled with an owner key on probation approves only within the per-transaction limit
   and what is left of the daily limit, like a passkey enrolled by that key.
 - **Settings list** (1.11.0): the state carries `settings`, a list of rows the phone shows (display only, nothing in it
-  decides anything). Today one row, the circuit breaker: `{ id: "circuit_breaker", label, on, value, owner_protected,
+  decides anything). Today two rows, the circuit breaker and `LEEWAY_ALLOWLIST_PARTIES` (`id: "allowlist_parties"`,
+  the same fields; `held` lists held changes that turn it off, [POLICY.md](POLICY.md)). The breaker row: `{ id: "circuit_breaker", label, on, value, owner_protected,
   protected_by, held, note }`, where `value` is what trips it in this process, `owner_protected` says whether it is
   held so that only the owner can loosen it ([BREAKER.md](BREAKER.md#owner-protected-1110)), `protected_by` says by
   what (`owner_key`; `probation`, the bound after an owner-state reset; `telegram`, the Telegram owner chat only, which

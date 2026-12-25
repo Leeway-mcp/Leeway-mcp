@@ -138,6 +138,9 @@ they are part of the owner state ([AGENT_PROOF.md](AGENT_PROOF.md)), like the sp
   held change with a Keep button and no Confirm button, as it cannot lift a stop either: the bot token sits in the MCP
   client config, which the agent may read. Without an owner key the Telegram owner chat confirms it (it is the owner
   channel there, as for `/resume`); without either, nothing can confirm it until you run `leeway-mcp owner-key init`.
+  This differs from the spending limits and `LEEWAY_ALLOWLIST_PARTIES`, which the Telegram owner chat can confirm with
+  an owner key too ([POLICY.md](POLICY.md)): with an owner key, the Telegram owner chat can confirm turning that switch
+  off, but never a breaker loosening.
   To undo a change you made by mistake, set the old value back and restart: that withdraws it.
 - **An owner-state reset keeps it.** After `leeway-mcp owner-state reset` (or an owner state anchored on a ledger that
   already had entries) the state anchored next is on probation, and its bound keeps the strictest breaker the ledger
