@@ -30,7 +30,7 @@ export const OPTIONS = Object.freeze({
   grants: {},
   // `grant <counterparty> <usd> <hours>` (the owner's grant; --as and --key-file in team mode) and the team subcommands.
   // A session's --per-payment on a grant is refused with "did you mean --per-tx?" (see: below)
-  grant: { other: join(SIGNERS, { value: V('per-tx', 'agent') }), otherName: '<counterparty> <usd> <hours>', subs: TEAM_GRANT_SUBS({ value: V('per-tx', 'agent') }), see: { 'per-payment': ['per-tx', 'a budget session option (session start)'] } },
+  grant: { other: join(SIGNERS, { value: V('per-tx', 'agent') }), otherName: '<counterparty> <usd> <hours>', subs: TEAM_GRANT_SUBS({ value: V('per-tx', 'agent') }), see: { 'per-payment': ['per-tx', 'a budget session option (session start)'] }, concepts: { days: 'a grant runs for <hours>, its third word: 3 days is 72', hours: 'a grant runs for <hours>, its third word, not an option' } },
   'revoke-grant': {},
   session: {
     bare: 'list',
@@ -40,7 +40,7 @@ export const OPTIONS = Object.freeze({
       suggest: { value: V('days', 'hours'), flag: V('json') },
       ...TEAM_GRANT_SUBS({ value: V('budget', 'per-payment', 'merchant', 'hours', 'max-payments', 'template', 'agent') }),
     },
-    see: { 'per-tx': ['per-payment', 'a grant option (grant <counterparty> <usd> <hours>)'] },
+    see: { 'per-tx': ['per-payment', 'a grant option (grant <counterparty> <usd> <hours>)'], days: ['hours', 'not an option of session start: a session runs for --hours, 3 days is 72'] },
   },
   radar: { value: V('days'), flag: V('json') },
   digest: { subs: { preview: { flag: V('json') }, 'send-now': { flag: V('json', 'force') } } },
@@ -155,13 +155,18 @@ function siblingsWith(cmd, spec, opt, where) {
   return out;
 }
 
-// the closest known option, for "did you mean" (edit distance at most 2, or a prefix match)
+// whether an option exists on a sibling subcommand (then that is the hint, not a concept)
+const sibOnly = (cmd, spec, opt, where) => siblingsWith(cmd, spec, opt, where).length > 0;
+// the closest known option, for "did you mean": a prefix match (an abbreviation, `-f` for --for; a known option inside
+// a longer word only from 3 characters), or an edit distance of at most 1 for a name of up to 4 characters and 2 for a
+// longer one (re-review 1.10, R9: `--days` on a grant suggested --as, 2 edits away from a 4-letter word)
 function closest(name, known) {
   let best = null, bestD = 3;
+  const limit = name.length <= 4 ? 1 : 2;
   for (const k of known) {
-    if (k.startsWith(name) || name.startsWith(k)) { if (Math.abs(k.length - name.length) < bestD) { best = k; bestD = Math.abs(k.length - name.length); } continue; }
+    if (k.startsWith(name) || (k.length >= 3 && name.startsWith(k))) { if (Math.abs(k.length - name.length) < bestD) { best = k; bestD = Math.abs(k.length - name.length); } continue; }
     const d = dist(name, k);
-    if (d < bestD) { best = k; bestD = d; }
+    if (d <= limit && d < bestD) { best = k; bestD = d; }
   }
   return best;
 }
@@ -218,8 +223,11 @@ export function unknownOption(cmd, args, { tail = 'nothing was done', repeats = 
     const base = eq > 0 ? name.slice(0, eq) : name ?? a.replace(/^-+/, '');
     const sib = siblingsWith(cmd, top, base, where);
     const see = top.see?.[base] && known.includes(top.see[base][0]) ? top.see[base] : null;
+    // a word the owner may mean that is no option here (re-review 1.10, R9: `grant ... --days 3`)
+    const concept = top.concepts?.[base] && !sibOnly(cmd, top, base, where) ? top.concepts[base] : null;
     const hint = eq > 0 && known.includes(base) ? ` (write --${shown(base)} <value>, without "=")`
       : see ? ` (did you mean --${see[0]}? --${shown(base)} is ${see[1]})`
+        : concept ? ` (${concept})`
         : sib.length ? ` (it is an option of ${sib.join(', ')}${(() => { const c = closest(base, known); return c && c !== base ? `; did you mean --${c}?` : ''; })()})`
           : (() => { const c = closest(base, known); return c ? ` (did you mean --${c}?)` : ''; })();
     return `${cmd}: unknown option ${shown(a)}${here}${hint}; ${tail}`;
