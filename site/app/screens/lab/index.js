@@ -171,7 +171,7 @@ export function mount(root, ctx) {
     return h('div.lab-src', null,
       h('div.lab-src__b', null,
         h('span.lab-src__t', null, h('span', { text: SRC_LABEL[L.kind] ?? 'Ledger' }), tag),
-        h('span.lab-src__s', { text: `${L.label ? `${L.label} · ` : ''}${L.plan.actions.length} actions · ${span}` }),
+        h('span.lab-src__s', { text: `${L.label ? `${L.label} · ` : ''}${L.plan.actions.length} payment actions${Number.isFinite(L.integrity?.entries) && L.integrity.entries !== L.plan.actions.length ? ` of ${L.integrity.entries} entries` : ''} · ${span}` }),
         h('span.lab-src__s', { text: `${c.exact} exact · ${c.approximate} approximate · ${c.kept} kept as recorded` })),
       button({ text: 'Change', kind: 'ghost', size: 'm', onClick: () => { S.ledger = null; S.run = null; render(); } }));
   }

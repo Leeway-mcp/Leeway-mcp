@@ -82,8 +82,8 @@ try {
 
   // ---------------------------------------------------------------- the sample, replayed
   await p.ev(tapText('.scr-lab button', 'Try it on a sample ledger'));
-  check('sample: written on the phone, labelled Sample, with its actions counted', await p.until(`/Sample ledger/.test(${text}) && /\\d+ actions/.test(${text}) && /exact · \\d+ approximate/.test(${text})`, 15000));
-  check('sample: a first draft and the sample\'s own policy as "your policy now"', await p.ev(`/\\$5 a payment · \\$25 a day/.test(${text}) && /Sample policy: \\$10 a payment, \\$60 a day/.test(${text})`));
+  check('sample: written on the phone, labelled Sample, with its actions counted out of its entries (F8: "N payment actions of M entries")', await p.until(`/Sample ledger/.test(${text}) && /\\d+ payment actions of \\d+ entries/.test(${text}) && /exact · \\d+ approximate/.test(${text})`, 15000));
+  check('sample: a first draft and the sample\'s own policy as "your policy now"', await p.ev(`/\\$5 a payment · \\$25 a day/.test(${text}) && /Sample policy: \\$10 a payment, \\$50 a day/.test(${text})`));
   await p.shot('03-sample-policies');
   const t0 = Date.now();
   await p.ev(tapText('.scr-lab button', 'Replay '));
@@ -164,7 +164,7 @@ try {
   await p.ev(tapText('.scr-lab button', 'Change'));
   await p.until(`/Open ledger\\.jsonl/.test(${text})`);
   await setFile(p, ledgerFile);
-  check('ledger.jsonl from a file: verified on the phone', await p.until(`/Ledger file/.test(${text}) && /Verified/.test(${text}) && /ledger\\.jsonl · \\d+ actions/.test(${text})`, 10000));
+  check('ledger.jsonl from a file: verified on the phone', await p.until(`/Ledger file/.test(${text}) && /Verified/.test(${text}) && /ledger\\.jsonl · \\d+ payment actions/.test(${text})`, 10000));
   await p.shot('16-ledger-file');
   await p.ev(tapText('.scr-lab button', 'Change'));
   await p.until(`/Open ledger\\.jsonl/.test(${text})`);

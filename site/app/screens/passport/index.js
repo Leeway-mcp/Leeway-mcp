@@ -260,7 +260,7 @@ export function mount(root, ctx = {}) {
       return;
     }
     frame([head, hero,
-      sample ? h('p.pp-note.pp-sample', { text: `Sample: a test passport signed with throwaway keys (Leeway's passport test vectors), checked as of ${SAMPLE_AT.slice(0, 10)}. It belongs to no real agent. Yours comes from \`leeway-mcp passport issue\` on your machine.` }) : null,
+      sample ? h('p.pp-note.pp-sample', { text: `Sample: the sample Research agent's passport (the same limits as the Console preview), signed with a throwaway key, checked as of ${SAMPLE_AT.slice(0, 10)}. It belongs to no real agent. Yours comes from \`leeway-mcp passport issue\` on your machine.` }) : null,
       cardEl(r),
       !sample && r.consoleNote ? h('p.pp-note', { text: r.consoleNote }) : null,
       section('Owner key'), sample ? kv([{ label: 'Fingerprint', value: core.shortFingerprint(SAMPLE_FINGERPRINT) }, { label: 'Pinned', value: 'Not for a sample' }]) : ownerEl(r, recheck),

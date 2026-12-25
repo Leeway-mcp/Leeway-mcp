@@ -6,6 +6,9 @@
 import { newKeys, seal, machineOpen, machineCheckDecision, machineCheckStop, openFromMachine, makeCommit, openNonce, makeReveal, makeConfirm, terminalCode, confirmTag, pairTranscript, newPinSecret, fingerprintOf, randomB64u, PAIR_PV } from './protocol.js';
 
 import { HELD_SAMPLE as H, heldReason, heldSummary } from './sample.js';
+import { SAMPLE_WORLD as W } from '../../core/sample-world.js';
+
+const money = (n) => `$${Number(n).toFixed(2)}`;
 
 export const DEMO_PIN = '246810';
 const MIN = 60_000;
@@ -24,20 +27,20 @@ function samples(now) {
     },
     {
       id: 'D3M0F6E5D4C3B2A1', kind: 'tx', chain: 'base', summary: 'Send 25 USDC to 0x8f3C…a91E (first payment to this address)',
-      value_usd: 25, counterparty: '0x8f3C5bD0c4e2A9f1b7D6e3c2A1f0e9D8c7B6a91E', reasons: ['$25.00 is above the per-payment limit of $10.00', 'a recipient this agent has never paid'],
+      value_usd: 25, counterparty: '0x8f3C5bD0c4e2A9f1b7D6e3c2A1f0e9D8c7B6a91E', reasons: [`$25.00 is above the per-payment limit of ${money(W.perPaymentUsd)}`, 'a recipient this agent has never paid'],
       details: { out: [{ amount: '25', symbol: 'USDC', value_usd: 25 }], warnings: ['new recipient'], risk: 'new recipient: no earlier payment from this install' },
-      agent_id: 'ops', agent_name: 'Ops agent', session_host: null, sessions: [],
+      agent_id: W.agents.ops.id, agent_name: W.agents.ops.name, session_host: null, sessions: [],
       created_at: iso(now - 30_000), expires_at: iso(now + 14 * MIN), params_hash: 'demo', c: 'demo', can_approve: true, why_not: null,
     },
   ];
 }
-// the daily limit left in its reason is the preview's own number at the moment it arrives (50 minus what was spent)
-const LATER = (now, leftUsd = 37.6) => ({
+// the daily limit left in its reason is the preview's own number at the moment it arrives (the limit minus what was spent)
+const LATER = (now, leftUsd = W.dailyLimitUsd - 12.4) => ({
   id: 'D3M09A8B7C6D5E4F', kind: 'proxy_mcp', chain: 'base', summary: 'Tool call "buy_credits" on mcp.tools.example: 120 credits',
   value_usd: 120, counterparty: 'mcp.tools.example', reasons: [`$120.00 is above the daily limit left ($${Math.max(0, leftUsd).toFixed(2)})`],
   details: { arguments: '{"credits":120,"plan":"pro"}', warnings: ['spends more than what is left today'], risk: null },
-  agent_id: 'ops', agent_name: 'Ops agent', session_host: null, sessions: [],
-  created_at: iso(now), expires_at: iso(now + 15 * MIN), params_hash: 'demo', c: 'demo', can_approve: false, why_not: 'above the phone approval cap of $50.00: approve it in your terminal',
+  agent_id: W.agents.ops.id, agent_name: W.agents.ops.name, session_host: null, sessions: [],
+  created_at: iso(now), expires_at: iso(now + 15 * MIN), params_hash: 'demo', c: 'demo', can_approve: false, why_not: `above the phone approval cap of ${money(W.phoneApproveMaxUsd)}: approve it in your terminal`,
 });
 
 /**
@@ -72,7 +75,7 @@ export async function createDemo({ onEnv, onStatus, onRefused, label = 'This pho
   let t0 = now();
   const st = {
     pending: samples(t0), recent: [
-      { id: 'D3M0112233445566', status: 'used', decided_by: 'telegram', summary: 'Pay 0.40 USDC to api.weather.example (session)', value_usd: 0.4 },
+      { id: 'D3M0112233445566', status: 'used', decided_by: 'telegram', summary: `Pay 0.40 USDC to ${W.merchants.weather} (session)`, value_usd: 0.4 },
       { id: 'D3M0665544332211', status: 'denied', decided_by: 'cli', summary: 'Swap 300 USDC for an unknown token on a new pool', value_usd: 300 },
       { id: 'D3M0778899AABBCC', status: 'expired', decided_by: null, summary: 'Pay 15.00 USDC to files.example', value_usd: 15 },
     ],
@@ -85,10 +88,10 @@ export async function createDemo({ onEnv, onStatus, onRefused, label = 'This pho
     st.pending = st.pending.filter((a) => Date.parse(a.expires_at) > t || (st.recent.unshift({ id: a.id, status: 'expired', decided_by: null, summary: a.summary, value_usd: a.value_usd }), false));
     return {
       kind: 'state', generated_at: t, machine: { id: machine.id, label: 'Demo Leeway', version: 'demo' },
-      console: { mode: 'full', approve_max_usd: 50, use_min: 15, device: { id: device.id, label }, pin_tries_left: devices.get(device.id).tries },
+      console: { mode: 'full', approve_max_usd: W.phoneApproveMaxUsd, use_min: 15, device: { id: device.id, label }, pin_tries_left: devices.get(device.id).tries },
       stop: st.stop, ledger: { ok: true, entries: 1284 + st.count, error: null }, trust: { label: 'confirmed', probation: false },
-      today: { spent_usd: st.spent, daily_limit_usd: 50, per_tx_limit_usd: 10, left_usd: Math.max(0, 50 - st.spent), count: st.count },
-      sessions: [{ id: 'S-demo-1', merchants: ['api.weather.example', 'data.example'], budget_usd: 5, left_usd: 1.6, per_payment_usd: 0.5, payments_left: 4, expires_at: iso(t0 + 95 * MIN), agent_id: 'research' }],
+      today: { spent_usd: st.spent, daily_limit_usd: W.dailyLimitUsd, per_tx_limit_usd: W.perPaymentUsd, left_usd: Math.max(0, W.dailyLimitUsd - st.spent), count: st.count },
+      sessions: [{ id: 'S-demo-1', merchants: [W.merchants.weather, W.merchants.data], budget_usd: 5, left_usd: 1.6, per_payment_usd: 0.5, payments_left: 4, expires_at: iso(t0 + 95 * MIN), agent_id: W.agents.research.id }],
       pending: st.pending, recent: st.recent.slice(0, 20),
     };
   };
@@ -128,7 +131,7 @@ export async function createDemo({ onEnv, onStatus, onRefused, label = 'This pho
     dev.tries = 5;
     st.pending = st.pending.filter((x) => x !== a);
     st.recent.unshift({ id: a.id, status: d.decision === 'approve' ? 'approved' : 'denied', decided_by: `console:${device.id.slice(0, 8)}`, summary: a.summary, value_usd: a.value_usd });
-    if (d.decision === 'approve' && a.value_usd <= 50) { st.spent = Math.round((st.spent + a.value_usd) * 100) / 100; st.count += 1; }
+    if (d.decision === 'approve' && a.value_usd <= W.phoneApproveMaxUsd) { st.spent = Math.round((st.spent + a.value_usd) * 100) / 100; st.count += 1; }
     await result(env.n, 'decision', true, 'ok', d.decision === 'approve' ? 'Approved. Your agent can run it once, within 15 minutes.' : 'Denied. Your agent was told no.', { approval: { id: a.id, status: d.decision === 'approve' ? 'approved' : 'denied' } });
     return pushState();
   }
@@ -140,7 +143,7 @@ export async function createDemo({ onEnv, onStatus, onRefused, label = 'This pho
       onStatus?.({ relay: 'ok', online: true, stateAt: now() });
       setTimeout(() => { if (!stopped) pushState(); }, 350);
       // a third request arrives a little later, so the inbox moves on its own
-      timer = setTimeout(async () => { if (stopped || st.later) return; st.later = true; st.pending.push(LATER(now(), 50 - st.spent)); await pushState(); onStatus?.({ relay: 'ok', online: true, stateAt: now(), arrived: true }); }, 9000);
+      timer = setTimeout(async () => { if (stopped || st.later) return; st.later = true; st.pending.push(LATER(now(), W.dailyLimitUsd - st.spent)); await pushState(); onStatus?.({ relay: 'ok', online: true, stateAt: now(), arrived: true }); }, 9000);
     },
     stop() { stopped = true; clearTimeout(timer); },
     poke() {},

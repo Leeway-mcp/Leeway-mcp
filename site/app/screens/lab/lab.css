@@ -19,7 +19,7 @@
 .scr-lab .lab-src { display: flex; align-items: center; gap: var(--lw-s3); padding: 10px 12px 10px 16px; border-radius: var(--lw-r-m); border: 1px solid var(--lw-line-2); background: var(--lw-ink-2); }
 .scr-lab .lab-src__b { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .scr-lab .lab-src__t { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14.5px; }
-.scr-lab .lab-src__s { color: var(--lw-mute); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scr-lab .lab-src__s { color: var(--lw-mute); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
 .scr-lab .lab-pols { display: grid; gap: var(--lw-s3); }
 .scr-lab .lab-pol__b { display: grid; gap: 3px; }
 .scr-lab .lab-pol__t { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
