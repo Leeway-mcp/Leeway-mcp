@@ -22,6 +22,7 @@
 //   leeway-mcp grant propose <counterparty> <usd> <hours> | session propose ... | grant approve|deny|withdraw|revoke <id> | grant proposals
 //                                    --as <approver> [--server <url>]   distributed-team grants (LEEWAY_TEAM_GRANTS=preview)
 //   leeway-mcp radar [--days 7] [--json]   spend radar: analytics and anomaly alerts from the verified ledger
+//   leeway-mcp digest preview [--json] | send-now [--force]   Leeway Week: the weekly owner digest (docs/DIGEST.md)
 //   leeway-mcp stop [--reason <text>] [--for 30m|2h|1d] | stop --status [--json] | resume   the stop switch: anyone may stop
 //                                    every spend in every process on this ledger; only the owner resumes (docs/STOP.md)
 //   leeway-mcp watch [--json] [--since 2h|today|all] [--no-color] [--no-follow]   live, read-only view of the decisions
@@ -153,6 +154,7 @@ import { configErrors, mcpAppsSetting } from './config.js';
 import { elicitSetting, elicitStartupProblem } from './elicit.js';
 import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
+import { startDigest } from './digest.js';
 import { startResumeNotifier } from './resumenotify.js';
 import { startBreakerAlerts } from './breakeralert.js';
 import { startAllowanceAlerts } from './allowancealerts.js';
@@ -169,7 +171,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | try --gateway [--fast] [--json] [--keep] | setup [--project <dir>] | init [--template <name> [--dry-run] [--yes]] | template list [--json]|show <name> [--json]|apply <name> [--dry-run] [--yes] [--loosen] [--json] | init-wallet | key status [--json]|import --from-file <path> [--delete-source]|export --to-file <path>|remove | approvals [<id>] | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | stop [--reason <text>] [--for 30m|2h|1d]|--status [--json] | resume | watch [--json] [--since 2h|today|all] [--no-color] [--no-follow] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|accept-reset [--key-file <file>]|acknowledge-setup [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|rotate [--json]|join --out <file> [--force] [--json]|anchor [--seq N] [--chain <name>] [--to 0x..] [--record|--tx <hash>|--send [--mainnet] [--approval <id>]] [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | gateway | upstream list [--json]|add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--no-pin] [--replace]|remove <name>|adopt [<name>...]|test [<name>] [--json] [--stderr] [--accept-schema]|presets [list|show <name>|apply <name> [--name <upstream>] [--via stdio|http] [--replace [--confirm-unverified]]]|report [--days N] [--json] | doctor [--health] | isolate [--mode docker|user] [--client claude-code|cursor|vscode|windsurf] [--config <file>] [--name <entry>] [--port 3333] [--dir <dir>] [--image <ref>|--build [--i-know]] [--package <npm spec>] [--node <path>] [--carry-owner] [--force] [--dry-run] [--yes] | isolate --undo [--dry-run] [--yes] [--force] | allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]... [--max-requests 200] [--json] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | merchant init|sign|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | try --gateway [--fast] [--json] [--keep] | setup [--project <dir>] | init [--template <name> [--dry-run] [--yes]] | template list [--json]|show <name> [--json]|apply <name> [--dry-run] [--yes] [--loosen] [--json] | init-wallet | key status [--json]|import --from-file <path> [--delete-source]|export --to-file <path>|remove | approvals [<id>] | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | digest preview [--json]|send-now [--force] [--json] | stop [--reason <text>] [--for 30m|2h|1d]|--status [--json] | resume | watch [--json] [--since 2h|today|all] [--no-color] [--no-follow] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|accept-reset [--key-file <file>]|acknowledge-setup [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|rotate [--json]|join --out <file> [--force] [--json]|anchor [--seq N] [--chain <name>] [--to 0x..] [--record|--tx <hash>|--send [--mainnet] [--approval <id>]] [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | gateway | upstream list [--json]|add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--no-pin] [--replace]|remove <name>|adopt [<name>...]|test [<name>] [--json] [--stderr] [--accept-schema]|presets [list|show <name>|apply <name> [--name <upstream>] [--via stdio|http] [--replace [--confirm-unverified]]]|report [--days N] [--json] | doctor [--health] | isolate [--mode docker|user] [--client claude-code|cursor|vscode|windsurf] [--config <file>] [--name <entry>] [--port 3333] [--dir <dir>] [--image <ref>|--build [--i-know]] [--package <npm spec>] [--node <path>] [--carry-owner] [--force] [--dry-run] [--yes] | isolate --undo [--dry-run] [--yes] [--force] | allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]... [--max-requests 200] [--json] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | merchant init|sign|keys|verify | --version]';
 const TEAM_SIGN_USAGE = [
   'usage: leeway-mcp team sign [--entry <ledger entry>]',
   '  owner only, in your own terminal: when the team roster chain does not verify (`leeway-mcp team log`, `doctor`), records',
@@ -209,7 +211,7 @@ const sessionUsage = () => [
   ...(teamGrantsEnabled() ? TEAM_GRANT_USAGE.session.split(' | ').map((a) => `       leeway-mcp ${a}`) : []),
   `merchant: api.example.com, api.example.com:8443 or *.api.example.com; max $${Math.min(policy.grantMaxUsd, policy.hardCapUsd)}, ${policy.sessionMaxHours}h`,
 ].join('\n');
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'template', 'init-wallet', 'key', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'isolate', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'template', 'init-wallet', 'key', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'digest', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'policy', 'replay', 'verified', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'isolate', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(1);
@@ -242,7 +244,7 @@ const SERVER_CMDS = ['stdio', 'http', 'proxy', 'firewall', 'gateway'];
 // `mandate` (issue signs, revoke takes authority away; `mandate verify` stays verifyOnly) and `upstream` (add and remove sign
 // upstreams.json) sign with the owner key: the anchored one, like the other owner commands
 // `key` (export and remove ask the owner: the anchored owner key)
-const OWNER_STATE_CLI = ['key', 'approve', 'deny', 'approvals', 'grant', 'grants', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'team', 'ledger', 'passkey', 'verified', 'owner-key', 'decisions', 'mandate', 'mandates', 'upstream', 'stop', 'resume'];
+const OWNER_STATE_CLI = ['key', 'approve', 'deny', 'approvals', 'grant', 'grants', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'team', 'ledger', 'passkey', 'verified', 'owner-key', 'decisions', 'mandate', 'mandates', 'upstream', 'stop', 'resume', 'digest'];
 let ownerEval = null;
 if (SERVER_CMDS.includes(cmd)) {
   // read only here: a server that then refuses to start on its own settings writes nothing (hands-on re-review P3-3);
@@ -781,6 +783,32 @@ switch (cmd) {
     }
     break;
   }
+  case 'digest': {
+    // Leeway Week (digest.js, docs/DIGEST.md): preview prints the digest of the 7 whole UTC days before today, as the owner
+    // chat would get it; send-now sends it to the Telegram owner chat at once (once per week: --force sends it again)
+    const D = await import('./digest.js');
+    const sub = argv[argv.indexOf('digest') + 1];
+    if (configErrors.length) { console.error(`[leeway-mcp] the configuration is invalid:\n  ${configErrors.map(printable).join('\n  ')}`); process.exit(1); }
+    if (sub === 'preview') {
+      const d = D.composeDigest({ end: Date.now() });
+      const r = D.renderDigest(d);
+      if (argv.includes('--json')) console.log(JSON.stringify({ digest: d, html: r.html, keyboard: r.keyboard }, null, 2));
+      else {
+        process.stdout.write(`${D.plainDigest(r.html)}\n`);
+        if (r.keyboard.length) console.log(`[button] ${r.keyboard[0][0].text} -> ${r.keyboard[0][0].url ?? r.keyboard[0][0].web_app?.url}`);
+        console.log(`\n(preview only: nothing was sent. ${D.digestConfig.mode === 'weekly' ? `Sent ${D.digestConfig.dayName} ${String(D.digestConfig.hour).padStart(2, '0')}:00 UTC` : 'Weekly sending is off: LEEWAY_TELEGRAM_DIGEST=weekly turns it on'})`);
+      }
+      process.exitCode = d.ok ? 0 : 1;
+    } else if (sub === 'send-now') {
+      const { telegramEnabled } = await import('./telegram.js');
+      if (!telegramEnabled) { console.error('no Telegram owner chat: set LEEWAY_TELEGRAM_BOT_TOKEN and LEEWAY_TELEGRAM_CHAT_ID (or run `leeway-mcp digest preview`)'); process.exit(1); }
+      const r = await D.deliverWeek({ end: Date.now(), by: 'send-now', force: argv.includes('--force') });
+      if (argv.includes('--json')) console.log(JSON.stringify({ status: r.status, key: r.key, ...(r.reason && { reason: r.reason }), ...(r.messageId && { messageId: r.messageId }) }));
+      else console.log(r.status === 'sent' ? `sent: Leeway Week ${r.digest?.period?.label ?? r.key} to the Telegram owner chat` : r.status === 'skipped' ? `not sent: ${r.reason} (--force sends it again)` : 'not sent: Telegram did not take the message (check the network, the bot token and the owner chat; `leeway-mcp doctor`)');
+      process.exitCode = r.status === 'sent' ? 0 : r.status === 'skipped' ? 0 : 1;
+    } else { console.error('usage: leeway-mcp digest preview [--json] | send-now [--force] [--json]'); process.exit(1); }
+    break;
+  }
   case 'stop': {
     // the stop switch (docs/STOP.md): anyone may stop (it only tightens), so no passphrase is asked; every process that
     // shares this ledger refuses every spend at its next decision. --status shows the stop in force (exit 3 while stopped)
@@ -1248,6 +1276,7 @@ switch (cmd) {
     bookLapsedReservations();
     startTelegramPolling(); startResumeNotifier();
     startRadar();
+    startDigest(); // the weekly owner digest (digest.js): only with LEEWAY_TELEGRAM_DIGEST=weekly and a Telegram owner chat
     startBreakerAlerts(); // the circuit breaker's owner message (docs/BREAKER.md); nothing when LEEWAY_BREAKER is off
     startAllowanceAlerts(); // allowance alerts (allowancealerts.js): only with LEEWAY_ALLOWANCE_ALERTS=on
     await startStdioDecisions();
@@ -2310,6 +2339,7 @@ switch (cmd) {
     bookLapsedReservations();
     startTelegramPolling(); startResumeNotifier();
     startRadar();
+    startDigest(); // the weekly owner digest (digest.js): only with LEEWAY_TELEGRAM_DIGEST=weekly and a Telegram owner chat
     startBreakerAlerts(); // the circuit breaker's owner message (docs/BREAKER.md); nothing when LEEWAY_BREAKER is off
     startAllowanceAlerts(); // allowance alerts (allowancealerts.js): only with LEEWAY_ALLOWANCE_ALERTS=on
     await startStdioDecisions();
@@ -2485,6 +2515,7 @@ async function serveHttp() {
   bookLapsedReservations(); // as in stdio mode
   startTelegramPolling(); startResumeNotifier();
   startRadar();
+  startDigest(); // the weekly owner digest (digest.js): only with LEEWAY_TELEGRAM_DIGEST=weekly and a Telegram owner chat
   startBreakerAlerts(); // the circuit breaker's owner message (docs/BREAKER.md); nothing when LEEWAY_BREAKER is off
   startAllowanceAlerts(); // allowance alerts (allowancealerts.js): only with LEEWAY_ALLOWANCE_ALERTS=on
   banner(`http://${host}:${port}/mcp`);

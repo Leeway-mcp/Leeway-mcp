@@ -12,7 +12,8 @@
 //     breaker (breaker.js) likewise: LEEWAY_BREAKER only on, its counts and amounts only lower, its windows only longer,
 //     LEEWAY_BREAKER_SIGNALS only adds to a list the environment set (unset is every signal); allowance alerts
 //     (LEEWAY_ALLOWANCE_ALERTS) can only be turned on, their interval only lowered, their rate, window and request budget
-//     only raised; REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
+//     only raised; the weekly owner digest (LEEWAY_TELEGRAM_DIGEST) can only be turned on, its day and hour fill in, and
+//     the Mini App URL its button opens (LEEWAY_MINIAPP_URL) is env-only; REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
 //     EQ_MARKET_HOURS_ONLY can only be turned on, EXECUTION only off; execution chains and the contract
 //     allowlist are intersected with the environment (or default), the denylist is a union, counterparty
 //     budgets take the lower value per name; a profile or merchant allowlist (narrowing by nature) fills in
@@ -209,8 +210,9 @@ const UNION = ['LEEWAY_RADAR_PAUSE_ON', 'LEEWAY_RADAR_QUIET_HOURS_UTC'];
 const OFF_WORDS = ['off', 'false', '0', 'no'];
 // LEEWAY_UNATTENDED=deny (execute.js) refuses what would wait for a human: a file may turn it on, never off
 // LEEWAY_ALLOWANCE_ALERTS (allowancealerts.js) only adds messages: a file may turn it on, never off
-const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on', LEEWAY_UNATTENDED: 'deny', LEEWAY_BREAKER: 'on', LEEWAY_ALLOWANCE_ALERTS: 'on' };
-const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_CHAIN']; // unset = widest (or neutral), so any value narrows (the radar digest only adds a message)
+// LEEWAY_TELEGRAM_DIGEST (digest.js, the weekly owner digest) only adds a message to the owner chat: a file may turn it on
+const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on', LEEWAY_UNATTENDED: 'deny', LEEWAY_BREAKER: 'on', LEEWAY_ALLOWANCE_ALERTS: 'on', LEEWAY_TELEGRAM_DIGEST: 'weekly' };
+const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_TELEGRAM_DIGEST_DAY', 'LEEWAY_TELEGRAM_DIGEST_UTC_HOUR', 'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_CHAIN']; // unset = widest (or neutral), so any value narrows (the radar and weekly digests only add a message)
 // Firewall signature modes, strictest first: an untrusted file may only move toward the front
 // LEEWAY_NEW_RECIPIENT (policy.js): deny is stricter than approve, approve than off
 const TIGHT_ENUM = { LEEWAY_PROXY_PERSONAL_SIGN: ['refuse', 'approve'], LEEWAY_PROXY_TYPED_DATA: ['refuse', 'approve'], LEEWAY_NEW_RECIPIENT: ['deny', 'approve', 'off'] };
@@ -251,6 +253,8 @@ export const CHANNEL_ENV_ONLY = {
   LEEWAY_AGENT_UID: 'the agent OS user id tells doctor whom the decision-link secret must be hidden from (a file could silence that warning)',
   LEEWAY_PASSKEY: 'passkey approvals (preview) add a way to approve from a decision link: only the environment turns them on',
   LEEWAY_PASSKEYS: 'the passkey store decides which passkeys may approve',
+  // the weekly digest's "Open in app" button (digest.js) points there: a changed URL could send the owner to another page
+  LEEWAY_MINIAPP_URL: 'the Mini App URL decides where the owner chat\'s "Open in app" button points',
 };
 Object.assign(ENV_ONLY, Object.fromEntries(Object.entries(CHANNEL_ENV_ONLY).map(([k, why]) => [k, `${why}: set it in the environment (approval channels are env-only)`])));
 const NUM_RE = /^[+]?(\d+(\.\d*)?|\.\d+)$/;
@@ -282,6 +286,8 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SP_CHAIN', 'LEEWAY_SP_DAYS', 'LEEWAY_SP_FALLBACK', 'LEEWAY_SP_FILE', 'LEEWAY_SP_PERIOD', 'LEEWAY_SP_PERMIT_URL',
   'LEEWAY_SP_RENEW_HOURS', 'LEEWAY_SP_RPC', 'LEEWAY_SP_SPENDER', 'LEEWAY_SP_TOKEN', 'LEEWAY_STRICT_CONTRACT_CALLS',
   'LEEWAY_TELEGRAM_BOT_TOKEN', 'LEEWAY_TELEGRAM_CHAT_ID', 'LEEWAY_TELEGRAM_SESSION_HOURS', 'LEEWAY_TELEGRAM_SESSION_USD', 'LEEWAY_TOOLS',
+  // the weekly owner digest (digest.js): on-only and fill-in in an untrusted file; the Mini App URL is env-only (CHANNEL_ENV_ONLY)
+  'LEEWAY_TELEGRAM_DIGEST', 'LEEWAY_TELEGRAM_DIGEST_DAY', 'LEEWAY_TELEGRAM_DIGEST_UTC_HOUR', 'LEEWAY_MINIAPP_URL',
   'LEEWAY_VERIFIED_DIR', 'LEEWAY_APPROVERS', 'LEEWAY_APPROVERS_FILE', 'LEEWAY_QUORUM', 'LEEWAY_QUORUM_DENY_VETO', 'LEEWAY_MCP_APPS', 'LEEWAY_ELICIT', 'LEEWAY_X402_INDEX', 'LEEWAY_X402_INDEX_PUBKEY', 'LEEWAY_X402_ALLOW_LOOPBACK', 'LEEWAY_TEAM_SERVER', 'LEEWAY_TEAM_GRANTS', 'LEEWAY_VERIFIED_ISSUER_KEY_FILE',
   // approval channels and decision links (notify.js, decisions.js, outbound.js): env-only (CHANNEL_ENV_ONLY), the link lifetime only lowers
   'LEEWAY_SLACK_WEBHOOK_URL', 'LEEWAY_SLACK_BOT_TOKEN', 'LEEWAY_SLACK_CHANNEL', 'LEEWAY_SLACK_API_URL', 'LEEWAY_DISCORD_WEBHOOK_URL',
