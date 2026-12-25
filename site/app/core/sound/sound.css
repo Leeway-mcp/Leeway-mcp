@@ -1,0 +1,130 @@
+/* Leeway Mini App sound controls (core/sound/ui.js). Everything is scoped under .lw-sound*. Reads the design tokens
+   (ds/tokens.css) when present, else the same values as literals, so it also works in the legacy app and the dev board. */
+.lw-sound, .lw-sound-mute, .lw-sound-sheet, .lw-sound-fab {
+  --s-ink: var(--lw-ink, #07070b); --s-ink-3: var(--lw-ink-3, #13131c); --s-ink-4: var(--lw-ink-4, #1b1b26);
+  --s-fg: var(--lw-fg, #f4f3f7); --s-fg-2: var(--lw-fg-2, #cbcad4); --s-mute: var(--lw-mute, #9b9aa8); --s-mute-2: var(--lw-mute-2, #74737f);
+  --s-line: var(--lw-line, rgba(255, 255, 255, .07)); --s-line-2: var(--lw-line-2, rgba(255, 255, 255, .12)); --s-line-gold: var(--lw-line-gold, rgba(231, 185, 79, .32));
+  --s-gold: var(--lw-gold, #e7b94f); --s-gold-hi: var(--lw-gold-hi, #fff2c4);
+  --s-grad: var(--lw-gold-grad, linear-gradient(135deg, #fff2c4 0%, #e7b94f 45%, #8a5a17 100%));
+  --s-glass: var(--lw-glass, linear-gradient(180deg, rgba(255, 255, 255, .055), rgba(255, 255, 255, .018)));
+  --s-solid: var(--lw-glass-solid, rgba(19, 19, 28, .82));
+  --s-sans: var(--lw-sans, "Instrument Sans", ui-sans-serif, system-ui, sans-serif);
+  --s-serif: var(--lw-serif, "Instrument Serif", ui-serif, Georgia, serif);
+  --s-mono: var(--lw-mono, "JetBrains Mono", ui-monospace, Menlo, monospace);
+  --s-ease: var(--lw-ease-out, cubic-bezier(.22, 1, .36, 1));
+  --s-sheet: var(--lw-ease-sheet, cubic-bezier(.2, 1, .3, 1));
+}
+
+/* ── mute button (header) ── */
+.lw-sound-mute {
+  display: inline-grid; place-items: center; width: 40px; height: 40px; min-width: 40px; padding: 0; border-radius: 999px;
+  border: 1px solid var(--s-line-2); background: var(--s-glass), var(--s-solid); color: var(--s-gold-hi);
+  cursor: pointer; -webkit-tap-highlight-color: transparent; transition: transform 160ms var(--s-ease), border-color 160ms, color 160ms;
+}
+.lw-sound-mute:active { transform: scale(.92); }
+.lw-sound-mute:focus-visible { outline: 2px solid var(--s-gold); outline-offset: 2px; }
+.lw-sound-mute.is-muted { color: var(--s-mute); border-color: var(--s-line); }
+.lw-sound-ico { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* the legacy app's floating pair: bottom right, just above the tab bar (the screens' headers use the top right) */
+.lw-sound-fab {
+  position: fixed; z-index: 30; display: flex; gap: 6px;
+  bottom: calc(var(--lw-inset-bottom, env(safe-area-inset-bottom, 0px)) + 12px + 64px + 12px); right: calc(var(--lw-inset-right, 0px) + 16px);
+}
+body[data-screen="play"] .lw-sound-fab { opacity: .7; }
+.lw-sound-fab .lw-sound-mute { width: 36px; height: 36px; min-width: 36px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+
+/* ── settings panel ── */
+.lw-sound { display: grid; gap: 18px; font-family: var(--s-sans); color: var(--s-fg); }
+.lw-sound-grp { display: grid; gap: 2px; padding: 6px 16px 10px; border-radius: 22px; border: 1px solid var(--s-line); background: var(--s-glass), var(--s-solid); }
+.lw-sound-grp__h { margin: 10px 0 2px; font: 500 11px/1 var(--s-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--s-mute); }
+.lw-sound-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 56px; border-bottom: 1px solid var(--s-line); }
+.lw-sound-grp > :last-child { border-bottom: 0; }
+.lw-sound-row__txt { display: grid; gap: 3px; min-width: 0; }
+.lw-sound-row__t { font-size: 15px; font-weight: 550; }
+.lw-sound-row__s { font-size: 13px; color: var(--s-mute); }
+
+.lw-sound-switch {
+  position: relative; flex: none; width: 50px; height: 30px; padding: 0; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--s-line-2); background: var(--s-ink-4); transition: background 220ms var(--s-ease), border-color 220ms;
+  -webkit-tap-highlight-color: transparent;
+}
+.lw-sound-switch__knob {
+  position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--s-fg-2);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .5); transition: transform 280ms cubic-bezier(.34, 1.5, .64, 1), background 220ms;
+}
+.lw-sound-switch.is-on { background: var(--s-grad); border-color: var(--s-line-gold); }
+.lw-sound-switch.is-on .lw-sound-switch__knob { transform: translateX(20px); background: #1a1204; }
+.lw-sound-switch:focus-visible { outline: 2px solid var(--s-gold); outline-offset: 2px; }
+
+.lw-sound-slider { display: grid; gap: 10px; padding: 14px 0 16px; border-bottom: 1px solid var(--s-line); }
+.lw-sound-slider__top { display: flex; justify-content: space-between; font-size: 13px; color: var(--s-fg-2); }
+.lw-sound-slider__v { font: 500 12px/1.2 var(--s-mono); color: var(--s-gold-hi); font-variant-numeric: tabular-nums; }
+.lw-sound-range {
+  --v: 50%; width: 100%; height: 28px; margin: 0; background: transparent; cursor: pointer; -webkit-appearance: none; appearance: none;
+}
+.lw-sound-range::-webkit-slider-runnable-track { height: 6px; border-radius: 999px; background: linear-gradient(90deg, var(--s-gold) 0 var(--v), var(--s-ink-4) var(--v) 100%); }
+.lw-sound-range::-moz-range-track { height: 6px; border-radius: 999px; background: var(--s-ink-4); }
+.lw-sound-range::-moz-range-progress { height: 6px; border-radius: 999px; background: var(--s-gold); }
+.lw-sound-range::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; margin-top: -9px; border-radius: 50%; background: var(--s-gold-hi); border: 0; box-shadow: 0 0 0 4px rgba(231, 185, 79, .18), 0 4px 10px rgba(0, 0, 0, .6); }
+.lw-sound-range::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; background: var(--s-gold-hi); border: 0; box-shadow: 0 0 0 4px rgba(231, 185, 79, .18); }
+.lw-sound-range:disabled { opacity: .35; cursor: default; }
+.lw-sound-range:focus-visible { outline: 2px solid var(--s-gold); outline-offset: 4px; border-radius: 6px; }
+
+.lw-sound-moods { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 14px 0 8px; }
+.lw-sound-mood {
+  position: relative; display: grid; align-content: start; gap: 4px; min-height: 92px; padding: 12px 10px; text-align: left;
+  border-radius: 16px; border: 1px solid var(--s-line); background: var(--s-ink-3); color: var(--s-fg); cursor: pointer;
+  font: inherit; -webkit-tap-highlight-color: transparent; transition: border-color 220ms, background 220ms, transform 160ms var(--s-ease);
+}
+.lw-sound-mood:active { transform: scale(.97); }
+.lw-sound-mood__t { font-family: var(--s-serif); font-style: italic; font-size: 19px; line-height: 1.05; }
+.lw-sound-mood__s { font-size: 11.5px; line-height: 1.3; color: var(--s-mute); }
+.lw-sound-mood.is-on { border-color: var(--s-line-gold); background: radial-gradient(120% 90% at 0% 0%, rgba(231, 185, 79, .16), transparent 60%), var(--s-ink-3); }
+.lw-sound-mood.is-on .lw-sound-mood__t { color: var(--s-gold-hi); }
+.lw-sound-mood:focus-visible { outline: 2px solid var(--s-gold); outline-offset: 2px; }
+/* three bars that breathe while the mood plays */
+.lw-sound-mood__eq { position: absolute; right: 10px; top: 12px; width: 14px; height: 12px; opacity: 0; transition: opacity 300ms;
+  background: linear-gradient(var(--s-gold), var(--s-gold)) 0 100% / 3px 40% no-repeat, linear-gradient(var(--s-gold), var(--s-gold)) 5px 100% / 3px 80% no-repeat, linear-gradient(var(--s-gold), var(--s-gold)) 10px 100% / 3px 55% no-repeat; }
+.lw-sound-mood.is-playing .lw-sound-mood__eq { opacity: .9; animation: lw-sound-eq 2.4s ease-in-out infinite; }
+@keyframes lw-sound-eq {
+  0%, 100% { background-size: 3px 40%, 3px 80%, 3px 55%; }
+  33% { background-size: 3px 85%, 3px 45%, 3px 70%; }
+  66% { background-size: 3px 55%, 3px 65%, 3px 35%; }
+}
+.lw-sound-note { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--s-mute-2); text-align: center; }
+.lw-sound-note--muted { color: var(--s-gold-hi); padding: 10px 14px; border-radius: 14px; border: 1px solid var(--s-line-gold); background: rgba(231, 185, 79, .07); }
+.lw-sound.is-muted .lw-sound-grp { opacity: .55; }
+
+/* ── the self-contained sheet (legacy app, dev board) ── */
+.lw-sound-sheet { position: fixed; inset: 0; z-index: 80; pointer-events: none; }
+.lw-sound-sheet__scrim { position: absolute; inset: 0; background: rgba(3, 3, 6, .62); opacity: 0; transition: opacity 260ms; }
+.lw-sound-sheet__panel {
+  position: absolute; left: 0; right: 0; bottom: 0; max-height: 88vh; overflow: auto; padding: 8px 16px calc(var(--lw-inset-bottom, env(safe-area-inset-bottom, 0px)) + 22px);
+  border-radius: 28px 28px 0 0; border-top: 1px solid var(--s-line-2); background: linear-gradient(180deg, #13131c, #0b0b11);
+  box-shadow: 0 -30px 70px -24px rgba(0, 0, 0, .95); transform: translateY(104%); transition: transform 480ms var(--s-sheet);
+}
+.lw-sound-sheet__panel::before { content: ""; display: block; width: 40px; height: 4px; margin: 2px auto 10px; border-radius: 4px; background: var(--s-line-2); }
+.lw-sound-sheet.is-open { pointer-events: auto; }
+.lw-sound-sheet.is-open .lw-sound-sheet__scrim { opacity: 1; }
+.lw-sound-sheet.is-open .lw-sound-sheet__panel { transform: none; }
+.lw-sound-sheet__head { display: flex; align-items: center; justify-content: space-between; margin: 4px 2px 16px; }
+.lw-sound-sheet__title { margin: 0; font: 600 24px/1.1 var(--s-sans); color: var(--s-fg); letter-spacing: -.01em; }
+.lw-sound-serif { font-family: var(--s-serif); font-style: italic; font-weight: 400; color: var(--s-gold-hi); }
+.lw-sound-sheet__x { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--s-line-2); background: var(--s-ink-4); color: var(--s-fg-2); cursor: pointer; }
+
+@media (prefers-reduced-motion: reduce) {
+  .lw-sound-sheet__panel, .lw-sound-sheet__scrim, .lw-sound-switch__knob { transition-duration: 1ms; }
+  .lw-sound-mood.is-playing .lw-sound-mood__eq { animation: none; }
+}
+
+/* ── design pass (MIGRATION.md, integrated) ── the group heads in the label voice; switches and the chosen mood flat;
+   the mute button square-ish like the other icon buttons. */
+.lw-sound-grp__h { font: 500 12px/1.2 var(--lw-sans); letter-spacing: .005em; text-transform: none; color: var(--lw-mute); }
+.lw-sound-mute { border-radius: var(--lw-r-m); }
+.lw-sound-fab .lw-sound-mute { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lw-surface-2); }
+.lw-sound-mood.is-on { background: var(--lw-surface-3); border-color: var(--lw-line-3); }
+.lw-sound-range::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--lw-fg-2) 0 var(--v), var(--lw-surface-3) var(--v) 100%); }
+.lw-sound-range::-moz-range-progress { background: var(--lw-fg-2); }
+.lw-sound-range::-webkit-slider-thumb { background: var(--lw-fg); box-shadow: none; }
+.lw-sound-range::-moz-range-thumb { background: var(--lw-fg); box-shadow: none; }

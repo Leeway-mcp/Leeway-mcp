@@ -1,0 +1,184 @@
+/* Island (Home hero). Every rule is scoped under .scr-island. Tokens from ds/tokens.css with the same values as fallbacks. */
+.scr-island {
+  --isl-gold-hi: var(--lw-gold-hi, #fff2c4); --isl-gold: var(--lw-gold, #e7b94f); --isl-gold-lo: var(--lw-gold-lo, #8a5a17);
+  --isl-grad: linear-gradient(135deg, var(--isl-gold-hi), var(--isl-gold) 45%, var(--isl-gold-lo));
+  --isl-fg: var(--lw-fg, #f4f1ea); --isl-fg2: var(--lw-fg-2, rgba(244, 241, 234, .78)); --isl-mute: var(--lw-mute, rgba(244, 241, 234, .55));
+  --isl-ok: var(--lw-ok, #3ddc97); --isl-hold: var(--lw-hold, #f5a524); --isl-no: var(--lw-no, #ff5d5d); --isl-fire: var(--lw-ember, #ff8a3d);
+  --isl-line: var(--lw-line, rgba(255, 255, 255, .08)); --isl-line-gold: var(--lw-line-gold, rgba(231, 185, 79, .32));
+  --isl-sans: var(--lw-sans, "Instrument Sans", system-ui, sans-serif); --isl-serif: var(--lw-serif, "Instrument Serif", Georgia, serif); --isl-mono: var(--lw-mono, "JetBrains Mono", ui-monospace, monospace);
+  --isl-pad: var(--lw-pad, 20px);
+  --isl-ease: var(--lw-ease-out, cubic-bezier(.2, .9, .25, 1)); --isl-sheet: var(--lw-ease-sheet, cubic-bezier(.32, .72, 0, 1));
+  display: block; color: var(--isl-fg); font-family: var(--isl-sans); background: var(--lw-ink, #07070b);
+  -webkit-tap-highlight-color: transparent;
+}
+.scr-island .isl-hero {
+  position: relative; overflow: hidden; isolation: isolate;
+  height: clamp(460px, 74svh, 680px); min-height: 460px;
+  background: radial-gradient(120% 60% at 58% 30%, #1a1410 0%, #070a14 45%, #03050b 100%);
+  touch-action: pan-y; user-select: none; -webkit-user-select: none;
+  border-radius: 0 0 var(--lw-r-xl, 28px) var(--lw-r-xl, 28px);
+}
+.scr-island .isl-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; transition: opacity .9s var(--isl-ease); }
+.scr-island .isl-canvas--3d { opacity: 0; }
+.scr-island .isl-canvas--3d.is-on { opacity: 1; }
+.scr-island .isl-canvas--2d.is-off { opacity: 0; }
+.scr-island .isl-vignette {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg, rgba(3, 5, 11, .72) 0%, rgba(3, 5, 11, 0) 26%, rgba(3, 5, 11, 0) 70%, rgba(7, 7, 11, .85) 100%),
+    radial-gradient(130% 90% at 50% 45%, transparent 55%, rgba(0, 0, 0, .55) 100%);
+}
+
+/* top bar and title */
+.scr-island .isl-top {
+  position: absolute; left: 0; right: 0; top: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between;
+  padding: calc(var(--lw-sat, 0px) + 14px) var(--isl-pad) 0; pointer-events: none;
+}
+.scr-island .isl-brand { font-family: var(--isl-mono); font-size: 12px; letter-spacing: .32em; font-weight: 600; background: var(--isl-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.scr-island .isl-chip {
+  pointer-events: auto; display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 999px;
+  font-family: var(--isl-mono); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--isl-fg2);
+  background: rgba(10, 12, 22, .55); border: 1px solid var(--isl-line); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+.scr-island .isl-chip i { width: 6px; height: 6px; border-radius: 50%; background: var(--isl-gold); box-shadow: 0 0 10px var(--isl-gold); animation: isl-pulse 2.4s ease-in-out infinite; }
+.scr-island .isl-title { position: absolute; left: var(--isl-pad); right: var(--isl-pad); top: calc(var(--lw-sat, 0px) + 46px); z-index: 3; pointer-events: none; transition: opacity .35s var(--isl-ease), transform .45s var(--isl-ease); }
+.scr-island .isl-kicker { margin: 0; font-family: var(--isl-mono); font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--isl-mute); }
+.scr-island .isl-h1 { margin: 6px 0 0; font-weight: 600; font-size: 34px; line-height: 1; letter-spacing: -.02em; }
+.scr-island .isl-h1 em, .scr-island .isl-h2 em, .scr-island .isl-win__h em { font-family: var(--isl-serif); font-style: italic; font-weight: 400; background: var(--isl-grad); -webkit-background-clip: text; background-clip: text; color: transparent; padding-right: .06em; }
+.scr-island .isl-sub { margin: 8px 0 0; font-size: 13px; color: var(--isl-fg2); max-width: 22em; }
+.scr-island .has-win .isl-title { opacity: 0; transform: translateY(-10px); }
+
+/* lighthouse labels, placed by script (transform only) */
+.scr-island .isl-pins { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.scr-island .isl-pin {
+  position: absolute; left: 0; top: 0; pointer-events: auto; will-change: transform;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 5px 10px 5px 8px; border-radius: 999px;
+  font: 600 11px/1 var(--isl-sans); letter-spacing: .02em; color: var(--isl-fg); cursor: pointer;
+  background: rgba(12, 12, 20, .62); border: 1px solid var(--isl-line-gold); -webkit-backdrop-filter: blur(10px) saturate(1.3); backdrop-filter: blur(10px) saturate(1.3);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35); transition: opacity .25s, background .2s, border-color .2s, box-shadow .25s;
+}
+.scr-island .isl-pin::after { content: ""; position: absolute; left: 50%; bottom: -7px; width: 1px; height: 7px; background: linear-gradient(var(--isl-gold), transparent); }
+.scr-island .isl-pin::before { content: ""; position: absolute; inset: -8px -6px; } /* a 44 px tap target round a small label */
+.scr-island .isl-pin__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--isl-gold); box-shadow: 0 0 8px var(--isl-gold); }
+.scr-island .isl-pin__b { font: 600 10px/1 var(--isl-mono); padding: 3px 5px; border-radius: 6px; background: rgba(231, 185, 79, .16); color: var(--isl-gold-hi); }
+.scr-island .isl-pin__b.is-hold { background: rgba(245, 165, 36, .2); color: var(--isl-hold); }
+.scr-island .isl-pin__b.is-ok { background: rgba(61, 220, 151, .15); color: var(--isl-ok); }
+.scr-island .isl-pin__b.is-no { background: rgba(255, 93, 93, .18); color: var(--isl-no); }
+.scr-island .isl-pin.is-gate .isl-pin__dot { background: var(--isl-mute); box-shadow: none; }
+.scr-island .isl-pin.is-on { background: rgba(40, 30, 12, .8); border-color: var(--isl-gold); box-shadow: 0 0 0 3px rgba(231, 185, 79, .18), 0 8px 24px rgba(0, 0, 0, .45); }
+.scr-island .isl-pin.is-hidden { opacity: 0; pointer-events: none; }
+.scr-island .has-win .isl-pin:not(.is-on) { opacity: .55; }
+.scr-island .isl-pin:focus-visible { outline: 2px solid var(--isl-gold); outline-offset: 3px; }
+
+/* the simulation ticker */
+.scr-island .isl-ticker {
+  position: absolute; left: var(--isl-pad); right: var(--isl-pad); bottom: 16px; z-index: 3; margin: 0;
+  display: grid; grid-template-columns: auto 1fr; column-gap: 8px; row-gap: 3px; align-items: center;
+  font: 500 11px/1.3 var(--isl-mono); color: var(--isl-fg2); pointer-events: none; transition: opacity .3s, transform .4s var(--isl-ease);
+}
+.scr-island .isl-ticker b { font-size: 9px; letter-spacing: .18em; padding: 3px 6px; border-radius: 5px; color: var(--isl-gold-hi); border: 1px solid var(--isl-line-gold); }
+.scr-island .isl-ticker__t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scr-island .isl-ticker.is-bad .isl-ticker__t { color: #ffb4a6; }
+.scr-island .isl-ticker__s { grid-column: 2; font-size: 10px; color: var(--isl-mute); }
+.scr-island .has-win .isl-ticker { opacity: 0; transform: translateY(8px); }
+
+/* the window: smoked gold glass, rises from the bottom of the hero */
+.scr-island .isl-win {
+  position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 4; max-height: calc(100% - 20px - var(--lw-sat, 0px) - 64px); overflow: auto; overscroll-behavior: contain;
+  padding: 8px 16px 0; border-radius: var(--lw-r-l, 22px);
+  background: linear-gradient(180deg, rgba(28, 24, 18, .74), rgba(10, 10, 16, .86));
+  border: 1px solid var(--isl-line-gold);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .55), inset 0 1px 0 rgba(255, 242, 196, .12);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
+  transform: translateY(calc(100% + 24px)); opacity: 0; visibility: hidden;
+  transition: transform .48s var(--isl-sheet), opacity .3s, visibility 0s linear .48s;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .scr-island .isl-win { background: var(--lw-glass-solid, #13131c); } }
+.scr-island .isl-win.is-on { transform: none; opacity: 1; visibility: visible; transition: transform .48s var(--isl-sheet), opacity .25s, visibility 0s; }
+.scr-island .isl-win__grab { width: 36px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .18); margin: 0 auto 4px; }
+.scr-island .isl-win__top { display: flex; align-items: center; gap: 10px; }
+.scr-island .isl-win__ico { width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center; background: rgba(231, 185, 79, .12); border: 1px solid var(--isl-line-gold); color: var(--isl-gold-hi); flex: none; }
+.scr-island .isl-win__k { flex: 1; min-width: 0; font: 500 10px/1.2 var(--isl-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--isl-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scr-island .isl-win__nav { display: flex; gap: 0; margin: -6px -12px -6px 0; }
+.scr-island .isl-iconbtn { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; border: 0; background: transparent; color: var(--isl-fg2); cursor: pointer; }
+.scr-island .isl-iconbtn:active { background: rgba(255, 255, 255, .06); }
+.scr-island .isl-iconbtn::before { content: ""; position: absolute; }
+.scr-island .isl-win__h { margin: 6px 0 0; font-size: 24px; line-height: 1.05; font-weight: 600; letter-spacing: -.015em; }
+.scr-island .isl-win__h.is-loading { opacity: .6; }
+.scr-island .isl-win__p { margin: 6px 0 0; font-size: 13.5px; line-height: 1.42; color: var(--isl-fg2); }
+.scr-island .isl-win__rows { margin: 12px 0 0; display: grid; gap: 1px; border-radius: 14px; overflow: hidden; border: 1px solid var(--isl-line); background: var(--isl-line); }
+.scr-island .isl-win__row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 9px 12px; background: rgba(12, 12, 18, .78); }
+.scr-island .isl-win__row dt { font-size: 12px; color: var(--isl-mute); }
+.scr-island .isl-win__row dd { margin: 0; font-size: 15px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
+.scr-island .isl-win__row.is-ok dd { color: var(--isl-ok); }
+.scr-island .isl-win__row.is-hold dd { color: var(--isl-hold); }
+.scr-island .isl-win__row.is-no dd { color: var(--isl-no); }
+.scr-island .isl-win__row.is-gold dd { color: var(--isl-gold-hi); }
+.scr-island .isl-win__row.is-fire dd { color: var(--isl-fire); }
+.scr-island .isl-win__row.is-mute dd { color: var(--isl-mute); }
+.scr-island .isl-mono { font-family: var(--isl-mono); font-size: 13px !important; }
+.scr-island .isl-win__note { margin: 8px 0 0; font-size: 12px; color: var(--isl-mute); }
+.scr-island .isl-win__act {
+  position: sticky; bottom: 0; margin: 4px -16px 0; padding: 10px 16px 14px; display: grid; gap: 8px;
+  background: linear-gradient(180deg, rgba(12, 11, 16, 0), rgba(12, 11, 16, .94) 22%);
+}
+.scr-island .isl-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 0 18px; border-radius: 15px; border: 0; cursor: pointer;
+  font: 600 15px/1 var(--isl-sans); letter-spacing: .01em; transition: transform .16s var(--isl-ease), filter .16s;
+}
+.scr-island .isl-btn:active { transform: scale(.98); }
+.scr-island .isl-btn--gold { background: var(--isl-grad); color: #1a1205; box-shadow: 0 10px 26px rgba(231, 185, 79, .22), inset 0 1px 0 rgba(255, 255, 255, .5); }
+.scr-island .isl-btn--ghost { background: rgba(255, 255, 255, .04); color: var(--isl-fg); border: 1px solid var(--isl-line); min-height: 42px; font-size: 13.5px; }
+.scr-island .isl-btn:focus-visible, .scr-island .isl-iconbtn:focus-visible, .scr-island .isl-row:focus-visible { outline: 2px solid var(--isl-gold); outline-offset: 2px; }
+.scr-island .isl-ico { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* below the hero: every lighthouse as a row, straight into its screen */
+.scr-island .isl-list { padding: 22px var(--isl-pad) calc(var(--lw-tabs-h, 64px) + var(--lw-sab, 0px) + 28px); }
+.scr-island .isl-h2 { margin: 0 0 12px; font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+.scr-island .isl-rows { display: grid; gap: 8px; }
+.scr-island .isl-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 12px; text-align: left; cursor: pointer; color: var(--isl-fg);
+  border-radius: 16px; border: 1px solid var(--isl-line); background: linear-gradient(180deg, rgba(255, 255, 255, .045), rgba(255, 255, 255, .015)); font: inherit;
+  transition: background .2s, transform .16s var(--isl-ease);
+}
+.scr-island .isl-row:active { transform: scale(.99); background: rgba(255, 255, 255, .06); }
+.scr-island .isl-row__i { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; color: var(--isl-gold-hi); background: rgba(231, 185, 79, .1); border: 1px solid var(--isl-line-gold); flex: none; }
+.scr-island .isl-row__m { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.scr-island .isl-row__n { font-size: 15px; font-weight: 600; }
+.scr-island .isl-row__s { font-size: 12px; color: var(--isl-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scr-island .isl-row__c { color: var(--isl-mute); }
+.scr-island .isl-foot { margin: 16px 0 0; font-size: 12px; line-height: 1.5; color: var(--isl-mute); }
+
+@keyframes isl-pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .scr-island .isl-chip i { animation: none; }
+  .scr-island .isl-canvas, .scr-island .isl-title, .scr-island .isl-ticker, .scr-island .isl-pin, .scr-island .isl-btn, .scr-island .isl-row { transition: none; }
+  .scr-island .isl-win, .scr-island .isl-win.is-on { transform: none; transition: opacity .18s, visibility 0s linear .18s; }
+  .scr-island .isl-win.is-on { transition: opacity .18s, visibility 0s; }
+}
+@media (min-width: 720px) {
+  .scr-island .isl-hero { height: min(78vh, 720px); }
+  .scr-island .isl-win { left: auto; right: 20px; bottom: 20px; width: 380px; max-height: 80%; }
+  .scr-island .isl-h1 { font-size: 44px; }
+}
+/* as Home's hero (mountHero): a shorter sea, Home's header and cards follow */
+.scr-island.is-hero { background: transparent; }
+.scr-island.is-hero .isl-hero { height: clamp(360px, 54svh, 520px); min-height: 360px; }
+
+/* ── design pass (MIGRATION.md, integrated) ── the sea and the light stay the illustration; what sits on it follows
+   the system: chips and kickers in the label voice, square-ish chips, no glowing dots, the windows flat surface-1
+   panels without blur, the gold button flat. */
+.scr-island .isl-chip { border-radius: var(--lw-r-s); font: 500 12px/1 var(--lw-sans); letter-spacing: .005em; text-transform: none; -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(10, 12, 22, .78); }
+.scr-island .isl-chip i { box-shadow: none; animation: none; }
+.scr-island .isl-kicker, .scr-island .isl-win__k { font: 500 12px/1.2 var(--lw-sans); letter-spacing: .005em; text-transform: none; color: var(--lw-mute); }
+.scr-island .isl-h1 em, .scr-island .isl-h2 em, .scr-island .isl-win__h em { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: var(--lw-fg-2); }
+.scr-island .isl-pin { border-radius: var(--lw-r-s); -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(12, 12, 20, .82); }
+.scr-island .isl-pin__dot { box-shadow: none; }
+.scr-island .isl-pin.is-on { box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }
+.scr-island .isl-pin:active { transform: scale(.97); transition: transform 120ms var(--lw-ease-out); }
+.scr-island .isl-win { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lw-surface-1); border-radius: var(--lw-r-l) var(--lw-r-l) 0 0; }
+.scr-island .isl-btn--gold { background: var(--lw-gold-btn); box-shadow: none; }
+/* one chip style on the labels (polish wave): sentence case, the sans face, the same size for every badge ("3", "Stopped",
+   "Last: stop", "v1.9.0", "2-day streak"), so no label shouts in mono capitals next to a quiet one */
+.scr-island .isl-pin__t, .scr-island .isl-pin__b { font-family: var(--lw-sans); text-transform: none; letter-spacing: .005em; }
+.scr-island .isl-pin__b { font-size: 11px; font-weight: 600; line-height: 1; padding: 3px 6px; border-radius: var(--lw-r-xs, 6px); font-variant-numeric: tabular-nums; }
+

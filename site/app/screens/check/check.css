@@ -1,0 +1,163 @@
+/* Check before you pay. Everything under .scr-check; colours and type from app.css (:root). */
+.scr-check { --ck-ok: var(--ok, #3ddc97); --ck-hold: var(--hold, #f5a524); --ck-no: var(--no, #ff5d5d); --ck-glass: rgba(18, 18, 27, .62); }
+.scr-check .chip i { background: var(--gold); box-shadow: none; }
+.scr-check .lede { max-width: 36ch; }
+
+/* input */
+.scr-check .ck-in { position: relative; margin-top: 22px; border-radius: var(--lw-r-l); padding: 14px 14px 10px; border: 1px solid var(--line-2);
+  background: var(--lw-surface-1); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 24px 40px -24px rgba(0, 0, 0, .9);
+  transition: border-color .3s var(--out), box-shadow .3s var(--out); }
+.scr-check .ck-in:focus-within { border-color: rgba(231, 185, 79, .45); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 0 0 4px rgba(231, 185, 79, .08), 0 24px 40px -24px rgba(0, 0, 0, .9); }
+.scr-check .ck-in__top { display: flex; align-items: center; justify-content: space-between; min-height: 22px; }
+.scr-check .ck-hint { color: var(--mute); font-size: 10.5px; }
+.scr-check .ck-hint[data-kind="address"], .scr-check .ck-hint[data-kind="link"], .scr-check .ck-hint[data-kind="url"] { color: var(--gold); }
+.scr-check .ck-hint[data-kind="address"]::before, .scr-check .ck-hint[data-kind="link"]::before, .scr-check .ck-hint[data-kind="url"]::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; background: var(--gold); box-shadow: none; vertical-align: 1px; }
+.scr-check .ck-iconbtn { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; color: var(--mute); }
+.scr-check .ck-iconbtn svg, .scr-check .ck-tool svg, .scr-check .ck-act svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.scr-check .ck-in__field { display: block; width: 100%; margin-top: 6px; resize: none; border: 0; outline: 0; background: transparent; color: var(--fg);
+  font: 500 15px/1.45 var(--mono); letter-spacing: -.01em; word-break: break-all; min-height: 66px; caret-color: var(--gold); }
+.scr-check .ck-in__field::placeholder { color: var(--mute-2); }
+.scr-check .ck-in__tools { display: flex; gap: 8px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.scr-check .ck-tool { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; border-radius: var(--lw-r-m); color: var(--fg-2); font-size: 13.5px; background: rgba(255, 255, 255, .04); border: 1px solid var(--line); transition: transform .2s var(--out); }
+.scr-check .ck-tool:active, .scr-check .ck-chip:active, .scr-check .ck-hrow:active { transform: scale(.96); }
+.scr-check .ck-go { margin-top: 14px; }
+.scr-check .ck-go:disabled { opacity: .45; }
+.scr-check .ck-go svg { fill: none; }
+.scr-check .ck-ex { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.scr-check .ck-ex__k { color: var(--mute-2); margin-right: 2px; }
+.scr-check .ck-chip { display: inline-flex; align-items: center; height: 30px; padding: 0 12px; border-radius: var(--lw-r-s); border: 1px solid var(--line-2); color: var(--fg-2); font-size: 12.5px; background: rgba(255, 255, 255, .025); transition: transform .2s var(--out); }
+.scr-check .ck-chip--static { height: 26px; font: 500 11px/1 var(--mono); letter-spacing: .04em; color: var(--fg-2); }
+
+/* loading */
+.scr-check .ck-out { margin-top: 22px; scroll-margin-top: calc(var(--sat) + 12px); }
+.scr-check .ck-load { display: flex; align-items: center; gap: 18px; padding: 20px; border-radius: var(--lw-r-l); border: 1px solid var(--line-2); background: var(--ck-glass); -webkit-backdrop-filter: none; backdrop-filter: none; }
+.scr-check .ck-load__ring { flex: none; width: 46px; height: 46px; border-radius: 50%; border: 2px solid rgba(231, 185, 79, .15); border-top-color: var(--gold); animation: ck-spin .9s linear infinite; }
+.scr-check .ck-load__list { list-style: none; display: grid; gap: 6px; }
+.scr-check .ck-load__list li { color: var(--mute); font-size: 13.5px; opacity: 0; animation: ck-in .5s var(--out) forwards; animation-delay: calc(var(--i) * 260ms); }
+.scr-check .ck-load__list li::before { content: "·"; color: var(--gold); margin-right: 8px; }
+@keyframes ck-spin { to { transform: rotate(1turn); } }
+@keyframes ck-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.scr-check .ck-err { display: grid; gap: 4px; padding: 18px; border-radius: var(--lw-r-l); border: 1px solid rgba(255, 93, 93, .35); background: rgba(255, 93, 93, .06); }
+.scr-check .ck-err b { color: var(--ck-no); }
+.scr-check .ck-err span { color: var(--fg-2); font-size: 14px; }
+
+/* verdict card */
+.scr-check .ck-card { --c: var(--ck-hold); position: relative; overflow: hidden; isolation: isolate; border-radius: var(--lw-r-l); padding: 22px 20px 18px;
+  border: 1px solid color-mix(in srgb, var(--c) 40%, transparent); background: var(--lw-surface-1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 30px 60px -30px rgba(0, 0, 0, .95);
+  opacity: 0; transform: translateY(14px) scale(.985); transition: opacity .55s var(--out), transform .65s var(--out); }
+.scr-check .ck-card.is-in { opacity: 1; transform: none; }
+.scr-check .ck-card--ok { --c: var(--ck-ok); } .scr-check .ck-card--careful { --c: var(--ck-hold); } .scr-check .ck-card--stop { --c: var(--ck-no); }
+.scr-check .ck-card__glow { position: absolute; inset: -30% -30% auto auto; width: 320px; height: 320px; z-index: -1; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, var(--c) 26%, transparent), transparent 65%); }
+.scr-check .ck-card__head { display: flex; align-items: center; justify-content: space-between; }
+.scr-check .ck-card__kind { color: var(--mute); }
+.scr-check .ck-stamp { position: relative; display: inline-block; padding: 7px 10px 6px; border: 2px solid var(--c); border-radius: var(--lw-r-s); color: var(--c); font-weight: 800; font-size: 13px; letter-spacing: .16em; transform: rotate(-4deg); }
+.scr-check .ck-card.is-in .ck-stamp { animation: ck-stamp .5s var(--spring) .15s both; }
+@keyframes ck-stamp { from { opacity: 0; transform: rotate(-12deg) scale(1.9); } to { opacity: 1; transform: rotate(-4deg) scale(1); } }
+.scr-check .ck-stamp::after { content: ""; position: absolute; inset: 2px; border: 1px solid currentColor; border-radius: 5px; opacity: .4; }
+.scr-check .ck-card__title { margin-top: 16px; font-weight: 600; font-size: 28px; line-height: 1.05; letter-spacing: -.035em; }
+.scr-check .ck-card__subject { margin-top: 8px; color: var(--fg-2); font-size: 12.5px; letter-spacing: .02em; text-transform: none; word-break: break-all; }
+.scr-check .ck-card__chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+
+/* reasons */
+.scr-check .ck-reasons { list-style: none; display: grid; gap: 2px; margin-top: 18px; }
+.scr-check .ck-r { display: grid; grid-template-columns: 26px 1fr; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+.scr-check .ck-r__ico { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font: 800 12px/1 var(--mono); color: #0b0b12; background: var(--mute-2); margin-top: 1px; }
+.scr-check .ck-r--stop .ck-r__ico { background: var(--ck-no); box-shadow: none; }
+.scr-check .ck-r--careful .ck-r__ico { background: var(--ck-hold); box-shadow: none; }
+.scr-check .ck-r--ok .ck-r__ico { background: var(--ck-ok); }
+.scr-check .ck-r--info .ck-r__ico { background: rgba(255, 255, 255, .14); color: var(--fg-2); }
+.scr-check .ck-r__body { display: grid; gap: 3px; min-width: 0; }
+.scr-check .ck-r__t { font-weight: 600; font-size: 15px; letter-spacing: -.01em; }
+.scr-check .ck-r__d { color: var(--fg-2); font-size: 13.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.scr-check .ck-r__src { color: var(--mute-2); font-size: 9.5px; letter-spacing: .1em; margin-top: 2px; }
+.scr-check .ck-r__engine { margin-top: 4px; }
+.scr-check .ck-r__engine summary { color: var(--gold); font-size: 10px; cursor: pointer; list-style: none; }
+.scr-check .ck-r__engine summary::-webkit-details-marker { display: none; }
+.scr-check .ck-r__engine summary::after { content: " +"; }
+.scr-check .ck-r__engine[open] summary::after { content: " −"; }
+.scr-check .ck-r__engine code { display: block; margin-top: 6px; padding: 10px; border-radius: var(--lw-r-s); background: rgba(0, 0, 0, .35); border: 1px solid var(--line); color: var(--fg-2); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
+
+.scr-check .ck-r__pair { display: grid; grid-template-columns: 1fr; gap: 2px; margin-top: 6px; padding: 10px 12px; border-radius: var(--lw-r-m); background: rgba(0, 0, 0, .3); border: 1px solid rgba(245, 165, 36, .22); }
+.scr-check .ck-r__pair code { font: 500 12.5px/1.4 var(--mono); color: var(--fg); overflow-wrap: anywhere; }
+.scr-check .ck-r__pair .mono { color: var(--mute-2); font-size: 9.5px; }
+
+/* x402 options */
+.scr-check .ck-opts { margin-top: 10px; padding-top: 14px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.scr-check .ck-opts__k { color: var(--mute); }
+.scr-check .ck-opt { padding: 12px; border-radius: var(--lw-r-m); background: rgba(0, 0, 0, .25); border: 1px solid var(--line); display: grid; gap: 6px; }
+.scr-check .ck-opt.is-paid { border-color: rgba(231, 185, 79, .4); background: linear-gradient(180deg, rgba(231, 185, 79, .08), rgba(0, 0, 0, .2)); }
+.scr-check .ck-opt.is-no { opacity: .8; }
+.scr-check .ck-opt__row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.scr-check .ck-opt__row b { font-size: 16px; font-variant-numeric: tabular-nums; }
+.scr-check .ck-opt__row .mono { color: var(--mute); font-size: 10px; }
+.scr-check .ck-opt__to { justify-content: flex-start; color: var(--mute); font-size: 12px; }
+.scr-check .ck-opt__to code { font: 11.5px/1.3 var(--mono); color: var(--fg-2); overflow-wrap: anywhere; }
+.scr-check .ck-opt__why { color: var(--fg-2); font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.scr-check .ck-opt__why--ok { color: var(--gold); }
+
+/* actions and footer */
+.scr-check .ck-card__actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
+.scr-check .ck-card__actions .btn { height: 46px; font-size: 14.5px; }
+.scr-check .ck-card__actions .btn:only-child { grid-column: 1 / -1; }
+.scr-check .ck-card__how { display: grid; gap: 4px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); color: var(--mute); font-size: 12px; line-height: 1.45; }
+.scr-check .ck-card__how .mono { color: var(--mute-2); font-size: 9.5px; }
+
+/* history */
+.scr-check .ck-hist { margin-top: 28px; }
+.scr-check .ck-hist__k { color: var(--mute); margin: 18px 0 10px; }
+.scr-check .ck-hist__note { color: var(--mute-2); font-size: 12.5px; margin: -4px 0 10px; }
+.scr-check .ck-saved { display: flex; flex-wrap: wrap; gap: 8px; }
+.scr-check .ck-saved .ck-chip { font: 500 11.5px/1 var(--mono); }
+.scr-check .ck-hist__list { list-style: none; display: grid; gap: 6px; }
+.scr-check .ck-hrow { width: 100%; display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--lw-r-m); text-align: left; background: rgba(255, 255, 255, .025); border: 1px solid var(--line); transition: transform .2s var(--out); }
+.scr-check .ck-hrow__t { font: 500 12.5px/1.2 var(--mono); color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scr-check .ck-hrow__v { font-size: 10px; color: var(--mute); }
+.scr-check .ck-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ck-hold); }
+.scr-check .ck-dot--ok { background: var(--ck-ok); } .scr-check .ck-dot--stop { background: var(--ck-no); }
+
+@media (prefers-reduced-motion: reduce) {
+  .scr-check .ck-card, .scr-check .ck-load__list li { transition: none; animation: none; opacity: 1; transform: none; }
+  .scr-check .ck-card.is-in .ck-stamp, .scr-check .ck-load__ring { animation: none; }
+}
+/* Payment / Approvals segments (Approvals mounts Allowance Guard, screens/allowances) */
+.scr-check .ck-seg { margin: 4px 0 14px; }
+.scr-check .ck-pane[hidden] { display: none; }
+.scr-check .ck-note { margin: 16px 2px; color: var(--mute, rgba(244, 241, 234, .55)); font-size: 14px; }
+
+/* design pass (DIRECTION.md): the verdict card is a flat panel whose edge carries the verdict colour; the stamp keeps
+   its capitals; reason marks are SVG on a tint, not glowing discs; the "kind" hint is a label, not gold */
+.scr-check .ck-in { box-shadow: none; }
+.scr-check .ck-in:focus-within { border-color: var(--lw-line-3); box-shadow: 0 0 0 3px rgba(255, 255, 255, .04); }
+.scr-check .ck-hint, .scr-check .ck-hint[data-kind="address"], .scr-check .ck-hint[data-kind="link"], .scr-check .ck-hint[data-kind="url"] { color: var(--fg-2); font-size: 12px; }
+.scr-check .ck-hint[data-kind]::before { background: var(--ok); }
+.scr-check .ck-chip { background: var(--lw-surface-1); }
+.scr-check .ck-card { border-color: color-mix(in srgb, var(--c) 34%, transparent); box-shadow: inset 0 2px 0 var(--c); }
+.scr-check .ck-stamp { font-family: var(--lw-mono); text-transform: uppercase; font-size: 12.5px; letter-spacing: .14em; border-radius: var(--lw-r-xs); }
+.scr-check .ck-card__kind { font-size: 12px; }
+.scr-check .ck-card__title { font-size: 26px; letter-spacing: -.03em; }
+.scr-check .ck-card__subject { font-family: var(--lw-mono); font-size: 12.5px; color: var(--mute); letter-spacing: 0; }
+.scr-check .ck-r__ico { width: 22px; height: 22px; border-radius: var(--lw-r-xs); background: var(--lw-surface-2); color: var(--fg-2); }
+.scr-check .ck-r__ico svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.scr-check .ck-r--stop .ck-r__ico { background: var(--lw-no-tint); color: var(--ck-no); }
+.scr-check .ck-r--careful .ck-r__ico { background: var(--lw-hold-tint); color: var(--ck-hold); }
+.scr-check .ck-r--ok .ck-r__ico { background: var(--lw-ok-tint); color: var(--ck-ok); }
+.scr-check .ck-r--info .ck-r__ico { background: var(--lw-surface-2); color: var(--fg-2); }
+.scr-check .ck-r__src, .scr-check .ck-r__pair .mono, .scr-check .ck-card__how .mono, .scr-check .ck-hrow__v { font-size: 12px; letter-spacing: .005em; }
+.scr-check .ck-r__engine summary { font-size: 12.5px; color: var(--fg-2); }
+.scr-check .ck-opt.is-paid { background: var(--lw-surface-2); border-color: var(--lw-line-gold); }
+.scr-check .ck-opt__row .mono { font-size: 12px; }
+.scr-check .ck-load__ring { border-color: rgba(255, 255, 255, .1); border-top-color: var(--fg-2); }
+.scr-check .ck-load__list li::before { color: var(--mute); }
+.scr-check .ck-hrow { background: var(--lw-surface-1); }
+.scr-check .chip i { background: var(--mute); }
+.scr-check .ck-chip--static { font: 500 12px/1 var(--lw-sans); letter-spacing: .005em; border-radius: var(--lw-r-xs); background: var(--lw-surface-2); border-color: transparent; }
+
+/* raw source names (file and function) behind "Details" in the card footer */
+.scr-check .ck-card__src > summary { cursor: pointer; color: var(--mute); font-size: 12px; padding: 4px 0; }
+.scr-check .ck-card__src code { display: block; font-size: 11.5px; color: var(--mute-2); overflow-wrap: anywhere; }
+
+/* a 0x address in the result card: 4-character groups that wrap as a whole (never a 1-character line) */
+.scr-check .ck-card__subject.is-addr { word-break: normal; overflow-wrap: normal; }
+.scr-check .ck-card__subject.is-addr .ck-grp { display: inline-block; margin-right: .28em; }
+.scr-check .ck-card__subject.is-addr .ck-grp:last-child { margin-right: 0; }

@@ -29,12 +29,22 @@
 // (https://leeway.icu: the webhook URL shown to members). Agent profiles (M5): CREW_PROFILES_DIR (the directory served
 // as leeway.icu/agent/ for <slug>.json and badge/<slug>.svg; default <CREW_DATA_DIR>/public/agent), CREW_OWNER_ID
 // (moderation: /queue /approve /reject /takedown).
+// x402 Radar (lib/miniapp/radar.mjs, /app-api/radar/*): CREW_X402_RADAR=1 (default off), CREW_X402_RADAR_ALERTS=1,
+// CREW_X402_RADAR_EVERY_MIN (30), CREW_X402_RADAR_MAX (200), CREW_X402_RADAR_PER_HOST (5), CREW_X402_RADAR_INDEX; the
+// file <CREW_DATA_DIR>/x402-radar.pause stops probing without a restart.
 // The $LEEWAY buy feed of the bot-only service (createCrewBuyFeed, probot/buys.mjs): PROBOT_BUY_CHATS (off when empty),
 // PROBOT_BUY_MIN_ETH, PROBOT_BUY_SELLS, PROBOT_BUY_TEAM, PROBOT_BUY_GIF, PROBOT_BUY_BACKFILL_MINUTES and the other
 // PROBOT_BUY_* lines, read under the same names as leeway-probot; its state in CREW_DATA_DIR/buys.json and buys-media.json.
 // The chat guard of the bot-only service (probot/chatguard.mjs): PROBOT_GUARD_CHATS (off when empty), PROBOT_GUARD_STAFF,
 // PROBOT_GUARD_RESTRICT, PROBOT_GUARD_LINKS and the other PROBOT_GUARD_* lines, read under the same names; state in
 // CREW_DATA_DIR/chatguard.json.
+// Scale and operations (lib/obs/ops.mjs, D:/leeway-review/crew-scale/RUNBOOK.md): GET /healthz (no auth) and GET /metrics
+// (Prometheus text, Bearer CREW_METRICS_TOKEN of 32+ characters; unset = 404). CREW_MAX_CONNECTIONS (sockets, default
+// 4096: keep LimitNOFILE above it), CREW_MAX_INFLIGHT (requests handled at once, long-polls aside; default 512, then
+// 429 + Retry-After), CREW_CONSOLE_POLLS (relay long-polls waiting at once, default 2048), CREW_CONSOLE_QUEUE_MB (64)
+// and CREW_CONSOLE_STATE_MB (128) (relay memory budgets), CREW_APP_AUTH_GLOBAL_MINUTE / CREW_APP_CALLS_GLOBAL_MINUTE
+// (Mini App backstop caps), CREW_SHUTDOWN_MS (drain time on SIGTERM, default 8000), CREW_LOG_FORMAT=json (JSON lines;
+// every line is scrubbed of tokens, sessions, initData and full addresses either way).
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -51,11 +61,36 @@ import { limiter, makeClientIp } from '../ops/lib/net.mjs';
 import { DUE_SWEEP_MS, RECHECK_EVERY_MS, RECHECK_RETRY_MS, createRecheckMonitor, createRecheckWatchdog, evaluateMember, fmtDuration, moveMessage, passView, runDue, runRecheck } from './lib/recheck.mjs';
 import { RETENTION_EVERY_MS, openStore } from './lib/store.mjs';
 import { createWatchEngine } from './lib/watch/engine.mjs';
+import { createMiniAppApi, isMiniAppPath } from './lib/miniapp/index.mjs';
+import { createCheckModule } from './lib/miniapp/check.mjs';
+import { createDailyRoutes } from './lib/miniapp/daily.mjs';
+import { createHomeModule } from './lib/miniapp/home.mjs';
+import { PARAMS as APP, appLinksFromEnv } from './lib/miniapp/links.mjs';
+import { createAllowancesModule } from './lib/miniapp/allowances.mjs';
+import { createDemoRoutes } from './lib/miniapp/demo.mjs';
 import { makeNotifier } from './lib/watch/notifier.mjs';
+import { createCrewDigest } from './lib/digest/index.mjs';
 import { tr } from '../probot/i18n.mjs';
+import { RELAY_PREFIX as CONSOLE_PREFIX, createConsoleRelay } from './lib/miniapp/console-relay.mjs';
+import { createRadarFromEnv } from './lib/miniapp/radar.mjs';
+import { createOps } from './lib/obs/ops.mjs';
+import { installLogHygiene } from './lib/obs/log.mjs';
+
+/**
+ * Owner Console relay first (lib/miniapp/console-relay.mjs), then `next`. The relay is not a lib/miniapp module: its
+ * machine routes have no Mini App session and a state runs to 256 KiB (modules: session required, 8 KiB bodies); it has
+ * its own auth, CORS and limits. relay null = everything goes to `next` (where /app-api/console/* is a 404).
+ */
+export const withConsoleRelay = (relay, next) => (req, res) => { if (relay && String(req.url).startsWith(CONSOLE_PREFIX)) relay.handle(req, res); else next(req, res); };
 
 export const VERSION = '1.2.0';
-export const MAX_CONNECTIONS = 256;
+// Sockets the process accepts at once (CREW_MAX_CONNECTIONS). Was 256: the Owner Console's long-polls (one socket per
+// paired machine and per open phone, 10 to 25 s each) filled it at ~250 paired users and every new connection was
+// reset, sign-ins included (load test, crew-scale REPORT.md). Slow clients are still bounded by headersTimeout and
+// requestTimeout, and CPU by the in-flight cap (lib/obs/ops.mjs).
+export const MAX_CONNECTIONS = 4096;
+/** A positive whole number from the environment, or the default. */
+export const envInt = (v, d) => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? n : d; };
 export const LIMITS = Object.freeze({
   noncePerNetworkMinute: 20, nonceGlobalMinute: 600,
   linkPerNetworkMinute: 10, linkGlobalMinute: 300,
@@ -267,6 +302,27 @@ export function configFromEnv(env = process.env) {
 }
 
 /**
+ * Mini App "Open in app" buttons (lib/miniapp/links.mjs, CREW_MINIAPP_LINKS=1) on the service's own notices. The
+ * text of every message stays as it is; only one button row is added. Links off: the senders are returned as given.
+ *   passNotify    pass changes, grace warnings, wallet moves and link notices  -> Crew Pass
+ *   profileNotify profile notices                                              -> Crew Pass, profiles
+ *   agentSend     agent alerts from the member's own leeway-mcp (approval requests, Spend radar, digest)
+ *                 -> the Owner Console when its relay is on (CREW_CONSOLE_RELAY=1), else home
+ * (Wallet Watch alerts get theirs in the engine: createCrewWatch({ appLinks }), one alert's own page.)
+ */
+export function wireAppLinks({ links, store, notify = null, agentSend = null, relayOn = false }) {
+  const byChat = store?.db ? store.db.prepare('SELECT lang FROM members WHERE chat_id = ?') : null;
+  const langOfChat = (chatId) => byChat?.get(String(chatId))?.lang || 'en';
+  if (!links?.enabled) return { passNotify: notify, profileNotify: notify, agentSend, langOfChat };
+  return {
+    passNotify: links.wrapSend(notify, APP.crewPass, { langOfChat }),
+    profileNotify: links.wrapSend(notify, APP.crewProfiles, { langOfChat }),
+    agentSend: links.wrapSend(agentSend, relayOn ? APP.console : APP.home, { langOfChat }),
+    langOfChat,
+  };
+}
+
+/**
  * Wallet Watch inside the Crew process, on the same store object: it polls store.listActiveWatches() (the allowance
  * and paused members are the store's call), records every alert through store.recordAlert() (dedup, 7-day text),
  * keeps its poller state in crew.db (store.watchState, so /delete's VACUUM covers it) and sends alerts through
@@ -326,6 +382,8 @@ export function reusedBotToken(token, env = process.env) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // every line this process prints is scrubbed (tokens, sessions, initData, full addresses); JSON lines on request
+  installLogHygiene({ json: process.env.CREW_LOG_FORMAT === 'json' });
   const env = configFromEnv();
   const log = (m) => console.log(`[crew] ${m}`);
   let cfg;
@@ -349,10 +407,20 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const launched = makeLaunchSwitch(env.configFile, cfg.launched);
   const linker = createLinker({ store, cfg, verifier: makeSignatureVerifier({ rpcUrl }), exclusions, log, launched, ownerId: env.ownerId });
   let bot = null; let watch = null; let alerts = null; let profiles = null; let buys = null;
+  // Mini App buttons under alerts and notices: CREW_MINIAPP_LINKS=1 (off by default; message texts never change)
+  const { links: appLinks, warning: linksWarning } = appLinksFromEnv(process.env, { botUsername: cfg.botUsername, sessionSecret: process.env.CREW_MINIAPP_SESSION_SECRET || '' });
+  if (linksWarning) console.warn(`[crew] ${linksWarning}`);
+  else if (appLinks.enabled) log(`Mini App links on (${appLinks.mode}): "Open in app" under alerts and notices`);
+  const relayOn = process.env.CREW_CONSOLE_RELAY === '1';
+  // x402 Radar (lib/miniapp/radar.mjs): off unless CREW_X402_RADAR=1; unpaid probes of the x402 index endpoints every
+  // 30 minutes; Telegram alerts on terms changes with CREW_X402_RADAR_ALERTS=1 (its own notifier on this bot's token)
+  let radarNotifier = null;
+  try { radarNotifier = env.botToken ? makeNotifier({ token: env.botToken, log: (m) => log(`x402 radar: ${m}`) }) : null; } catch { radarNotifier = null; }
+  const radar = createRadarFromEnv({ dataDir: env.dataDir, notifier: radarNotifier, botUsername: cfg.botUsername, log: (m) => log(`x402 radar: ${m}`) });
   if (env.botToken) {
     const { createCrewBot } = await import('./bot.mjs');
     const chains = env.watchChains.length ? env.watchChains : cfg.launchChains;
-    try { watch = createCrewWatch({ store, token: env.botToken, chains, opsChatId: env.opsChatId || null, log }); } catch (e) { console.error(`[crew] Wallet Watch: ${e.message}`); process.exit(1); }
+    try { watch = createCrewWatch({ store, token: env.botToken, chains, opsChatId: env.opsChatId || null, log, appLinks }); } catch (e) { console.error(`[crew] Wallet Watch: ${e.message}`); process.exit(1); }
     const tg = makeTelegram(env.botToken);
     const send = (chatId, html) => tg('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true });
     let billing = null;
@@ -364,7 +432,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       alarm(`Leeway Crew: paid agent alerts are off: ${String(e.message).slice(0, 200)}. Crew Pass and the rest run on (docs/OPS-DEPLOY.md, "Crew alarms").`);
     }
     if (env.alertsFeedKey) {
-      try { alerts = createAlerts({ store, feedKey: env.alertsFeedKey, billing, send, publicUrl: env.publicUrl, log }); } catch (e) { console.error(`[crew] agent alerts: ${e.message}`); process.exit(1); }
+      const agentSend = wireAppLinks({ links: appLinks, store, relayOn, agentSend: (chatId, html, buttons = null) => tg('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true, ...(buttons?.length && { reply_markup: { inline_keyboard: buttons } }) }) }).agentSend;
+      try { alerts = createAlerts({ store, feedKey: env.alertsFeedKey, billing, send: agentSend, publicUrl: env.publicUrl, log }); } catch (e) { console.error(`[crew] agent alerts: ${e.message}`); process.exit(1); }
     } else log('CREW_ALERTS_FEED_KEY not set: agent alerts are off (/alerts says so)');
     profiles = createProfiles({ store, dir: env.profilesDir, publicUrl: env.publicUrl, log });
     if (env.ownerIdRaw && !env.ownerId) console.warn('[crew] CREW_OWNER_ID is not a numeric Telegram user id (1 to 15 digits): ignored, so owner commands and profile moderation are off');
@@ -394,30 +463,95 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     } catch (e) { log(`public commands not loaded (${String(e.message).slice(0, 120)}): /start shows /help`); }
     // the hand-over from leeway-probot: its state.json copied to <CREW_DATA_DIR>/probot-state.json (OPS-DEPLOY 2a.7)
     const initialOffset = handoverOffset(path.join(env.dataDir, 'probot-state.json'));
-    bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, alertChatId: env.opsChatId || env.ownerId, log, watch, alerts, billing: alerts ? billing : null, profiles, front, launched, initialOffset });
+    bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, alertChatId: env.opsChatId || env.ownerId, log, watch, alerts, billing: alerts ? billing : null, profiles, front, launched, initialOffset, forgetElsewhere: (id) => radar.forgetUser(id) });
     if (env.ownerId || env.opsChatId) { ownerAlert = (text) => { log(`alarm: ${text}`); bot.notifyOwner(text); }; for (const t of earlyAlarms.splice(0)) bot.notifyOwner(t); }
   } else log('CREW_BOT_TOKEN not set: API only (no bot, no Telegram notices, no Wallet Watch, no agent alerts, no profiles)');
-  const notify = bot ? bot.notify : null;
+  const { passNotify: notify, profileNotify } = wireAppLinks({ links: appLinks, store, notify: bot ? bot.notify : null });
   const evaluate = (memberId, reason) => evaluateMember({ store, holding, cfg, exclusions, memberId, reason, notify: reason === 'link' ? null : notify, log });
   const { allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies } = env;
   const api = createCrewApi({ store, cfg, linker, evaluate, notify, log, allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies, alerts });
   if (env.trustProxy && !env.proxySecret && !env.trustedProxies.length) console.warn('[crew] CREW_TRUST_PROXY=1 without CREW_PROXY_SECRET or CREW_TRUSTED_PROXIES: X-Forwarded-For is believed only from 127.0.0.1 and ::1');
-  const server = http.createServer((req, res) => { api.handle(req, res); });
+  // Mini App API (/app-api/*, lib/miniapp): off (503) until CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET are both set
+  // Mini App "Check before you pay" (lib/miniapp/check.mjs) is a module behind the same sign-in, origin and body checks;
+  // linked Crew Pass wallets are compared for look-alikes only, never returned
+  // Daily Break leaderboard: replays each run through site/app/screens/daily/model.js from this checkout (503 daily_off without it)
+  // Home feed (lib/miniapp/home.mjs): reads crew, daily and the Owner Console relay's summaryFor (metadata only); the
+  // relay is created below, so home gets a getter
+  // board writes coalesced over 2 s (a burst of runs is one atomic write, not one per run); flushed on shutdown
+  const daily = createDailyRoutes({ file: path.join(env.dataDir, 'daily.json'), secret: process.env.CREW_MINIAPP_SESSION_SECRET || '', saveDelayMs: 2000, warm: true, log: (m) => log(`daily: ${m}`) });
+  const walletsFor = (sub) => { const m = store.getMemberByTg(sub); return m ? store.walletsOf(m.id).map((w) => w.address) : []; };
+  let consoleRelay = null;
+  // Your Crew week, the weekly summary for Crew members (lib/digest): CREW_DIGEST=1, off by default. Its own paced sender (20 messages/s at most)
+  const digestOn = process.env.CREW_DIGEST === '1' && !!bot;
+  const digest = createCrewDigest({ store, cfg, daily, links: appLinks, log, env: { ...process.env, CREW_DIGEST: digestOn ? '1' : '0' }, send: digestOn ? makeNotifier({ token: env.botToken, globalGapMs: 50, log: (m) => log(`digest: ${m}`) }).send : undefined });
+  for (const e of digest.errors) console.warn(`[crew] ${e}`);
+  const appLimits = { authGlobalMinute: envInt(process.env.CREW_APP_AUTH_GLOBAL_MINUTE, undefined), callsGlobalMinute: envInt(process.env.CREW_APP_CALLS_GLOBAL_MINUTE, undefined) };
+  for (const k of Object.keys(appLimits)) if (appLimits[k] === undefined) delete appLimits[k];
+  const miniapp = createMiniAppApi({ store, cfg, linker, botToken: env.botToken, sessionSecret: process.env.CREW_MINIAPP_SESSION_SECRET || '', launched, ownerId: env.ownerId, watch, alertsOn: !!alerts, publicUrl: env.publicUrl, log: (m) => log(`app-api: ${m}`), allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies, limits: appLimits,
+    modules: {
+      check: createCheckModule({ walletsFor, log: (m) => log(`check: ${m}`) }),
+      daily,
+      home: createHomeModule({ store, sessionSecret: process.env.CREW_MINIAPP_SESSION_SECRET || '', console: () => consoleRelay, log: (m) => log(`app-api: ${m}`) }),
+      // Allowance Guard (lib/miniapp/allowances.mjs): approvals scan of a pasted or linked wallet, revoke calls built and checked
+      allowances: createAllowancesModule({ store, cfg, log: (m) => log(`allowances: ${m}`) }),
+      // x402 Market (the UI name; code and env say radar: lib/miniapp/radar.mjs, CREW_X402_RADAR*)
+      radar,
+      digest: digest.module,
+      // live demo agent (community/demo-agent on loopback): off without CREW_DEMO_AGENT_URL and CREW_DEMO_AGENT_KEY
+      demo: createDemoRoutes({ url: process.env.CREW_DEMO_AGENT_URL, key: process.env.CREW_DEMO_AGENT_KEY, secret: process.env.CREW_MINIAPP_SESSION_SECRET || '', log: (m) => log(`demo: ${m}`) }),
+    } });
+  if (!miniapp.auth.enabled) log('Mini App API off: needs CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET (32+ characters)');
+  // Owner Console relay: CREW_CONSOLE_RELAY=1. Devices sign in with the Mini App session (the same auth as /app-api/*:
+  // CREW_BOT_TOKEN + CREW_MINIAPP_SESSION_SECRET); without it the relay stays off (fail closed, 404).
+  if (process.env.CREW_CONSOLE_RELAY === '1') {
+    try {
+      if (!miniapp.auth.enabled) throw new Error('Mini App sign-in is off (CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET are needed)');
+      const originOk = (x) => (allowedOrigins || ['https://leeway.icu']).includes(String(x).replace(/\/+$/, '')) || (allowLocalhost && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/.test(x));
+      const ip = makeClientIp({ trustProxy, proxySecret, trustedProxies });
+      const relayLimits = { saveDelayMs: 1000, pollsGlobal: envInt(process.env.CREW_CONSOLE_POLLS, 2048), queueBytes: envInt(process.env.CREW_CONSOLE_QUEUE_MB, 64) * 1048576, stateBytes: envInt(process.env.CREW_CONSOLE_STATE_MB, 128) * 1048576 };
+      consoleRelay = createConsoleRelay({ authUser: (req) => ({ userId: miniapp.requireSession(req).sub }), file: path.join(env.dataDir, 'console-relay.json'), userKey: process.env.CREW_CONSOLE_KEY || null, allowedOrigin: originOk, networkKey: (req) => rateKey(ip.clientIp(req)) ?? 'unknown', log: (m) => log(`console: ${m}`), limits: relayLimits });
+      log('Owner Console relay on: /app-api/console/*');
+    } catch (e) { console.warn(`[crew] Owner Console relay off: ${String(e.message).slice(0, 160)}`); }
+  }
+  // /healthz, /metrics, the in-flight cap, draining and per-route metrics around every route (lib/obs/ops.mjs)
+  const metricsToken = process.env.CREW_METRICS_TOKEN || '';
+  if (metricsToken && metricsToken.length < 32) console.warn('[crew] CREW_METRICS_TOKEN is shorter than 32 characters: /metrics stays off');
+  const dbPing = store.db.prepare('SELECT 1 AS ok');
+  const ops = createOps({
+    version: VERSION, metricsToken, json: process.env.CREW_LOG_FORMAT === 'json', log: (line) => console.log(line),
+    limits: { maxInflight: envInt(process.env.CREW_MAX_INFLIGHT, 512), drainMs: envInt(process.env.CREW_SHUTDOWN_MS, 8000) },
+    health: () => { let db = false; try { db = dbPing.get()?.ok === 1; } catch { db = false; } return { db, bot: bot ? bot.pollHealthy() : null, relay: consoleRelay ? true : null, miniapp: miniapp.auth.enabled }; },
+    relayStats: () => consoleRelay?.stats() ?? null,
+    gauges: [['members', 'Crew members in the database (cheap count, refreshed per scrape).', () => { try { return Number(store.db.prepare('SELECT COUNT(*) AS n FROM members').get().n); } catch { return -1; } }],
+      ['daily_replay_queued', 'Daily Break replays waiting (cache misses run one at a time).', () => daily.stats().replayQueued],
+      ['daily_replay_refused_busy_total', 'Daily Break submits refused with 503 busy (replay queue full).', () => daily.stats().replayRefusedBusy]],
+  });
+  const server = http.createServer(ops.wrap(withConsoleRelay(consoleRelay, (req, res) => { if (isMiniAppPath(req.url)) miniapp.handle(req, res); else api.handle(req, res); })));
   server.headersTimeout = 10_000; server.requestTimeout = 15_000; server.keepAliveTimeout = 5_000;
-  server.maxConnections = MAX_CONNECTIONS; // slow or idle clients cannot pile up (the edge Caddy also caps bodies and times)
-  server.listen(env.port, env.host, () => log(`Leeway Crew ${VERSION} on http://${env.host}:${env.port} · ${isOpen(cfg) ? `threshold ${cfg.thresholdTokens} $LEEWAY, window ${cfg.windowHours} h, grace ${cfg.graceHours} h` : 'not open yet (thresholdTokens is null)'}`));
+  server.maxHeadersCount = 64;
+  // connections refused at the cap are invisible to the routes: count them (crew_http_connections_dropped_total)
+  ops.watchServer(server);
+  server.maxConnections = envInt(process.env.CREW_MAX_CONNECTIONS, MAX_CONNECTIONS); // slow or idle clients cannot pile up (the edge Caddy also caps bodies and times)
+  // a burst of new connections (a shared link opened by a thousand people) must not overflow the accept queue: the
+  // default 511 refused connections in the load test. Linux caps it at net.core.somaxconn (RUNBOOK).
+  // a listen error (EADDRINUSE, EACCES) is logged in one line and exits: on Windows pipes a crash trace can be lost
+  server.on('error', (e) => { log(`HTTP server error on ${env.host}:${env.port}: ${e?.code || e?.message || e}`); if (!server.listening) process.exit(1); });
+  server.listen({ port: env.port, host: env.host, backlog: envInt(process.env.CREW_LISTEN_BACKLOG, 4096) }, () => log(`Leeway Crew ${VERSION} on http://${env.host}:${env.port} · ${isOpen(cfg) ? `threshold ${cfg.thresholdTokens} $LEEWAY, window ${cfg.windowHours} h, grace ${cfg.graceHours} h` : 'not open yet (thresholdTokens is null)'}`));
   // hourly re-check; after a failure the next try comes in 10 minutes, and the owner hears about failures over an hour
   const monitor = createRecheckMonitor({ notifyOwner: alarm, log });
   // a run longer than 20 minutes alarms the owner (red team AO P1-1)
   const watchdog = createRecheckWatchdog({ alarm, log });
   let recheckTimer = null;
+  const runRecheckTracked = ops.track('recheck', () => runRecheck({ store, holding, cfg, exclusions, notify, log }));
   const recheck = async () => {
     clearTimeout(recheckTimer);
     let r = null;
     watchdog.start();
-    try { r = await runRecheck({ store, holding, cfg, exclusions, notify, log }); log(`re-check ${JSON.stringify(r)}`); } catch (e) { console.error(`[crew] re-check failed: ${e.message}`); } finally { watchdog.stop(); }
+    try { r = await runRecheckTracked(); log(`re-check ${JSON.stringify(r)}`); } catch (e) { console.error(`[crew] re-check failed: ${e.message}`); } finally { watchdog.stop(); }
     const { failingSince } = monitor.record(r);
-    recheckTimer = setTimeout(recheck, failingSince !== null ? RECHECK_RETRY_MS : RECHECK_EVERY_MS);
+    const next = failingSince !== null ? RECHECK_RETRY_MS : RECHECK_EVERY_MS;
+    ops.planned('recheck', Date.now() + next);
+    recheckTimer = setTimeout(recheck, next);
     recheckTimer.unref();
   };
   // the due sweep: countdowns that ran out, grace that ended and wallet moves whose notice is over, within a minute
@@ -442,27 +576,50 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const rss = Math.round(process.memoryUsage().rss / 1048576);
     if (rss > memLimitMb && Date.now() - memAlarmAt > 6 * 3600_000) { memAlarmAt = Date.now(); const c = holding.cacheStats(); alarm(`Leeway Crew: memory ${rss} MB (alarm above ${memLimitMb} MB, container limit 512 MB). Holding cache: ${c.rows} Transfer logs for ${c.wallets} wallets. docs/OPS-DEPLOY.md, "Crew alarms".`); }
   };
+  // the periodic jobs run through ops.every: a run still going when the next is due is skipped (counted in /metrics as
+  // skipped_overrun), never stacked, and each run's start lag is measured
+  ops.planned('recheck', Date.now() + 30_000);
   setTimeout(recheck, 30_000).unref();
-  setInterval(sweep, DUE_SWEEP_MS).unref();
-  setInterval(memCheck, 5 * 60_000).unref();
-  retention(); setInterval(retention, RETENTION_EVERY_MS).unref();
-  if (alerts) setInterval(() => alerts.flush().catch((e) => console.error(`[crew] alert delivery: ${e.message}`)), 30_000).unref();
+  const jobs = [
+    ops.every('due-sweep', DUE_SWEEP_MS, sweep),
+    ops.every('memory', 5 * 60_000, memCheck),
+    ops.every('retention', RETENTION_EVERY_MS, retention),
+  ];
+  jobs[2].runNow(); // at start, before the first request, as before (VACUUM blocks the event loop for a moment)
+  if (alerts) jobs.push(ops.every('alert-delivery', 30_000, () => alerts.flush().catch((e) => console.error(`[crew] alert delivery: ${e.message}`))));
   const refreshProfiles = async () => {
     if (!profiles) return;
     try {
       const r = await profiles.refresh();
-      for (const x of r.expiredPending) { const m = store.getMember(x.memberId); if (m && notify) notify(m.chatId, tr(m.lang)(x.kind === 'new' ? 'cw.profile.expiredNew' : 'cw.profile.expiredUpd', { slug: x.slug })); }
+      for (const x of r.expiredPending) { const m = store.getMember(x.memberId); if (m && profileNotify) profileNotify(m.chatId, tr(m.lang)(x.kind === 'new' ? 'cw.profile.expiredNew' : 'cw.profile.expiredUpd', { slug: x.slug })); }
       if (r.rewritten || r.strays || r.expiredPending.length) log(`profiles refresh ${JSON.stringify({ rewritten: r.rewritten, strays: r.strays, expiredInReview: r.expiredPending.length })}`);
     } catch (e) { console.error(`[crew] profiles refresh failed: ${e.message}`); }
   };
-  refreshProfiles(); setInterval(refreshProfiles, RETENTION_EVERY_MS).unref();
+  jobs.push(ops.every('profiles-refresh', RETENTION_EVERY_MS, refreshProfiles));
+  jobs.at(-1).runNow();
   const ac = new AbortController();
   if (bot) bot.run({ signal: ac.signal }).catch((e) => console.error(`[crew] bot stopped: ${e.message}`));
   if (bot && buys) buys.run({ signal: ac.signal }).catch((e) => console.error(`[crew] buy feed stopped: ${e.message}`));
+  if (radar.start()) log(`x402 Radar on: every ${Math.round(radar.cadenceMs / 60_000)} min, ${radar.targets.length} endpoints${radar.alertsOn ? ', Telegram alerts on' : ''}`);
+  else log('x402 Radar off (CREW_X402_RADAR=1 turns it on)');
+  if (digest.start()) log(`weekly summary on: ${digest.config.day} ${String(digest.config.hour).padStart(2, '0')}:00 UTC + up to ${digest.config.jitterMin} min, ${digest.config.rate}/s`);
   if (watch) {
     watch.start();
     log(`Wallet Watch started: ${Object.values(watch.chains).map((c) => { const v = watch.coverage(c.key); return `${c.key} (${v.scope} scope${v.customRpc ? ', custom RPC' : ''})`; }).join(', ')}`);
   }
-  const stop = () => { ac.abort(); watch?.stop(); clearTimeout(recheckTimer); server.close(() => { api.close(); store.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
+  // Graceful stop (SIGTERM from systemd, Ctrl+C): new requests get 503 + Retry-After, the listener closes, the relay
+  // answers its waiting long-polls, in-flight requests get CREW_SHUTDOWN_MS, then the state files and the database are
+  // written and closed, and only then the process exits. A second signal exits at once.
+  let stopping = false;
+  const stop = () => {
+    if (stopping) process.exit(1);
+    stopping = true;
+    ac.abort(); watch?.stop(); radar.stop(); digest.stop(); clearTimeout(recheckTimer); for (const j of jobs) j.stop();
+    const hard = setTimeout(() => process.exit(1), envInt(process.env.CREW_SHUTDOWN_MS, 8000) + 4000); hard.unref();
+    ops.shutdown({
+      server, wakePolls: () => consoleRelay?.wakeAll(),
+      flush: [() => api.close(), () => miniapp.close(), () => daily.flush(), () => consoleRelay?.close(), () => store.close()],
+    }).finally(() => process.exit(0));
+  };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }

@@ -1,0 +1,2 @@
+html, body { margin: 0; background: #07070b; color: #f4f3f7; }
+.dev-tag { position: fixed; z-index: 9; top: 6px; right: 8px; margin: 0; padding: 3px 8px; border-radius: 999px; background: rgba(255, 107, 74, .16); color: #ff9a80; font: 600 10px/1.4 ui-monospace, monospace; letter-spacing: .06em; }

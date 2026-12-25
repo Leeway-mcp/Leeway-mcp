@@ -27,7 +27,7 @@ visitor --TLS--> edge Caddy (/opt/edge, not ours) --> leeway-web:8080 (Caddy, th
   - drops `Cookie`, `Authorization`, `Accept-Language`, `Set-Cookie` from log lines;
   - writes `/var/log/caddy/access.log`, rolled daily (`roll_interval 24h`, or at 50 MiB), deleted after 30 days (`roll_keep_for 720h`);
   - serves `site/404.html` for 404s (`handle_errors 404`);
-  - sends `X-Frame-Options: SAMEORIGIN` on every page, and `Content-Security-Policy: frame-ancestors 'none'` on the policy playground (`/playground.html`), which opens policies from links and may not be framed at all;
+  - sends `X-Frame-Options: SAMEORIGIN` on every page except the Telegram Mini App (`/app/*`, which sends `Content-Security-Policy: frame-ancestors 'self' https://web.telegram.org` so Telegram Web can show it; docs/MINIAPP.md), and `Content-Security-Policy: frame-ancestors 'none'` on the policy playground (`/playground.html`), which opens policies from links and may not be framed at all;
   - serves the GoAccess report at `/_stats/` behind `basic_auth`; requests to `/_stats` are not logged (`log_skip`).
   - The container stays `read_only`; the log volume is its only writable mount.
 - `goaccess` (`allinurl/goaccess:1.12`): `network_mode: none`, read-only root fs, all

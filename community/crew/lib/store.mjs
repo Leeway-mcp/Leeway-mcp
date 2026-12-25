@@ -36,6 +36,7 @@ export const PASS_STATES = Object.freeze(['none', 'pending', 'active', 'grace', 
 export const CREW_STATES = new Set(['active', 'grace']);
 /** Watch ids are random (6 digits), so an id says nothing about how many watches exist. */
 export const WATCH_ID_RANGE = Object.freeze([100_000, 1_000_000]);
+const STMT_CACHE_MAX = 300;
 export const sha256 = (s) => createHash('sha256').update(String(s)).digest('hex');
 
 const SCHEMA = `
@@ -153,7 +154,14 @@ export function openStore(file, { cfg, now = Date.now } = {}) {
   if (!payCols.has('quote_mac')) db.exec('ALTER TABLE alert_pay_codes ADD COLUMN quote_mac TEXT');
   migrateHolding(db);
   if (file !== ':memory:') for (const f of [file, `${file}-wal`, `${file}-shm`]) try { fs.chmodSync(f, 0o600); } catch { /* not on this OS */ }
-  const q = (sql) => db.prepare(sql);
+  // prepared statements are kept (a Mini App open runs about ten of them: preparing each one every time cost more than
+  // running it). Bounded: SQL text with values built in (IN lists) cannot grow the cache past STMT_CACHE_MAX.
+  const stmts = new Map();
+  const q = (sql) => {
+    let st = stmts.get(sql);
+    if (!st) { if (stmts.size >= STMT_CACHE_MAX) stmts.clear(); st = db.prepare(sql); stmts.set(sql, st); }
+    return st;
+  };
   const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
   const meta = { get: (k) => q('SELECT v FROM meta WHERE k = ?').get(k)?.v ?? null, set: (k, v) => q('INSERT OR REPLACE INTO meta VALUES (?, ?)').run(k, String(v)) };
   const checkpoint = () => { const r = q('PRAGMA wal_checkpoint(TRUNCATE)').get() || {}; return { busy: Number(r.busy ?? 0), log: Number(r.log ?? 0) }; };

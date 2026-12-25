@@ -1,0 +1,76 @@
+/* Leeway design tokens. Direction: D:/leeway-review/miniapp-design/DIRECTION.md ("instrument panel").
+   Ink base, flat surfaces in three steps, gold as a signal (one primary action, the lit tab, the limit tick, Leeway's
+   own mark), status colours that never borrow gold. Every component and screen reads these. */
+@font-face { font-family: "Instrument Sans"; font-style: normal; font-weight: 400 700; font-display: swap; src: url("../../assets/fonts/instrument-sans-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "Instrument Serif"; font-style: italic; font-weight: 400; font-display: swap; src: url("../../assets/fonts/instrument-serif-latin-italic.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap; src: url("../../assets/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); }
+
+:root {
+  /* ink and surfaces: the page, then three flat steps. Surfaces are fills, not gradients; only chrome that floats
+     over content (tab bar, sheet, toast, main button bar) is glass. */
+  --lw-ink: #07070b;
+  --lw-surface-1: #0e0e14; /* panels: grouped content */
+  --lw-surface-2: #15151d; /* insets and controls inside a panel */
+  --lw-surface-3: #1d1d27; /* pressed, selected */
+  --lw-ink-2: var(--lw-surface-1); --lw-ink-3: var(--lw-surface-2); --lw-ink-4: var(--lw-surface-3);
+  /* text: contrast on --lw-surface-1 is fg 17:1, fg-2 11:1, mute 6:1, mute-2 4.8:1 (captions only) */
+  --lw-fg: #f2f1f5; --lw-fg-2: #c4c3cd; --lw-mute: #8f8e9c; --lw-mute-2: #7d7c8b;
+  /* hairlines */
+  --lw-line: rgba(255, 255, 255, .07); --lw-line-2: rgba(255, 255, 255, .11); --lw-line-3: rgba(255, 255, 255, .18);
+  --lw-line-gold: rgba(231, 185, 79, .38);
+  /* gold: Leeway itself. The full gradient is the brand mark's; buttons use the short, flatter cut. */
+  --lw-gold-hi: #fff2c4; --lw-gold: #e7b94f; --lw-gold-lo: #8a5a17;
+  --lw-gold-grad: linear-gradient(135deg, #fff2c4 0%, #e7b94f 45%, #8a5a17 100%);
+  --lw-gold-btn: linear-gradient(180deg, #f4d68a 0%, #e7b94f 55%, #d9a63c 100%);
+  --lw-gold-ink: #1a1204; /* text on gold */
+  --lw-gold-wash: rgba(231, 185, 79, .08);
+  /* ember: Burns only */
+  --lw-ember: #ffb14f; --lw-ember-2: #e8742a;
+  --lw-fire-grad: linear-gradient(180deg, #ffe7b8 0%, #ffb14f 38%, #e8742a 72%, #b0400f 100%);
+  /* verdicts: Paid / Held / Refused. Held is amber, not gold, so a held payment never reads as "Leeway". Always shown
+     with the word; tints are the 12% fill behind a pill or a rail. */
+  --lw-ok: #3ddc97; --lw-hold: #f5a524; --lw-no: #ff5d5d;
+  --lw-ok-tint: rgba(61, 220, 151, .12); --lw-hold-tint: rgba(245, 165, 36, .12); --lw-no-tint: rgba(255, 93, 93, .12);
+  --lw-info: #8fa8ff; --lw-info-tint: rgba(143, 168, 255, .12);
+  /* glass: chrome only */
+  --lw-glass: linear-gradient(var(--lw-surface-1), var(--lw-surface-1)); /* kept for old callers (an image layer, as before, so "var(--lw-glass), <colour>" stays valid): a panel is now a flat fill */
+  --lw-glass-solid: rgba(14, 14, 20, .86);
+  --lw-glass-blur: blur(20px) saturate(1.4);
+  --lw-glass-edge: inset 0 1px 0 rgba(255, 255, 255, .05);
+  --lw-shadow-1: 0 12px 32px -16px rgba(0, 0, 0, .9);
+  --lw-shadow-2: 0 -18px 60px -20px rgba(0, 0, 0, .95);
+  --lw-glow-gold: 0 0 0 transparent; /* retired: gold does not glow */
+  /* type: Instrument Sans is the one face for reading, display and figures (tabular). JetBrains Mono only for machine
+     strings (addresses, hashes, versions, code). Instrument Serif italic: at most one phrase per screen title. */
+  --lw-sans: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --lw-serif: "Instrument Serif", ui-serif, Georgia, serif;
+  --lw-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  --lw-fs-display: 32px; --lw-fs-title: 22px; --lw-fs-h2: 17px; --lw-fs-body: 15px; --lw-fs-small: 13px; --lw-fs-label: 12px; --lw-fs-data: 12.5px;
+  --lw-fig-xl: 48px; --lw-fig-l: 32px; --lw-fig-m: 22px; --lw-fig-s: 15px;
+  /* space (4px grid) and shape */
+  --lw-s1: 4px; --lw-s2: 8px; --lw-s3: 12px; --lw-s4: 16px; --lw-s5: 20px; --lw-s6: 24px; --lw-s7: 28px; --lw-s8: 32px; --lw-s10: 40px;
+  --lw-r-xs: 6px;  /* pills, badges, ticks */
+  --lw-r-s: 8px;   /* chips, small buttons */
+  --lw-r-m: 10px;  /* buttons, inputs, insets */
+  --lw-r-l: 14px;  /* panels */
+  --lw-r-xl: 20px; /* sheets */
+  --lw-r-pill: 999px; /* dots and switches only */
+  --lw-pad: 20px;
+  --lw-tap: 44px; /* smallest tap target */
+  /* motion: fast where the system answers, never longer than a sheet. See DIRECTION.md for what animates. */
+  --lw-ease-out: cubic-bezier(.23, 1, .32, 1);
+  --lw-ease-in-out: cubic-bezier(.77, 0, .175, 1);
+  --lw-ease-drawer: cubic-bezier(.32, .72, 0, 1);
+  --lw-ease-in: cubic-bezier(.55, 0, 1, .45); /* exits only */
+  --lw-ease-spring: cubic-bezier(.34, 1.3, .64, 1); /* the stamp, nothing else */
+  --lw-ease-sheet: var(--lw-ease-drawer);
+  --lw-t-press: 120ms; --lw-t-fast: 160ms; --lw-t-base: 220ms; --lw-t-slow: 320ms;
+  /* chrome */
+  --lw-tabs-h: 58px;
+  /* insets: core/tg.js keeps --lw-inset-* equal to Telegram's device + content insets (env() outside Telegram) */
+  --lw-sat: var(--lw-inset-top, env(safe-area-inset-top, 0px));
+  --lw-sab: var(--lw-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --lw-sal: var(--lw-inset-left, 0px);
+  --lw-sar: var(--lw-inset-right, 0px);
+  color-scheme: dark;
+}

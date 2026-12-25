@@ -317,6 +317,7 @@ export default {
   'w.viewWallet': '익스플로러에서 지갑 보기',
   'w.btnWallet': '익스플로러의 지갑',
   'w.btnRevoke': 'revoke.cash에서 철회',
+  'app.open': '앱에서 열기', // the Mini App button under alerts and notices (CREW_MINIAPP_LINKS=1)
   'w.br.text': '<b>Leeway Watch · {sev} · 새 {what}</b>(시간당 한도 초과, 요약): {chain}의 지갑 {wallet}이 {token}을(를) 스펜더 {spender}에게 승인했습니다.{late}',
   'w.br.unlimited': '무제한 승인',
   'w.br.approval': '승인',

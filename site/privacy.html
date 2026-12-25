@@ -197,6 +197,8 @@
       <li><b>The public $LEEWAY Transfer logs of your linked wallets</b> for the holding window plus one hour: a cache of public chain data, so hourly checks read only new blocks. It is dropped when you unlink a wallet or delete your data.</li>
       <li><b>A wallet move</b>: if another Telegram account signs in with one of your linked wallets, the request is kept until the notice period ends or you keep the wallet with <code>/keep</code>.</li>
       <li><b>The wallets you watch</b> with Wallet Watch, their chain and alert settings, and the alerts sent about them. To do its job, Wallet Watch also keeps each watched wallet's last ETH balance and up to 50 addresses it recently sent tokens to (for 90 days, to spot look-alike addresses), and the time Telegram reported that you blocked the bot, if it did.</li>
+      <li><b>The merchants you watch in x402 Market</b> (in the Leeway app): your Telegram id and the watched hosts, in their own file (<code>x402-radar-watches.json</code>), only while you watch something. <em>Stop watching everything</em> in the app removes them, and so does <code>/delete</code>.</li>
+      <li><b>The weekly summary in the bot</b> (in the Leeway app, off until you turn it on): while it is on, a row with your member id, when you turned it on and the last week sent. Turning it off deletes the row, and so does <code>/delete</code>.</li>
       <li><b>Your agent alert feed</b>, if you create one with <code>/alerts</code>, and <b>your agent profiles</b>, if you submit any with <code>/profile</code> (both below).</li>
       <li><b>Your language</b> (English, Chinese or Korean, from your Telegram app's language setting), on your member record so pass notices and Wallet Watch alerts arrive in it, and with a join link while the link exists. It follows the language of your latest message to the bot.</li>
     </ul>
@@ -205,7 +207,7 @@
     <p>The member list, who holds what, and who watches which wallet. Only totals may be shown, such as the number of crew members and wallets guarded, read live from the service. Agent profiles are the one thing a member chooses to publish (below), and they never show who submitted them.</p>
     <h3>How long, and how to delete it</h3>
     <ul class="legal-list">
-      <li><b><code>/delete</code></b> in the bot removes your member record, linked wallets, watches with their alerts and what Wallet Watch kept about them, your agent alert feed with any alert text still queued, your agent profiles (their pages and badges go offline within minutes), join links and the audit entries about you, immediately. The database is then rewritten, so the deleted data is not left behind in its files. The only exception is a burn payment record for agent alerts (below).</li>
+      <li><b><code>/delete</code></b> in the bot removes your member record, linked wallets, watches with their alerts and what Wallet Watch kept about them, your agent alert feed with any alert text still queued, your agent profiles (their pages and badges go offline within minutes), join links, the audit entries about you and your x402 Market watch list, immediately. The database is then rewritten, so the deleted data is not left behind in its files. The only exception is a burn payment record for agent alerts (below).</li>
       <li>Alert texts are kept at most 7 days.</li>
       <li>Your tokens and wallets are never touched: deleting your data only ends the pass.</li>
     </ul>

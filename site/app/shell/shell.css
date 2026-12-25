@@ -1,0 +1,81 @@
+/* Mini App shell: the tab bar, the main-button stand-in, sheets and toasts layers, transitions' backdrop, and the few
+   rules that fit the first app's screens (ui/*.js, styled by app.css) into the shell. Tokens: ds/tokens.css. */
+:root { --ink: var(--lw-ink); --tabs-h: var(--lw-tabs-h); }
+html, body { background: var(--lw-ink); }
+
+/* a screen sliding over another (push / pop): the page ink painted into both, a shadow on the top one */
+.screen.is-moving { background: var(--lw-ink); }
+.screen.is-moving.is-top { box-shadow: -16px 0 40px -12px rgba(0, 0, 0, .8); }
+.screen:focus { outline: none; }
+
+/* ── tab bar: docked glass, a hairline on top; the lit tab gets the limit line (a 2px gold rule) above its icon ── */
+.lw-tabs { position: absolute; left: 0; right: 0; bottom: 0; z-index: 20; padding: 0 var(--lw-sar) var(--lw-sab) var(--lw-sal); pointer-events: none;
+  background: var(--lw-glass-solid); -webkit-backdrop-filter: var(--lw-glass-blur); backdrop-filter: var(--lw-glass-blur); box-shadow: inset 0 1px 0 var(--lw-line); }
+.lw-tabs__rail { position: relative; display: grid; grid-template-columns: repeat(var(--n, 5), 1fr); height: var(--lw-tabs-h); padding: 0 6px; pointer-events: auto; }
+.lw-tabs__ind { position: absolute; top: 0; left: 6px; width: calc((100% - 12px) / var(--n, 5)); height: 2px; pointer-events: none; will-change: transform; }
+.lw-tabs__ind::before { content: ""; position: absolute; top: 0; left: 50%; width: 24px; margin-left: -12px; height: 2px; border-radius: 0 0 2px 2px; background: var(--lw-gold); }
+.lw-tab { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; color: var(--lw-mute-2); transition: color var(--lw-t-fast) ease; }
+.lw-tab .lw-ico { width: 22px; height: 22px; stroke-width: 1.6; }
+.lw-tab__t { font-size: 11px; font-weight: 600; letter-spacing: .005em; white-space: nowrap; }
+.lw-tab[aria-selected="true"] { color: var(--lw-fg); }
+.lw-tab[aria-selected="true"] .lw-ico { color: var(--lw-gold); }
+.lw-tab:active .lw-ico { transform: scale(.92); }
+.lw-tab__badge { position: absolute; top: 6px; left: calc(50% + 5px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--lw-no); color: #fff; font: 700 10px/16px var(--lw-sans); text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--lw-ink); }
+/* burns keep their ember even inside the shell */
+body[data-screen="burns"] .lw-tabs__ind::before { background: var(--lw-ember); }
+body[data-screen="burns"] .ambient__glow { opacity: .55; transition: opacity .6s; }
+
+/* ── main button stand-in (outside Telegram; inside, Telegram draws its own) ── */
+.lw-mainbtn-host { position: absolute; left: 0; right: 0; bottom: calc(var(--lw-sab) + var(--lw-tabs-h) + 12px); z-index: 19; padding: 0 calc(16px + var(--lw-sar)) 0 calc(16px + var(--lw-sal)); pointer-events: none; }
+.lw-mainbtn { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 52px; border-radius: var(--lw-r-m); pointer-events: auto;
+  background: var(--lw-gold-btn); color: var(--lw-gold-ink); font-weight: 600; font-size: 16px; letter-spacing: -.01em; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 10px 24px -12px rgba(0, 0, 0, .9);
+  transition: transform var(--lw-t-press) var(--lw-ease-out); }
+.lw-mainbtn:active { transform: scale(.97); }
+body.has-mainbtn .screen { padding-bottom: calc(var(--lw-sab) + var(--lw-tabs-h) + 100px); }
+
+/* ── layers ── */
+.lw-sheets { position: absolute; inset: 0; z-index: 60; }
+.lw-toasts { position: absolute; left: 0; right: 0; bottom: calc(var(--lw-sab) + var(--lw-tabs-h) + 26px); z-index: 70; display: flex; justify-content: center; pointer-events: none; }
+body.has-mainbtn .lw-toasts { bottom: calc(var(--lw-sab) + var(--lw-tabs-h) + 92px); }
+.intro { z-index: 80; }
+
+/* ── states drawn by the shell (sign-in, open in Telegram, error) ── */
+.screen.is-state .lw-empty { margin-top: var(--lw-s6); }
+.lw-gate { display: grid; gap: var(--lw-s5); margin-top: var(--lw-s4); }
+
+/* ── the first app's screens inside the shell ── */
+/* a tab root has nowhere to go back to: its in-page arrow goes away (Play's header keeps its layout) */
+.screen.is-root .back { display: none; }
+/* their headers' back arrow, like the design system's, hides when Telegram shows its own */
+.has-native-back .lw-head__back { display: none; }
+
+/* a screen's own sheet is open (shell.js syncSheet): the tab bar, the main button and the demo ribbon step aside, so
+   nothing of the chrome covers the sheet's bottom row (a PIN pad's 0 and Sign, Hold to stop) */
+.lw-tabs, .lw-mainbtn-host, .lw-demo-tag { transition: transform var(--lw-t-base, 220ms) var(--lw-ease-out), opacity var(--lw-t-fast, 160ms) ease, visibility 0s linear 0s; }
+body.has-sheet .lw-tabs, body.has-sheet .lw-mainbtn-host { transform: translateY(calc(100% + var(--lw-sab, 0px) + 24px)); opacity: 0; visibility: hidden; pointer-events: none;
+  transition: transform var(--lw-t-fast, 160ms) var(--lw-ease-out), opacity var(--lw-t-fast, 160ms) ease, visibility 0s linear var(--lw-t-fast, 160ms); }
+body.has-sheet .lw-tabs__rail, body.has-sheet .lw-mainbtn { pointer-events: none; }
+body.has-sheet .lw-demo-tag { opacity: 0; visibility: hidden; }
+
+@media (prefers-reduced-motion: reduce) {
+  .lw-tab, .lw-mainbtn, .lw-tabs__ind, .lw-tabs, .lw-mainbtn-host, .lw-demo-tag { transition: none; }
+}
+
+/* the local demo's tag (shell/demo.js, ?demo=1 on loopback only): a thin ribbon docked on the tab bar, part of the
+   chrome, so it never sits on a header or a card */
+.lw-demo-tag { position: fixed; z-index: 21; left: 50%; width: 100%; max-width: 460px; bottom: calc(var(--lw-sab, 0px) + var(--lw-tabs-h)); transform: translateX(-50%); margin: 0; padding: 4px 0;
+  font: 600 11px/1 var(--lw-sans); text-align: center; color: var(--lw-hold); background: rgba(20, 16, 8, .92); box-shadow: inset 0 1px 0 rgba(245, 165, 36, .25); pointer-events: none; white-space: nowrap; }
+
+/* ── Back outside Telegram (shell.js syncShellBack, review 18ba F3): for a screen that draws no back arrow of its own.
+   It sits top left over the screen, which steps down by --lw-backbar to make room; under a sheet it goes away. ── */
+.lw-shellback { position: absolute; z-index: 18; top: calc(var(--lw-sat, var(--lw-inset-top, env(safe-area-inset-top, 0px))) + 6px); left: calc(10px + var(--lw-sal, 0px));
+  display: inline-flex; align-items: center; gap: 4px; min-height: 44px; min-width: 44px; padding: 0 14px 0 8px; border-radius: 22px;
+  border: 1px solid var(--lw-line-2); background: var(--lw-glass-solid, rgba(16, 16, 24, .9)); -webkit-backdrop-filter: var(--lw-glass-blur); backdrop-filter: var(--lw-glass-blur);
+  color: var(--lw-fg); font: 600 14px/1 var(--lw-sans); cursor: pointer; }
+.lw-shellback[hidden] { display: none; }
+.lw-shellback .lw-ico { width: 18px; height: 18px; }
+.lw-shellback:active { transform: scale(.96); }
+.lw-shellback:focus-visible { outline: 2px solid var(--lw-gold); outline-offset: 2px; }
+body.has-shellback { --lw-backbar: 52px; }
+body.has-shellback .screen:not(.scr-console) { padding-top: calc(var(--sat) + 14px + var(--lw-backbar)); }
+body.has-sheet .lw-shellback, body.has-native-back .lw-shellback { display: none; }

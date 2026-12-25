@@ -406,6 +406,79 @@ One process, one store object: `/delete` ends with a `VACUUM`, which another con
 Also available: `listWatches(memberId)` (each with `active` and `pausedBy`), `allowanceOf(member)`, `isCrew(member)`, `stats()`, `memberLang(memberId)` and `setMemberLang(memberId, lang)` (never makes a member row; English is stored as NULL).
 Token names and symbols in alert text are attacker-controlled: escape them (`escapeHtml` in `lib/config.mjs`).
 
+## Mini App API (`/app-api/*`, `lib/miniapp/`)
+
+The Telegram Mini App (`leeway.icu/app/`, screen `site/app/screens/crew/`) talks to this service on the same origin.
+`server.mjs` routes every path under `/app-api/` to `lib/miniapp/index.mjs`; everything else stays as before.
+Off (503 `auth_off`) until both `CREW_BOT_TOKEN` and `CREW_MINIAPP_SESSION_SECRET` (32+ random characters) are set.
+
+| Route | What it does |
+|---|---|
+| `POST /app-api/auth {initData}` | Validates Telegram's `initData` exactly as the Mini App spec says (data-check-string of every field but `hash`, sorted; secret = HMAC-SHA-256 of the bot token keyed with `WebAppData`; constant-time compare), refuses `auth_date` older than 24 h or 5 min in the future, a missing/bot user, duplicate fields and input over 4,096 characters, and allows one `initData` to be exchanged at most 20 times (reloads of one launch). Answers a 1-hour token `lw1.<payload>.<HMAC>` signed with the session secret |
+| `GET /app-api/session` | Is my token still good |
+| `GET /app-api/crew/me` | Pass state (`passView`), countdown, threshold progress (window minimum and now, in % of the threshold), masked linked wallets, wallet moves, the Wallet Watch allowance, the Free vs Crew values from `config.json` and the profile limit |
+| `POST /app-api/crew/join` | The one-time join link `/crew` gives (same code, same 10 minutes, bound to the signed-in account and its @username); the app opens it in the browser, where the wallet signs on `crew/join.html` |
+| `GET/POST /app-api/crew/watches`, `DELETE /app-api/crew/watches/<id>` | Wallet Watch through `store.addWatch` / `removeWatch` (the same free and crew limits and messages as the bot; `chain: "all"` with the crew allowance) |
+| `GET /app-api/crew/alerts` | The member's Wallet Watch alerts of the last 7 days (what the store keeps) and whether agent alerts are connected (never the webhook secret) |
+| `GET /app-api/crew/profiles` | The member's "Guarded by Leeway" profiles and their status |
+| `POST /app-api/crew/claim {code}` | Owner claim codes: uses `lib/grants.mjs` and `store.claimPassCode` once `feat/crew-pass-grant` is merged; until then 501 `claim_unavailable` (`lib/miniapp/grant.mjs`) |
+
+The session travels only in `Authorization: Bearer` (no cookie, no query string); a foreign `Origin` is refused and no
+CORS header is sent. The Telegram id comes from the session, never from a request body. The launch switch works as in
+the bot: while `launched` is false only the owner and accounts already in the crew get past "launching soon". Limits:
+30 sign-ins a minute per network, 120 calls a minute per account, 20 watch edits, 3 join links and 5 claims a minute
+per account; bodies up to 8 KB. Nothing logs `initData`, a token, a hash or a Telegram id. Tests:
+`node crew/test/miniapp.test.mjs` (part of `npm run test:crew`; fake bot token). The edge Caddy needs a route for
+`/app-api/*` to `leeway-crew:8791`, like `/api/crew/*`.
+
+### Home feed and "Open in app" links (`lib/miniapp/home.mjs`, `lib/miniapp/links.mjs`)
+
+| Route | What it does |
+|---|---|
+| `GET /app-api/home` | One answer for the Mini App home screen: `crew` (from `crew/me`), `alerts` (from `crew/alerts`: count, the 3 newest, each with an opaque `ref`), `console` (the Owner Console relay's metadata, when its relay is on), `daily` (Daily Break `today` and your board place, when that module is mounted). A section that is off answers `{state:'off'}`, one that fails `{state:'error'}`; the call still answers 200 |
+| `GET /app-api/home/alert/<ref>` | One Wallet Watch alert of the signed-in member by its ref; 404 for anything else |
+
+With `CREW_MINIAPP_LINKS=1` (off by default) Wallet Watch alerts, hourly-cap summaries, pass notices (activated,
+grace, paused, recovered, ended, wallet moves), profile notices and agent alerts get one more button row, "Open in
+app" (English, Chinese, Korean), to `https://t.me/<bot>/<CREW_MINIAPP_SHORT_NAME or app>?startapp=<param>`. The text of
+the message and its other buttons do not change. `param` is a Mini App route: `home__a__<ref>` (one alert),
+`crew__alerts`, `crew__pass`, `crew__profiles`, `console` (agent alerts, when `CREW_CONSOLE_RELAY=1`) or `home`. A
+`ref` is the first 64 bits of HMAC-SHA-256 over the alert's watch id, chain, tx hash and log index, keyed from
+`CREW_MINIAPP_SESSION_SECRET`: no address, Telegram id or text is ever in a link, and a ref resolves only among the
+signed-in member's own alerts. `CREW_MINIAPP_BUTTON=web_app` uses an inline `web_app` button on `CREW_MINIAPP_URL`
+instead (private chats only). Tests: `node crew/test/miniapp-home.test.mjs` (part of `npm run test:crew`).
+
+### Your Crew week: the weekly summary in the bot (`lib/digest`, `CREW_DIGEST=1`)
+
+A weekly message for members who turn it on in the Mini App (More › Settings, or the card in Crew › Alerts). Off by
+default: without `CREW_DIGEST=1` nothing is scheduled and the routes answer `503 digest_off`.
+
+| Route | What it does |
+|---|---|
+| `GET /app-api/digest/settings` | `{ available, member, on, day, hourUtc, nextAt, lastSentAt }` |
+| `POST /app-api/digest/settings` | `{ on: true \| false }`. Needs a member row (the account has started the bot): `409 not_member` otherwise; 10 changes a minute per account |
+| `GET /app-api/digest/preview` | the lines of the last 7 days as plain text (`{ label, quiet, lines: [{ k, icon, label, text }] }`) |
+
+What one message says, from data this service already has: Wallet Watch alerts of the week on the member's own
+watches (by kind), the approval alerts among them (Allowance Guard), the Crew Pass state and days left (grace, or an
+owner grant), Daily Break days played, best rank and streak, the burns of the week and the total (from
+`site/token/burns.json`: counts and tokens only), and Radar cost-per-call changes of merchants the member watches when a
+radar module is wired (`createCrewDigest({ radar })`, optional; no line without it). Never an owner's leeway-mcp
+ledger (it never reaches this service), never a full address, never a value of the token. Bold title, one
+blockquote list, an italic call to action; the "Open in app" buttons come from `CREW_MINIAPP_LINKS` (home, and this
+week's alerts when there were some), none when links are off.
+
+Schedule: `CREW_DIGEST_DAY` (mon..sun, default sun) at `CREW_DIGEST_UTC_HOUR` (0-23, default 17) UTC, covering the 7
+days before that moment. Each member has a fixed offset of up to `CREW_DIGEST_JITTER_MIN` minutes (default 60) from a
+hash of their opaque member id; messages leave one at a time, at most `CREW_DIGEST_RATE` a second (default 20, max 25)
+and `CREW_DIGEST_MAX_PER_RUN` per one-minute pass (default 500). Once per member per week (the week key is the slot's
+UTC date, kept in `crew.db`), at most once even across a crash (a send in flight counts as sent); a failed send is
+tried up to 3 times that week; a 403 marks the member bot-blocked like Wallet Watch. A service that was down for more
+than 24 hours after the slot skips that week. Turning it on after this week's slot starts with next week. Opt-ins live
+in `digest_subs` (member id, when it was turned on, the last week sent); turning it off deletes the row, and `/delete`
+erases it with the member (foreign key, `ON DELETE CASCADE`). Alerts are kept 7 days, so the first hour or so of a week
+may already be gone when it is sent. Tests: `node crew/test/digest.test.mjs` (fake token, fake sender, fixed clock).
+
 ## Privacy and security
 
 - Stored: the Telegram user id (= the private chat id), linked wallets (address, kind, time), the pass status from

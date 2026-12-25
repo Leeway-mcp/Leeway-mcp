@@ -15,22 +15,52 @@ export function secretEqual(a, b) {
   return timingSafeEqual(createHash('sha256').update(a).digest(), createHash('sha256').update(b).digest());
 }
 
-/** Sliding-window counter, in memory (a restart resets it): hit(key) -> true when over the limit. */
-export function limiter(max, windowMs, now = Date.now) {
-  const m = new Map();
+/**
+ * Sliding-window counter, in memory (a restart resets it): hit(key) -> true when over the limit.
+ *
+ * Each key keeps its hit times oldest first in an array with a moving head (expired hits are skipped, the array is
+ * compacted now and then), so a hit costs O(1) amortised even for a global key with a limit of tens of thousands per
+ * minute (the old filter() copied the whole array on every hit). A key keeps at most max + 1 hits (what retryMs
+ * needs). Keys whose hits have all left the window are swept at most once a second once there are more than
+ * `sweepAbove` of them; above `maxKeys` the oldest keys are dropped (their counts restart: a bound on memory under a
+ * flood of distinct keys, never a way around a limit for a key that keeps hitting).
+ */
+export function limiter(max, windowMs, now = Date.now, { sweepAbove = 50_000, maxKeys = 200_000 } = {}) {
+  const m = new Map(); // key -> { a: number[], h: head index }
+  let sweptAt = -Infinity;
+  const live = (e, t) => {
+    const { a } = e;
+    if (a.length && a[a.length - 1] > t) { e.a = a.slice(e.h).filter((x) => t - x < windowMs).sort((x, y) => x - y); e.h = 0; } // the clock went back
+    while (e.h < e.a.length && t - e.a[e.h] >= windowMs) e.h++;
+    if (e.h > 64 && e.h * 2 > e.a.length) { e.a = e.a.slice(e.h); e.h = 0; }
+    return e.a.length - e.h;
+  };
+  function sweep(t) {
+    if (m.size <= sweepAbove || t - sweptAt < 1000) return;
+    sweptAt = t;
+    for (const [k, e] of m) if (!e.a.length || t - e.a[e.a.length - 1] >= windowMs) m.delete(k);
+    if (m.size > maxKeys) for (const k of m.keys()) { if (m.size <= maxKeys * 0.9) break; m.delete(k); }
+  }
   return {
     hit(key) {
-      const t = now(); const xs = (m.get(key) || []).filter((x) => t - x < windowMs); xs.push(t);
-      if (xs.length > max + 1) xs.splice(0, xs.length - max - 1); // a flooding key keeps only what retryMs needs
-      m.set(key, xs);
-      if (m.size > 50_000) for (const [k, v] of m) if (!v.length || t - v[v.length - 1] >= windowMs) m.delete(k);
-      return xs.length > max;
+      const t = now();
+      let e = m.get(key);
+      if (!e) { e = { a: [], h: 0 }; m.set(key, e); }
+      let n = live(e, t);
+      e.a.push(t); n++;
+      if (n > max + 1) { e.h += n - max - 1; n = max + 1; } // a flooding key keeps only what retryMs needs
+      sweep(t);
+      return n > max;
     },
     /** ms until hit(key) would pass again (0 if it would pass now): when enough old hits have left the window. */
     retryMs(key) {
-      const t = now(); const xs = (m.get(key) || []).filter((x) => t - x < windowMs);
-      return xs.length < max ? 0 : xs[xs.length - max] + windowMs - t;
+      const t = now(); const e = m.get(key);
+      if (!e) return 0;
+      const n = live(e, t);
+      return n < max ? 0 : e.a[e.a.length - max] + windowMs - t;
     },
+    /** keys held (metrics) */
+    size: () => m.size,
   };
 }
 
