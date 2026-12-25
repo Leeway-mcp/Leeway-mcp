@@ -145,7 +145,8 @@ export function mount(root, ctx) {
         else if (S.run) out.push(...results());
       }
     }
-    scroll.replaceChildren(...out);
+    // Node.replaceChildren prints a null as the text "null": optional parts (no draft yet) are dropped first
+    scroll.replaceChildren(...out.filter(Boolean));
   }
   function pickSource() {
     return [

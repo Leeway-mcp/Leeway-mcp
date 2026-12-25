@@ -128,7 +128,7 @@ export function mount(root, ctx) {
         out.push(...view(x));
       }
     }
-    scroll.replaceChildren(...out);
+    scroll.replaceChildren(...out.filter(Boolean)); // a null part would print as "null"
   }
   function pickSource() {
     const live = S.live;

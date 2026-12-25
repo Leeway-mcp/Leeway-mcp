@@ -99,6 +99,14 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
   check('push: More > Health, the More tab stays lit, an in-page back arrow shows', await p.until(`${SCREEN} === "health" && ${TAB} === "more"`) && (await p.until('getComputedStyle(document.querySelector(".scr-health .lw-head__back")).display !== "none"')));
   await sleep(900); await p.shot('phone-06-health', 300);
   check('Health prints no stray "null"', !(await p.ev('/(^|\\s)null(\\s|$)/.test(document.querySelector(".scr-health").innerText)')));
+  // Policy Lab's first view (no draft yet) and Insights' first view: no stray "null" either (review 18ba F4)
+  for (const [id, cls] of [['lab', 'scr-lab'], ['insights', 'scr-insights']]) {
+    await p.ev(`location.hash = "#/${id}"`);
+    await p.until(`${SCREEN} === "${id}" && (document.querySelector(".${cls}")?.innerText || "").length > 80`, 8000);
+    const txt = await p.ev(`document.querySelector(".${cls}")?.innerText || ""`);
+    check(`${id === 'lab' ? 'Policy Lab' : 'Insights'} (first view) prints no stray "null"`, txt.length > 80 && !/(^|\s)null(\s|$)/.test(txt), txt.slice(0, 160));
+  }
+  await p.ev('location.hash = "#/health"'); await p.until(`${SCREEN} === "health"`);
   await p.ev(tap('.scr-health [data-nav-back]'));
   check('back: the in-page arrow returns to More', await p.until(`${SCREEN} === "more" && location.hash === "#/more"`));
   await p.ev(tap('[data-nav="#/burns"]'));

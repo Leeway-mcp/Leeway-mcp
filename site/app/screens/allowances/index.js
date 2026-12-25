@@ -162,7 +162,7 @@ export function mount(root, ctx) {
     const owner = st.target.owner || st.target.address;
     const watchable = st.chains.filter((c) => c.watch);
     if (owner && watchable.length && !s.loading) nodes.push(watchCard(owner, watchable));
-    results.replaceChildren(...nodes);
+    results.replaceChildren(...nodes.filter(Boolean)); // a null part would print as "null"
   }
   // whole dollars from $1,000 up
   const usdStat = (v, tone) => amount(v >= 1000 ? Math.round(v) : v, { decimals: v >= 1000 ? 0 : 2, size: 'l', tone });
