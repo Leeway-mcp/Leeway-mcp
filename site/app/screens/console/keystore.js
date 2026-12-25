@@ -2,7 +2,11 @@
 // A record holds the device's CryptoKeyPairs (created non-extractable: IndexedDB keeps the CryptoKey objects, script
 // can use them, nothing can export the private halves), the machine's public keys learned from the pairing string,
 // the mailbox id, the device's envelope counter `seq` and the last state seq accepted (rollback refusal, 1.2).
-// The PIN and the PIN key are never stored. Without IndexedDB (node tests, the demo) a memory store is used.
+// Pairing exchange v3 (hands-on review F1) adds `pinSecret` (a non-extractable HMAC CryptoKey: the PIN key is keyed by it),
+// `pv: 3` and `confirmed` (set only after Leeway answered this phone's pair-confirm), `machineFp` (the machine key's
+// fingerprint in the terminal's format) and `out` (commands sent and not answered yet: F4). The PIN and the PIN key are
+// never stored. Without IndexedDB (node tests, the demo) a memory store is used.
+import { recordProblem, PAIR_PV } from './protocol.js';
 
 const DB = 'leeway-console', STORE = 'pairings', VERSION = 1;
 
@@ -48,6 +52,23 @@ export async function openKeystore(win = globalThis.window ?? globalThis) {
     put: async (rec) => { await tx(db, 'readwrite', (s) => s.put(rec)); return rec; },
     del: (id) => tx(db, 'readwrite', (s) => s.delete(id)),
   };
+}
+
+/**
+ * The stored pairings, checked (hands-on review F9): a record whose ids are not the hashes of its keys is refused (it was
+ * edited: same-origin script can write IndexedDB), and one paired before exchange v3 is kept apart (pair it again).
+ * -> {ok: [records], old: [records], bad: [{machineId, problem}]}
+ */
+export async function loadRecords(ks) {
+  let all = [];
+  try { all = await ks.list(); } catch { all = []; }
+  const ok = [], old = [], bad = [];
+  for (const r of all) {
+    const problem = await recordProblem(r);
+    if (problem) { bad.push({ machineId: r?.machineId ?? null, problem }); continue; }
+    if (r.pv === PAIR_PV && r.confirmed === true && r.device?.pinSecret) ok.push(r); else old.push(r);
+  }
+  return { ok, old, bad };
 }
 
 /** The next envelope seq for this pairing, persisted before it is used (strictly increasing, 1.1). */

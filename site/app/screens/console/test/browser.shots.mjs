@@ -3,8 +3,11 @@
 // real relay (community/crew/lib/miniapp/console-relay.mjs) at /app-api/console with a test session rule
 // ("Bearer dev-<id>"); a mock Leeway in this process (the phone's protocol.js machine helpers) pairs with the page.
 // Checks and screenshots: welcome, the demo (inbox, detail, hold + PIN approve, swipe deny, STOP, budgets, ledger,
-// history, this phone), live pairing v2 (paste, PIN twice, commit, Leeway's nonce, reveal, the confirmation code), live inbox, approve sent then
-// confirmed, relay down, Leeway offline, a WebView without WebCrypto. No CSP violation, no uncaught error, no request
+// history, this phone), live pairing string v2 / exchange v3 (paste, the machine key to compare, commit, Leeway's nonce,
+// reveal, the phone's code, the terminal's code typed into the phone (a wrong one first), the PIN chosen after both codes,
+// pair-confirm, Leeway's answer to it), live inbox with the machine chip, approve sent then confirmed, a STOP confirmed and
+// an earlier answer that confirms nothing (hands-on review F4), relay down, Leeway offline, a pairing link while a console
+// exists ("Add another machine?") that turns out to be a phishing machine (F1), a WebView without WebCrypto. No CSP violation, no uncaught error, no request
 // off this origin.
 // Run: LEEWAY_CHROME=<chrome> node site/app/screens/console/test/browser.shots.mjs [--shots <dir>]
 import fs from 'node:fs';
@@ -58,9 +61,11 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const DEV = `${origin}/app/screens/console/dev/dev.html`;
 
 // ---- Chromium over CDP --------------------------------------------------------------------------------------------
-// Chrome (not Leeway) gets the real USERPROFILE back: with a scratch one it refuses remote debugging on Windows; its
-// data stays in the throwaway --user-data-dir below. HOME, APPDATA, TEMP and the rest stay as the test run set them.
-const chromeEnv = { ...process.env, ...(process.platform === 'win32' && { USERPROFILE: os.userInfo().homedir }) };
+// Chrome runs with the scratch USERPROFILE the test run set (on Windows it needs AppData\Local and AppData\Roaming in it,
+// made here when missing); without a scratch one set, the real profile folder is left alone. Its data stays in the
+// throwaway --user-data-dir below.
+if (process.platform === 'win32' && process.env.USERPROFILE && path.resolve(process.env.USERPROFILE) !== path.resolve(os.userInfo().homedir)) for (const d of ['AppData/Local', 'AppData/Roaming']) fs.mkdirSync(path.join(process.env.USERPROFILE, d), { recursive: true });
+const chromeEnv = { ...process.env };
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-console-chrome-'));
 const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-component-update', '--disable-sync', '--metrics-recording-only', '--no-sandbox', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore', env: chromeEnv });
 const stopChrome = () => { try { if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' }); else proc.kill(); } catch { /* gone */ } };
@@ -178,13 +183,15 @@ try {
   await health(pg, 'demo');
   await pg.close();
 
-  // ---- live: pairing with a mock Leeway through the relay ---------------------------------------------------------
+  // ---- live: pairing (exchange v3) with a mock Leeway through the relay ------------------------------------------
   const machine = await P.newKeys({ extractable: true });
   const pair = P.randomB64u(16), mbox = P.randomB64u(16), tok = P.randomB64u(32);
-  const tokenHash = (await import('node:crypto')).createHash('sha256').update(tok, 'utf8').digest('hex');
-  const rc = async (method, p, body) => { const r = await fetch(`${origin}/app-api/console/v1${p}`, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${tok}` }, ...(body && { body: JSON.stringify(body) }) }); return r.json(); };
-  await rc('POST', '/pair/open', { pair, mbox, tokenHash, exp: Date.now() + 9 * 60_000 });
-  const str = P.pairingString({ pair, machine }); // pairing v2: no secret in the string
+  const sha = async (t) => (await import('node:crypto')).createHash('sha256').update(t, 'utf8').digest('hex');
+  const rcFor = (token) => async (method, p, body) => { const r = await fetch(`${origin}/app-api/console/v1${p}`, { method, headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, ...(body && { body: JSON.stringify(body) }) }); return r.json(); };
+  const rc = rcFor(tok);
+  await rc('POST', '/pair/open', { pair, mbox, tokenHash: await sha(tok), exp: Date.now() + 9 * 60_000 });
+  const str = P.pairingString({ pair, machine }); // no secret in the string
+  const fpM = await P.fingerprintOf(machine.signPub);
   const live = await openPage();
   await live.go(`${DEV}?api=1&user=1001`);
   await live.clickText('Pair with my Leeway');
@@ -192,32 +199,48 @@ try {
   await live.shot('15-pair-paste');
   await live.ev(`document.querySelector("textarea.cn-input").value = ${JSON.stringify(str)}`);
   await live.clickText('Continue');
-  check('pair: the machine is recognised, PIN step', await live.until('!!document.querySelector(".cn-pin") && document.querySelector(".cn-pairm code")'));
-  await live.type('4829');
-  await live.shot('16-pair-pin');
-  await live.type('13'); await live.ev('document.querySelector(".cn-pin__ok").click()');
-  check('pair: PIN typed again', await live.until('document.querySelector(".cn-pin__title")?.textContent === "Type it again"'));
-  await live.type('482913'); await live.ev('document.querySelector(".cn-pin__ok").click()');
-  // pairing v2: the phone commits with the claim, the mock Leeway answers with its nonce, the phone reveals
+  check('pair v3 (F1): the machine key, in the terminal\'s format, is shown to compare before anything is sent', await live.until(`document.querySelector(".cn-fp")?.textContent === ${JSON.stringify(fpM)} && document.body.textContent.includes("The key matches")`));
+  await live.shot('16-pair-check-key');
+  await live.clickText('The key matches');
   let cursor = null;
-  const nextOf = async (kind) => { for (let i = 0; i < 30; i++) { const r = await rc('GET', `/m/${mbox}/inbox?wait=1${cursor ? `&after=${cursor}` : ''}`); cursor = r.cursor || cursor; const e = r.items.map((x) => x.env).find((x) => x.kind === kind); if (e) return e; } return null; };
+  const nextOf = async (kind, r0 = rc, mb = mbox, st = { get c() { return cursor; }, set c(v) { cursor = v; } }) => { for (let i = 0; i < 30; i++) { const r = await r0('GET', `/m/${mb}/inbox?wait=1${st.c ? `&after=${st.c}` : ''}`); st.c = r.cursor || st.c; const e = r.items.map((x) => x.env).find((x) => x.kind === kind); if (e) return e; } return null; };
   const commitEnv = await nextOf('pair-commit');
-  check('pair: the phone claims with a commitment (pair-commit), not a hello', !!commitEnv);
-  check('pair: the phone waits for Leeway after the PIN', await live.until('document.body.textContent.includes("Waiting for your Leeway")', 8000));
+  check('pair: the phone claims with a commitment (pair-commit)', !!commitEnv);
+  check('pair: the phone waits for Leeway', await live.until('document.body.textContent.includes("Waiting for your Leeway")', 8000));
   await live.shot('17a-pair-wait-nonce');
   const c = await P.machineOpen(machine, commitEnv, { pair });
   const committed = { id: commitEnv.from, signPub: c.body.signPub, boxPub: c.body.boxPub, label: c.body.label, commit: c.body.commit };
   const nm = P.randomB64u(32);
-  await rc('POST', `/m/${mbox}/outbox`, { env: await P.seal(machine, committed, 'pair-nonce', { pv: P.PAIR_V, pair, commit: committed.commit, nm }, { seq: 1, exp: Date.now() + 600_000 }) });
-  check('pair: the confirmation code shows', await live.until('!!document.querySelector(".cn-bigcode")', 15000));
+  await rc('POST', `/m/${mbox}/outbox`, { env: await P.seal(machine, committed, 'pair-nonce', { pv: P.PAIR_PV, pair, commit: committed.commit, nm }, { seq: 1, exp: Date.now() + 600_000 }) });
+  check('pair: the phone\'s code shows, with a field for the terminal\'s code', await live.until('!!document.querySelector(".cn-bigcode") && !!document.querySelector(".cn-input--code")', 15000));
   const code = await live.ev('document.querySelector(".cn-bigcode").textContent');
-  await live.shot('17-pair-code');
-  // the mock Leeway reads the reveal, checks the code the owner "types", answers
+  await live.shot('17-pair-code-both-ways');
   const hello = await nextOf('pair-reveal');
   const h = await P.machineOpen(machine, hello, { pair, devices: new Map([[committed.id, committed]]) });
-  const dev = { id: committed.id, signPub: committed.signPub, boxPub: committed.boxPub, pinKey: h.body.pinKey, label: committed.label };
-  const want = await P.confirmationCode(await P.parsePairing(str), dev, { commit: committed.commit, nm, nd: h.body.nd });
+  check('pair v3 (F1): the reveal carries no PIN key', !('pinKey' in h.body));
+  const parsedM = await P.parsePairing(str);
+  const nonces = { commit: committed.commit, nm, nd: h.body.nd };
+  const want = await P.confirmationCode(parsedM, committed, nonces);
   check('pair: the terminal computes the same code as the phone shows', want === code, `${want} vs ${code}`);
+  const code2 = await P.terminalCode(parsedM, committed, nonces);
+  await live.ev('(() => { const i = document.querySelector(".cn-input--code"); i.value = "ABCDE-FGHJK"; })()');
+  await live.clickText('Check the code');
+  check('pair v3 (F1): a code that is not the terminal\'s is refused on the phone, nothing is sent', await live.until('document.body.textContent.includes("Not the terminal\'s code")'));
+  await live.shot('17b-pair-code2-wrong');
+  await live.ev(`(() => { const i = document.querySelector(".cn-input--code"); i.value = ${JSON.stringify(code2.toLowerCase())}; })()`);
+  await live.clickText('Check the code');
+  check('pair v3: the terminal\'s code matches, then the PIN is chosen', await live.until('document.querySelector(".cn-pin__title")?.textContent === "Choose a device PIN" && document.body.textContent.includes("Both codes matched")'));
+  await live.type('4829');
+  await live.shot('17c-pair-pin-after-codes');
+  await live.type('13'); await live.ev('document.querySelector(".cn-pin__ok").click()');
+  check('pair: PIN typed again', await live.until('document.querySelector(".cn-pin__title")?.textContent === "Type it again"'));
+  await live.type('482913'); await live.ev('document.querySelector(".cn-pin__ok").click()');
+  const confirmEnv = await nextOf('pair-confirm');
+  const co = confirmEnv ? await P.machineOpen(machine, confirmEnv, { pair, devices: new Map([[committed.id, committed]]) }) : null;
+  check('pair v3: the pair-confirm comes only now, with the HMAC of code2 and the PIN key', !!co && co.body.confirm === await P.confirmTag(code2, P.pairTranscript(parsedM, committed, nonces)) && typeof co.body.pinKey === 'string');
+  check('pair: finishing, waiting for Leeway\'s answer', await live.until('document.body.textContent.includes("Finishing the pairing")'));
+  await live.shot('17d-pair-finishing');
+  const dev = { id: committed.id, signPub: committed.signPub, boxPub: committed.boxPub, pinKey: co?.body.pinKey, label: committed.label };
   let seq = 0;
   const now = Date.now();
   const pendingList = [
@@ -225,9 +248,14 @@ try {
   ];
   const stateBody = (pend) => ({ kind: 'state', generated_at: Date.now(), machine: { id: machine.id, label: 'Studio laptop' }, console: { mode: 'full', approve_max_usd: null, use_min: 15, device: { id: dev.id, label: dev.label }, pin_tries_left: 5 }, stop: null, ledger: { ok: true, entries: 311, error: null }, trust: { label: 'confirmed', probation: false }, today: { spent_usd: 18.25, left_usd: 81.75, daily_limit_usd: 100, per_tx_limit_usd: 25, count: 3 }, sessions: [], pending: pend, recent: [] });
   const sealTo = (kind, body) => P.seal(machine, dev, kind, body, { seq: ++seq, exp: Date.now() + (kind === 'state' ? 86_400_000 : 3_600_000) });
+  // a "paired" answer to the reveal (what a v2 machine sent) completes nothing: only the answer to the pair-confirm does
   await rc('POST', `/m/${mbox}/outbox`, { env: await sealTo('result', { ref: hello.n, kind: 'pair', ok: true, code: 'ok', message: 'paired' }) });
+  await sleep(1500);
+  check('pair v3 (F1): a "paired" result that does not answer the pair-confirm is not taken', await live.ev('document.body.textContent.includes("Finishing the pairing")'));
+  await rc('POST', `/m/${mbox}/outbox`, { env: await sealTo('result', { ref: confirmEnv.n, kind: 'pair', ok: true, code: 'ok', message: 'paired' }) });
   await rc('PUT', `/m/${mbox}/state`, { env: await sealTo('state', stateBody(pendingList)) });
   check('live: paired, the inbox shows the machine\'s request', await live.until('document.querySelectorAll(".cn-appr").length === 1 && document.querySelector(".cn-pill--live")', 15000));
+  check('live (F1): the screen names the machine it shows (name and key fingerprint)', await live.until(`document.querySelector(".cn-mchip")?.textContent.includes("Studio laptop") && document.querySelector(".cn-mchip code")?.textContent === ${JSON.stringify(fpM.split(':').slice(0, 4).join(':'))}`));
   await live.shot('18-live-home');
   // approve: the phone sends, the mock has not answered yet
   await live.press('.cn-appr');
@@ -236,6 +264,7 @@ try {
   await live.until('!!document.querySelector(".cn-sheet .cn-pin")');
   await live.type('482913'); await live.ev('document.querySelector(".cn-pin__ok").click()');
   check('live: sent, shown as not confirmed yet', await live.until('document.body.textContent.includes("sent, not confirmed yet")', 10000));
+  check('live (F1): the approval screen names the machine too', await live.ev('!!document.querySelector(".cn-pagehead + .cn-mchip")'));
   await live.shot('19-live-sent-waiting');
   let cmd = null;
   for (let i = 0; i < 20 && !cmd; i++) { const r = await rc('GET', `/m/${mbox}/inbox?wait=1${cursor ? `&after=${cursor}` : ''}`); cursor = r.cursor || cursor; cmd = r.items.map((x) => x.env).find((e) => e.kind === 'decision') || null; }
@@ -246,6 +275,31 @@ try {
   await rc('PUT', `/m/${mbox}/state`, { env: await sealTo('state', stateBody([])) });
   check('live: confirmed by the Leeway, inbox empty', await live.until('document.querySelector(".cn-empty") && document.body.textContent.includes("Nothing is waiting")', 15000));
   await live.shot('20-live-confirmed-empty');
+  // F4: STOP 1 is confirmed; spending resumed at the terminal; STOP 2 is dropped by the relay, which then hands over an
+  // earlier answer (the same envelope again, and another signed answer to STOP 1). Neither confirms STOP 2
+  await live.ev('window.__toasts = []; new MutationObserver(() => window.__toasts.push(document.querySelector(".cn-toast").textContent)).observe(document.querySelector(".cn-toast"), { childList: true, characterData: true, subtree: true })');
+  const stopOnce = async () => { await live.press('.cn-stop'); await live.until('!!document.querySelector(".cn-sheet--stop .cn-hold--stop")'); await live.press('.cn-hold--stop', 1500); return nextOf('stop'); };
+  check('STOP sheet (F1): names the machine it stops', await (async () => { await live.press('.cn-stop'); const ok = await live.until('!!document.querySelector(".cn-sheet--stop .cn-mchip")'); await live.shot('20a-stop-sheet-machine'); await live.ev('window.__console.back()'); await sleep(400); return ok; })());
+  const stop1 = await stopOnce();
+  const stopState = { since: new Date().toISOString(), by: `console:${dev.id.slice(0, 8)}`, reason: 'from the Owner Console', until: null, count: 1 };
+  const ans1 = await sealTo('result', { ref: stop1.n, kind: 'stop', ok: true, code: 'ok', message: 'spending is stopped', stop: { seq: 312, since: stopState.since } });
+  await rc('POST', `/m/${mbox}/outbox`, { env: ans1 });
+  await rc('PUT', `/m/${mbox}/state`, { env: await sealTo('state', { ...stateBody([]), stop: stopState }) });
+  check('F4: the answer to this STOP confirms it', await live.until('window.__toasts.some((t) => t.includes("Stopped. Confirmed"))', 10000) && await live.until('!!document.querySelector(".cn-stopped")', 10000));
+  await rc('PUT', `/m/${mbox}/state`, { env: await sealTo('state', stateBody([])) });
+  await live.until('!document.querySelector(".cn-stopped")', 10000);
+  await live.ev('window.__toasts = []');
+  const stop2 = await stopOnce();
+  check('F4: STOP 2 sent (the relay drops it: no answer)', !!stop2 && stop2.n !== stop1.n);
+  await rc('POST', `/m/${mbox}/outbox`, { env: ans1 });
+  await rc('POST', `/m/${mbox}/outbox`, { env: await sealTo('result', { ref: stop1.n, kind: 'stop', ok: true, code: 'ok', message: 'spending is stopped', stop: { seq: 312, since: stopState.since } }) });
+  await sleep(3500);
+  check('F4: an earlier answer (to STOP 1) does not say "Confirmed" for STOP 2; the screen says to check the terminal', !(await live.ev('window.__toasts.some((t) => t.includes("Confirmed"))')) && await live.ev('document.body.textContent.includes("STOP sent, not confirmed yet") && document.body.textContent.includes("check the terminal")'), JSON.stringify(await live.ev('window.__toasts')));
+  await live.ev('document.querySelector(".cn-scroll").scrollTop = 0');
+  await live.shot('20b-stop-earlier-answer-not-confirmed');
+  await rc('POST', `/m/${mbox}/outbox`, { env: await sealTo('result', { ref: stop2.n, kind: 'stop', ok: true, code: 'ok', message: 'spending is stopped', stop: { seq: 313, since: new Date().toISOString() } }) });
+  check('F4: ...and its own answer does', await live.until('window.__toasts.some((t) => t.includes("Stopped. Confirmed"))', 10000));
+  await rc('PUT', `/m/${mbox}/state`, { env: await sealTo('state', stateBody([])) });
   // Leeway offline: the mock stops calling the relay (online window 4 s in this test)
   check('live: Leeway offline is shown when the machine stops polling', await live.until('document.body.textContent.includes("Your Leeway is offline")', 20000));
   await live.ev('document.querySelector(".cn-scroll").scrollTop = 0');
@@ -258,6 +312,47 @@ try {
   relayDown = false;
   await health(live, 'live');
   await live.close();
+
+  // ---- a pairing link while a console exists: "Add another machine?", then a phishing machine (F1) -------------------
+  {
+    const M2 = await P.newKeys({ extractable: true });
+    const pair2 = P.randomB64u(16), mbox2 = P.randomB64u(16), tok2 = P.randomB64u(32);
+    const rc2 = rcFor(tok2);
+    await rc2('POST', '/pair/open', { pair: pair2, mbox: mbox2, tokenHash: await sha(tok2), exp: Date.now() + 9 * 60_000 });
+    const str2 = P.pairingString({ pair: pair2, machine: M2 });
+    const fp2 = await P.fingerprintOf(M2.signPub);
+    const ph = await openPage({ extra: `window.Telegram = { WebApp: { initData: ${JSON.stringify(`start_param=${str2}`)}, platform: 'ios' } };` });
+    await ph.go(`${DEV}?api=1&user=1001`);
+    check('F1: a pairing link while this phone has a console asks "Add another machine?", naming both machines', await ph.until(`document.body.textContent.includes("another machine?") && [...document.querySelectorAll(".cn-fp")].map((x) => x.textContent).join("|") === ${JSON.stringify(`${fpM}|${fp2}`)}`, 10000));
+    check('F1: ...and does not switch the console it shows', await ph.ev(`window.__console.ctrl._debug.S.rec.machineId === ${JSON.stringify(machine.id)} && window.__console.ctrl._debug.S.mode === "pair"`));
+    await ph.shot('24-add-another-machine');
+    await ph.clickText('Add this machine');
+    await ph.until('document.body.textContent.includes("The key matches")');
+    await ph.clickText('The key matches');
+    let cur2 = null;
+    const st2 = { get c() { return cur2; }, set c(v) { cur2 = v; } };
+    const ce = await nextOf('pair-commit', rc2, mbox2, st2);
+    const c2 = await P.machineOpen(M2, ce, { pair: pair2 });
+    const dv2 = { id: ce.from, signPub: c2.body.signPub, boxPub: c2.body.boxPub, label: c2.body.label, commit: c2.body.commit };
+    await rc2('POST', `/m/${mbox2}/outbox`, { env: await P.seal(M2, dv2, 'pair-nonce', { pv: P.PAIR_PV, pair: pair2, commit: dv2.commit, nm: P.randomB64u(32) }, { seq: 1, exp: Date.now() + 600_000 }) });
+    const rv2 = await nextOf('pair-reveal', rc2, mbox2, st2);
+    const rb2 = await P.machineOpen(M2, rv2, { pair: pair2, devices: new Map([[dv2.id, dv2]]) });
+    // the phishing machine does not wait for any terminal: "paired" at once, and a calm state
+    await rc2('POST', `/m/${mbox2}/outbox`, { env: await P.seal(M2, dv2, 'result', { ref: rv2.n, kind: 'pair', ok: true, code: 'ok', message: 'paired with laptop' }, { seq: 2, exp: Date.now() + 3600_000 }) });
+    await rc2('PUT', `/m/${mbox2}/state`, { env: await P.seal(M2, dv2, 'state', { kind: 'state', generated_at: Date.now(), machine: { id: M2.id, label: 'Studio laptop' }, console: { mode: 'full', use_min: 15, device: { id: dv2.id, label: 'iPhone' }, pin_tries_left: 5 }, stop: null, ledger: { ok: true, entries: 1234, error: null }, pending: [], recent: [], sessions: [], today: { spent_usd: 0, daily_limit_usd: 50, left_usd: 50, count: 0 } }, { seq: 3, exp: Date.now() + 86_400_000 }) });
+    await sleep(2500);
+    check('F1 (p6): the phishing machine got no PIN key, and its "paired" does not make the phone a console', !('pinKey' in rb2.body) && await ph.ev('!!document.querySelector(".cn-input--code") && !document.querySelector(".cn-pill--live")'));
+    await ph.shot('25-phish-waits-for-terminal-code');
+    await ph.ev('(() => { const i = document.querySelector(".cn-input--code"); i.value = "ZZZZZ-ZZZZZ"; })()');
+    await ph.clickText('Check the code');
+    check('F1 (p6): there is no terminal code to type: any code is refused and nothing secret is sent', await ph.until('document.body.textContent.includes("did not come from your Leeway")') && !(await rc2('GET', `/m/${mbox2}/inbox?wait=1${cur2 ? `&after=${cur2}` : ''}`)).items.some((x) => x.env.kind === 'pair-confirm'));
+    await ph.shot('26-phish-code-refused');
+    await ph.clickText('Cancel');
+    check('F1: Cancel brings back this phone\'s own console, unchanged', await ph.until(`window.__console.ctrl._debug.S.mode === "live" && window.__console.ctrl._debug.S.rec.machineId === ${JSON.stringify(machine.id)} && document.querySelector(".cn-mchip code")?.textContent === ${JSON.stringify(fpM.split(':').slice(0, 4).join(':'))}`, 10000));
+    await ph.shot('27-back-to-own-console');
+    await health(ph, 'another machine');
+    await ph.close();
+  }
 
   // ---- a WebView without WebCrypto -----------------------------------------------------------------------------------
   const old = await openPage({ extra: 'try { Object.defineProperty(window.crypto, "subtle", { value: undefined }); } catch (e) {}' });
