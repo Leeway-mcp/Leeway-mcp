@@ -132,7 +132,11 @@ try {
   await pg.go(DEV);
   check('welcome: shown with no pairing', await pg.until('document.querySelector(".cn-welcome") && document.body.textContent.includes("Pair with my Leeway")'));
   await pg.shot('01-welcome');
-  await pg.clickText('Offline preview');
+  check('welcome: one way in to try it ("Try it now"), no opt-in footnote', await pg.ev('[...document.querySelectorAll(".cn-welcome button")].filter((b) => /Try it now|Offline preview|demo agent/.test(b.textContent)).length === 1 && !document.body.textContent.includes("unless you turn it on")'));
+  await pg.clickText('Try it now');
+  check('Try it now (outside Telegram): "Open in Telegram" for the live demo (a t.me link), the sample second', await pg.until('!!document.querySelector(".cn-trysheet")') && (await pg.ev('(() => { const b = [...document.querySelectorAll(".cn-trysheet button")]; return b[0]?.textContent.includes("Open in Telegram") && /^https:\\/\\/t\\.me\\/LeewayProBot\\/app\\?startapp=console__live-demo$/.test(b[0].dataset.link || "") && b[1]?.textContent.includes("look at a sample"); })()')));
+  await pg.shot('01b-try-choice');
+  await pg.clickText('look at a sample');
   check('demo: the inbox fills from the simulated Leeway', await pg.until('document.querySelectorAll(".cn-appr").length >= 2', 8000));
   check('demo: clearly labelled Demo', await pg.ev('document.querySelector(".cn-demo")?.textContent.includes("simulated Leeway") && document.querySelector(".cn-pill--demo")?.textContent === "Demo"'));
   await pg.ev('document.querySelector(".cn-scroll").scrollTop = 0');

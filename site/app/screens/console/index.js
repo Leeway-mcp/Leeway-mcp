@@ -8,9 +8,11 @@ import { support, parsePairing, isOldPairing, newKeys, makeCommit, openNonce, ma
 import { openKeystore, memoryKeystore, nextSeq, loadRecords } from './keystore.js';
 import { createRelayLink } from './link.js';
 import { createDemo, DEMO_PIN } from './demo.js';
-import { DEMO_ROUTE, startLiveDemo, demoWatcher, sendCode, endDemo, demoRibbon, demoTerminal, timelineCard, summaryCard, demoOver, demoEntry, addDemoView } from './livedemo.js';
+import { DEMO_ROUTE, startLiveDemo, demoWatcher, sendCode, endDemo, demoRibbon, demoTerminal, timelineCard, summaryCard, demoOver, addDemoView } from './livedemo.js';
 import { h, icon, usd, valueText, shortId, shortAddr, hhmm, ago, left, shown, holdable, swipeable, sheet, pinPad, reduced } from './ui.js';
 
+// the live demo inside Telegram (screens/home/deeplink.js: startapp=console__live-demo -> #/console/live-demo)
+export const LIVE_DEMO_LINK = 'https://t.me/LeewayProBot/app?startapp=console__live-demo';
 export const meta = { id: 'console', title: 'Console', icon: 'console', order: 10, needs: [], tab: true, kicker: 'Owner console' };
 
 // Home (screens/home/feed.js readConsoleSummary) reads { pending, at } from here and trusts it for 10 minutes
@@ -105,6 +107,7 @@ export function mount(root, ctx) {
     const recs = loaded.filter((x) => !over(x));
     const own = recs.filter((r) => !r.demo);
     const active = recs.find((r) => r.machineId === store.get('active')) || own[0] || recs[0] || null;
+    if (sub[0] === DEMO_ROUTE && !tg.inTelegram) { S.mode = 'welcome'; render(); tryChoice(); return; }
     if (sub[0] === DEMO_ROUTE) {
       const demoRec = recs.find((r) => r.demo);
       if (demoRec) return startLive(demoRec);
@@ -766,16 +769,41 @@ export function mount(root, ctx) {
           feat('stop', 'STOP from anywhere', 'One hold freezes every spend on your Leeway. Resuming stays at your terminal.')),
         h('div.cn-cta', null,
           h('button.cn-btn.cn-btn--gold', { type: 'button', on: { click: () => beginPair('') } }, icon('scan'), h('span', { text: 'Pair with my Leeway' })),
-          h('button.cn-btn', { type: 'button', on: { click: startDemo } }, icon('bolt'), h('span', { text: 'Offline preview' }))),
-        demoEntry({ onStart: beginLiveDemo, busy: Boolean(S.live?.busy), error: S.live?.error || '' }),
-        h('p.cn-foot', null, 'On your machine: ', h('code', { text: 'LEEWAY_CONSOLE=preview leeway-mcp console pair' }), '. Preview: off unless you turn it on.')),
+          // one way in to try it (polish wave): the choice between the live demo and the sample opens from here
+          h('button.cn-btn.cn-btn--live.cn-try', { type: 'button', disabled: Boolean(S.live?.busy), on: { click: tryChoice } }, S.live?.busy ? h('i.cn-spin') : icon('bolt'), h('span', { text: S.live?.busy ? 'Starting the demo agent…' : 'Try it now' }))),
+        S.live?.error ? h('p.cn-mute.cn-try__err', { role: 'status', text: S.live.error }) : null),
     ];
+  }
+  /**
+   * "Try it now": inside Telegram, a real Leeway for 20 minutes (the live demo) first and the sample (the offline preview)
+   * second; outside Telegram the live demo cannot sign in, so its button opens it in Telegram (a t.me link to
+   * #/console/live-demo) instead of ending on an error.
+   */
+  function tryChoice() {
+    if (S.live?.busy) return;
+    const inTg = Boolean(tg.inTelegram);
+    const openTg = () => {
+      haptic('light');
+      try { if (tg.openTelegramLink?.(LIVE_DEMO_LINK) !== false) return; } catch { /* old shell */ }
+      try { if (tg.openLink?.(LIVE_DEMO_LINK) !== false) return; } catch { /* */ }
+      globalThis.open?.(LIVE_DEMO_LINK, '_blank', 'noopener');
+    };
+    const live = inTg
+      ? h('button.cn-btn.cn-btn--gold', { type: 'button', on: { click: () => { s.close(); beginLiveDemo(); } } }, icon('agent'), h('span', { text: 'Run a real Leeway for 20 min' }))
+      : h('button.cn-btn.cn-btn--gold', { type: 'button', 'data-link': LIVE_DEMO_LINK, on: { click: openTg } }, icon('agent'), h('span', { text: 'Open in Telegram' }));
+    const sample = h('button.cn-btn.cn-try__sample', { type: 'button', on: { click: () => { s.close(); startDemo(); } } }, h('span', { text: 'or look at a sample' }));
+    const s = openSheet(h('div.cn-confirm.cn-trysheet', null,
+      h('h3', { text: inTg ? 'Run a real Leeway' : 'The live demo runs in Telegram' }),
+      h('p', { text: inTg
+        ? 'A real Leeway runs for you for 20 minutes. Its agent asks to pay: approve with your PIN, deny, or STOP it from this phone. No real money moves.'
+        : 'There a real Leeway runs for you for 20 minutes: its agent asks to pay, you approve with your PIN or STOP it. Here you can look at a sample that runs in this page.' }),
+      live, sample), { label: 'Try it now' });
   }
   function unsupported() {
     return [h('header.cn-top', null, h('div.cn-top__row', null, h('div.cn-brand', null, icon('shield', 'cn-brand__ico'), h('span.cn-kicker', { text: 'Owner Console' })))),
       h('div.cn-empty', null, icon('devices', 'cn-empty__ico'), h('b', { text: 'This Telegram can\'t hold a console key' }),
         h('p', { text: `It lacks ${S.missing.join(' and ') || 'what the console needs'}. Open the Leeway app in Telegram on an up-to-date phone. Your Leeway, the terminal and the Telegram owner chat work as before.` }),
-        !S.missing.includes('WebCrypto P-256') ? h('button.cn-btn', { type: 'button', on: { click: startDemo } }, icon('bolt'), h('span', { text: 'Offline preview' })) : null)];
+        !S.missing.includes('WebCrypto P-256') ? h('button.cn-btn', { type: 'button', on: { click: startDemo } }, icon('bolt'), h('span', { text: 'Look at a sample' })) : null)];
   }
   function repair() {
     return [h('header.cn-top', null, h('div.cn-top__row', null, h('div.cn-brand', null, icon('shield', 'cn-brand__ico'), h('span.cn-kicker', { text: 'Owner Console' })))),

@@ -3,7 +3,7 @@
 // mocked: this process serves site/, mounts the real relay (community/crew/lib/miniapp/console-relay.mjs) and the real
 // demo routes (community/crew/lib/miniapp/demo.mjs) in front of a real demo-agent supervisor
 // (community/demo-agent/lib/supervisor.mjs), which starts a real leeway-mcp instance for the visitor.
-// The page: Console welcome -> "Try with a demo agent" -> the demo machine's key -> commit / nonce / reveal -> the phone's
+// The page: Console welcome -> "Try it now" -> "Run a real Leeway for 20 min" -> the demo machine's key -> commit / nonce / reveal -> the phone's
 // code into the demo terminal -> the demo terminal's own code into the phone (pairing exchange v3) -> PIN twice ->
 // paired, Demo everywhere -> the $4 request -> hold + PIN -> approved and paid in the timeline and the
 // ledger tile -> STOP -> the summary -> End -> demo over -> "Install on your own agent" goes to #/setup. Also the Home
@@ -146,10 +146,13 @@ try {
   // ---- Console welcome --------------------------------------------------------------------------------------------
   const pg = await openPage();
   await pg.go(DEV);
-  check('Console empty state: "Try with a demo agent" next to pairing your own', await pg.until('document.querySelector(".cn-demoentry")?.textContent.includes("Try with a demo agent") && document.body.textContent.includes("Pair with my Leeway")'));
-  await pg.ev('document.querySelector(".cn-demoentry").scrollIntoView({ block: "center" })');
+  check('Console empty state: one "Try it now" next to pairing your own', await pg.until('[...document.querySelectorAll(".cn-welcome button")].some((b) => b.textContent.includes("Try it now")) && document.body.textContent.includes("Pair with my Leeway")'));
+  await pg.ev('document.querySelector(".cn-try").scrollIntoView({ block: "center" })');
   await pg.shot('02-console-welcome');
-  await pg.clickText('Try with a demo agent');
+  await pg.clickText('Try it now');
+  check('Try it now (in Telegram): "Run a real Leeway for 20 min" first, the sample second', await pg.until('(() => { const b = [...document.querySelectorAll(".cn-trysheet button")]; return b[0]?.textContent.includes("Run a real Leeway for 20 min") && b[1]?.textContent.includes("look at a sample"); })()'));
+  await pg.shot('02b-try-choice');
+  await pg.clickText('Run a real Leeway for 20 min');
   check('start: the demo Leeway starts and hands over its lc2_ pairing string: its key, labelled Demo', await pg.until('document.querySelector(".cn-pairm b")?.textContent === "Leeway demo agent found" && document.querySelector(".cn-pagehead .cn-kicker")?.textContent.startsWith("Demo")', 90_000), await pg.ev('document.body.innerText.replace(/\\s+/g, " ").slice(0, 600)'));
   const tStart = Math.round((Date.now() - t0) / 1000);
   await pg.shot('03-demo-key');

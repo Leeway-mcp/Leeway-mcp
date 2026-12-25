@@ -25,7 +25,9 @@ let failed = 0, passed = 0;
 const check = (name, ok, extra = '') => { if (ok) passed++; else failed++; console.log(`${ok ? '✓' : '✕'} ${name}${!ok && extra ? `  · ${extra}` : ''}`); };
 
 const srv = await startServer(siteDir, {
-  api: ({ path: p }) => (p === '/app-api/auth' ? { status: 200, json: { token: 'fake-session-1', expiresIn: 3600 } } : { status: 404, json: { error: { code: 'not_found', message: 'no route' } } }),
+  api: ({ path: p }) => (p === '/app-api/auth' ? { status: 200, json: { token: 'fake-session-1', expiresIn: 3600 } }
+    : p === '/app-api/home' ? { status: 200, json: { ok: true, v: 1, now: Date.now(), crew: { state: 'off' }, alerts: { state: 'off' }, console: { state: 'ok', paired: 0 }, daily: { state: 'off' } } }
+      : { status: 404, json: { error: { code: 'not_found', message: 'no route' } } }),
 });
 const browser = await launchChrome(chrome);
 
@@ -57,13 +59,21 @@ async function run(label, { tg }) {
 
   await p.go(`${srv.origin}/app/#/console`);
   check(`${label}: Console is mounted in the shell, with the 5-tab bar`, await p.until('document.body.dataset.screen === "console" && document.querySelectorAll("#tabs .lw-tab").length === 5 && !!document.querySelector(".scr-console")'));
-  const started = await p.until('[...document.querySelectorAll(".scr-console button")].some((b) => /Offline preview|look at a sample|Try it now/.test(b.textContent))', 8000);
-  check(`${label}: the welcome offers the offline preview`, started);
-  // Try it now opens the choice inside Telegram; the sample is the offline preview either way
-  await p.ev('(() => { const b = [...document.querySelectorAll(".scr-console button")].find((x) => /Try it now/.test(x.textContent)); b && b.click(); })()');
-  await sleep(500);
-  await p.ev('(() => { const b = [...document.querySelectorAll(".scr-console button, .lw-sheets button")].find((x) => /look at a sample|Offline preview/.test(x.textContent)); b && b.click(); })()');
+  check(`${label}: the welcome has one way in to try it ("Try it now") and no opt-in footnote`, await p.until('[...document.querySelectorAll(".scr-console .cn-welcome button")].filter((b) => /Try it now|Offline preview|demo agent/.test(b.textContent)).length === 1 && !document.querySelector(".scr-console").textContent.includes("unless you turn it on")', 8000));
+  await p.ev('[...document.querySelectorAll(".scr-console button")].find((x) => /Try it now/.test(x.textContent)).click()');
+  const want = tg ? 'Run a real Leeway for 20 min' : 'Open in Telegram';
+  check(`${label}: Try it now offers "${want}" first and the sample second`, await p.until(`(() => { const b = [...document.querySelectorAll(".cn-trysheet button")]; return b.length === 2 && b[0].textContent.includes(${JSON.stringify(want)}) && b[1].textContent.includes("look at a sample"); })()`, 3000));
+  await sleep(400);
+  await p.shot(`console-in-shell-${label}-try`);
+  await p.ev('[...document.querySelectorAll(".cn-trysheet button")].find((x) => /look at a sample/.test(x.textContent)).click()');
   check(`${label}: the offline preview fills the inbox`, await p.until('document.querySelectorAll(".cn-appr").length >= 2', 10000));
+  // the Console is a kept tab: the preview is still there after a trip to another tab
+  await p.ev('document.querySelector("#tabs .lw-tab[data-tab=home]").click()');
+  await p.until('document.body.dataset.screen === "home"', 4000);
+  await sleep(400);
+  await p.ev('document.querySelector("#tabs .lw-tab[data-tab=console]").click()');
+  check(`${label}: the offline preview survives a tab switch`, await p.until('document.body.dataset.screen === "console" && document.querySelectorAll(".scr-console .cn-appr").length >= 2 && !document.querySelector(".cn-welcome")', 4000));
+  await p.until('!document.querySelector(".scr-home")', 3000); // Home (not kept) is unmounted once the switch is done
   check(`${label}: no sheet open, the tab bar is shown`, !(await p.ev('document.body.classList.contains("has-sheet")')) && (await p.ev('getComputedStyle(document.querySelector("#tabs")).visibility')) === 'visible');
 
   // the first held request -> detail -> Hold to approve -> PIN pad

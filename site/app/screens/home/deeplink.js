@@ -14,7 +14,8 @@
 //   crew | crew__pass | crew__watch | crew__alerts | crew__profiles
 //   console | check | daily | play | more | burns | receipts | about | policy | merchants | verify | insights
 //                                 (insights: the owner's weekly digest button, server/src/digest.js)
-//   console__<anything>           an older Console link (console__approvals)  -> #/console
+//   console__live-demo            the live demo agent                       -> #/console/live-demo
+//   console__<anything else>      an older Console link (console__approvals)  -> #/console
 //   game                          the old Break the Limit link              -> #/play
 //   lc2_<196 characters>          an Owner Console pairing string (v2)      -> #/console
 //   lc1_<218 characters>          an old v1 pairing string                  -> #/console (which says to update leeway-mcp)
@@ -75,7 +76,8 @@ export function parseStart(param, { now = Date.now() } = {}) {
   const parts = param.split('__');
   const [id, ...sub] = parts;
   // the bot's approval links go straight to the Console tab, whatever sub path an older link carried
-  if (id === 'console') return { id, sub: [] };
+  // console__live-demo starts the live demo agent (the Console's "Open in Telegram" from a browser)
+  if (id === 'console') return { id, sub: sub.length === 1 && sub[0] === 'live-demo' ? ['live-demo'] : [] };
   if (OLD.has(id)) return sub.length === 0 ? { id: OLD.get(id), sub: [] } : null;
   if (PLAIN.includes(id)) return sub.length === 0 ? { id, sub: [] } : null;
   if (id === 'island') return sub.length === 1 && ISLAND_SUB.includes(sub[0]) ? { id, sub } : null;

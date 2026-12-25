@@ -205,9 +205,3 @@ export function addDemoView({ own, onAdd, onBack, busy = false, error = '' }) {
   ];
 }
 
-/** The welcome-screen and Home entry: one button. */
-export function demoEntry({ onStart, busy = false, error = '' }) {
-  return h('div.cn-demoentry', null,
-    h('button.cn-btn.cn-btn--live', { type: 'button', disabled: busy, on: { click: onStart } }, busy ? h('i.cn-spin') : icon('agent'), h('span', { text: busy ? 'Starting the demo agent…' : 'Try with a demo agent' })),
-    h('p.cn-mute', { text: error || 'A real Leeway runs for you for 20 minutes. Its agent asks to pay; you approve with your PIN, deny, or STOP it. No real money moves.' }));
-}

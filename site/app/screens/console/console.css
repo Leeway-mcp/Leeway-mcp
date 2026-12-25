@@ -436,3 +436,8 @@
 .scr-console .cn-sum { border-color: var(--lw-line-2); }
 .scr-console .cn-sum__line { font-family: var(--lw-sans); font-style: normal; font-weight: 600; letter-spacing: -.03em; color: var(--c-fg); }
 .scr-console .cn-stat--gold b { color: var(--lw-hold); }
+
+/* "Try it now" (polish wave): one way in; the choice sheet puts the live demo first and the sample second */
+.scr-console .cn-trysheet .cn-btn { width: 100%; }
+.scr-console .cn-try__sample { min-height: 44px; border-color: transparent; background: transparent; color: var(--c-fg2); font-weight: 500; }
+.scr-console .cn-try__err { margin: 6px 0 0; text-align: center; }
