@@ -1,6 +1,6 @@
 # Policy templates
 
-Ten starting points for `leeway.policy.json` ([docs/POLICY.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/POLICY.md)), one folder each: the policy
+Eleven starting points for `leeway.policy.json` ([docs/POLICY.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/POLICY.md)), one folder each: the policy
 (`leeway.policy.json`) and its `policy test` cases (`cases.json`). Like every policy file they can only restrict: a rule
 can park or refuse an action, never allow more than the environment does.
 
@@ -21,8 +21,8 @@ of the repository, `leeway-mcp policy test examples/policies/templates/<name>` r
 folder's `leeway.policy.json` is picked up). Only one policy file is in force at a time; to combine two templates,
 merge their `rules` lists into one file (rule names must stay unique) and merge their cases.
 
-Six templates are version 2 files (`"version": 2`, [POLICY.md, "Versions"](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/POLICY.md#versions)):
-x402-api-consumer, dex-trader, treasury-payouts, subscription-payments, team-budget and night-mode. They use what version
+Seven templates are version 2 files (`"version": 2`, [POLICY.md, "Versions"](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/POLICY.md#versions)):
+x402-api-consumer, dex-trader, trading-guard, treasury-payouts, subscription-payments, team-budget and night-mode. They use what version
 1 could not state: allow-lists (`{ "not_in": [...] }`: refuse anything not on the list), the x402 `merchant` host, the
 acting `agent`, monthly budgets and local time zones (`tz`). A server before version 2 refuses them rather than
 reading them in part. The other four are unchanged version 1 files.
@@ -43,6 +43,7 @@ they point at leeway.icu (the page is part of the 1.2.0 site; from a checkout, s
 | `subscription-payments` | 2 | 14 | [Open in playground](https://leeway.icu/playground.html#t=subscription-payments) |
 | `team-budget` | 2 | 21 | [Open in playground](https://leeway.icu/playground.html#t=team-budget) |
 | `testnet-only` | 1 | 11 | [Open in playground](https://leeway.icu/playground.html#t=testnet-only) |
+| `trading-guard` | 2 | 21 | [Open in playground](https://leeway.icu/playground.html#t=trading-guard) |
 | `treasury-payouts` | 2 | 18 | [Open in playground](https://leeway.icu/playground.html#t=treasury-payouts) |
 | `x402-api-consumer` | 2 | 25 | [Open in playground](https://leeway.icu/playground.html#t=x402-api-consumer) |
 <!-- END playground-links -->
@@ -79,6 +80,22 @@ For an agent that trades tokens on Base through the guarded swap. Version 2.
   `approve` included; a contract call that moves value is refused; permits ask. The exact approve inside a swap is part
   of the swap.
 - Does not: limit price impact, or look at the token risk scan (the swap itself does).
+
+## trading-guard
+
+For a trading agent on Base that swaps through the guarded swap and does nothing else; the companion of the
+`dex-trading-guard` agent template ([docs/TRADING.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/TRADING.md)). Version 2. It limits the blast radius
+of a bad or hijacked agent: it does not protect against losses from market moves.
+
+- Refuses transfers, x402 payments and signatures; swaps on any chain but Base.
+- Token allowlist by address (`token-allowlist`, replace the list): both sides must be ETH, USDC, WETH or cbBTC on Base.
+  Any other token, a lookalike USDC at another address, or a swap that names its tokens only by symbol is refused.
+- A notional cap per asset, counted on both sides of a swap: ETH and WETH $100 a UTC day, cbBTC $60 a UTC day, above it
+  refused whoever approves; an ETH or WETH trade above $40, or a cbBTC trade above $25, asks the owner, also under a
+  grant or an intent mandate. All swaps together: $150 a UTC day, then refused.
+- Slippage above 1% refused, 0.5-1% asks.
+- Contract calls outside a swap ask (stand-alone approvals included); one that moves value is refused; permits ask.
+- Does not: track profit and loss, value an exchange order, or limit price impact.
 
 ## robinhood-stock-trader
 

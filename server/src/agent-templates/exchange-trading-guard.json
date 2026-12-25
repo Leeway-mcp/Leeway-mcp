@@ -1,0 +1,72 @@
+{
+  "schema": "leeway-agent-template/v1",
+  "name": "exchange-trading-guard",
+  "title": "Exchange trading guard: orders through the MCP spend firewall wait for you",
+  "for": "An agent that trades on a crypto exchange through an exchange MCP server (CCXT, OKX) behind Leeway's MCP spend firewall (leeway-mcp gateway). Every order waits for your approval; transfers, withdrawals and leverage are refused; Leeway itself signs nothing. It limits the blast radius of a bad or hijacked agent: it does not protect against losses from market moves.",
+  "settings": {
+    "LEEWAY_TOOLS": {
+      "value": "get_price,trending_tokens,get_gas,get_balance,scan_token,swap_quote,simulate_tx,check_address,policy_check,policy_explain,x402_quote,spending_report,my_budget,list_sessions,list_intents,intent_status,verify_ledger,ledger_export,spend_report,radar_alerts,verified_statement,verified_attest,get_equity_quote,parity_check,market_hours,equity_policy_check,wallet_info,execute_swap,list_allowances,revoke_allowance,approval_status,list_approvals,list_grants,propose_intent",
+      "why": "The gateway forwards an upstream order only for an agent whose tool list can move money: this list has execute_swap for that and no send_transaction or x402_pay. With LEEWAY_EXECUTION=off below, Leeway's own execute_swap signs nothing."
+    },
+    "LEEWAY_EXECUTION": {
+      "value": "off",
+      "why": "Leeway signs nothing on chain: the agent trades only on the exchange, through the gateway."
+    },
+    "LEEWAY_MICRO_ALLOWANCE_USD": {
+      "value": "0",
+      "why": "No spend passes without a human. The exchange presets hold every order anyway; this also covers an order tool you remap to be valued in USD later."
+    },
+    "LEEWAY_PER_TX_LIMIT_USD": {
+      "value": "20",
+      "why": "If you remap an order tool to be valued (a USD notional field), an order above $20 is over the per-transaction limit and asks you."
+    },
+    "LEEWAY_DAILY_LIMIT_USD": {
+      "value": "50",
+      "why": "The daily limit for valued orders. Held orders count at no value (the presets cannot value base-unit sizes), so for them your approval is the limit."
+    },
+    "LEEWAY_HARD_CAP_USD": {
+      "value": "100",
+      "why": "A valued order above $100 is refused outright, even with your approval."
+    },
+    "LEEWAY_NEW_RECIPIENT": {
+      "value": "deny",
+      "why": "A first transfer or payment to anyone you never dealt with is refused, whoever asks for it. The presets already refuse withdrawals and transfers; this holds if a mapping is widened later."
+    },
+    "LEEWAY_RADAR_PAUSE_ON": {
+      "value": "denial_burst,limit_probing",
+      "why": "A burst of refused calls or the agent probing its limits pauses everything that would pass, for the pause period."
+    },
+    "LEEWAY_BREAKER": {
+      "value": "on",
+      "why": "The circuit breaker: on the signal below Leeway stops every spend by itself, held exchange orders included, as leeway-mcp stop does, and tells you. Only you resume."
+    },
+    "LEEWAY_BREAKER_DENIALS": {
+      "value": "5",
+      "why": "5 refused calls trip the breaker (the default is 15). The refused tools (withdraw, transfer, leverage, margin, tools the preset does not name) are not even offered to the agent: an agent that calls them anyway is being steered."
+    },
+    "LEEWAY_BREAKER_DENIALS_MIN": {
+      "value": "30",
+      "why": "Counted over 30 minutes (the default is 10)."
+    }
+  },
+  "prompts": [],
+  "companions": [
+    {
+      "kind": "gateway-preset",
+      "name": "ccxt-mcp",
+      "why": "The CCXT MCP server (ccxt-mcp 0.1.3, many exchanges): market and account reads pass, every order, edit and cancel waits for you, withdrawals, transfers, leverage, margin and raw writes are refused, and any tool the preset does not name is refused."
+    },
+    {
+      "kind": "gateway-preset",
+      "name": "okx-trade-mcp",
+      "why": "The OKX Agent Trade Kit MCP server (@okx_ai/okx-trade-mcp 1.5.3) in demo mode with its market, spot and account modules: reads pass, every spot order waits for you, transfers and leverage are refused, and every other module is refused."
+    }
+  ],
+  "not_covered": [
+    "A stop on realized profit and loss, and any limit on market moves: Leeway does not see fills, prices or positions on the exchange.",
+    "The size of an order in USD: the presets cannot value an order sized in base units or in the quote currency of a pair, so a held order counts at no value against the daily limit and the breaker's outflow signal. Read the size and the symbol in every approval request.",
+    "An agent that holds the exchange API keys or runs its own exchange MCP server: give the keys to the gateway's environment only, and create them without withdrawal rights.",
+    "The exchange's own limits (CCXT maxOrderValue and maxDailyValue, OKX sub-accounts and key permissions): set them on the exchange side too. They live outside Leeway.",
+    "Who told the agent to trade: Leeway cannot see whether an instruction came from you or from a stranger. Only you approve, from your owner channels."
+  ]
+}

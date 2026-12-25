@@ -99,6 +99,10 @@ that evidence, so it still counts (an agent cannot stop itself and ask you to re
 | `LEEWAY_BREAKER_DENIALS` | `15` | 2 to 2000 | only lower |
 | `LEEWAY_BREAKER_DENIALS_MIN` | `10` | 1 to 1440 | only longer |
 
+Since 1.11.0 an agent template may hold these settings under the same rules ([TEMPLATES.md](TEMPLATES.md#circuit-breaker-settings-1110)):
+`dex-trading-guard` and `exchange-trading-guard` turn the breaker on with tighter thresholds ([TRADING.md](TRADING.md)).
+The breaker counts what is spent or sold and what is refused; it is not a stop on profit and loss.
+
 An invalid value stops the server from starting (`doctor` names it), including a count above 2,000: a threshold the
 breaker could never reach would leave it silently off. The outflow share is of the global daily limit
 (`LEEWAY_DAILY_LIMIT_USD`).

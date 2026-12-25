@@ -476,6 +476,7 @@ writes the table from the template folders and `sync-site --check` (in `npm test
 | `subscription-payments` | 2 | 14 | [Open in playground](https://leeway.icu/playground.html#t=subscription-payments) |
 | `team-budget` | 2 | 21 | [Open in playground](https://leeway.icu/playground.html#t=team-budget) |
 | `testnet-only` | 1 | 11 | [Open in playground](https://leeway.icu/playground.html#t=testnet-only) |
+| `trading-guard` | 2 | 21 | [Open in playground](https://leeway.icu/playground.html#t=trading-guard) |
 | `treasury-payouts` | 2 | 18 | [Open in playground](https://leeway.icu/playground.html#t=treasury-payouts) |
 | `x402-api-consumer` | 2 | 25 | [Open in playground](https://leeway.icu/playground.html#t=x402-api-consumer) |
 <!-- END playground-links -->
@@ -550,7 +551,7 @@ leeway-mcp policy replay --policy examples/policies/conservative.json --since 30
 
 ## Templates
 
-Since 1.1.0, [`examples/policies/templates/`](../examples/policies/templates/README.md) has ten templates, each a
+Since 1.1.0, [`examples/policies/templates/`](../examples/policies/templates/README.md) has eleven templates (`trading-guard` since 1.11.0), each a
 `leeway.policy.json` with its `policy test` cases (`cases.json`) in its own folder, shipped in the npm package.
 **Templates are starting points, not compliance or legal advice**: hosts and addresses are placeholders and the
 amounts are examples. Copy one with `leeway-mcp policy init --template <name>`, change it, update its cases, replay it
@@ -562,6 +563,7 @@ any rule changes at least one decision.
 |---|---|---|---|
 | `x402-api-consumer` (v2) | An agent that only pays for APIs | x402 only, on Base; only the listed API hosts (any other merchant refused); $0.10 a call and $3 a day for the data APIs, any call above $0.50 asks, $5 or more refused, $10 a day for all x402; an unlisted endpoint, a changed or new pay-to, low uptime or flagged text asks, and with no index facts every payment asks; MPP asks | Rate an API's quality |
 | `dex-trader` (v2) | A trading agent on Base | Swaps only, on Base, between listed tokens only (by address: ETH, USDC, WETH, cbBTC; anything else, stock tokens included, refused); slippage above 1% refused, 0.5-1% asks; $100 a trade and $500 a day, above $500 a trade or $1,000 a day refused; stand-alone allowances, other contract calls and permits ask | Price impact limits |
+| `trading-guard` (v2) | A trading agent on Base, with the `dex-trading-guard` agent template ([TRADING.md](TRADING.md)) | Swaps only, on Base, listed tokens only by address (ETH, USDC, WETH, cbBTC); a notional cap per asset on both sides of a swap (ETH and WETH $100 a day, cbBTC $60 a day, refused beyond; above $40 or $25 a trade asks, also under a grant or mandate); $150 a day for all swaps; slippage above 1% refused, 0.5-1% asks; stand-alone allowances, other contract calls and permits ask | Profit and loss, price impact; it limits the blast radius and does not protect against losses from market moves |
 | `robinhood-stock-trader` | An agent trading Robinhood Chain stock tokens | Swaps only, on Robinhood Chain; stock tokens 15:00-20:00 UTC on weekdays only; slippage above 0.5% refused; $100 a trade and $500 a day, above $500 a stock trade or $1,000 a day refused | Parity Guard's band, holidays and half days, position caps, the token-to-share ratio: they stay in the environment (`LEEWAY_EQ_*`) |
 | `treasury-payouts` (v2) | Stablecoin payouts a person or team approves | Payouts only, stablecoins, Base and Ethereum; only to the listed recipients (any other address, also inside a batch, refused); every payout to the approvers; each vendor refused beyond $5,000 a payout or $10,000 a day; $25,000 a payout and $50,000 a day ceilings; business hours on weekdays | How many approvers (`LEEWAY_QUORUM`) |
 | `subscription-payments` (v2) | One recurring charge to a fixed vendor | Transfers only, USDC on Base; the vendor $50 a charge and $50 a calendar month, all transfers $60 a day and $120 a month, refused beyond | Refuse other recipients (pair it with `LEEWAY_ALLOWLIST`, or add a `not_in` rule) |
@@ -571,7 +573,7 @@ any rule changes at least one decision.
 | `screening-strict` | Owners who want unknown counterparties kept out | x402 only on Base to listed endpoints with a known pay-to older than 30 days and no flagged text, refused when the index cannot answer; MPP refused; every transfer and contract call asks; permits and signatures refused | Screening or reputation checks of its own: recipient screening (`LEEWAY_SANCTIONS`) runs in the environment |
 | `testnet-only` | Building and testing | Every mainnet refused; $5 an action and $20 a day on testnets | Anything finer than chain and budget |
 
-The six templates marked v2 are version 2 files: they use allow-lists (`not_in`), `merchant`, `agent`, monthly
+The seven templates marked v2 are version 2 files: they use allow-lists (`not_in`), `merchant`, `agent`, monthly
 budgets and `tz`. The other four are unchanged version 1 files (their "only these chains" rules list every other
 chain, and the test suite fails when a chain is added without placing it). What no template can express, because the
 file has no condition for it: a recipient's screening or reputation result ([why](#screening-and-reputation)), price

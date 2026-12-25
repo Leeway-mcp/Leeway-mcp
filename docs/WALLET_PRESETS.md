@@ -69,6 +69,8 @@ The presets follow these rules:
 | `stripe-mcp` | Stripe MCP server (remote, `mcp.stripe.com`) | payments | from the vendor's tool reference | 2026-12-15 | 0 | 8 | 8 | 0 |
 | `robinhood-trading-mcp` | Robinhood Trading MCP (remote, OAuth; brokerage agentic account) | brokerage | from the vendor's tool reference (names only) | 2026-12-22 | 0 | 66 | 33 | 4 |
 | `oak-agent-kit-mcp` | Oak Agent Kit (`@oakagentkit/addon` 0.6.2; local wallet on Robinhood Chain) | self-custody wallet and DeFi | from the vendor's tool reference | 2026-12-22 | 1 | 11 | 12 | 7 |
+| `ccxt-mcp` | CCXT MCP server (`ccxt-mcp` 0.1.3, many exchanges; new in 1.11.0) | crypto exchange connector | read from published source | 2026-12-25 | 0 | 19 | 6 | 7 |
+| `okx-trade-mcp` | OKX Agent Trade Kit MCP server (`@okx_ai/okx-trade-mcp` 1.5.3; demo mode, market, spot and account modules; new in 1.11.0) | crypto exchange | read from published source | 2026-12-25 | 0 | 37 | 9 | 3 |
 | `example-wallet-mcp`, `example-trading-mcp` | generic examples (1.6.0) | | example to adapt | | | | | |
 
 `oak-agent-kit-mcp` also maps one tool as `execute`: `oak_execute` (below).
@@ -204,6 +206,40 @@ To relax them, write the preset's tools into a mapping file (`leeway-mcp upstrea
 
 Connection: `npx -y @oakagentkit/addon@0.6.2 mcp`, with `OAK_RPC_URL` passed from Leeway's environment. The wallet key is in `~/.oak/wallet.enc` and the OS keychain: an agent that runs as the same OS user and can run commands can use it without the gateway (Oak's docs say the same of its own daily limit). Run the gateway and Oak as another OS user ([ISOLATION.md](ISOLATION.md)).
 
+### `ccxt-mcp`: CCXT MCP server (new in 1.11.0)
+
+Sources, checked 2026-12-25:
+- https://www.npmjs.com/package/ccxt-mcp: version 0.1.3 (MIT); the mapping was read from its `js/tools/*.js` files (tool names, input schemas, tiers).
+- https://github.com/ccxt/ccxt/tree/master/mcp: the source folder the package is built from, its README and design notes. The repository is ahead of 0.1.3 (`fetch_route`, `execute_route`, chart views): those tools are not mapped and are refused.
+- https://docs.ccxt.com/docs/mcp: the tiers (market, read, trading, funds, implicit writes), the config file and its caps (`maxOrderValue`, `maxDailyValue`, `allowedSymbols`, `confirm`), sandbox and demo accounts.
+
+Mapping:
+- **spend:** none. `create_order` sizes an order in the base currency (`amount`) or in the quote currency of the pair (`cost`, market orders only); Leeway cannot value either.
+- **read:** exchanges, markets, tickers, order books, candles, trades, events, the safety status, accounts, balances, orders, fills, positions and the stream tools.
+- **hold:** `create_order`, `edit_order`, `cancel_order`, `cancel_all_orders`, and `call_read_method` and `call_implicit_get`, which run an exchange method named in their arguments (preset rule 3).
+- **deny:** `withdraw`, `transfer`, `get_deposit_address`, `set_leverage`, `set_margin_mode`, `call_write_method`, `call_implicit_write`.
+- **any other tool: refused** (`"unmapped": "deny"`).
+
+CCXT has brakes of its own in its config file: trading is off by default, a live account needs `"trading": "live"` and a `maxOrderValue`, and on a live account each order is previewed and placed only when the identical call is repeated with a confirm token valid for 60 seconds. Through the preset both calls wait for you: approve the second promptly, or start on a sandbox or demo account. The config file holds the API keys; give it to the gateway (`CCXT_MCP_CONFIG` is passed by name), never to the agent, and create the keys without withdrawal rights. Connection: `npx -y ccxt-mcp@0.1.3`.
+
+### `okx-trade-mcp`: OKX Agent Trade Kit MCP server (new in 1.11.0)
+
+Sources, checked 2026-12-25:
+- https://www.npmjs.com/package/@okx_ai/okx-trade-mcp: version 1.5.3 (MIT); the mapping was read from its `dist/index.js` (tool names, modules, write flags, input schemas, the `--modules`, `--demo` and `--read-only` options).
+- https://github.com/okx/agent-trade-kit: the repository the package points to (modules, `--read-only`, local API keys).
+- https://www.okx.com/en-us/learn/agent-trade-kit: what the kit covers, demo mode with simulated assets, order tools not registered for a key without trade rights.
+
+Mapping:
+- **spend:** none. `spot_place_order` sizes an order with `sz`, read in the base or quote currency by `tgtCcy` and `ordType`; Leeway cannot value it.
+- **read:** the market tools, the account reads, the trade history and the order, algo order and fill lists.
+- **hold:** every spot order, algo order, batch, amend and cancel. Read `tdMode` in each request: `cash` is a plain spot order, `cross` and `isolated` trade on margin.
+- **deny:** `account_transfer` (sub-accounts included), `spot_set_leverage`, `account_set_position_mode`.
+- **any other tool: refused**, every other module (swap, futures, options, bots, earn, event, news, smart money, skills) included, also if you widen `--modules`.
+
+Connection: `npx -y @okx_ai/okx-trade-mcp@1.5.3 --demo --modules market,spot,account` (simulated trading). To trade real funds you replace `--demo` with `--live` in the upstream entry yourself; use a dedicated sub-account and an API key with trade rights and no withdrawal rights. The keys come from `OKX_API_KEY`, `OKX_SECRET_KEY` and `OKX_PASSPHRASE` (passed by name) or `~/.okx/config.toml`. The package has a postinstall script that downloads a helper binary (`okx-pilot`) into `~/.okx/bin`: read it before you install.
+
+For both: a held order counts at no value against your daily limit and the circuit breaker's outflow signal, so for exchange orders your approval is the limit. The `exchange-trading-guard` agent template sets up the rest ([TRADING.md](TRADING.md)).
+
 ### Mapping fields added in 1.9.0
 
 - `"unmapped": "deny"` on an entry, a preset or a mapping file (`upstream add --deny-unmapped`): a tool the mapping does not name is refused and not offered, instead of held for you on every call. The default stays `hold`. It is part of the signed entry; a Leeway version without this field refuses the whole entry (an unknown field), so it fails closed.
@@ -268,6 +304,8 @@ Amounts are what the gateway read from the arguments the agent sent; it does not
 Each preset file (`server/src/upstream-presets/<name>.json`) carries its sources, the date they were checked and `live_tested`. Before a release: re-read each source, update `checked`, and keep every tool whose inputs are not documented in `unverified`, mapped `hold` or `deny`, or `read` for a tool that only fetches by its description (the test suite refuses `spend`). A preset tried against a live server (sandbox or testnet) gets `live_tested: true` and the date, in the same commit.
 
 ## Tests
+
+`server/test/trading-pack.js` (offline) covers the two exchange presets: their metadata, the exact tool lists of the published packages, and a gateway in front of mock CCXT and OKX servers ([TRADING.md](TRADING.md#tests)).
 
 `server/test/wallet-presets.js` (offline): the presets' metadata, argument reading for each documented money tool, scan matching, the daily summary; then `upstream presets apply` for all four presets against mock servers (`server/test/fixtures/mock-wallet-upstream.mjs`, which offer each preset's tool names with the documented inputs), one gateway in front of all four: reads pass, money under the limits passes, money over the limits waits for approval, a tool the preset does not name waits, `hold` and unverified tools wait, refused tools are refused, changed arguments after an approval are refused, one daily budget counts every upstream, a send to an ENS name, a basename or a cb.id name waits, a listed address written in another case is refused, `upstream report` adds them up, and `scan --suggest` reports the direct entry (also through the upstreams file a gateway entry names, and a gateway run from a source checkout). The test also checks this file and the 1.8.0 CHANGELOG entry for banned wording.
 
