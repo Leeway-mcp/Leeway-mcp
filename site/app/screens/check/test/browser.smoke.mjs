@@ -121,6 +121,8 @@ try {
   let c = await card();
   check('an OFAC-listed address: STOP card with "On the OFAC sanctions list"', c?.verdict === 'stop' && c.stamp === 'Stop' && c.reasons[0] === 'On the OFAC sanctions list', JSON.stringify(c));
   await scrollTo('.ck-out'); await shot('02-stop-ofac');
+  check('long address in the card: 0x and ten 4-character groups that wrap whole (no 1-character line); the text is still the address', await ev(`(() => { const p = ${SCR}.querySelector('.ck-card__subject'); const g = [...p.querySelectorAll('.ck-grp')]; const tops = new Map(); for (const x of g) { const t = Math.round(x.getBoundingClientRect().top); tops.set(t, (tops.get(t) || '') + x.textContent); } return p.classList.contains('is-addr') && g.length === 11 && p.textContent === '0x7f367cc41522ce07553e823bf3be79a889debe1b' && [...tops.values()].every((line) => line.length >= 4); })()`));
+  check('long address in the field: the last line never holds a stray few characters', await ev(`(() => { const t = ${SCR}.querySelector('textarea'); const m = document.createElement('span'); m.className = 'ck-in__field'; Object.assign(m.style, { position: 'absolute', visibility: 'hidden', width: 'auto', whiteSpace: 'pre', minHeight: '0', display: 'inline' }); m.textContent = 'x'.repeat(40); t.parentNode.append(m); const cw = m.getBoundingClientRect().width / 40; m.remove(); const n = Math.floor(t.clientWidth / cw); const L = t.value.trim().length; if (L <= n) return true; const lines = Math.ceil(L / n); return L - (lines - 1) * n >= 6 || n >= L; })()`));
 
   await checkInput('https://api.example.com/data');
   c = await card();

@@ -156,3 +156,8 @@
 /* raw source names (file and function) behind "Details" in the card footer */
 .scr-check .ck-card__src > summary { cursor: pointer; color: var(--mute); font-size: 12px; padding: 4px 0; }
 .scr-check .ck-card__src code { display: block; font-size: 11.5px; color: var(--mute-2); overflow-wrap: anywhere; }
+
+/* a 0x address in the result card: 4-character groups that wrap as a whole (never a 1-character line) */
+.scr-check .ck-card__subject.is-addr { word-break: normal; overflow-wrap: normal; }
+.scr-check .ck-card__subject.is-addr .ck-grp { display: inline-block; margin-right: .28em; }
+.scr-check .ck-card__subject.is-addr .ck-grp:last-child { margin-right: 0; }

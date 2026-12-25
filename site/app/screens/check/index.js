@@ -65,6 +65,15 @@ export function sourceLabel(src) {
   return /\.js\b|^[a-z]+_[a-zA-Z]/.test(t) ? 'Leeway\u2019s own code' : t;
 }
 
+// a 0x address in 4-character groups (0x then ten groups): it wraps between groups only, so no line ends with one stray
+// character; the groups are spans with no space between them, so a copy is still the address exactly
+const ADDR_RE = /^0x[0-9a-fA-F]{40}$/;
+function addrGroups(a) {
+  const parts = [a.slice(0, 2)];
+  for (let i = 2; i < a.length; i += 4) parts.push(a.slice(i, i + 4));
+  return parts.map((p) => h('span.ck-grp', {}, p));
+}
+
 export function mount(root, ctx) {
   const store = ctx.store;
   const tg = ctx.tg || {};
@@ -130,7 +139,24 @@ export function mount(root, ctx) {
   root.append(seg, payPane, guardPane);
   if (firstSeg === 'allowances') showSeg('allowances');
 
+  // one long token (an address, a link) in the field: if the last line would hold only a few characters ("…b"), the
+  // field narrows so the lines come out even. Break-all wraps per character, so even lines are a width in characters.
+  let chW = 0;
+  function balanceField() {
+    input.style.maxWidth = '';
+    const v = input.value.trim();
+    if (!v || /\s/.test(v) || v.length < 16) return;
+    if (!chW) { const m = h('span.ck-in__field', {}, 'x'.repeat(40)); Object.assign(m.style, { position: 'absolute', visibility: 'hidden', width: 'auto', whiteSpace: 'pre', minHeight: '0', display: 'inline' }); input.parentNode.append(m); chW = m.getBoundingClientRect().width / 40; m.remove(); }
+    if (!chW) return;
+    const n = Math.floor(input.clientWidth / chW); const L = v.length;
+    if (n < 8 || L <= n) return;
+    const lines = Math.ceil(L / n); const tail = L - (lines - 1) * n;
+    if (tail >= 6) return;
+    input.style.maxWidth = `${Math.ceil(Math.ceil(L / lines) * chW) + 2}px`;
+  }
+  addEventListener('resize', () => { chW = 0; balanceField(); });
   function onInput() {
+    balanceField();
     const k = hintOf(input.value);
     hint.textContent = k.label;
     hint.dataset.kind = k.kind;
@@ -212,7 +238,7 @@ export function mount(root, ctx) {
         h('span.ck-stamp.mono', {}, w.stamp),
         h('span.ck-card__kind.mono', {}, s.kindLabel)),
       h('h2.ck-card__title', {}, w.headline),
-      h('p.ck-card__subject.mono', { title: s.full }, s.subject),
+      h(`p.ck-card__subject.mono${ADDR_RE.test(s.subject) ? '.is-addr' : ''}`, { title: s.full }, ADDR_RE.test(s.subject) ? addrGroups(s.subject) : s.subject),
       s.chips.length ? h('div.ck-card__chips', {}, s.chips.map((c) => h('span.ck-chip.ck-chip--static', {}, c))) : null,
       h('ul.ck-reasons', {}, r.reasons.map(reasonRow)),
       r.kind === 'x402' && r.x402?.options?.length ? optionsTable(r.x402) : null,
