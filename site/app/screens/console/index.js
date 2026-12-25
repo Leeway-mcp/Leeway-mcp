@@ -1100,7 +1100,7 @@ export function mount(root, ctx) {
       busy ? h('i.cn-spin') : icon('bolt'), h('span.cn-btn__two', null, h('span', { text: busy ? 'Starting the demo agent…' : 'Try it now' }), busy ? null : h('small', { text: 'No install' })));
   }
   function pairBtn() {
-    if (canPair()) return h('button.cn-btn.cn-btn--gold.cn-pairbtn', { type: 'button', on: { click: () => beginPair('') } }, icon('scan'), h('span', { text: 'Pair with my Leeway' }));
+    if (canPair()) return h(`button.cn-btn${SINCE_ON_NPM ? '.cn-btn--gold' : ''}.cn-pairbtn`, { type: 'button', on: { click: () => beginPair('') } }, icon('scan'), h('span', { text: 'Pair with my Leeway' }));
     return h('button.cn-btn.cn-pairbtn.cn-btn--two', { type: 'button', 'data-link': PAIR_LINK, 'aria-label': 'Pair with my Leeway, opens in Telegram', on: { click: () => openOut(PAIR_LINK) } },
       icon('scan'), h('span.cn-btn__two', null, h('span', { text: 'Pair with my Leeway' }), h('small', { text: 'Opens in Telegram' })));
   }

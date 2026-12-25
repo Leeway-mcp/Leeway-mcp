@@ -20,6 +20,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { SINCE_ON_NPM } from '../../../core/versions.js';
 import { HIT } from '../../../shell/test/_browser.mjs'; // review 18ba F13: the shared tap-area probe
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -209,7 +210,10 @@ try {
   const fpM = await P.fingerprintOf(machine.signPub);
   const live = await openPage();
   await live.go(`${DEV}?api=1&user=1001`);
-  check('F12: signed in (the dev page\'s test relay, as in Telegram) pairing is the gold first button and "Try it now" (No install) second', await live.until(`(() => { const b = [...document.querySelectorAll('.cn-welcome .cn-cta > button')]; return b.length === 2 && b[0].classList.contains('cn-pairbtn') && b[0].classList.contains('cn-btn--gold') && !b[0].dataset.link && b[1].classList.contains('cn-try') && !b[1].classList.contains('cn-btn--gold') && /No install/.test(b[1].textContent); })()`, 5000));
+  // before leeway-mcp 1.10 is on npm (core/versions.js SINCE_ON_NPM) nobody can pair yet: "Try it now" leads, pairing is second
+  // and the screen says "Pairing arrives with leeway-mcp 1.10"; from 1.10 on pairing is the gold first button again
+  if (SINCE_ON_NPM) check('F12: signed in (the dev page\'s test relay, as in Telegram) pairing is the gold first button and "Try it now" (No install) second', await live.until(`(() => { const b = [...document.querySelectorAll('.cn-welcome .cn-cta > button')]; return b.length === 2 && b[0].classList.contains('cn-pairbtn') && b[0].classList.contains('cn-btn--gold') && !b[0].dataset.link && b[1].classList.contains('cn-try') && !b[1].classList.contains('cn-btn--gold') && /No install/.test(b[1].textContent); })()`, 5000));
+  else check('F12 before 1.10: signed in, "Try it now" (No install) is the gold first button, pairing second, and "Pairing arrives with leeway-mcp 1.10" shows', await live.until(`(() => { const b = [...document.querySelectorAll('.cn-welcome .cn-cta > button')]; return b.length === 2 && b[0].classList.contains('cn-try') && b[0].classList.contains('cn-btn--gold') && /No install/.test(b[0].textContent) && b[1].classList.contains('cn-pairbtn') && !b[1].classList.contains('cn-btn--gold') && /Pairing arrives with leeway-mcp 1\\.10/.test(document.querySelector('.cn-welcome').textContent); })()`, 5000));
   await live.clickText('Pair with my Leeway');
   check('pair: the paste step', await live.until('!!document.querySelector("textarea.cn-input")'));
   check('F7: the paste step says "leeway-mcp console pair" in plain words; the setting is behind Details', await live.ev('(() => { const o = document.querySelector(".cn-howto"); const d = document.querySelector(".cn-howto__more"); return /leeway-mcp console pair/.test(o.innerText) && !/LEEWAY_/.test(o.innerText) && !!d && !d.open && /LEEWAY_CONSOLE=preview/.test(d.textContent) && !/LEEWAY_/.test(document.querySelector(".cn-page").innerText); })()'));
