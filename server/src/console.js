@@ -473,6 +473,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   else warn('contract calls', `strict mode OFF (LEEWAY_STRICT_CONTRACT_CALLS=${env.LEEWAY_STRICT_CONTRACT_CALLS}): any $0 contract call passes as a micro-payment${contracts.length ? ` · allowlist: ${contracts.join(', ')}` : ''}`, 'unset LEEWAY_STRICT_CONTRACT_CALLS and list the contracts your agent needs in LEEWAY_CONTRACT_ALLOWLIST');
   // first payments to new recipients and allowance pins: shown only when set (unset, nothing changes)
   if (p.newRecipient && p.newRecipient !== 'off') ok('new recipients', `LEEWAY_NEW_RECIPIENT=${p.newRecipient}: a first payment to a counterparty you never approved, configured or named in a grant, session or mandate is ${p.newRecipient === 'deny' ? 'refused' : 'parked for you'}, whatever the amount`);
+  // x402 / MPP pay-to look-alikes and seller pay-to changes (policy.js payToCheckOf, LEEWAY_X402_PAYTO_CHECK, env-only)
+  if (p.x402PayTo === 'off') warn('x402 pay-to', 'off (LEEWAY_X402_PAYTO_CHECK=off): a pay-to that imitates an address this wallet paid, and a seller that changes its pay-to, are paid like any other pay-to (the look-alike check on addresses you approved or configured still holds those)', 'unset LEEWAY_X402_PAYTO_CHECK to have both held for you (docs/SCREENING.md, x402 pay-to)');
+  else ok('x402 pay-to', `LEEWAY_X402_PAYTO_CHECK=${p.x402PayTo}${env.LEEWAY_X402_PAYTO_CHECK ? '' : ' (default)'}: a pay-to that imitates an address this wallet paid, one the same host was paid at, or a configured counterparty is ${p.x402PayTo === 'deny' ? 'refused' : 'held for you'}; a new pay-to of a seller paid before is held for you`);
   const pins = approvePinsText();
   if (pins.length) ok('allowance pins', `an ERC-20 approve up to the pinned amount passes without you (unlimited, other spenders and plain wallets never): ${pins.join(', ')}`);
   if (p.requireApproval) ok('approval rule', 'every non-micro spend asks you first');

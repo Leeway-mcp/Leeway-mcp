@@ -16,13 +16,14 @@ import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnab
 import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
 import { passRevokeOnce } from './stopguard.js';
-import { record, markSent, recordEvent, spendStop, stopReason, STOP_REVOKE_MAX_USD, takeStopRevoke, GUARD_CLASSES, reserveSpend, reserveAgain, releaseClaim, openReservation, reservationTtlMs, RESERVATION_MIN_MS, lookalikeOwnerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive, UNPRICED_REASON } from './policy.js';
+import { record, markSent, recordEvent, spendStop, stopReason, STOP_REVOKE_MAX_USD, takeStopRevoke, GUARD_CLASSES, reserveSpend, reserveAgain, releaseClaim, openReservation, reservationTtlMs, RESERVATION_MIN_MS, ownerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive, UNPRICED_REASON } from './policy.js';
 import { CHAINS, X402_USDC, pinSymbol, pinSchemes, pinVersions, rpc as chainRpc } from './data.js';
 import { readAllowance } from './allowances.js';
 import { x402IndexFacts, factsLine, unknownFacts, indexSetting } from './x402index.js';
 import { X402_NETWORKS, x402AssetsText } from './x402-networks.js';
 import { isGatewayOption, gatewayOptionProblem, gatewayValiditySeconds, gatewayRequiredValidity, gatewayDomain, gatewayWalletOf, GATEWAY_WALLET_ABI, TRANSFER_WITH_AUTHORIZATION_TYPES } from './circle.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, touchedOnlyTokenList, knownToken } from './contracts.js';
+import { counterpartyHook } from './counterparties.js';
 import { pinAllows } from './approvalpins.js';
 import { screenCallsDetail, revokesConfirmed, confirmRevoke } from './sanctions.js';
 import { coverByMandate, txFact } from './intents.js';
@@ -72,7 +73,9 @@ function settle(results, calls, pulls) {
 }
 // The simulation measures the balances of every address this host treats as account-like (#account entries, detected
 // account targets) and of every known token, whatever context the caller passed: enforced here, like contractCallCheck.
-const measuring = (ctx) => ({ ...ctx, accountTargets: hostAccountTargets, knownTokens: knownTokenList, touchedOnlyTokens: touchedOnlyTokenList, approvalPinned: pinAllows, recipientRule: recipientRuleActive });
+// With LEEWAY_CHAIN_COUNTERPARTIES=on (counterparties.js) it also compares the recipients with the sender's on-chain
+// counterparties (only ever a hold).
+const measuring = (ctx) => ({ ...ctx, accountTargets: hostAccountTargets, knownTokens: knownTokenList, touchedOnlyTokens: touchedOnlyTokenList, approvalPinned: pinAllows, recipientRule: recipientRuleActive, ...((h) => h && { counterpartyCheck: h })(counterpartyHook()) });
 // The unrounded USD value a simulation (or a swap quote) evaluated: what gate() reserves and record() writes, so a
 // sub-cent spend is never charged as $0. value_out_usd / value_in_usd are the same rounded to cents, for display only.
 const simUsd = (sim) => (sim?.value_out_usd_exact !== undefined ? sim.value_out_usd_exact : sim?.value_out_usd);
@@ -248,7 +251,7 @@ const simDetails = (sim, risk) => ({
 // Spend radar (radar.js): a refused action and a parked one are recorded in the ledger (no value, never counted
 // against a limit), with the same metadata as the spend would carry. Best effort: recording never changes a decision.
 { const u = unattendedSetting(); if (u.error) configErrors.push(u.error); }
-const denied = (policy, meta, usd) => recordEvent('policy_denied', { ...meta, usd: Number(usd) || 0, counterparty: policy?.counterparty || '', reasons: policy?.reasons || [], ...(Array.isArray(policy?.sanctioned) && policy.sanctioned.length && { sanctioned: policy.sanctioned }), ...(policy?.action?.x402Index && { x402Index: policy.action.x402Index }) });
+const denied = (policy, meta, usd) => recordEvent('policy_denied', { ...meta, usd: Number(usd) || 0, counterparty: policy?.counterparty || '', reasons: policy?.reasons || [], ...(Array.isArray(policy?.sanctioned) && policy.sanctioned.length && { sanctioned: policy.sanctioned }), ...(policy?.action?.x402Index && { x402Index: policy.action.x402Index }), ...(policy?.payToCheck?.code && { payToCheck: policy.payToCheck.code }) });
 /**
  * Recipient screening of the calls themselves (sanctions.js), after the simulation and before the owner is asked: a
  * listed target or a listed address in any calldata can never be signed (every signer refuses it), so the owner is
@@ -490,10 +493,15 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   // records the address as confirmed, so a later spend to it is no longer a look-alike). The owner's channels get both
   // full addresses and the source; the agent's answer below keeps the shortened reasons
   const lookalike = Array.isArray(policy.lookalike) && policy.lookalike.length > 0;
-  const a = createApproval({ kind, params, summary, valueUsd, reasons: lookalike ? lookalikeOwnerReasons(reasons, policy) : reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike, sessionHost: kind === 'x402' && !lookalike ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, fullArguments, agentLabel: bindId == null && label ? String(label) : null, chain: displayChain, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))), evaluated: { verdict, reasons, warnings: details.warnings } });
+  // a look-alike of an on-chain counterparty (onchain.js, LEEWAY_CHAIN_COUNTERPARTIES): this one action only, no grant or session from it
+  const chainLook = Array.isArray(policy.chainLookalike) && policy.chainLookalike.length > 0;
+  // an x402 pay-to that imitates a known address or that the seller changed (policy.js payToCheckOf): this one payment
+  // only, no grant or session from it; the owner's channels get both full addresses (ownerReasons)
+  const payToHeld = Boolean(policy.payToCheck?.code);
+  const a = createApproval({ kind, params, summary, valueUsd, reasons: lookalike || payToHeld ? ownerReasons(reasons, policy) : reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike && !chainLook && !payToHeld, sessionHost: kind === 'x402' && !lookalike && !chainLook && !payToHeld ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, fullArguments, agentLabel: bindId == null && label ? String(label) : null, chain: displayChain, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))), evaluated: { verdict, reasons, warnings: details.warnings } });
   // why it was parked (the first three reasons, as policy_denied records them): the export's policy_rules column and
   // radar read it from the ledger; a new optional field, so older verifiers and exports read the entry as before
-  recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, ...(unpriced && { unpriced: true }), counterparty: policy.counterparty || '', expiresAt: a.expires_at, reasons, ...(policy.action?.x402Index && { x402Index: policy.action.x402Index }) });
+  recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, ...(unpriced && { unpriced: true }), counterparty: policy.counterparty || '', expiresAt: a.expires_at, reasons, ...(policy.action?.x402Index && { x402Index: policy.action.x402Index }), ...(payToHeld && { payToCheck: policy.payToCheck.code }) });
   // every channel names the agent that asked: the bound agent (multi-agent mode, agent_id), or the LEEWAY_AGENT_ID label
   // of a single-agent server (agent_label: shown only, it binds nothing and no button or offer is computed from it)
   const notified = await notifyApproval({ ...a, details, ...(a.agent_id == null && label && { agent_label: String(label) }) });
@@ -1332,6 +1340,8 @@ export async function quoteX402(ctx, { url, fetchImpl }) {
     ...(settleMpp && { settles: { protocol: 'mpp', method: settleMpp.method, intent: 'charge', challenge_id: settleMpp.ref, network: `eip155:${settleMpp.chainId}`, chain: settleMpp.chain, pay_to: settleMpp.recipient, amount_usd: settleMpp.usd, charged_usd: settleMpp.usd, note: 'MPP preview (LEEWAY_MPP=preview): paid with an EIP-3009 authorization bound to this challenge, like x402 exact' } }),
     ...(!settle && !settleMpp && options.length && { reason: reasons.join('; ') }),
     ...(gatewaySkipped && { gateway_skipped: gatewaySkipped }),
+    // the x402 pay-to check of the option x402_pay settles (LEEWAY_X402_PAYTO_CHECK): a look-alike or a changed pay-to
+    ...(decision?.payToCheck && { pay_to_check: decision.payToCheck }),
     policy: decision,
     ...(decision && { policy_note: 'decided for the option x402_pay settles, without the pay-to reputation check that x402_pay runs before paying' }),
   };
@@ -1448,7 +1458,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   // budget sessions: only x402 passes the exact merchant host a session can match (null: no session may cover this URL)
   const x402Host = sessionHostOf(url);
   const ix = await indexFor(ctx, url, option);
-  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], recipients: [], x402: true, x402Host: x402Host || '', action: withIndex(x402Action(option), ix) });
+  const policy = ctx.evaluate({ valueUsd: usd, merchant, flagged: flags.length > 0, reputationUnavailable, parties: [option.payTo], recipients: [], x402: true, x402Host: x402Host || '', ...(ctx.x402Via === 'mcp' && { x402Via: 'mcp' }), action: withIndex(x402Action(option), ix) });
   const x402Meta = { tool: 'x402', chain, asset: sym, urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), payTo: lc(option.payTo), ...(ctx.x402Via === 'mcp' && { via: 'mcp' }), ...(Number.isFinite(usd) && { amount: String(usd) }), ...(atomic != null && { amountRaw: atomic.toString(), token: lc(asset) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   const indexView = ix ? { x402_index: ix.display } : {};
   if (policy.decision === 'deny') { denied(policy, x402Meta, usd); return { status: 'blocked', ...deniedOut(policy), policy, ...(flags.length && { pay_to_flags: flags }), ...indexView }; }

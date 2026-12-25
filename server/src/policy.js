@@ -7,7 +7,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { CHAINS } from './data.js';
 import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, probationNotCounted, OWNER_KEY_HINT, unsignedNoKeyWhy, ownerKeyRefusedWhy, ownerTrustTag, telegramCanAttest, attestTelegram, ownerKeyFileWaiting, unkeyedOwnerActions } from './owner.js';
 import { resumeWays, NO_RESUME_WAY } from './stopadvice.js';
-import { numEnv, configErrors, normCounterparty, counterpartyEntryError, newRecipientSetting, unattendedSetting, parseContractAllowlist } from './config.js';
+import { numEnv, configErrors, normCounterparty, counterpartyEntryError, newRecipientSetting, unattendedSetting, parseContractAllowlist, x402PayToSetting } from './config.js';
 import { pinSpenders } from './approvalpins.js';
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
 export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
@@ -21,7 +21,7 @@ const NO_CUTOVER_FIELD = new Set([CUTOVER_KIND, 'roster_changed', 'approval_quor
 import { canonicalize as verifiedCanonical, policyDigestInput } from './verified-core.js';
 import { grantPayload, sessionPayload, teamGrantPayload } from './grantpayload.js';
 import { sessionLeftText } from './sessiontext.js';
-import { lookalikeIndex, findLookalike, normAddress, showDiff, lookalikeCharsError, LOOKALIKE_PREFIX, LOOKALIKE_SUFFIX, LOOKALIKE_MIN_CHARS } from './lookalike-core.js';
+import { lookalikeIndex, findLookalike, normAddress, showDiff, lookalikeCharsError, familyOf, normId, ADDRESS_FAMILIES, LOOKALIKE_PREFIX, LOOKALIKE_SUFFIX, LOOKALIKE_MIN_CHARS } from './lookalike-core.js';
 import { loaded as configLoaded } from './configfile.js';
 import { otelEvalStart, otelNoteEvaluation, otelNoteLedger } from './otel.js';
 import { readAnchors, writeHwm, anchorFiles, writeStopCopies, readStopCopies, stopCopyFiles } from './anchorstore.js';
@@ -176,6 +176,8 @@ export const policy = {
   lookalikeSuffix: lookalikeChars('LEEWAY_LOOKALIKE_SUFFIX', LOOKALIKE_SUFFIX),
   // first payments to new recipients (LEEWAY_NEW_RECIPIENT): off (default), approve or deny; see recipientChecker
   newRecipient: (() => { const r = newRecipientSetting(env); if (r.error) configErrors.push(r.error); return r.mode; })(),
+  // x402 / MPP pay-to look-alikes and seller pay-to changes (LEEWAY_X402_PAYTO_CHECK, env-only): approve (default), deny or off; see payToCheckOf
+  x402PayTo: (() => { const r = x402PayToSetting(env); if (r.error) configErrors.push(r.error); return r.mode; })(),
 };
 
 // The anchored numbers (ownerstate.js LOWER and HIGHER) and the range each is read with above, from min to max both
@@ -444,7 +446,7 @@ let cache = null, cacheGen = 0;
 // agent id the ledger cache keeps for an approval_used entry (agent ids are 1-32 characters; LEEWAY_AGENT_ID labels are short)
 const LEDGER_APPROVAL_ID_RE = /^(?:[0-9A-F]{16}|[0-9A-F]{6})$/i;
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState() });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), ended: new Set(), consumed: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState() });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -577,7 +579,7 @@ let ownerKnown = null;
 /** Called by applyOwnerState: { allowlist, budgets } (canonical names) the anchored owner state has, or null. */
 export function setOwnerKnownFilter(f) {
   ownerKnown = f ? { allow: new Set(f.allowlist ?? []), budgets: new Set(f.budgets ?? []) } : null;
-  configKnown = null; configCps = null;
+  configKnown = null; configCps = null; configIds.clear();
 }
 // The owner's allowlist and budget names as configured (see above), filtered by the anchored owner state while a change is held
 function configKnownNames(st, before) {
@@ -616,6 +618,11 @@ export function lookalikesOf(addresses, c = readLog()) {
   }
   return out;
 }
+/** True when `a` is an address known to the owner for the look-alike rule (the ledger or the owner's configuration). */
+export function ownerKnownAddress(a, c = readLog()) {
+  const x = normAddress(a);
+  return Boolean(x && (c.known.has(x) || configKnownIndex().has(x)));
+}
 // Two texts. The agent, policy_check / policy_explain, tool results and Firewall clients get a shortened diff of both
 // addresses and never the known address in full or where it is known from (no oracle for which addresses the owner
 // pays). The owner's approval channels and the CLI get both full addresses and the source (lookalikeOwnerReasons).
@@ -637,7 +644,136 @@ export function lookalikeOwnerReasons(reasons, policy) {
 /** The agent-facing text of a reason: a full look-alike reason (owner channels) shortened again; others unchanged. */
 export function agentReason(r) {
   const m = /^look-alike address: (0x[0-9a-f]{40}) looks like (0x[0-9a-f]{40}) /.exec(String(r));
-  return m ? lookalikeReason({ target: m[1], address: m[2] }) : r;
+  if (m) return lookalikeReason({ target: m[1], address: m[2] });
+  // the owner's x402 pay-to texts (payToOwnerReason): shortened again, without the source
+  const l = /^x402 pay-to look-alike: (\S+) asks to be paid at (\S+), which looks like (\S+) /.exec(String(r));
+  if (l) { const f = familyOf(l[2]); if (f) return payToReason({ code: PAYTO_LOOKALIKE, family: f, payTo: l[2], imitates: l[3] }, l[1]); }
+  const ch = /^x402 seller changed pay-to: (\S+) was paid at (\S+)(?: last on [^()]+?)?(?: \(one of \d+ pay-tos it was paid at\))? and now asks for (\S+) /.exec(String(r));
+  if (ch) { const f = familyOf(ch[3]); if (f) return payToReason({ code: PAYTO_CHANGED, family: f, payTo: ch[3], previous: ch[2] }, ch[1]); }
+  return r;
+}
+
+/* ---------------- x402 pay-to (LEEWAY_X402_PAYTO_CHECK) ---------------- */
+// A merchant names the pay-to of an x402 (or MPP) payment in its 402 answer, so whoever controls that answer (a hacked
+// seller, a proxy on the way, a look-alike host) chooses where the money goes. Before such a payment is signed, its pay-to
+// is compared, per address family (EVM case-insensitively, a Solana or Stellar id exactly as given), with:
+//   - every address this ledger PAID: an x402 / MPP pay-to and an on-chain counterparty, each from a verified spend that
+//     moved value and did not fail (rememberPaid; never a journalled entry, whose line is not hashed, never $0);
+//   - the pay-tos the same merchant host was paid at (a host this ledger paid at other pay-tos that names a new one:
+//     "seller changed pay-to");
+//   - the owner's configured counterparties (allowlist, counterparty budgets) and the addresses the owner knows
+//     (approved, named, or paid on two days: the look-alike index above).
+// A pay-to that imitates one of them (the same first and last characters, a different id: lookalike-core.js, the rule
+// Leeway Guard uses) is a look-alike: refused with LEEWAY_X402_PAYTO_CHECK=deny, held for the owner by default. A new
+// pay-to of a host paid before, that imitates nothing, is held for the owner. An exact known id is never either (an
+// exact pay-to of a configured counterparty never counts as a change). No micro-allowance, grant, session or mandate
+// covers either; the approval offers no grant or session. The policy result carries { payToCheck }, the ledger entry of
+// the refusal or approval request its code (`payToCheck`), and the export shows it.
+export const PAYTO_LOOKALIKE = 'x402_payto_lookalike', PAYTO_CHANGED = 'x402_payto_changed';
+const PAYTO_CODES = new Set([PAYTO_LOOKALIKE, PAYTO_CHANGED]);
+// pay-tos remembered per host (the oldest are dropped past it: a host that rotates more pay-tos than this asks again)
+const HOST_PAYTO_MAX = 64;
+function paidIndexes() {
+  return Object.fromEntries(ADDRESS_FAMILIES.map((f) => [f, lookalikeIndex({ prefix: policy.lookalikePrefix, suffix: policy.lookalikeSuffix, family: f })]));
+}
+// an id as this ledger keeps it: an EVM address lower case; a Solana address in its own case (counterpartyExact, or the
+// counterparty when it was all lower case already); a Stellar id never survives the lower-casing of counterparty
+const ledgerId = (raw) => { const f = familyOf(raw); const id = f ? normId(raw, f) : null; return id ? { f, id } : null; };
+function rememberPaid(c, e) {
+  if (!(typeof e.valueUsd === 'number' && e.valueUsd > 0) || (e.kind && e.kind !== 'mandate_used') || e.outcome === 'failed' || (typeof e.journaled === 'string' && e.journaled)) return;
+  if (e.tool === 'x402' || e.tool === 'mpp') {
+    const x = typeof e.payTo === 'string' ? ledgerId(e.payTo) : null;
+    if (!x) return;
+    c.paid[x.f].add(x.id);
+    // a paid MCP payment (via mcp) is paid, but its server's pay-to history is paidmcp.js's pins, not this one
+    const host = typeof e.counterparty === 'string' && e.via !== 'mcp' ? e.counterparty : '';
+    if (!host) return;
+    let m = c.hostPay.get(host);
+    if (!m) c.hostPay.set(host, (m = new Map()));
+    m.delete(x.id); // the newest last
+    m.set(x.id, { at: String(e.at ?? ''), f: x.f });
+    if (m.size > HOST_PAYTO_MAX) m.delete(m.keys().next().value);
+    return;
+  }
+  const raw = typeof e.counterpartyExact === 'string' && e.counterpartyExact.toLowerCase() === e.counterparty ? e.counterpartyExact : e.counterparty;
+  const x = typeof raw === 'string' ? ledgerId(raw) : null;
+  if (x) c.paid[x.f].add(x.id);
+}
+// the owner's configured counterparties of a family other than EVM, exactly as written (the allowlist and budget names
+// configKnownCounterparties trusts, compared lower case there, in their own case here)
+const configIds = new Map();
+function configIdIndex(f) {
+  if (f === 'evm') return configKnownIndex();
+  if (configIds.has(f)) return configIds.get(f);
+  const ix = lookalikeIndex({ prefix: policy.lookalikePrefix, suffix: policy.lookalikeSuffix, family: f });
+  const trusted = configCpSet();
+  const names = (e) => [...String(e?.LEEWAY_ALLOWLIST ?? '').split(','), ...String(e?.LEEWAY_COUNTERPARTY_LIMITS ?? '').split(',').map((p) => { const i = p.lastIndexOf('='); return i > 0 ? p.slice(0, i) : ''; })];
+  for (const n of [...names(env), ...names(configLoaded.envBefore)]) { const x = String(n).trim(); if (x && familyOf(x) === f && trusted.has(normCounterparty(x))) ix.add(x); }
+  configIds.set(f, ix);
+  return ix;
+}
+/**
+ * The x402 pay-to check for a payment of `host` (normCounterparty of the merchant) to `payTo`, or null: { code, family,
+ * payTo, imitates, source } for a look-alike (source: host, paid, ledger, config), { code, family, payTo, previous,
+ * previousAt, count } for a changed pay-to (`changed` false: never; paid MCP). Pure reads of the ledger cache `c`.
+ */
+export function payToCheckOf(c, host, payTo, { changed = true } = {}) {
+  const f = familyOf(payTo);
+  const id = f ? normId(payTo, f) : null;
+  if (!id) return null;
+  const seen = host ? c.hostPay.get(host) : null;
+  const atHost = seen ? [...seen].filter(([, v]) => v.f === f) : [];
+  if (atHost.some(([a]) => a === id)) return null; // this host was paid at this pay-to before
+  // strongest evidence first: what the owner configured or meant (only that exempts the pay-to: one paid once is still a
+  // look-alike of an address the owner knows), then what was only paid (attributed to this host when it was its pay-to)
+  const strong = [{ index: configIdIndex(f), source: 'config' }, ...(f === 'evm' ? [{ index: c.known, source: 'ledger' }] : [])];
+  const m = findLookalike(strong, id) ?? findLookalike([...strong, { index: c.paid[f], source: 'paid' }], id);
+  if (m) return { code: PAYTO_LOOKALIKE, family: f, payTo: id, imitates: m.address, source: m.source === 'paid' && atHost.some(([a]) => a === m.address) ? 'host' : m.source };
+  if (!changed || !atHost.length || configIdIndex(f).has(id)) return null;
+  const [prev, last] = atHost[atHost.length - 1];
+  return { code: PAYTO_CHANGED, family: f, payTo: id, previous: prev, previousAt: last.at, count: atHost.length };
+}
+const PAYTO_TAG = 'x402 pay-to look-alike: ', CHANGED_TAG = 'x402 seller changed pay-to: ';
+const PAYTO_COVER = 'no micro-allowance, grant, session or mandate covers it';
+const ruleText = (f) => `same first ${policy.lookalikePrefix} and last ${policy.lookalikeSuffix} ${f === 'evm' ? 'hex ' : ''}characters`;
+const hostText = (h) => String(h ?? '').replace(/[\u0000-\u001f\u007f\s]/g, '').slice(0, 80) || 'the merchant';
+/** The agent-facing reason (both addresses shortened, never where the known one is known from). */
+// Worded both ways round ("looks like", never "imitates"): when the known address was only paid, the ledger cannot tell
+// which of the two is genuine (red team AE), so neither text calls the earlier one the real one.
+export function payToReason(p, host, refused = false) {
+  if (p.code === PAYTO_LOOKALIKE) return `${PAYTO_TAG}${hostText(host)} asks to be paid at ${showDiff(p.payTo, p.imitates, p.family)}, which looks like ${showDiff(p.imitates, p.payTo, p.family)}, another address this ledger paid or the owner knows (${ruleText(p.family)}): possible address poisoning, ${refused ? 'refused (LEEWAY_X402_PAYTO_CHECK=deny), nothing was signed' : `so the owner must compare the full address (${PAYTO_COVER})`}`;
+  return `${CHANGED_TAG}${hostText(host)} was paid at ${showDiff(p.previous, p.payTo, p.family)} before and now asks for ${showDiff(p.payTo, p.previous, p.family)} (a new pay-to for this seller, not a look-alike): the owner confirms it (${PAYTO_COVER})`;
+}
+const SOURCE_TEXT = { host: (h) => `that ${h} was paid at before`, paid: () => 'that this wallet paid before (x402 or on-chain)', ledger: () => 'you paid before', config: () => 'from your allowlist or counterparty budgets' };
+// a look-alike of an address that was only paid (no owner approval, grant, configuration or second day): either may be the poisoner's
+const PAID_ONLY = 'one of the two may belong to a poisoner (the earlier payment may already have gone to one), so confirm the full address with the seller before you approve';
+/** The owner's text (approval channels, the CLI): both full ids and where the known one is from. */
+export function payToOwnerReason(p, host) {
+  const h = hostText(host);
+  if (p.code === PAYTO_LOOKALIKE) return `${PAYTO_TAG}${h} asks to be paid at ${p.payTo}, which looks like ${p.imitates} ${(SOURCE_TEXT[p.source] ?? SOURCE_TEXT.paid)(h)} (${ruleText(p.family)}, different in between: ${showDiff(p.payTo, p.imitates, p.family)} vs ${showDiff(p.imitates, p.payTo, p.family)}); possible address poisoning, ${p.source === 'paid' || p.source === 'host' ? PAID_ONLY : 'so a human must compare the full address'} (${PAYTO_COVER})`;
+  const when = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(p.previousAt) ? ` last on ${p.previousAt.slice(0, 16).replace('T', ' ')} UTC` : '';
+  return `${CHANGED_TAG}${h} was paid at ${p.previous}${when}${p.count > 1 ? ` (one of ${p.count} pay-tos it was paid at)` : ''} and now asks for ${p.payTo} (differs at ${showDiff(p.payTo, p.previous, p.family)}); approve only if the seller really moved its pay-to (${PAYTO_COVER})`;
+}
+/** True for an x402 pay-to reason (either text, either code). */
+export const isPayToReason = (r) => String(r).startsWith(PAYTO_TAG) || String(r).startsWith(CHANGED_TAG);
+/** What the agent and the ledger see of a pay-to check (no source, the known id shortened). */
+export function payToView(p) {
+  return p.code === PAYTO_LOOKALIKE
+    ? { code: p.code, pay_to: p.payTo, looks_like: showDiff(p.imitates, p.payTo, p.family) }
+    : { code: p.code, pay_to: p.payTo, previous: showDiff(p.previous, p.payTo, p.family), previous_count: p.count };
+}
+/**
+ * The reasons for the owner's approval channels and the CLI: the ledger look-alike reasons (lookalikeOwnerReasons) and
+ * the x402 pay-to reasons of `pol` replaced by the full ones, recomputed from the ledger. Other reasons as given.
+ */
+export function ownerReasons(reasons, pol) {
+  let out = Array.isArray(pol?.lookalike) && pol.lookalike.length ? lookalikeOwnerReasons(reasons, pol) : reasons;
+  const v = pol?.payToCheck;
+  if (v && PAYTO_CODES.has(v.code)) {
+    const p = payToCheckOf(readLog(), pol.counterparty || '', v.pay_to);
+    if (p && p.code === v.code) out = out.map((r) => (isPayToReason(r) ? payToOwnerReason(p, pol.counterparty) : r));
+  }
+  return out;
 }
 
 /* ---------------- new recipients (LEEWAY_NEW_RECIPIENT) ---------------- */
@@ -986,7 +1122,7 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
     const r = c.reservations.get(e.reservation);
     if (r) { r.settledUsd += e.valueUsd; r.settlements++; if (e.reservationFinal === true && !r.closed) { r.closed = { seq: e.seq, at: e.at, reason: 'settled' }; c.openRes.delete(r.id); } }
   }
-  if (c.chainOk) rememberCounterparty(c, e);
+  if (c.chainOk) { rememberCounterparty(c, e); rememberPaid(c, e); }
 }
 function readAt(fd, pos, len) {
   const b = Buffer.alloc(len);
@@ -2250,6 +2386,8 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     // an approval request whose value could not be priced (1.9.0): usd stays 0 for older readers, this says it is unknown
     if (kind === 'approval_requested' && body.unpriced === true) e.unpriced = true;
     if ((kind === 'policy_denied' || kind === 'approval_requested') && body.x402Index) { const ix = normIndexFacts(body.x402Index); if (ix) e.x402Index = ix; }
+    // the x402 pay-to check that refused or parked it (LEEWAY_X402_PAYTO_CHECK): its code, for the export and radar
+    if ((kind === 'policy_denied' || kind === 'approval_requested') && PAYTO_CODES.has(body.payToCheck)) e.payToCheck = body.payToCheck;
     // recipient screening hits, structured (sanctions.js): the radar reads these, never the reason text
     const listed = Array.isArray(body.sanctioned) ? body.sanctioned.filter((h) => h && /^0x[0-9a-f]{40}$/.test(String(h.address)) && typeof h.list === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(String(h.list_date))).slice(0, 10) : [];
     if (listed.length) e.sanctioned = listed.map((h) => ({ address: String(h.address), list: String(h.list).replace(/[\u0000-\u001f]/g, ' ').slice(0, 64), list_date: String(h.list_date), ...(h.kind === 'malicious' && { kind: 'malicious' }) }));
@@ -3618,7 +3756,7 @@ export const UNPRICED_REASON = 'outgoing value could not be priced: a human deci
 // `valueUsd` is the unrounded USD value (callers never round it; round only for display). `unpriced`: part of the value
 // could not be priced (valueUsd holds the priced part only). `movesValue` (simulateTx): whether anything leaves at all,
 // from raw amounts (gas left out); undefined for callers without a simulation.
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, movesValue, recipientsIncomplete = false }) {
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, movesValue, recipientsIncomplete = false }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateSeen(c, now, claims);
@@ -3690,8 +3828,29 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // callers: the parties; with a `screen`, a plain revoke's spender (in parties, not in screen) is left out
   const inScreen = Array.isArray(screen) ? new Set(screen.map(normAddress)) : null;
   const candidates = Array.isArray(lookalike) ? lookalike : parties.filter((p) => !inScreen || inScreen.has(normAddress(p)));
-  const lookalikes = decision === 'deny' ? [] : lookalikesOf([who, ...candidates], c);
+  const lookalikesAll = decision === 'deny' ? [] : lookalikesOf([who, ...candidates], c);
+  // x402 / MPP pay-to (LEEWAY_X402_PAYTO_CHECK, payToCheckOf): the pay-to (the first party an x402 caller passes) against
+  // the addresses this ledger paid, the pay-tos this host was paid at and the configured counterparties. With `deny`
+  // a look-alike is refused and the ledger look-alike reason for the same address is not repeated; with `approve` a
+  // pay-to the ledger look-alike check already holds keeps that reason alone (the check result still names the code)
+  const pays402 = x402 === true || (typeof x402Host === 'string' && x402Host !== '');
+  const payTo = pays402 && policy.x402PayTo !== 'off' && decision !== 'deny' ? parties.find((x) => typeof x === 'string' && familyOf(x)) : null;
+  // a paid MCP payment (x402Via mcp): its server's pay-to switch is paidmcp.js's pin (per server and scope); the look-alike part applies
+  const ptc = payTo ? payToCheckOf(c, who, payTo, { changed: x402Via !== 'mcp' }) : null;
+  // deny refuses a look-alike of what the owner configured or meant, or of a pay-to this host was paid at. A look-alike of
+  // an address only paid elsewhere is held even then: the ledger cannot tell which of the two is genuine, and a poisoner
+  // paid once first must not get the genuine pay-to refused (red team AE)
+  const ptDeny = ptc?.code === PAYTO_LOOKALIKE && policy.x402PayTo === 'deny' && ptc.source !== 'paid';
+  const sameTarget = (l) => ptc?.code === PAYTO_LOOKALIKE && ptc.family === 'evm' && l.target === ptc.payTo;
+  const lookalikes = ptDeny ? lookalikesAll.filter((l) => !sameTarget(l)) : lookalikesAll;
   for (const l of lookalikes) ask(lookalikeReason(l), 'lookalike');
+  if (ptc) {
+    const why = payToReason(ptc, who, ptDeny);
+    if (ptDeny) deny(why);
+    else if (!lookalikes.some(sameTarget)) ask(why, 'payto');
+    else if (kindsOut) kindsOut.push({ kind: 'payto', reason: why });
+  }
+  const payToBlock = Boolean(ptc);
   // the calldata held more address-shaped words than the scan reads (onchain.js calldataAddresses): not every recipient
   // was compared, so it fails closed like a look-alike (red team AE)
   const scanIncomplete = Boolean(lookalikeIncomplete) && decision !== 'deny';
@@ -3783,11 +3942,11 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   const probationFull = onProbation() && valueUsd > 0 && !(fitsBudget(l.spentUsd, valueUsd, policy.dailyLimitUsd) && (!A || fitsBudget(la.spentUsd, valueUsd, A.dailyLimitUsd)));
   const probationOk = (x) => !probationFull || !probationBinds({ via: x.signed_via });
   const exactWho = cpExact(merchant || recipient);
-  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, ...(exactWho && { counterpartyExact: exactWho }), lastHour: l.lastHour, ...(screened.sanctioned.length && { sanctioned: screened.sanctioned }), ...(lookalikes.length && { lookalike: lookalikes.map((l) => ({ address: l.target, looks_like: showDiff(l.address, l.target) })) }), ...(scanIncomplete && { lookalikeIncomplete: true }), ...(checked && { recipients: checked.filter((x) => x !== who), ...(Array.isArray(called) && called.length && { called: [...called] }), ...(tooMany && { recipientsIncomplete: true }), recipientStatus: newRecipients.length || tooMany ? 'new' : 'known' }), ...(newRecipients.length && { newRecipients }), ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
+  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, ...(exactWho && { counterpartyExact: exactWho }), lastHour: l.lastHour, ...(screened.sanctioned.length && { sanctioned: screened.sanctioned }), ...(lookalikes.length && { lookalike: lookalikes.map((l) => ({ address: l.target, looks_like: showDiff(l.address, l.target) })) }), ...(scanIncomplete && { lookalikeIncomplete: true }), ...(ptc && { payToCheck: payToView(ptc) }), ...(checked && { recipients: checked.filter((x) => x !== who), ...(Array.isArray(called) && called.length && { called: [...called] }), ...(tooMany && { recipientsIncomplete: true }), recipientStatus: newRecipients.length || tooMany ? 'new' : 'known' }), ...(newRecipients.length && { newRecipients }), ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }), ...(x402Via === 'mcp' && { x402Via: 'mcp' }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
   // Only a payment that would otherwise need a human: micro-payments the policy already allows are not charged
   // to a session. A ledger that fails its chain or went backwards stops every session. A session covers only the
   // agent it was started for (agentId), never another one.
-  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && !unpriced && !allowlistPark && !distrust && !lookalikeBlock && !newRecipientBlock && valueUsd > 0 && sessionLedgerOk(c)) {
+  if (sessions && host && who && normCounterparty(host) === who && decision === 'needs_approval' && !velocity && !reputationUnavailable && !unpriced && !allowlistPark && !distrust && !lookalikeBlock && !payToBlock && !newRecipientBlock && valueUsd > 0 && sessionLedgerOk(c)) {
     const s = matchSession(c, host, valueUsd, now, agentId, probationOk);
     if (s) return { decision: 'allow', reasons: [`covered by session ${s.id} (before this payment: ${s.left}; max $${s.maxUsdPerPayment} per payment, expires ${s.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], ...(decision === 'needs_approval' && { coveredReasons: reasons }), session: s.id, ...base };
   }
@@ -3797,18 +3956,18 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // trailing dot, default port) IS the grant's host: http, another port or userinfo never borrow a host's grant.
   const x402Ok = !isX402 || (host !== '' && host === who);
   // a grant covers only the agent it was made for (agentId), never another one
-  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && !unpriced && !allowlistPark && !distrust && !lookalikeBlock && !newRecipientBlock && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId, probationOk) : null;
+  const g = decision === 'needs_approval' && grants && !velocity && !reputationUnavailable && !unpriced && !allowlistPark && !distrust && !lookalikeBlock && !payToBlock && !newRecipientBlock && x402Ok && who && valueUsd > 0 && !(agentId && !ag) ? matchGrant(c, scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, now, agentId, probationOk) : null;
   if (g) return { decision: 'allow', reasons: [`covered by grant ${g.id} ($${g.remainingUsd.toFixed(2)} of $${g.maxUsdTotal} left, expires ${g.expiresAt.slice(0, 16).replace('T', ' ')} UTC)`], coveredReasons: reasons, grant: g.id, ...base };
   // a session or grant names this merchant but does not cover the payment: say why, so the agent does not just retry
   if (decision === 'needs_approval' && who && valueUsd > 0) {
-    const why = uncoveredReason(c, { who, host, isX402, scope: scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, velocity, reputationUnavailable, lookalike: lookalikeBlock, newRecipient: newRecipientBlock, unpriced, grants, sessions, now, probationFull });
+    const why = uncoveredReason(c, { who, host, isX402, scope: scope || (SWAP_SCOPE_RE.test(who) ? '' : who), valueUsd, velocity, reputationUnavailable, lookalike: lookalikeBlock, payTo: payToBlock && !lookalikeBlock ? ptc.code : null, newRecipient: newRecipientBlock, unpriced, grants, sessions, now, probationFull });
     if (why) reasons.push(why);
   }
   return { decision, reasons, ...base };
 }
 
 // Why the sessions and grants that name this counterparty do not cover a payment that needs approval, or null.
-function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, reputationUnavailable, lookalike = false, newRecipient = false, unpriced = false, grants, sessions, now, probationFull = false }) {
+function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, reputationUnavailable, lookalike = false, payTo = null, newRecipient = false, unpriced = false, grants, sessions, now, probationFull = false }) {
   const bare = (h) => String(h).replace(/:\d+$/, '');
   const ss = isX402 && sessions ? readSessions().map((s) => sessionView(s, c, now)).filter((s) => s.merchants.some((m) => (host ? sessionMerchantMatches(m, host) : false) || bare(m) === bare(who) || (m.startsWith('*.') && bare(who).endsWith(m.slice(1))))) : [];
   const gs = grants ? readGrants().map((g) => grantView(g, c, now)).filter((g) => g.counterparty === (isX402 ? who : scope) || (isX402 && bare(g.counterparty) === bare(who))) : [];
@@ -3819,6 +3978,8 @@ function uncoveredReason(c, { who, host, isX402, scope, valueUsd, velocity, repu
   if (reputationUnavailable) return not('the counterparty reputation is unknown, and sessions and grants never cover that');
   if (unpriced) return not('the value could not be priced, and sessions and grants never cover that');
   if (lookalike) return not('a look-alike address is involved (or not every recipient could be checked for one), and sessions and grants never cover that');
+  if (payTo === PAYTO_LOOKALIKE) return not('the pay-to looks like another address this ledger paid or the owner knows (LEEWAY_X402_PAYTO_CHECK), and sessions and grants never cover that');
+  if (payTo === PAYTO_CHANGED) return not('the seller changed its pay-to (LEEWAY_X402_PAYTO_CHECK), and sessions and grants never cover a pay-to the owner has not confirmed');
   if (newRecipient) return not('a recipient the owner does not know is involved (LEEWAY_NEW_RECIPIENT), and a session or grant covers only the counterparty it names');
   if (!c.chainOk || rewoundHere || ledgerRewind().rewound) return not('the spend ledger fails verification or went backwards, so no session or grant covers anything');
   if (probationFull) return not('the owner key is unconfirmed (1.9.0 probation): a grant or session it signed covers a spend only within what is left of the daily limit in force');
@@ -4715,7 +4876,7 @@ function reserveLocked(prior, valueUsd, now, { reservation = null } = {}, entere
     // not go backwards (checked incrementally in evaluate, see sessionLedgerOk): editing or deleting session
     // spends or a session_ended entry stops every session instead of freeing budget
     // an x402 spend is re-evaluated as one (its canonical host decides whether a grant may cover it)
-    const p = evaluate({ ...args, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', sessions: Boolean(prior?.session), action: prior?.action, ledgerLocked: true });
+    const p = evaluate({ ...args, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', x402Via: prior?.x402Via || '', sessions: Boolean(prior?.session), action: prior?.action, ledgerLocked: true });
     if (p.decision !== 'allow') return { policy: p };
     // a reservations file that cannot be read: never reserved over it, a $0 action included (claimsProblem)
     const cp = claimsProblem();
@@ -5819,10 +5980,11 @@ export function claimMandate({ prior, valueUsd, allowanceUsd = 0, pick, now = Da
     if (Array.isArray(prior?.simulationHolds) && prior.simulationHolds.length) return { refused: [{ why: `a mandate never covers what the simulation held for a human (${prior.simulationHolds.map(String).join(', ')})` }], policy: prior };
     if (prior?.lookalikeIncomplete) return { refused: [{ why: 'a mandate never covers a call whose recipients could not all be checked for look-alikes' }], policy: prior };
     if (Array.isArray(prior?.lookalike) && prior.lookalike.length) return { refused: [{ why: `a mandate never covers a look-alike address (${prior.lookalike.map((l) => `${l.address} looks like ${l.looks_like}`).join('; ')})` }], policy: prior };
+    if (prior?.payToCheck && PAYTO_CODES.has(prior.payToCheck.code)) return { refused: [{ why: prior.payToCheck.code === PAYTO_LOOKALIKE ? `a mandate never covers an x402 pay-to that looks like another known address (${prior.payToCheck.pay_to} looks like ${prior.payToCheck.looks_like})` : `a mandate never covers a pay-to the seller changed (${prior.payToCheck.pay_to}, before ${prior.payToCheck.previous})` }], policy: prior };
     // a recipient no mandate names (LEEWAY_NEW_RECIPIENT; a counterparty an approved mandate names is known already)
     if (policy.newRecipient !== 'off' && Array.isArray(prior?.newRecipients) && prior.newRecipients.length) return { refused: [{ why: `a mandate never covers a first payment to a recipient the owner does not know (${prior.newRecipients.join(', ')})` }], policy: prior };
     const kinds = [];
-    const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.action?.parties ?? prior?.policy_file?.parties ?? [], ...(prior?.agent && { agent: prior.agent }), ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true, called: prior.called ?? [], recipientsIncomplete: prior.recipientsIncomplete === true }), now };
+    const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', x402Via: prior?.x402Via || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.action?.parties ?? prior?.policy_file?.parties ?? [], ...(prior?.agent && { agent: prior.agent }), ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true, called: prior.called ?? [], recipientsIncomplete: prior.recipientsIncomplete === true }), now };
     const p = evaluateEnv({ ...args, kindsOut: kinds, ledgerLocked: true });
     if (p.decision === 'deny') return { refused: [{ why: `policy denies it (${p.reasons.join('; ')}): a mandate never overrides a deny` }], policy: p };
     const hard = kinds.filter((k) => !MANDATE_WAIVABLE.has(k.kind));

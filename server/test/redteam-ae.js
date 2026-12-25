@@ -245,7 +245,11 @@ async function scenario(name) {
       check('upgrade: the first payment to a look-alike pay-to is not flagged (the genuine pay-to was never recorded: a documented limit)', first.decision === 'allow' && !first.lookalike, JSON.stringify(first.reasons));
       P.record({ valueUsd: 0.6, counterparty: 'vendor2.example', memo: 'x402 vendor2.example', meta: { tool: 'x402', chain: 'base', payTo: POISON } });
       const genuine = pay('vendor.example', GENUINE);
-      check('one payment the policy let through does not make the look-alike known: the genuine pay-to is not held as its look-alike', genuine.decision === 'allow' && !genuine.lookalike, JSON.stringify(genuine.reasons));
+      // since 1.10 the x402 pay-to check (LEEWAY_X402_PAYTO_CHECK, test/x402-payto-check.js) compares a pay-to with every
+      // address paid, once included: it holds this pair for the owner, worded both ways round (neither is called the
+      // genuine one, either may be the poisoner's) and never refuses it, whatever the mode. The look-alike rule's own
+      // known set is unchanged: the genuine pay-to is not held as a look-alike of the one paid once
+      check('one payment the policy let through does not make the look-alike known: the genuine pay-to is not held as its look-alike (the x402 pay-to check holds the pair for the owner, neutrally worded)', !genuine.lookalike && genuine.decision === 'needs_approval' && genuine.payToCheck?.code === 'x402_payto_lookalike' && genuine.reasons.every((r) => !/imitates/.test(r) && !r.startsWith('look-alike address: ')), JSON.stringify(genuine.reasons));
       P.record({ valueUsd: 0.6, counterparty: 'vendor.example', memo: 'x402 vendor.example', meta: { tool: 'x402', chain: 'base', payTo: GENUINE } });
       P.record({ valueUsd: 0.6, counterparty: 'vendor.example', memo: 'x402 vendor.example', meta: { tool: 'x402', chain: 'base', payTo: GENUINE }, now: Date.now() - 86_400_000 });
       const after = pay('vendor3.example', POISON);

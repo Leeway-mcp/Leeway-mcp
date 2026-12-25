@@ -66,6 +66,25 @@ export function newRecipientSetting(env = process.env) {
 }
 
 /**
+ * LEEWAY_X402_PAYTO_CHECK (policy.js payToCheckOf): what happens to an x402 / MPP payment whose pay-to imitates an
+ * address this ledger paid (an x402 / MPP pay-to or an on-chain counterparty), a pay-to the same host was paid at, or a
+ * configured counterparty (same first and last characters, a different address), and to one whose host was paid at
+ * other pay-tos before ("seller changed pay-to"):
+ *   `approve` (default; unset or empty): both need the owner (no micro-allowance, grant, session or mandate covers them);
+ *   `deny`: a look-alike pay-to is refused, a changed pay-to still needs the owner;
+ *   `off`: neither (the look-alike check on owner-known addresses, policy.js lookalikesOf, runs as before).
+ * Environment only (configfile.js ENV_ONLY). Any other value is a configuration error and reads as `deny`.
+ */
+export const X402_PAYTO_MODES = ['approve', 'deny', 'off'];
+export function x402PayToSetting(env = process.env) {
+  const raw = env.LEEWAY_X402_PAYTO_CHECK;
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v === '' || v === 'approve') return { mode: 'approve', error: null };
+  if (v === 'deny' || v === 'off') return { mode: v, error: null };
+  return { mode: 'deny', error: `LEEWAY_X402_PAYTO_CHECK="${raw}" is invalid: expected approve, deny or off` };
+}
+
+/**
  * @param {string} name   environment variable
  * @param {number} def    default when unset
  * @param {{min?: number, max?: number, minExclusive?: boolean, failClosed: number}} opts

@@ -4,6 +4,23 @@
 
 ### Unreleased
 
+#### x402 pay-to check (address poisoning, seller changed pay-to)
+
+**Added**
+- **`LEEWAY_X402_PAYTO_CHECK`** (`approve` by default, `deny` or `off`; env-only). Before an x402 or MPP payment is signed, its pay-to is compared with every address this ledger paid (x402 / MPP pay-tos and on-chain counterparties of verified spends that moved value and did not fail), the pay-tos the same host was paid at, the addresses known to the owner and the allowlist and counterparty budgets. A look-alike pay-to (the same first and last characters, a different address) is held for the owner; `deny` refuses a look-alike of a configured or owner-known address or of the same host's pay-to, and still holds one of an address only paid once elsewhere (either may be the poisoner's, red team AE). A new pay-to of a seller paid before is held for the owner as "seller changed pay-to". No micro-allowance, grant, session or mandate covers either; the approval offers no grant or session. EVM addresses compare in any case; Solana and Stellar ids keep their case. `x402_quote` shows `pay_to_check`; the ledger refusal or approval request records `payToCheck` (`x402_payto_lookalike`, `x402_payto_changed`), listed first in the export's rules column; the owner's approval text names both full addresses; `doctor` has an "x402 pay-to" row. Approval hashes of normal payments are unchanged. Docs: SCREENING.md, "x402 pay-to"; THREAT_MODEL.md S68. Test: `test/x402-payto-check.js`
+- `src/lookalike-core.js`: the look-alike rule takes an address family (`evm`, `solana`, `stellar`: `familyOf`, `normId`, `lookalikeIndex({ family })`, `showDiff(a, b, family)`); EVM behaviour is unchanged
+
+**Changed**
+- `test/lookalike.js` pays its unrelated pay-to through another seller (`other.pay.stub`): the same seller at a new pay-to now asks the owner. The chain stub answers for subdomains of `pay.stub`
+- `test/redteam-ae.js` (known-owner-intended): the genuine pay-to after a look-alike paid once is no longer a look-alike for the look-alike rule, as before, and is held by the x402 pay-to check, worded both ways round
+- `extension/lib/onchain.js` is synced again from `server/src/onchain.js` (the on-chain counterparties change had not been copied)
+
+#### On-chain counterparties (address poisoning)
+
+**Added**
+- **`LEEWAY_CHAIN_COUNTERPARTIES=on`** (off by default; a config file can turn it on, never off). Before a transaction is signed, the agent wallet's recent ERC-20 `Transfer` history on that chain is read (`src/counterparty-index.js`: newest first, at most 7 days, 16 log requests, 3,000 logs per direction, 3 s per request and 5 s in all, cached 10 minutes), and every recipient the simulation names is compared with it. Held for a human, whatever the amount: a look-alike of an address the wallet really paid or was paid by, a look-alike that sent the wallet poison dust (zero-value `transferFrom`, an amount below dust, or a token Leeway does not know), a look-alike that paid it a small real amount, and either of two counterparties that imitate each other. No micro-allowance, grant, session or mandate covers it; the approval offers no grant or session; the simulation hold is `counterparty_lookalike`. Only transfers of tokens Leeway knows count as evidence. A failed or partial read holds nothing. Docs: SCREENING.md, "On-chain counterparties". Test: `test/counterparty-lookalike.js` (recorded `eth_getLogs` answers, no network)
+- `src/logscan.js`: the adaptive `eth_getLogs` scanner the allowance watchdog used, shared now, with optional log, time and per-request caps. An RPC answer that is not a list is a failed range instead of an error out of the scan
+
 #### HyperEVM and Elysium (chains)
 
 **Added**

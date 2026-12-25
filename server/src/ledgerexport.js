@@ -147,6 +147,8 @@ const txHashOf = (e) => {
   return m ? m[0].toLowerCase() : '';
 };
 const clean = (s, max = 200) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, max);
+// the reason code of an x402 pay-to refusal or approval request (policy.js recordEvent payToCheck), as its own rules entry
+const codeOf = (e) => (e.payToCheck === 'x402_payto_lookalike' || e.payToCheck === 'x402_payto_changed' ? [`reason code ${e.payToCheck}`] : []);
 const sameParty = (a, b) => { const x = normCounterparty(String(a ?? '')), y = normCounterparty(String(b ?? '')); return Boolean(x) && x === y; };
 const sameAmount = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= Math.max(0.01, Math.abs(b) * 0.01);
 
@@ -228,7 +230,8 @@ export function exportRows(entries, pick = () => true, { statusOf = () => 'verif
   };
   const describe = (e) => {
     switch (e.kind) {
-      case 'policy_denied': return { approved_by: 'denied', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
+      // the x402 pay-to check (since 1.10: payToCheck, its reason code) comes first in the rules column
+      case 'policy_denied': return { approved_by: 'denied', policy_rules: [...codeOf(e), ...(Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160))].join(' | ') };
       case 'x402_mcp_refused': return { approved_by: 'refused (paid MCP server answer)', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
       case 'x402_unsupported': return { approved_by: 'refused (x402 option not supported)', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
       // the outbound guard refused a merchant or paid MCP target (since 1.5.0): its class, and the host-only reason
@@ -239,7 +242,7 @@ export function exportRows(entries, pick = () => true, { statusOf = () => 'verif
         if (agentView && e.stage === 'name') return { approved_by: 'refused (outbound guard: host name)', policy_rules: `${clean(e.counterparty ?? '', 120)} does not resolve to a public address` };
         return { approved_by: `refused (outbound guard: ${e.stage === 'name' ? 'host name, ' : ''}${clean(e.guard, 16) || 'unknown'})`, policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
       // why it was parked: recorded since 1.5.0 (an older entry has no reasons, and its column stays empty)
-      case 'approval_requested': return { approved_by: `requested ${e.approval ?? ''}`.trim(), ...(Array.isArray(e.reasons) && e.reasons.length && { policy_rules: e.reasons.map((r) => clean(r, 160)).join(' | ') }) };
+      case 'approval_requested': return { approved_by: `requested ${e.approval ?? ''}`.trim(), ...((Array.isArray(e.reasons) && e.reasons.length) || codeOf(e).length ? { policy_rules: [...codeOf(e), ...(Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160))].join(' | ') } : {}) };
       case 'approval_decided': return { approved_by: `${e.decision === 'approve' ? 'approved' : 'denied'} ${e.approval} by ${clean(e.by || 'owner', 40)}`, approval_method: methodOf(e) };
       case 'approval_used': return { approved_by: `used ${e.approval}` };
       case 'approval_vote': return { approved_by: `${e.decision} ${e.subject}:${e.target} by ${clean(e.approver, 40)} (${e.via === 'telegram' ? 'telegram' : 'key'})`, approval_method: e.via === 'telegram' ? 'telegram' : 'approver key' };

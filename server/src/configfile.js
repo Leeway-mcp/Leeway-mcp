@@ -120,6 +120,9 @@ export const ENV_ONLY = {
   // x402 and MPP merchants on this machine (outbound.js): letting the agent's x402_quote / x402_pay reach loopback widens
   // the request guard, so a writable file never turns it on (local testing sets it in the environment)
   LEEWAY_X402_ALLOW_LOOPBACK: 'allowing x402 and MPP merchants on this machine widens the request guard: set it in the environment (local testing only)',
+  // x402 / MPP pay-to look-alikes and seller pay-to changes (policy.js payToCheckOf): `off` drops a hold, so a writable
+  // file never sets it, either way (the owner picks approve, deny or off in the MCP client config env)
+  LEEWAY_X402_PAYTO_CHECK: 'the x402 pay-to check (look-alike pay-to, seller changed pay-to) is env-only: set it in the MCP client config env',
   LEEWAY_VERIFIED_ISSUER_KEY_FILE: 'the Leeway Verified issuer key file is env-only: set it in the MCP client config env',
   // team approvals (team.js): who may approve is a trust anchor, like the agent registry
   LEEWAY_APPROVERS: 'the approver registry is env-only: a config file cannot add approvers',
@@ -211,7 +214,8 @@ const UNION = ['LEEWAY_RADAR_PAUSE_ON', 'LEEWAY_RADAR_QUIET_HOURS_UTC'];
 const OFF_WORDS = ['off', 'false', '0', 'no'];
 // LEEWAY_UNATTENDED=deny (execute.js) refuses what would wait for a human: a file may turn it on, never off
 // LEEWAY_ALLOWANCE_ALERTS (allowancealerts.js) only adds messages: a file may turn it on, never off
-const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on', LEEWAY_UNATTENDED: 'deny', LEEWAY_BREAKER: 'on', LEEWAY_ALLOWANCE_ALERTS: 'on' };
+// LEEWAY_CHAIN_COUNTERPARTIES (counterparties.js) only adds holds: a file may turn it on, never off
+const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on', LEEWAY_UNATTENDED: 'deny', LEEWAY_BREAKER: 'on', LEEWAY_ALLOWANCE_ALERTS: 'on', LEEWAY_CHAIN_COUNTERPARTIES: 'on' };
 const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_CHAIN']; // unset = widest (or neutral), so any value narrows (the radar digest only adds a message)
 // Firewall signature modes, strictest first: an untrusted file may only move toward the front
 // LEEWAY_NEW_RECIPIENT (policy.js): deny is stricter than approve, approve than off
@@ -313,6 +317,10 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_SANCTIONS', 'LEEWAY_SANCTIONS_FILE', 'LEEWAY_SANCTIONS_FILE_SHA256', 'LEEWAY_SANCTIONS_ON_ERROR', 'LEEWAY_MALICIOUS_LIST',
   // look-alike recipients (policy.js, lookalike-core.js): lower only in a config file
   'LEEWAY_LOOKALIKE_PREFIX', 'LEEWAY_LOOKALIKE_SUFFIX',
+  // look-alikes of the agent wallet's on-chain counterparties (counterparties.js): on-only in a config file
+  'LEEWAY_CHAIN_COUNTERPARTIES',
+  // x402 / MPP pay-to look-alikes and seller pay-to changes (policy.js payToCheckOf): env-only (ENV_ONLY)
+  'LEEWAY_X402_PAYTO_CHECK',
   // OpenTelemetry export (otel.js): env-only (ENV_ONLY), trusted file or not
   'LEEWAY_OTEL_ENDPOINT', 'LEEWAY_OTEL_HEADERS', 'LEEWAY_OTEL_INCLUDE_MEMO', 'LEEWAY_OTEL_SERVICE_NAME', 'LEEWAY_OTEL_TIMEOUT_MS',
   // unattended mode (execute.js): on-only in a config file

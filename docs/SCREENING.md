@@ -92,7 +92,77 @@ The agent, `policy_check`, every tool result and Firewall clients see only that 
 - **Known limits.** A first payment to a look-alike is caught only when the real address is already known: a counterparty paid on one day only is not known yet. The two days are UTC calendar days, not 24 hours apart: an address paid at 23:59 and again at 00:01 UTC is known. **Upgrading from 1.0.x:** x402 and MPP entries written before 1.1.0 record the merchant host only, not the pay-to, so pay-tos you paid before the upgrade are not known. Put the pay-tos you pay regularly in `LEEWAY_ALLOWLIST` or `LEEWAY_COUNTERPARTY_LIMITS` (environment or a trusted config file) so a look-alike of them is held from the first payment; `leeway-mcp doctor` counts x402 / MPP spends recorded without a pay-to.
 - **Approval, not deny.** A human can confirm a genuinely new address; the approved spend records it as confirmed, so the next payment to it is an ordinary one. No micro-allowance, grant, session or intent mandate covers a look-alike (a grant or session for the look-alike itself included), and the approval offers no grant or session.
 - **Settings:** `LEEWAY_LOOKALIKE_PREFIX` and `LEEWAY_LOOKALIKE_SUFFIX`, whole numbers from 3 to 6, default 4 and 4 (Leeway Guard's rule, from the same code). Lower is stricter; a config file can only lower them; an invalid value stops the server.
-- **Limits:** incoming dust is not observed (the server has no indexer), a look-alike paid first is the known one, approved spenders and recipients of non-curated tokens are not remembered unless confirmed, an address not word-shaped in the calldata is found only if value really moves to it, merchant hosts are not compared. Design: [design/server-lookalike.md](design/server-lookalike.md).
+- **Limits:** incoming dust is not observed unless `LEEWAY_CHAIN_COUNTERPARTIES=on` (below), a look-alike paid first is the known one, approved spenders and recipients of non-curated tokens are not remembered unless confirmed, an address not word-shaped in the calldata is found only if value really moves to it, merchant hosts are not compared. Design: [design/server-lookalike.md](design/server-lookalike.md).
+
+### On-chain counterparties (`LEEWAY_CHAIN_COUNTERPARTIES`)
+
+_New in 1.10, off by default._ With `LEEWAY_CHAIN_COUNTERPARTIES=on`, before a transaction is signed Leeway also reads
+the agent wallet's recent ERC-20 `Transfer` history on that chain and compares every recipient the simulation names
+with it. This covers what the ledger cannot see: addresses the wallet paid or was paid by outside Leeway, and the
+poisoner's own move, the dust it sends.
+
+```
+on-chain look-alike: 0x1a2b…cccccc…9f0e sent this wallet only dust or unverified-token transfers on base and imitates an address the wallet paid (0x1a2b…333333…9f0e; same first 4 and last 4 hex characters, a different address): address poisoning, so a human must compare the full address (no micro-allowance, grant, session or mandate covers it)
+```
+
+- **Evidence.** A counterparty is real only through a transfer of a token Leeway knows (the curated list, x402 USDC
+  and USDG, and native transfers where EIP-7708 logs them) of at least its dust amount (about 0.1 USDC; per token in
+  `server/src/counterparty-index.js`). A transfer the wallet sent is strong evidence; one it received is weaker. A
+  transfer of any other token (a fake token can log "you sent 25 USDC" for free), a zero-value `transferFrom` and an
+  amount below dust never make an address real.
+- **Held for a human, whatever the amount:** a recipient that shares the first and last hex characters with a real
+  counterparty but is a different address; one that sent the wallet dust or unverified transfers and imitates a real
+  counterparty (poison dust); a look-alike that paid the wallet a small real amount; one the wallet already paid after
+  it sent dust; and either of two counterparties with equal evidence that imitate each other. No micro-allowance, grant,
+  session or intent mandate covers it, the approval offers no grant or session, and the simulation names the hold
+  `counterparty_lookalike`. A plain look-alike of an address known to you (above) is not held twice; a poison-dust
+  sender always is.
+- **Bounds.** The last 7 days at most, newest first: 16 log requests, 3,000 logs per direction, 3 s per request and 5 s
+  in all, cached 10 minutes per wallet and chain (1 minute when the scan was cut short). The read runs while the
+  simulation does. A range limit the RPC names is used as is; an RPC that refuses queries without an address is asked
+  for the known tokens only (fake-token poisoning is then not seen). The simulation result's `counterparties` says what
+  was covered.
+- **Only ever a hold.** A read that fails or is cut short holds nothing and changes nothing else. A config file can turn
+  the setting on, never off; an invalid value stops the server.
+- **Not covered:** plain native transactions on chains without EIP-7708 (an RPC has no index of them), NFTs, history
+  older than the window or past the caps, a Safe's own history in safe-allowance mode (the delegate's is read), and the
+  read-only `simulate_tx` tool. The RPC sees which wallet is read, as it already sees every simulation.
+
+### x402 pay-to (`LEEWAY_X402_PAYTO_CHECK`)
+
+_New in 1.10, on by default (`approve`)._ An x402 (or MPP) merchant names the pay-to in its 402 answer, so whoever
+controls that answer (a hacked seller, a proxy on the path, a look-alike host) decides where the money goes. Before
+such a payment is signed, its pay-to is compared with every address this ledger paid (an x402 / MPP pay-to or an
+on-chain counterparty), the pay-tos the same host was paid at, the addresses known to you (above) and your allowlist
+and counterparty budgets. The rule is the look-alike rule above, per address family: EVM addresses in any case (an
+EIP-55 checksum variant is the same address), Solana and Stellar ids exactly as written (their case is part of the id).
+
+```
+x402 pay-to look-alike: api.shop.example asks to be paid at 0x5eed…999999…c0de, which looks like 0x5eed…111111…c0de, another address this ledger paid or the owner knows (same first 4 and last 4 hex characters): possible address poisoning, so the owner must compare the full address (no micro-allowance, grant, session or mandate covers it)
+x402 seller changed pay-to: api.shop.example was paid at 0x5eed…111111…c0de before and now asks for 0x0a0b…222222…0c0d (a new pay-to for this seller, not a look-alike): the owner confirms it (no micro-allowance, grant, session or mandate covers it)
+```
+
+- **A look-alike pay-to** is held for you (`approve`, the default). With `deny` it is refused when it looks like an
+  address from your configuration or one you approved or paid on two days, or a pay-to the same host was paid at; a
+  look-alike of an address only paid once elsewhere is still held, since either of the two may be the poisoner's. Your
+  approval channels and `leeway-mcp approvals` show both full addresses and where the known one is from; the agent
+  sees both shortened.
+- **A seller that changes its pay-to** (a host this ledger paid at other pay-tos names a new one that imitates
+  nothing) is held for you. Approve it once and that host is known at the new pay-to. An exact address from your
+  allowlist or counterparty budgets is never a change.
+- No micro-allowance, grant, budget session or intent mandate covers either, and the approval offers no grant or
+  session. `x402_quote` shows `pay_to_check` for the option `x402_pay` would settle; the refusal or approval request
+  in the ledger records its reason code (`x402_payto_lookalike`, `x402_payto_changed`), which `leeway-mcp ledger
+  export` lists first in the rules column; `doctor` shows the mode.
+- **Settings:** `LEEWAY_X402_PAYTO_CHECK=approve` (default), `deny` (refuse look-alikes as above; a changed pay-to still
+  waits for you) or `off` (neither; the look-alike rule above still holds look-alikes of addresses known to you). Set it in
+  the MCP client config env only: a config file cannot change it. Use `off` for a seller that hands out a new pay-to
+  for every payment.
+- A paid MCP payment (`x402_mcp_pay`) is compared for look-alikes too; a switch of its server's pay-to is the paid MCP
+  pins' rule (held for you there).
+- **Not covered:** the first payment to a host (nothing to compare with), x402 / MPP payments recorded before 1.1.0
+  (no pay-to in the ledger), and payments that failed at the merchant, $0 actions and pending-journal lines, which
+  never make an address paid.
 
 ## New recipients (first payments)
 

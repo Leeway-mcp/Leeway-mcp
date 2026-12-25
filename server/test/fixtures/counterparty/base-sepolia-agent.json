@@ -1,0 +1,38 @@
+{
+ "_comment": "Synthetic, in the exact eth_getLogs answer shape: the agent wallet of test/counterparty-lookalike.js (base-sepolia) paid REAL and was then poisoned by P_ZERO.",
+ "chain": "base-sepolia",
+ "head": "0x1c9c380",
+ "wallet": "0x9999999999999999999999999999999999999999",
+ "logs": [
+  {
+   "address": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+   "topics": [
+    "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+    "0x0000000000000000000000009999999999999999999999999999999999999999",
+    "0x0000000000000000000000001a2b333333333333333333333333333333339f0e"
+   ],
+   "data": "0x00000000000000000000000000000000000000000000000000000000001e8480",
+   "blockNumber": "0x1c90030",
+   "transactionHash": "0xd88c61b5cd67b6db901c89c38f12b274bd2b50ce115a575685d42bc328bb6cad",
+   "transactionIndex": "0x0",
+   "blockHash": "0x05c0363fe6620c3f753d3c4b1cc533ec849031e850f52d4febaafc390285a43c",
+   "logIndex": "0x0",
+   "removed": false
+  },
+  {
+   "address": "0x036cbd53842c5426634e7929541ec2318f3dcf7e",
+   "topics": [
+    "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+    "0x0000000000000000000000009999999999999999999999999999999999999999",
+    "0x0000000000000000000000001a2bcccccccccccccccccccccccccccccccc9f0e"
+   ],
+   "data": "0x0000000000000000000000000000000000000000000000000000000000000000",
+   "blockNumber": "0x1c9003a",
+   "transactionHash": "0xb53091e605ee1ee4187ddc304f5441c89079ac47c4825dfd3cea17263b2a9ab9",
+   "transactionIndex": "0x1",
+   "blockHash": "0xacd12b6dcf4ec3319d13d27483bacc1487318909606c222bfc7dace6dcc73959",
+   "logIndex": "0x1",
+   "removed": false
+  }
+ ]
+}
