@@ -1586,8 +1586,11 @@ switch (cmd) {
         const writeManifest = () => {
           const m = X.writeExportFile(manifestOut, JSON.stringify(manifest, null, 2) + '\n', { force: argv.includes('--force') });
           console.error(`wrote ${m}: SHA-256 ${manifest.payload.export.sha256}, ${manifest.signature ? `signed with the ${role} key ${manifest.payload.signer.fingerprint}` : 'UNSIGNED'}`);
-          if (!manifest.signature && signMode !== 'none') console.error('the manifest is UNSIGNED: there is no Verified issuer key, and no owner key or no terminal to ask for its passphrase (`leeway-mcp verified issuer init`, or --sign owner in a terminal)');
-          console.error(`an auditor checks it with: leeway-mcp ledger verify-export ${out ?? '<file>'} --manifest ${m} --key <owner key fingerprint> [--keys <key document>] [--ledger <ledger.jsonl>]`);
+          // the reason and the auditor's command match the manifest actually written (DX walkthrough 1.10: the hint named
+          // --key for an unsigned manifest, and following it gave INVALID)
+          if (!manifest.signature && signMode !== 'none') console.error(`the manifest is UNSIGNED: ${ownerKeyConfigured() ? 'there is no Verified issuer key, and this is not a terminal that can ask for your owner passphrase' : 'there is no Verified issuer key and no owner key'}. For a signed one, run the export yourself in a terminal (--sign owner), or create an issuer key (\`leeway-mcp verified issuer init\`)`);
+          if (manifest.signature) console.error(`an auditor checks it with: leeway-mcp ledger verify-export ${out ?? '<file>'} --manifest ${m} --key ${manifest.payload.signer.fingerprint} [--ledger <a copy of ledger.jsonl>] (the key: the ${role} key fingerprint, which they get from you, not from this file)`);
+          else console.error(`an unsigned manifest shows the file hash and the ledger head, not who made it: an auditor checks it against a copy of the ledger with leeway-mcp ledger verify-export ${out ?? '<file>'} --manifest ${m} --ledger <a copy of ledger.jsonl> --allow-unpinned`);
         };
         if (out) {
           const written = X.writeExportFile(out, r.data, { force: argv.includes('--force') });
