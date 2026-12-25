@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   alertKind, allowanceModel, chainChoices, clockParts, fmtAgo, fmtLeft, fmtUtc, heroModel, isAddress, pausedLabel,
-  perkRows, profileStatus, progressModel, safeLink, subOf, SUBS, watchLeadModel,
+  perkRows, passFirst, profileStatus, progressModel, safeLink, subOf, subOrder, SUBS, watchLeadModel,
 } from '../view.js';
 import { meta } from '../index.js';
 import { CONFIG, PERKS, meFor, watchesFor } from './fixtures.js';
@@ -83,7 +83,18 @@ check('profile status: live, update in review, expired, in review', profileStatu
 /* links and routes */
 check('safeLink: https on known hosts only', safeLink('https://basescan.org/tx/0x1') === 'https://basescan.org/tx/0x1' && safeLink('https://leeway.icu/agent/x') && safeLink('https://t.me/LeewayProBot')
   && safeLink('javascript:alert(1)') === null && safeLink('http://leeway.icu/') === null && safeLink('https://evil.example/') === null && safeLink('https://user:pw@leeway.icu/') === null && safeLink('https://leeway.icu.evil.example/') === null && safeLink(null) === null);
-check('sub-pages: only the four, prototype names go to pass', SUBS.join() === 'pass,watch,alerts,profiles' && subOf('watch') === 'watch' && subOf('constructor') === 'pass' && subOf('__proto__') === 'pass' && subOf(undefined) === 'pass');
+check('sub-pages: only the four; unknown and prototype names go to the default (Wallet Watch before crew/me)', SUBS.join() === 'pass,watch,alerts,profiles' && subOf('watch') === 'watch' && subOf('pass') === 'pass' && subOf('constructor') === 'watch' && subOf('__proto__') === 'watch' && subOf(undefined) === 'watch');
+{
+  // review 18ba F5: someone without the token opens on Wallet Watch, with Crew Pass last; token users keep the pass first
+  const none = { open: true, pass: { state: 'none' }, wallets: [] };
+  const linked = { open: true, pass: { state: 'none' }, wallets: [{ wallet: '0x1' }] };
+  const pending = { open: true, pass: { state: 'pending' }, wallets: [] };
+  const granted = { open: true, pass: { state: 'none', granted: { until: 1 } }, wallets: [] };
+  check('default segment: no token -> watch; a pass in any state, a grant or a linked wallet -> pass', subOf(undefined, none) === 'watch' && subOf(undefined, { preview: true }) === 'watch' && subOf(undefined, null) === 'watch'
+    && ['active', 'grace', 'paused', 'pending'].every((x) => subOf(undefined, { pass: { state: x } }) === 'pass') && subOf(undefined, linked) === 'pass' && subOf(undefined, granted) === 'pass' && passFirst(pending) && !passFirst(none));
+  check('segment order: no token -> watch, alerts, profiles, pass; token users -> pass first', subOrder(none).join() === 'watch,alerts,profiles,pass' && subOrder(linked).join() === 'pass,watch,alerts,profiles' && subOrder(null).join() === 'watch,alerts,profiles,pass');
+  check('an explicit segment wins for everyone', subOf('pass', none) === 'pass' && subOf('alerts', linked) === 'alerts');
+}
 check('screen meta per CONTRACT.md', meta.id === 'crew' && meta.title === 'Crew Pass' && typeof meta.order === 'number' && meta.needs.includes('auth') && Object.isFrozen(meta));
 
 /* copy: what a reader can see in the screen's files */

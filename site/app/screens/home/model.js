@@ -219,12 +219,20 @@ export function leadCard(sample, reason, { inTelegram = false } = {}) {
  * summary shown above the island; cards follow the island. Daily Break comes once and the burns come last. Signed out,
  * the private cards that could only say "Open in Telegram" (alerts, pass) are left out: the footer says it once.
  */
+/** Someone who already uses the token: a linked wallet, a pass in any state, or a grant. */
+export function isTokenUser(c) {
+  return c?.state === 'ok' && (c.granted === true || (typeof c.pass === 'string' && c.pass !== 'none') || Number(c.wallets) > 0);
+}
+
 export function homeCards(f, now) {
   const passport = f.passport?.state === 'ok' ? passportCard(f.passport, now) : null;
   const signedOut = (s) => s?.state === 'signed-out';
   const alerts = signedOut(f.alerts) ? null : alertsCard(f.alerts, now);
-  const crew = signedOut(f.crew) ? null : crewCard(f.crew, f.at);
-  const tail = [releaseCard(f.release), dailyCard(f.daily, now), burnsCard(f.burns, now)];
+  // review 18ba F5: a buyer's Home is not token-first. The Crew Pass card and the $LEEWAY burns card are for people who
+  // already use the token (a linked wallet, a pass, a grant); everyone else finds both under Crew and More.
+  const holder = isTokenUser(f.crew);
+  const crew = holder ? crewCard(f.crew, f.at) : null;
+  const tail = [releaseCard(f.release), dailyCard(f.daily, now), holder ? burnsCard(f.burns, now) : null];
   if (isPaired(f)) {
     return { lead: false, top: consoleCard(f.console, now), cards: [setupCard(f), passport, alerts, checkCard(f.check, now), allowancesCard(f), crew, ...tail].filter(Boolean) };
   }

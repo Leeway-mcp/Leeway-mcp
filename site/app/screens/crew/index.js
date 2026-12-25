@@ -5,18 +5,18 @@
 import { ICONS, clear, h, icon, s } from './dom.js';
 import {
   alertKind, allowanceModel, chainChoices, clockParts, fmtAgo, fmtLeft, fmtUtc, heroModel, isAddress, pausedLabel,
-  perkRows, plural, profileStatus, progressModel, safeLink, subOf, watchLeadModel,
+  perkRows, passFirst, plural, profileStatus, progressModel, safeLink, subOf, subOrder, watchLeadModel,
 } from './view.js';
 import { createDigestCard } from '../settings/digest-card.js';
 
 export const meta = Object.freeze({ id: 'crew', title: 'Crew Pass', icon: 'crew', iconPaths: ICONS.crew, order: 40, needs: Object.freeze(['auth']) });
 
-const TABS = [
-  { id: 'pass', label: 'Pass', ico: ICONS.shield },
-  { id: 'watch', label: 'Watch', ico: ICONS.eye },
-  { id: 'alerts', label: 'Alerts', ico: ICONS.bell },
-  { id: 'profiles', label: 'Profiles', ico: ICONS.badge },
-];
+const TABS = {
+  pass: { id: 'pass', label: 'Pass', ico: ICONS.shield },
+  watch: { id: 'watch', label: 'Watch', ico: ICONS.eye },
+  alerts: { id: 'alerts', label: 'Alerts', ico: ICONS.bell },
+  profiles: { id: 'profiles', label: 'Profiles', ico: ICONS.badge },
+};
 const ANTI = 'Leeway never asks you to send tokens, approve tokens or sign a transaction to join. Only one sign-in message.';
 const RING_R = 70; const RING_C = 2 * Math.PI * RING_R;
 
@@ -26,7 +26,11 @@ const RING_R = 70; const RING_C = 2 * Math.PI * RING_R;
  */
 export function mount(root, ctx) {
   const tg = ctx.tg || {};
-  const st = { sub: subOf(ctx.sub || ctx.store?.get?.('sub')), me: null, watches: null, alerts: null, profiles: null, err: {}, busy: new Set(), skew: 0, joined: null, chain: null, confirm: null };
+  // review 18ba F5: with no sub asked for, the tab opens on its default for this person (Wallet Watch unless they already
+  // use the token); st.auto says the default is still to be settled once crew/me is in. A segment the user picked is
+  // remembered under 'seg' (the old 'sub' key also held the default and is not read).
+  const asked = ctx.sub || ctx.store?.get?.('seg');
+  const st = { sub: subOf(asked), auto: !asked || subOf(asked) !== asked, me: null, watches: null, alerts: null, profiles: null, err: {}, busy: new Set(), skew: 0, joined: null, chain: null, confirm: null };
   let alive = true; let tick = 0; let refreshT = 0;
   const now = () => Date.now() + st.skew;
   const haptic = (k) => { try { tg.haptic?.(k); } catch { /* not in Telegram */ } };
@@ -40,16 +44,33 @@ export function mount(root, ctx) {
   root.classList.add('scr-crew');
   clear(root);
   const top = h('header.cw-top', {}, [
-    h('div.cw-brand', {}, [icon(ICONS.shield, 'cw-brand__ico'), h('span.cw-mono', { text: 'Crew Pass' })]),
+    h('div.cw-brand', {}, [icon(ICONS.shield, 'cw-brand__ico'), h('span.cw-mono', { attrs: { 'data-role': 'brand' }, text: 'Crew' })]),
     h('div.cw-top__right', {}, [
       h('span.cw-chip', { attrs: { 'data-role': 'chip' } }, [h('i'), h('span', { text: 'Beta' })]),
       h('button.cw-iconbtn', { attrs: { type: 'button', 'aria-label': 'Refresh' }, on: { click: () => { haptic('select'); load(true); } } }, [icon(['M20 11a8 8 0 1 0-2.3 5.7', 'M20 5v6h-6'])]),
     ]),
   ]);
-  const seg = h('nav.cw-seg', { attrs: { 'aria-label': 'Crew Pass sections', role: 'tablist' } }, [
-    h('i.cw-seg__ind', { attrs: { 'aria-hidden': 'true' } }),
-    ...TABS.map((t) => h('button.cw-seg__btn', { attrs: { type: 'button', role: 'tab' }, data: { sub: t.id }, on: { click: () => show(t.id, true) } }, [icon(t.ico, 'cw-seg__ico'), h('span', { text: t.label })])),
-  ]);
+  const seg = h('nav.cw-seg', { attrs: { 'aria-label': 'Crew sections', role: 'tablist' } }, [h('i.cw-seg__ind', { attrs: { 'aria-hidden': 'true' } })]);
+  let order = '';
+  /** The segments in this person's order; for someone without the token, Pass comes last and says it is optional. */
+  function buildSeg() {
+    const ids = subOrder(st.me); const key = ids.join();
+    if (key === order) return ids;
+    order = key;
+    const opt = !passFirst(st.me);
+    seg.replaceChildren(seg.firstChild, ...ids.map((id) => {
+      const t = TABS[id]; const optional = opt && id === 'pass';
+      return h(`button.cw-seg__btn${optional ? '.cw-seg__btn--opt' : ''}`, { attrs: { type: 'button', role: 'tab', ...(optional ? { 'aria-label': 'Crew Pass (optional)' } : {}) }, data: { sub: t.id }, on: { click: () => show(t.id, true) } },
+        [icon(t.ico, 'cw-seg__ico'), optional ? h('span.cw-seg__two', {}, [h('span', { text: t.label }), h('small', { text: 'optional' })]) : h('span', { text: t.label })]);
+    }));
+    const brand = top.querySelector('[data-role="brand"]'); if (brand) brand.textContent = opt ? 'Crew' : 'Crew Pass';
+    return ids;
+  }
+  function markSeg() {
+    const ids = buildSeg();
+    for (const b of seg.querySelectorAll('.cw-seg__btn')) { const on = b.dataset.sub === st.sub; b.setAttribute('aria-selected', String(on)); b.classList.toggle('is-on', on); }
+    seg.style.setProperty('--i', String(Math.max(0, ids.indexOf(st.sub))));
+  }
   const body = h('div.cw-body', { attrs: { 'aria-live': 'polite' } });
   root.append(top, seg, body);
   const digest = createDigestCard(ctx, { compact: true }); // the weekly summary in the bot (screens/settings), shown in Alerts
@@ -67,6 +88,13 @@ export function mount(root, ctx) {
   const NEED = { pass: ['me'], watch: ['me', 'watches'], alerts: ['me', 'alerts'], profiles: ['me', 'profiles'] };
   const PATH = { me: 'crew/me', watches: 'crew/watches', alerts: 'crew/alerts', profiles: 'crew/profiles' };
   async function load(force = false) {
+    if (st.auto && !st.me && !st.err.me) {
+      // the default segment depends on who this is: read crew/me first, then settle it
+      render();
+      await get('me', PATH.me);
+      if (!alive) return;
+      if (st.auto) { st.sub = subOf(undefined, st.me); markSeg(); }
+    }
     const keys = NEED[st.sub].filter((k) => force || (!st[k] && !st.err[k]));
     if (!keys.length) { render(); return; }
     render();
@@ -76,14 +104,13 @@ export function mount(root, ctx) {
 
   /* ---------------- navigation ---------------- */
   function show(sub, user = false) {
-    const next = subOf(sub);
+    const next = subOf(sub, st.me);
     if (user && next !== st.sub) haptic('select');
+    st.auto = !user && next !== sub;
     st.sub = next; st.confirm = null;
-    try { ctx.store?.set?.('sub', next); } catch { /* storage off */ }
-    if (user && typeof ctx.nav === 'function') { try { ctx.nav(next === 'pass' ? 'crew' : `crew/${next}`); } catch { /* shell refused */ } }
-    const i = TABS.findIndex((t) => t.id === next);
-    for (const b of seg.querySelectorAll('.cw-seg__btn')) { const on = b.dataset.sub === next; b.setAttribute('aria-selected', String(on)); b.classList.toggle('is-on', on); }
-    seg.style.setProperty('--i', String(i));
+    if (user) { try { ctx.store?.set?.('seg', next); } catch { /* storage off */ } }
+    if (user && typeof ctx.nav === 'function') { try { ctx.nav(next === subOf(undefined, st.me) ? 'crew' : `crew/${next}`); } catch { /* shell refused */ } }
+    markSeg();
     body.scrollTop = 0;
     load();
   }
@@ -95,6 +122,7 @@ export function mount(root, ctx) {
     const me = st.me;
     chip.classList.toggle('is-live', !!me?.launched);
     chip.lastChild.textContent = me ? (me.launched ? 'Beta · live' : 'Beta · coming soon') : 'Beta';
+    markSeg();
     clear(body);
     const view = { pass: renderPass, watch: renderWatch, alerts: renderAlerts, profiles: renderProfiles }[st.sub];
     body.appendChild(view());
@@ -118,11 +146,10 @@ export function mount(root, ctx) {
   function renderPass() {
     const g = gate(['me']); if (g) return g;
     const me = st.me; const hero = heroModel(me, now());
-    // a non-holder sees what works for free first (Wallet Watch); the pass and its holding rule come second
+    // a non-holder opens the tab on Wallet Watch (review 18ba F5); here the pass says it is optional
     const lead = watchLeadModel(me);
     return h('div.cw-stack', {}, [
-      lead ? watchLeadCard(lead) : null,
-      lead ? h('div.cw-split', {}, [h('p.cw-eyebrow.cw-mono', { text: 'Optional · Crew Pass' }), h('p.cw-dim.cw-small', { text: 'More watches and hosted alerts for people who hold the token. Nothing above needs it.' })]) : null,
+      lead ? h('div.cw-split', { data: { role: 'pass-optional' } }, [h('p.cw-eyebrow.cw-mono', { text: 'Optional · Crew Pass' }), h('p.cw-dim.cw-small', { text: 'More watches and hosted alerts for people who hold the token. Wallet Watch, alerts and profiles work without it, and so do Leeway MCP and Guard.' })]) : null,
       heroCard(hero, me, !!lead),
       me.open && !me.preview ? progressCard(me) : null,
       me.open && !me.preview ? walletsCard(me) : null,
@@ -133,13 +160,13 @@ export function mount(root, ctx) {
     ]);
   }
 
-  function watchLeadCard(m) {
+  function watchLeadCard(m, cta = true) {
     return h('section.cw-card.cw-lead', { data: { role: 'watch-lead' } }, [
       h('p.cw-eyebrow.cw-mono', {}, [icon(ICONS.eye, 'cw-lead__ico'), m.kicker]),
       h('h1.cw-lead__t', { text: m.title }),
       h('p.cw-lead__line', { text: m.line }),
       h('ul.cw-lead__list', {}, m.alerts.map((a) => h('li', {}, [icon(ICONS.bell, 'cw-lead__bul'), h('span', { text: a })]))),
-      h('button.cw-btn.cw-btn--gold', { attrs: { type: 'button' }, data: { role: 'watch-lead-cta' }, on: { click: () => show('watch', true) } }, [icon(ICONS.eye), m.cta]),
+      cta ? h('button.cw-btn.cw-btn--gold', { attrs: { type: 'button' }, data: { role: 'watch-lead-cta' }, on: { click: () => show('watch', true) } }, [icon(ICONS.eye), m.cta]) : null,
       h('p.cw-dim.cw-small', { text: m.free }),
     ]);
   }
@@ -297,7 +324,9 @@ export function mount(root, ctx) {
     const choices = chainChoices(w);
     if (!st.chain || !choices.some((c) => c.key === st.chain)) st.chain = choices[0]?.key || null;
     const pct = am.max ? Math.min(1, am.used / am.max) : 0;
+    const lead = (w.items || []).length ? null : watchLeadModel(me);
     return h('div.cw-stack', {}, [
+      lead ? watchLeadCard(lead, false) : null,
       h('section.cw-card.cw-allow', {}, [
         sectionHead(am.tier === 'crew' ? 'Crew allowance' : 'Free tier', [h('span.cw-num.cw-big', { text: String(am.used) }), h('span.cw-dim', { text: ` / ${am.max} ${am.max === 1 ? 'wallet' : 'wallets'}` })]),
         h('div.cw-meter__bar.cw-meter__bar--lg', {}, [h('i', { vars: { '--p': String(pct) } })]),
@@ -463,7 +492,7 @@ export function mount(root, ctx) {
   }, 1000);
   refreshT = setInterval(() => { if (document.visibilityState === 'visible' && st.sub === 'pass') get('me', PATH.me).then(() => { if (alive && !body.querySelector('input:focus')) render(); }); }, 60_000);
 
-  show(st.sub);
+  show(asked);
 
   return {
     show: (sub) => show(sub),

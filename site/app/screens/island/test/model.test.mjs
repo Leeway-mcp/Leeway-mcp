@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   LIGHTHOUSES, windowModel, windowModels, pickTier, govern, startLevel, QUALITY, createSim, parseCheckHistory, parseDaily,
-  parseConsoleSummary, streakNow, dailyNumber, dayKey, ago, left, crewOf, watchOf, CONSOLE_FRESH_MS,
+  parseConsoleSummary, ACTIONS, BLOCK_REASON, SIM_LABEL, tickerLine, streakNow, dailyNumber, dayKey, ago, left, crewOf, watchOf, CONSOLE_FRESH_MS,
 } from '../model.js';
 import { createIslandData, consolePairings, fromHomeFeed } from '../data.js';
 
@@ -208,6 +208,12 @@ check('check window: a second way in to Allowance Guard (#/guard)', windowModel(
   check('console pairings: counts records, opens without a version', (await consolePairings(fake(['leeway-console'], 3))) === 3 && opened[0][1] === undefined);
   check('console pairings: no databases() -> unknown (null), never opened', (await consolePairings({ open() { throw new Error('must not open'); } })) === null);
 }
+
+/* ---------- the simulated ticker: agent spend, not token trading ---------- */
+check('ticker samples are agent spend (API calls, merchants), no token swaps or meme tickers', ACTIONS.length >= 6 && ACTIONS.every((x) => !/swap|PEPE|DOGE|SHIB|→|\bETH\b|bridge/i.test(x.a)) && ACTIONS.filter((x) => /x402|API|merchant/.test(x.a)).length >= 4);
+check('block reasons in plain words', BLOCK_REASON.every((r) => !/honeypot|risk score|policy:/i.test(r)));
+check('the label says it is simulated', /simulated/i.test(SIM_LABEL));
+check('ticker line: allowed / blocked with a reason, no lighthouse jargon', tickerLine({ ship: 'agent#101', act: ACTIONS[0].a, ok: true }) === `agent#101 · ${ACTIONS[0].a} · allowed` && tickerLine({ ship: 'agent#7', act: 'x', ok: false, reason: 'above the daily limit' }).endsWith('blocked: above the daily limit'));
 
 /* ---------- copy rules over the shipped files ---------- */
 {

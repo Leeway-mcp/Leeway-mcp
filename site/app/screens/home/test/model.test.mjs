@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CONSOLE_SUMMARY_MS, attentionOf, checkRef, dailyNumber, loadHome, readCheckHistory, readConsoleSummary, readDailyRecord, streakNow } from '../feed.js';
-import { ago, attentionLine, cardsOf, focusOf, homeCards, kindLabel, leadCard, left, passDeadline, passWord } from '../model.js';
+import { ago, attentionLine, cardsOf, focusOf, homeCards, isTokenUser, kindLabel, leadCard, left, passDeadline, passWord } from '../model.js';
 import { meta } from '../index.js';
 import { meets, NEEDS_CONSOLE, CONSOLE_SINCE, DIGEST_SINCE } from '../../../core/versions.js';
 import { releaseCard } from '../model.js';
@@ -133,7 +133,17 @@ const ctxOf = ({ api = API, inTelegram = true, throwCode = null } = {}) => ({ tg
     const so = await loadHome(ctxOf({ inTelegram: false }), { data: data(), storage: { local: mem(), session: mem() }, now: () => NOW });
     const H3 = homeCards(so, NOW);
     check('home order, nothing paired: the product card leads, no Console card, no "Open in Telegram" alerts or pass cards', H3.lead && H3.top === null && !H3.cards.some((c) => ['console', 'alerts', 'crew', 'setup'].includes(c.id)), H3.cards.map((c) => c.id).join());
-    check('home order, nothing paired: check first, Daily once near the end, the burns card last', H3.cards[0].id === 'check' && H3.cards.filter((c) => c.id === 'daily').length === 1 && H3.cards[H3.cards.length - 1].id === 'burns', H3.cards.map((c) => c.id).join());
+    check('home order, nothing paired: check first, Daily once near the end, no burns card (a buyer\'s Home is not token-first)', H3.cards[0].id === 'check' && H3.cards.filter((c) => c.id === 'daily').length === 1 && !H3.cards.some((c) => c.id === 'burns'), H3.cards.map((c) => c.id).join());
+    {
+      // review 18ba F5: in Telegram, no Crew Pass card and no burns card for someone who does not use the token
+      const tg = (crew) => homeCards({ ...f, crew: { ...f.crew, ...crew } }, NOW).cards.map((c) => c.id);
+      const none = tg({ pass: 'none', wallets: 0, granted: false });
+      check('Telegram, no linked wallet and no pass: neither the Crew Pass card nor the burns card', !none.includes('crew') && !none.includes('burns'), none.join());
+      const pre = tg({ pass: 'none', wallets: 0, granted: false, preview: true });
+      check('Telegram, pass launching soon, nothing linked: no crew or burns card either', !pre.includes('crew') && !pre.includes('burns'), pre.join());
+      check('token users keep both: a linked wallet, a pass, a grant', ['crew', 'burns'].every((id) => tg({ pass: 'none', wallets: 1 }).includes(id) && tg({ pass: 'active', wallets: 0 }).includes(id) && tg({ pass: 'none', wallets: 0, granted: true }).includes(id)));
+      check('isTokenUser: only an ok crew section with a wallet, pass or grant', !isTokenUser(null) && !isTokenUser({ state: 'signed-out' }) && !isTokenUser({ state: 'ok', pass: 'none', wallets: 0 }) && isTokenUser({ state: 'ok', pass: 'grace' }));
+    }
     check('attention line: never Daily Break (it is its card), only alerts or the pass', attentionLine({ ...so, attention: 'daily' }, NOW) === null && attentionLine(f, NOW)?.cta.route === '#/home/a/0123456789abcdef');
     const S = await import('../../console/sample.js');
     const Lt = leadCard(S.HELD_SAMPLE, S.heldReason(), { inTelegram: true }), Lo = leadCard(S.HELD_SAMPLE, S.heldReason(), { inTelegram: false });

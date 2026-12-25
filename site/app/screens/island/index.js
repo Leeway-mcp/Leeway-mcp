@@ -6,7 +6,7 @@
 // three loads, and for good on weak, data-saving or WebGL-less devices; one still frame for prefers-reduced-motion.
 // The loop pauses when the app is hidden, the hero is scrolled away or the screen is left, drops to 30 fps when
 // nobody touches it, and steps its resolution down (or to 2D) when frames run long.
-import { LIGHTHOUSES, SIM_LABEL, windowModel, pickTier, govern, startLevel, QUALITY, createSim } from './model.js';
+import { LIGHTHOUSES, SIM_LABEL, tickerLine, windowModel, pickTier, govern, startLevel, QUALITY, createSim } from './model.js';
 import { createIslandData } from './data.js';
 import { createScene2D } from './scene2d.js';
 
@@ -95,7 +95,7 @@ export function mount(root, ctx = {}, opts = {}) {
   /* ---------------- DOM ---------------- */
   const c2 = h('canvas.isl-canvas.isl-canvas--2d', { attrs: { 'aria-hidden': 'true' } });
   const c3 = h('canvas.isl-canvas.isl-canvas--3d', { attrs: { 'aria-hidden': 'true' } });
-  const simChip = h('span.isl-chip', { attrs: { title: 'The ships are generated on this phone: not real agents or traffic' } }, [h('i'), h('span', { text: SIM_LABEL })]);
+  const simChip = h('span.isl-chip', { attrs: { title: 'The ships are generated on this phone: not real agents or payments' } }, [h('i'), h('span', { text: SIM_LABEL })]);
   const top = h('header.isl-top', {}, [h('span.isl-brand', { text: 'LEEWAY' }), simChip]);
   const title = h('div.isl-title', {}, [
     h('p.isl-kicker', { text: 'Home' }),
@@ -107,7 +107,7 @@ export function mount(root, ctx = {}, opts = {}) {
   const pinLayer = h('div.isl-pins', {}, pins);
   const tickerText = h('span.isl-ticker__t', { text: 'Ships are sailing…' });
   const tickerStats = h('span.isl-ticker__s');
-  const ticker = h('p.isl-ticker', { attrs: { 'aria-live': 'off' } }, [h('b', { text: 'SIM' }), tickerText, tickerStats]);
+  const ticker = h('p.isl-ticker', { attrs: { 'aria-live': 'off' } }, [h('b', { text: 'SAMPLE', attrs: { title: 'Simulated on this phone: not real agents or payments' } }), tickerText, tickerStats]);
   const win = h('section.isl-win', { attrs: { 'aria-live': 'polite', 'aria-hidden': 'true', role: 'dialog', 'aria-label': 'Lighthouse window' } });
   const hero = h('div.isl-hero', {}, [c2, c3, h('div.isl-vignette', { attrs: { 'aria-hidden': 'true' } }), top, heroMode ? null : title, pinLayer, ticker, win]);
   const listRows = LIGHTHOUSES.map((l) => {
@@ -310,9 +310,9 @@ export function mount(root, ctx = {}, opts = {}) {
     if (pending && ts - tickerAt > 2200) {
       tickerAt = ts;
       const e = pending; pending = null;
-      tickerText.textContent = `${e.ship} · ${e.act} · ${e.ok ? `allowed at ${LIGHTHOUSES[e.lh].short}` : `blocked: ${e.reason}`}`;
+      tickerText.textContent = tickerLine(e);
       ticker.classList.toggle('is-bad', !e.ok);
-      tickerStats.textContent = `${sim.stats.checks} checks · ${sim.stats.blocked} blocked since you opened this`;
+      tickerStats.textContent = `${sim.stats.checks} simulated checks · ${sim.stats.blocked} blocked`;
     }
   }
   function frame(ts) {

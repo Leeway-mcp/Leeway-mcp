@@ -189,4 +189,16 @@ export const isAddress = (s) => /^0x[0-9a-fA-F]{40}$/.test(String(s ?? '').trim(
 
 /** Sub-pages of the screen (hash #/crew/<sub>): only these. */
 export const SUBS = ['pass', 'watch', 'alerts', 'profiles'];
-export const subOf = (s) => (SUBS.includes(s) ? s : 'pass');
+/**
+ * Someone who already uses the token (a pass in any state, a grant, a linked wallet) keeps the pass-first Crew tab.
+ * Everyone else (review 18ba F5) opens on Wallet Watch, and Crew Pass is the last, optional segment.
+ */
+export function passFirst(me) {
+  if (!me || typeof me !== 'object') return false;
+  const p = me.pass || {};
+  return !!(p.granted || ['active', 'grace', 'paused', 'pending'].includes(p.state) || (Array.isArray(me.wallets) && me.wallets.length > 0));
+}
+/** The sub-page to show: a known one as asked, else the default for this person (before crew/me: Wallet Watch). */
+export const subOf = (s, me = null) => (SUBS.includes(s) ? s : passFirst(me) ? 'pass' : 'watch');
+/** The segment order for this person. */
+export const subOrder = (me) => (passFirst(me) ? SUBS.slice() : ['watch', 'alerts', 'profiles', 'pass']);

@@ -52,6 +52,8 @@
 .scr-crew .cw-seg__btn { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; height: 40px; border-radius: var(--lw-r-m); color: var(--c-mute); font-size: 13px; font-weight: 600; letter-spacing: -.005em; transition: color .25s; }
 .scr-crew .cw-seg__btn.is-on { color: var(--c-gold-hi); }
 .scr-crew .cw-seg__ico { width: 16px; height: 16px; }
+.scr-crew .cw-seg__two { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.05; }
+.scr-crew .cw-seg__two small { font-size: 9px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--c-mute); opacity: .8; }
 
 /* layout */
 .scr-crew .cw-stack { display: flex; flex-direction: column; gap: 12px; animation: cwIn .5s var(--c-out) both; }

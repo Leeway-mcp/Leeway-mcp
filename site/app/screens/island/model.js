@@ -5,7 +5,7 @@
 //   govern()         adaptive quality: steps the resolution down (or to 2D) when frames run long, up when they fly
 //   createSim()      the ships: simulated agent requests sailing past the lighthouses, labelled as a simulation
 
-export const SIM_LABEL = 'Simulated ships';
+export const SIM_LABEL = 'Simulated traffic';
 export const DAILY_EPOCH = '2026-12-24'; // Daily Break #1 (screens/daily/model.js EPOCH_DAY)
 export const DAILY_KEY = 'leeway.daily.v1'; // the Daily Break screen's own record on this device (localStorage)
 export const CHECK_KEY = 'lw:check:history'; // the Check screen's history (its ctx.store, sessionStorage)
@@ -325,17 +325,19 @@ export function startLevel(dpr = 1, { phone = true } = {}) {
 /* ---------------- the simulation (ships) ---------------- */
 // Same spirit and actions as the landing's Agent Sea (site/js/sea.js): generated here, never real traffic.
 export const ACTIONS = Object.freeze([
-  { a: 'x402 · 0.02 USDC · weather API', ok: 0.97 },
-  { a: 'x402 · 0.05 USDC · market data', ok: 0.96 },
-  { a: 'swap 0.4 ETH → USDC · Base', ok: 0.85 },
-  { a: 'swap 1,200 USDC → PEPE', ok: 0.55 },
-  { a: 'send 25 USDC · invoice #212', ok: 0.9 },
-  { a: 'unlimited approval → 0x2222…2222', ok: 0.02 },
-  { a: 'Permit2 · unlimited · wallet spender', ok: 0.03 },
-  { a: 'pay 5 USDC · research feed', ok: 0.75 },
-  { a: 'bridge 300 USDC → Arbitrum', ok: 0.7 },
+  { a: 'x402 · $0.02 · weather API call', ok: 0.97 },
+  { a: 'x402 · $0.05 · market data API', ok: 0.96 },
+  { a: 'x402 · $0.10 · web search API', ok: 0.95 },
+  { a: 'pay $3 · cloud GPU minutes', ok: 0.9 },
+  { a: 'send $25 · invoice #212', ok: 0.9 },
+  { a: 'pay $5 · research feed', ok: 0.75 },
+  { a: 'pay $49 · new merchant', ok: 0.35 },
+  { a: 'x402 · $120 · unknown host', ok: 0.1 },
+  { a: 'unlimited approval · unknown spender', ok: 0.02 },
 ]);
-export const BLOCK_REASON = Object.freeze(['policy: above daily limit', 'simulation: drainer pattern', 'risk score 91 · honeypot', 'owner denied in Telegram', 'counterparty flagged']);
+export const BLOCK_REASON = Object.freeze(['above the daily limit', 'merchant not on the allow-list', 'drainer pattern in simulation', 'owner said no in Telegram', 'recipient flagged']);
+/** The ticker line for one simulated check: plain words, no token names. */
+export function tickerLine(e) { return `${e.ship} · ${e.act} · ${e.ok ? 'allowed' : `blocked: ${e.reason}`}`; }
 
 /** A seeded PRNG (mulberry32), so tests and screenshots are repeatable. */
 export function rng(seed = 1) {

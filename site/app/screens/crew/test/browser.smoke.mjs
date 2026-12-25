@@ -94,7 +94,7 @@ const p = await page();
 try {
   // every state on the Pass page
   for (const [s, title] of [['active', 'You\'re crew.'], ['pending', 'Almost crew'], ['below', 'Below the threshold'], ['grace', 'Perks still on'], ['paused', 'Paused'], ['granted', 'You\'re crew.'], ['none', 'Join the crew'], ['preview', 'Launching soon'], ['closed', 'Opening soon']]) {
-    await p.go(`s=${s}`);
+    await p.go(`s=${s}&sub=pass`);
     const t = await p.ev(txt('.cw-hero__t'));
     const errs = await p.errors();
     check(`pass/${s}: hero "${title}", no error, no CSP violation, no foreign request`, t === title && !errs.length && !p.foreign().length, `${t} ${errs.join(' | ')} ${p.foreign().join(' ')}`);
@@ -102,15 +102,22 @@ try {
     if (['active', 'pending', 'none'].includes(s)) await p.shot(`pass-${s}-full`, true);
   }
 
-  // a non-holder sees Wallet Watch first; the pass and its holding rule come second
+  // review 18ba F5: someone without the token opens the Crew tab on Wallet Watch; Crew Pass is the last, optional segment
   await p.go('s=none');
-  check('pass/none: Wallet Watch leads, above the pass', await p.ev(`(() => { const l = document.querySelector('[data-role="watch-lead"]'); const hr = document.querySelector('.cw-hero'); return !!l && !!hr && !!(l.compareDocumentPosition(hr) & Node.DOCUMENT_POSITION_FOLLOWING) && /No token needed/.test(l.textContent) && !/\$LEEWAY/.test(l.textContent); })()`));
-  check('pass/none: the pass is a second section (no ring, ghost join button, one gold button)', await p.ev(`document.querySelector('.cw-hero').classList.contains('cw-hero--second') && getComputedStyle(document.querySelector('.cw-hero__ring')).display === 'none' && document.querySelector('[data-role="join"]').classList.contains('cw-btn--ghost') && document.querySelectorAll('.scr-crew .cw-btn--gold').length === 1`));
-  check('pass/none: the Telegram main button offers "Watch a wallet"', await p.ev('window.__crew.rec.main.some((m) => m.show && m.text === "Watch a wallet")'));
-  await p.ev(click('[data-role="watch-lead-cta"]'));
-  check('pass/none: "Watch a wallet" opens Wallet Watch', await p.until('document.querySelector(\'.cw-seg__btn[data-sub="watch"]\')?.getAttribute("aria-selected") === "true"', 3000));
+  check('no token: the tab opens on Wallet Watch, segments Watch, Alerts, Profiles, Pass (optional)', await p.ev(`(() => { const b = [...document.querySelectorAll('.cw-seg__btn')]; return b.map((x) => x.dataset.sub).join() === 'watch,alerts,profiles,pass' && b[0].getAttribute('aria-selected') === 'true' && /optional/i.test(b[3].textContent) && b[3].getAttribute('aria-label') === 'Crew Pass (optional)'; })()`), await p.ev(`[...document.querySelectorAll('.cw-seg__btn')].map((x) => x.dataset.sub + ':' + x.getAttribute('aria-selected')).join()`));
+  check('no token: Wallet Watch explains itself first, no token words, no pass hero', await p.ev(`(() => { const l = document.querySelector('[data-role="watch-lead"]'); return !!l && /No token needed/.test(l.textContent) && !/\$LEEWAY/.test(l.textContent) && !document.querySelector('.cw-hero') && !document.querySelector('[data-role="watch-lead-cta"]') && !!document.querySelector('.cw-allow'); })()`));
+  check('no token: the header says Crew, not Crew Pass; no $LEEWAY on the page', await p.ev(`document.querySelector('[data-role="brand"]').textContent === 'Crew' && !/\$LEEWAY|Hold 500/.test(document.querySelector('.scr-crew').textContent)`));
+  await p.shot('none-watch-first');
+  await p.ev(click('.cw-seg__btn[data-sub="pass"]'));
+  await p.until('!!document.querySelector(".cw-hero")', 3000);
+  check('no token, Pass segment: says it is optional, no second Wallet Watch lead', await p.ev(`!!document.querySelector('[data-role="pass-optional"]') && /work without it/.test(document.querySelector('[data-role="pass-optional"]').textContent) && !document.querySelector('[data-role="watch-lead"]')`));
+  check('no token, Pass segment: the pass is a second section (no ring, ghost join button)', await p.ev(`document.querySelector('.cw-hero').classList.contains('cw-hero--second') && getComputedStyle(document.querySelector('.cw-hero__ring')).display === 'none' && document.querySelector('[data-role="join"]').classList.contains('cw-btn--ghost')`));
+  check('no token, Pass segment: the Telegram main button offers "Watch a wallet"; the shell is told crew/pass', await p.ev('window.__crew.rec.main.some((m) => m.show && m.text === "Watch a wallet") && window.__crew.rec.nav[window.__crew.rec.nav.length - 1] === "crew/pass"'));
+  await p.shot('none-pass-optional');
   await p.go('s=active');
-  check('pass/active: no Wallet Watch lead for crew', await p.ev('!document.querySelector(\'[data-role="watch-lead"]\')'));
+  check('token user: the tab opens on the pass as before (Pass, Watch, Alerts, Profiles), "Crew Pass" header, no Wallet Watch lead', await p.ev(`(() => { const b = [...document.querySelectorAll('.cw-seg__btn')]; return b.map((x) => x.dataset.sub).join() === 'pass,watch,alerts,profiles' && b[0].getAttribute('aria-selected') === 'true' && !/optional/i.test(b[0].textContent) && document.querySelector('[data-role="brand"]').textContent === 'Crew Pass' && !document.querySelector('[data-role="watch-lead"]') && !!document.querySelector('.cw-hero'); })()`));
+  await p.go('s=below');
+  check('linked wallet below the threshold: still pass first', await p.ev(`document.querySelector('.cw-seg__btn').dataset.sub === 'pass' && document.querySelector('.cw-seg__btn').getAttribute('aria-selected') === 'true'`));
 
   await p.go('s=pending');
   const c1 = await p.ev(txt('[data-role="clock"]')); await sleep(1300); const c2 = await p.ev(txt('[data-role="clock"]'));

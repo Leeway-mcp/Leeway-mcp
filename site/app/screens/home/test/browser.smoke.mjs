@@ -187,14 +187,12 @@ try {
   await p.open();
   check('browser: the app opens on Home (the first tab)', await p.until(feedReady) && await p.ev('location.hash === "" || location.hash.startsWith("#/home")') && await p.ev('document.querySelector(".lw-tab.is-active, .lw-tab[aria-selected=\\"true\\"]")?.dataset.tab === "home"'));
   check('browser: no /app-api call outside Telegram', !apiLog.length);
-  const burnsV = await p.ev(txt('[data-card="burns"] .hm-num'));
-  const ledger = JSON.parse(fs.readFileSync(path.join(siteDir, 'token/burns.json'), 'utf8'));
-  check('browser: the burns card shows the live ledger file\'s total (whole tokens)', burnsV === (BigInt(ledger.burned) / 10n ** 18n).toLocaleString('en-US'), burnsV);
+  check('browser: no $LEEWAY burns card on a buyer\'s Home (review 18ba F5)', await p.ev(`!${q('[data-card="burns"]')}`));
   const homeHtml = fs.readFileSync(path.join(siteDir, 'index.html'), 'utf8');
   const ver = /<b>v(\d+\.\d+\.\d+)<\/b>\s*<span>[^<]*<a[^>]*>\s*latest release/i.exec(homeHtml)?.[1];
   check('browser: the release card shows the homepage badge\'s version', ver && await p.ev(txt('[data-card="release"] .hm-num')) === `v${ver}`, ver);
   check('browser: the product leads: "An agent asked to pay $12. Leeway held it." above the island, with See it and Install', await p.ev(`(() => { const l = document.querySelector('.scr-home .hm-lead'), hero = document.querySelector('.scr-home .hm-hero'); const b = l ? [...l.querySelectorAll('button')].map((x) => x.textContent) : []; return !!l && /An agent asked to pay \\$12\\. Leeway held it\\./.test(l.textContent) && /above the per-payment limit of \\$10\\.00/.test(l.textContent) && b[0] === 'See it \u2014 no install' && b[1] === 'Install in 2 min' && hero && l.getBoundingClientRect().top < hero.getBoundingClientRect().top; })()`));
-  check('browser: no Console, alerts or pass card that could only say "Open in Telegram"; Daily once; the burns card last', await p.ev(`(() => { const ids = [...document.querySelectorAll('.scr-home .hm-grid [data-card]')].map((c) => c.dataset.card); return !ids.some((x) => ['console', 'alerts', 'crew'].includes(x)) && ids.filter((x) => x === 'daily').length === 1 && ids[ids.length - 1] === 'burns'; })()`), await p.ev(`[...document.querySelectorAll('.scr-home .hm-grid [data-card]')].map((c) => c.dataset.card).join()`));
+  check('browser: no Console, alerts or pass card that could only say "Open in Telegram"; Daily once; no burns card', await p.ev(`(() => { const ids = [...document.querySelectorAll('.scr-home .hm-grid [data-card]')].map((c) => c.dataset.card); return !ids.some((x) => ['console', 'alerts', 'crew'].includes(x)) && ids.filter((x) => x === 'daily').length === 1 && !ids.includes('burns'); })()`), await p.ev(`[...document.querySelectorAll('.scr-home .hm-grid [data-card]')].map((c) => c.dataset.card).join()`));
   await p.ev(click('.hm-lead .hm-btn--primary'));
   check('browser: "See it" outside Telegram opens the offline preview (#/console/demo)', await p.until('location.hash === "#/console/demo"', 4000), await p.ev('location.hash'));
   await p.open();
@@ -215,6 +213,9 @@ try {
   check('telegram: alerts card: 4 alerts, 3 rows', await p.ev(txt('[data-card="alerts"] .hm-num')) === '4' && (await p.ev(all('[data-card="alerts"] .hm-row'))).length === 3);
   check('telegram: console card: Online, no invented pending count', /Online/.test(await p.ev(txt('[data-card="console"] .hm-badge'))) && !(await p.ev(`!!${q('[data-card="console"] .hm-num')}`)));
   check('telegram: crew card: "Counting down" and a meter at 100%', /Counting down/.test(await p.ev(txt('[data-card="crew"] .hm-badge'))) && /100%/.test(await p.ev(txt('[data-card="crew"] .hm-meter__l'))));
+  const burnsV = await p.ev(txt('[data-card="burns"] .hm-num'));
+  const ledger = JSON.parse(fs.readFileSync(path.join(siteDir, 'token/burns.json'), 'utf8'));
+  check('telegram, a linked wallet: the burns card shows the live ledger file\'s total (whole tokens)', burnsV === (BigInt(ledger.burned) / 10n ** 18n).toLocaleString('en-US'), burnsV);
   const c1 = await p.ev(txt('[data-card="crew"] .hm-count__t')); await sleep(1200); const c2 = await p.ev(txt('[data-card="crew"] .hm-count__t'));
   check('telegram: the pass countdown ticks', /^\d+ d \d+ h$|^\d+:\d\d:\d\d$/.test(c1) && (c1 !== c2 || /d/.test(c1)), `${c1} ${c2}`);
   const d1 = await p.ev(txt('[data-card="daily"] .hm-count__t')); await sleep(1100); const d2 = await p.ev(txt('[data-card="daily"] .hm-count__t'));
@@ -271,8 +272,8 @@ try {
   for (const [s, name, test] of [
     ['stop', '08-stop-queued', `/STOP is on its way/.test(${txt('.hm-grid--top [data-card="console"] .hm-card__s')}) && /STOP sent/.test(${txt('.hm-grid--top [data-card="console"] .hm-badge')})`],
     ['grace', '09-pass-grace', `/grace/i.test(${txt('.hm-focus__t')}) && /Grace/.test(${txt('[data-card="crew"] .hm-badge')})`],
-    ['new', '10-new-member', `!!${q('.hm-lead')} && !${q('[data-card="console"]')} && /Watch a wallet/.test(${txt('[data-card="alerts"] .hm-card__t')}) && /Not linked/.test(${txt('[data-card="crew"] .hm-badge')})`],
-    ['down', '11-api-down', `/Try again/.test(${txt('[data-card="alerts"]')}) && /Try again/.test(${txt('[data-card="crew"]')}) && !!${q('[data-card="burns"] .hm-num')}`],
+    ['new', '10-new-member', `!!${q('.hm-lead')} && !${q('[data-card="console"]')} && /Watch a wallet/.test(${txt('[data-card="alerts"] .hm-card__t')}) && !${q('[data-card="crew"]')} && !${q('[data-card="burns"]')}`],
+    ['down', '11-api-down', `/Try again/.test(${txt('[data-card="alerts"]')}) && !${q('[data-card="crew"]')} && !${q('[data-card="burns"]')}`],
   ]) {
     scenario = s;
     await p.open({ tg: '' });
