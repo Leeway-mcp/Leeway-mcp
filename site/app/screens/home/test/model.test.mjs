@@ -148,7 +148,7 @@ const ctxOf = ({ api = API, inTelegram = true, throwCode = null } = {}) => ({ tg
     const S = await import('../../console/sample.js');
     const Lt = leadCard(S.HELD_SAMPLE, S.heldReason(), { inTelegram: true }), Lo = leadCard(S.HELD_SAMPLE, S.heldReason(), { inTelegram: false });
     check('product card: "An agent asked to pay $12. Leeway held it." with the preview\'s own reason', Lt.title === 'An agent asked to pay $12. Leeway held it.' && Lt.reason === 'Held: $12.00 is above the per-payment limit of $10.00.', `${Lt.title} / ${Lt.reason}`);
-    check('product card: "See it" is the live demo in Telegram, the offline preview outside; "Install in 2 min" is Setup', Lt.primary.route === '#/console/live-demo' && Lo.primary.route === '#/console/demo' && Lt.secondary.text === 'Install in 2 min' && Lt.secondary.route === '#/setup');
+    check('product card: "Try it now" / "No install" (the Console\'s name for it too) is the live demo in Telegram, the offline preview outside; "Install in 2 min" is Setup', Lt.primary.text === 'Try it now' && Lt.primary.sub === 'No install' && Lo.primary.text === 'Try it now' && Lt.primary.route === '#/console/live-demo' && Lo.primary.route === '#/console/demo' && Lt.secondary.text === 'Install in 2 min' && Lt.secondary.route === '#/setup');
     // the figures are what leeway-mcp's own engine does: a $12 x402 payment under a $10 per-payment limit is held
     const W = await import('../../../engine/world.js');
     const w = W.createWorld({ env: { LEEWAY_PER_TX_LIMIT_USD: String(S.HELD_SAMPLE.per_payment_limit_usd), LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_REQUIRE_APPROVAL: 'false' }, now: Date.UTC(2026, 11, 25, 9), seed: 'home-lead', setup: {} });

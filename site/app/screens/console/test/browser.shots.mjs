@@ -137,6 +137,8 @@ try {
   check('welcome: shown with no pairing', await pg.until('document.querySelector(".cn-welcome") && document.body.textContent.includes("Pair with my Leeway")'));
   await pg.shot('01-welcome');
   check('welcome: one way in to try it ("Try it now"), no opt-in footnote', await pg.ev('[...document.querySelectorAll(".cn-welcome button")].filter((b) => /Try it now|Offline preview|demo agent/.test(b.textContent)).length === 1 && !document.body.textContent.includes("unless you turn it on")'));
+  check('F12: outside Telegram "Try it now" (No install) is the gold first button; pairing is second, not gold, and opens in Telegram on the pairing step', await pg.ev(`(() => { const b = [...document.querySelectorAll('.cn-welcome .cn-cta > button')]; return b.length === 2 && b[0].classList.contains('cn-try') && b[0].classList.contains('cn-btn--gold') && /Try it now/.test(b[0].textContent) && /No install/.test(b[0].textContent) && b[1].classList.contains('cn-pairbtn') && !b[1].classList.contains('cn-btn--gold') && /Opens in Telegram/.test(b[1].textContent) && b[1].dataset.link === 'https://t.me/LeewayProBot/app?startapp=console__pair'; })()`));
+  await pg.shot('01b-welcome-browser');
   await pg.clickText('Try it now');
   check('Try it now (outside Telegram): "Open in Telegram" for the live demo (a t.me link), the sample second', await pg.until('!!document.querySelector(".cn-trysheet")') && (await pg.ev('(() => { const b = [...document.querySelectorAll(".cn-trysheet button")]; return b[0]?.textContent.includes("Open in Telegram") && /^https:\\/\\/t\\.me\\/LeewayProBot\\/app\\?startapp=console__live-demo$/.test(b[0].dataset.link || "") && b[1]?.textContent.includes("look at a sample"); })()')));
   await pg.shot('01b-try-choice');
@@ -205,6 +207,7 @@ try {
   const fpM = await P.fingerprintOf(machine.signPub);
   const live = await openPage();
   await live.go(`${DEV}?api=1&user=1001`);
+  check('F12: signed in (the dev page\'s test relay, as in Telegram) pairing is the gold first button and "Try it now" (No install) second', await live.until(`(() => { const b = [...document.querySelectorAll('.cn-welcome .cn-cta > button')]; return b.length === 2 && b[0].classList.contains('cn-pairbtn') && b[0].classList.contains('cn-btn--gold') && !b[0].dataset.link && b[1].classList.contains('cn-try') && !b[1].classList.contains('cn-btn--gold') && /No install/.test(b[1].textContent); })()`, 5000));
   await live.clickText('Pair with my Leeway');
   check('pair: the paste step', await live.until('!!document.querySelector("textarea.cn-input")'));
   check('F7: the paste step says "leeway-mcp console pair" in plain words; the setting is behind Details', await live.ev('(() => { const o = document.querySelector(".cn-howto"); const d = document.querySelector(".cn-howto__more"); return /leeway-mcp console pair/.test(o.innerText) && !/LEEWAY_/.test(o.innerText) && !!d && !d.open && /LEEWAY_CONSOLE=preview/.test(d.textContent) && !/LEEWAY_/.test(document.querySelector(".cn-page").innerText); })()'));
@@ -267,6 +270,8 @@ try {
   await rc('POST', `/m/${mbox}/outbox`, { env: await sealTo('result', { ref: confirmEnv.n, kind: 'pair', ok: true, code: 'ok', message: 'paired' }) });
   await rc('PUT', `/m/${mbox}/state`, { env: await sealTo('state', stateBody(pendingList)) });
   check('live: paired, the inbox shows the machine\'s request', await live.until('document.querySelectorAll(".cn-appr").length === 1 && document.querySelector(".cn-pill--live")', 15000));
+  await live.ev('window.__console.calls.length = 0; [...document.querySelectorAll(".cn-tile--wide")].find((x) => /Insights/.test(x.textContent))?.click(); true');
+  check('F12: the Insights tile opens Insights as a push (ctx.nav with push), so Back returns to Console', await live.ev('window.__console.calls.some((c) => c[0] === "nav" && c[1] === "#/insights" && c[2]?.push === true)'), JSON.stringify(await live.ev('window.__console.calls.filter((c) => c[0] === "nav")')));
   check('F7: with insights off, the Insights tile says so in plain words (no setting name)', await live.until('/Insights are off on this Leeway/.test([...document.querySelectorAll(".cn-tile--wide")].map((x) => x.innerText).join(" ")) && !/LEEWAY_/.test(document.querySelector(".cn-page").innerText)', 5000), await live.ev('[...document.querySelectorAll(".cn-tile--wide")].map((x) => x.innerText).join(" | ")'));
   check('live (F1): the screen names the machine it shows once, in the header (name and key fingerprint; no second chip on home)', await live.until(`document.querySelector(".cn-title")?.textContent.includes("Studio laptop") && document.querySelector(".cn-topfp")?.textContent === ${JSON.stringify('key ' + fpM)} && !document.querySelector(".cn-stopwrap .cn-mchip")`));
   await live.shot('18-live-home');

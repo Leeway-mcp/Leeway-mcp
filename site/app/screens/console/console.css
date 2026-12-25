@@ -171,6 +171,9 @@
 .scr-console .cn-btn--gold { color: #1a1206; background: var(--c-gold-grad); border-color: transparent; box-shadow: 0 10px 26px -12px rgba(231, 185, 79, .7), inset 0 1px 0 rgba(255, 255, 255, .5); }
 .scr-console .cn-btn--deny { color: #ffd1c4; border-color: rgba(255, 93, 93, .35); background: rgba(255, 93, 93, .07); }
 .scr-console .cn-cta { display: flex; flex-direction: column; gap: 10px; }
+/* review 18ba F12: a two-line button ("Try it now" / "No install", "Pair with my Leeway" / "Opens in Telegram") */
+.scr-console .cn-btn__two { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 3px; line-height: 1.1; }
+.scr-console .cn-btn__two small { font-size: 11.5px; font-weight: 500; opacity: .72; }
 .scr-console .cn-code { font-family: var(--c-mono); font-size: 12px; color: var(--c-gold); padding: 2px 6px; border-radius: 6px; background: rgba(231, 185, 79, .08); border: 1px solid rgba(231, 185, 79, .2); }
 .scr-console .cn-idchip { padding: 5px 9px; border-radius: var(--lw-r-s); color: var(--c-fg2); background: rgba(255, 255, 255, .05); border: 1px solid var(--c-line); font-size: 11px; letter-spacing: .08em; }
 

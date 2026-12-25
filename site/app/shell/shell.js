@@ -296,11 +296,14 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
     return hp ? parseRoute(hp, registry, aliases) : null;
   }
 
-  /** ctx.nav(path): '#/crew/pass', '/crew/pass', 'crew' or ['crew', 'pass']. False for anything not registered. */
-  function nav(path, { replace = false } = {}) {
+  /**
+   * ctx.nav(path): '#/crew/pass', '/crew/pass', 'crew' or ['crew', 'pass']. False for anything not registered.
+   * push: Back comes back here even when the screen lives under another tab (Console's Insights tile, review 18ba F12).
+   */
+  function nav(path, { replace = false, push = false } = {}) {
     const r = resolve(path);
     if (!r) return false;
-    go(r, replace ? { kind: 'tab', replace: true } : {});
+    go(r, replace ? { kind: 'tab', replace: true } : push && current && current.id !== r.id ? { kind: 'push' } : {});
     return true;
   }
   nav.back = back;
@@ -403,7 +406,15 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
   });
   addEventListener('hashchange', () => {
     const r = parseRoute(location.hash, registry, aliases);
-    if (r && (!current || r.path !== current.path)) go(r);
+    if (r) { if (!current || r.path !== current.path) go(r); return; }
+    // review 18ba F12: a path the app does not know (#/nope, an old link) opens its screen's first page when the screen
+    // exists, else Home with a word. Telegram's launch parameters (#tgWebAppData=...) are not paths and stay ignored.
+    const seg = /^#\/([a-z][a-z0-9-]{0,31})(?=$|[/?])/.exec(location.hash)?.[1];
+    if (!/^#\//.test(location.hash)) return;
+    const root = seg ? parseRoute(`#/${seg}`, registry, aliases) : null;
+    const to = root || { id: defaultId, sub: [], path: formatRoute(defaultId) };
+    if (!root) toast(COPY['nav.unknown']);
+    if (!current || to.path !== current.path) go(to, { kind: 'tab' }); else setHash(current);
   });
   addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !sheetHost.children.length && backVisible() && !e.defaultPrevented) back();

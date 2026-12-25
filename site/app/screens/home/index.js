@@ -132,7 +132,7 @@ export function mount(root, ctx) {
       h('p.hm-lead__why', {}, [h('b', { text: 'Held: ' }), h('span', { text: L.reason.replace(/^Held: /, '') })]),
       h('p.hm-lead__s', { text: L.sub }),
       h('div.hm-lead__go', {}, [
-        btn(L.primary.text, () => go(L.primary.route)),
+        btn(L.primary.text, () => go(L.primary.route), 'primary', L.primary.sub),
         btn(L.secondary.text, () => go(L.secondary.route), 'secondary'),
       ]),
     ]);
@@ -180,7 +180,8 @@ export function mount(root, ctx) {
       ...kids,
     ]));
   }
-  const btn = (text, fn, kind = 'primary') => h(`button.hm-btn.hm-btn--${kind}`, { attrs: { type: 'button' }, on: { click: fn } }, text);
+  const btn = (text, fn, kind = 'primary', sub = '') => h(`button.hm-btn.hm-btn--${kind}${sub ? '.hm-btn--two' : ''}`, { attrs: { type: 'button', ...(sub ? { 'aria-label': `${text}, ${sub.toLowerCase()}` } : {}) }, on: { click: fn } },
+    sub ? [h('span.hm-btn__t', { text }), h('span.hm-btn__s', { text: sub })] : text);
   const note = (text, tone = 'mute') => h(`p.hm-note.hm-note--${tone}`, { text });
 
   async function showAlert(ref) {

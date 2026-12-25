@@ -4,6 +4,7 @@ export const COPY = Object.freeze({
   'app.name': 'Leeway',
   'nav.back': 'Back',
   'nav.tabs': 'Sections',
+  'nav.unknown': 'That page is not in the app. Here is Home.',
   'state.loading': 'Loading',
   'state.coming': 'Coming',
   'state.retry': 'Try again',

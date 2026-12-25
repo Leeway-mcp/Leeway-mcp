@@ -117,11 +117,19 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
   await p.ev('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
   check('Escape is Back on a child screen', await p.until(`${SCREEN} === "more"`));
 
-  // hash changes at run time: odd ones do nothing, aliases work
-  for (const h of ['#/constructor', '#/__proto__', '#/toString', '#/nope', '#/crew/<x>', '#tgWebAppData=x']) {
-    await p.ev(`location.hash = ${JSON.stringify(h)}`); await sleep(120);
+  // hash changes at run time: an unknown path opens Home (review 18ba F12), launch parameters do nothing, aliases work
+  const oddMiss = [];
+  let oddToast = true;
+  for (const [h, want] of [['#/constructor', 'home'], ['#/__proto__', 'home'], ['#/toString', 'home'], ['#/nope', 'home'], ['#/crew/<x>', 'crew']]) {
+    await p.ev('location.hash = "#/more"'); await p.until(`${SCREEN} === "more"`);
+    await p.ev(`location.hash = ${JSON.stringify(h)}`);
+    if (!(await p.until(`${SCREEN} === ${JSON.stringify(want)} && location.hash === "#/${want}"`, 4000))) oddMiss.push(`${h} -> ${await p.ev(SCREEN)} ${await p.ev('location.hash')}`);
+    if (want === 'home' && !(await p.until('/not in the app/.test([...document.querySelectorAll(".lw-toast")].map((t) => t.textContent).join(" "))', 2000))) oddToast = false;
   }
-  check('run-time odd hashes are ignored: More stays, nothing throws', (await p.ev(SCREEN)) === 'more' && (await pageErrors(p)).length === 0, (await pageErrors(p)).join(' | '));
+  check('run-time unknown paths open Home with a word; a known screen with an odd sub path opens that screen; nothing throws (review 18ba F12)', oddMiss.length === 0 && oddToast && (await pageErrors(p)).length === 0, [...oddMiss, oddToast ? '' : 'no toast', ...(await pageErrors(p))].join(' | '));
+  await p.ev('location.hash = "#/more"'); await p.until(`${SCREEN} === "more"`);
+  await p.ev('location.hash = "#tgWebAppData=x"'); await sleep(300);
+  check('a launch-parameter hash (#tgWebAppData=...) is not a path: More stays', (await p.ev(SCREEN)) === 'more');
   await p.ev('location.hash = "#/home"');
   check('#/home is the Home tab (no longer an alias of Console)', await p.until(`${SCREEN} === "home" && location.hash === "#/home"`));
   check('nav(): an unregistered path returns false', (await p.ev('window.__app.nav("#/constructor")')) === false && (await p.ev('window.__app.nav("crew")')) === true && (await p.until(`${SCREEN} === "crew"`)));

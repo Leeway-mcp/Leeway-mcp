@@ -15,6 +15,8 @@ import { NEEDS_CONSOLE } from '../../core/versions.js';
 
 // the live demo inside Telegram (screens/home/deeplink.js: startapp=console__live-demo -> #/console/live-demo)
 export const LIVE_DEMO_LINK = 'https://t.me/LeewayProBot/app?startapp=console__live-demo';
+// pairing outside Telegram opens the app there, on the pairing step (setup's Phone step uses the same link)
+export const PAIR_LINK = 'https://t.me/LeewayProBot/app?startapp=console__pair';
 export const meta = { id: 'console', title: 'Console', icon: 'console', order: 10, needs: [], tab: true, kicker: 'Owner console' };
 
 // Home (screens/home/feed.js readConsoleSummary) reads { pending, at } from here and trusts it for 10 minutes
@@ -869,7 +871,7 @@ export function mount(root, ctx) {
   function insightsTile() {
     const ins = S.state?.insights, paid = ins?.totals?.paid;
     const sub = !S.state ? '…' : paid ? `${Number(ins.days_window || 14)} days · ${Number(paid.count || 0)} paid · ${usd(paid.usd)}` : S.demo ? 'The last 14 days' : 'Insights are off on this Leeway · how to turn on';
-    return h('button.cn-tile.cn-tile--wide', { type: 'button', on: { click: () => { haptic('select'); location.hash = '#/insights'; } } }, icon('insights'), h('b', { text: 'Insights' }), h('span', { text: sub }));
+    return h('button.cn-tile.cn-tile--wide', { type: 'button', on: { click: () => { haptic('select'); if (ctx?.nav?.('#/insights', { push: true }) !== true) location.hash = '#/insights'; } } }, icon('insights'), h('b', { text: 'Insights' }), h('span', { text: sub }));
   }
   /**
    * Every machine this phone is a console of (N1), when there is more than one: its name, key fingerprint, whether it is
@@ -1083,28 +1085,41 @@ export function mount(root, ctx) {
           feat('key', 'Signed on this phone', 'A key made here, kept non-extractable, plus your PIN. The relay carries only sealed messages.'),
           feat('shield', 'Your Leeway decides', 'It checks every decision against its own records. A tampered request is refused.'),
           feat('stop', 'STOP from anywhere', 'One hold freezes every spend on your Leeway. Resuming stays at your terminal.')),
-        h('div.cn-cta', null,
-          h('button.cn-btn.cn-btn--gold', { type: 'button', on: { click: () => beginPair('') } }, icon('scan'), h('span', { text: 'Pair with my Leeway' })),
-          // one way in to try it (polish wave): the choice between the live demo and the sample opens from here
-          h('button.cn-btn.cn-btn--live.cn-try', { type: 'button', disabled: Boolean(S.live?.busy), on: { click: tryChoice } }, S.live?.busy ? h('i.cn-spin') : icon('bolt'), h('span', { text: S.live?.busy ? 'Starting the demo agent…' : 'Try it now' }))),
+        // one way in to try it (polish wave): the choice between the live demo and the sample opens from "Try it now".
+        // Pairing needs the Telegram sign-in: outside Telegram it is not the gold button, and it says where it opens
+        // (review 18ba F12); "Try it now" (no install) leads there instead.
+        h('div.cn-cta', null, ...(canPair() ? [pairBtn(), tryBtn(false)] : [tryBtn(true), pairBtn()])),
         S.live?.error ? h('p.cn-mute.cn-try__err', { role: 'status', text: S.live.error }) : null,
         h('p.cn-mute.cn-needs', { text: `Pairing your own machine: ${NEEDS_CONSOLE.replace(/^N/, 'n')}. Trying it needs nothing.` })),
     ];
+  }
+  function tryBtn(lead) {
+    const busy = Boolean(S.live?.busy);
+    return h(`button.cn-btn.cn-try.cn-btn--two${lead ? '.cn-btn--gold' : '.cn-btn--live'}`, { type: 'button', disabled: busy, 'aria-label': busy ? 'Starting the demo agent' : 'Try it now, no install', on: { click: tryChoice } },
+      busy ? h('i.cn-spin') : icon('bolt'), h('span.cn-btn__two', null, h('span', { text: busy ? 'Starting the demo agent…' : 'Try it now' }), busy ? null : h('small', { text: 'No install' })));
+  }
+  function pairBtn() {
+    if (canPair()) return h('button.cn-btn.cn-btn--gold.cn-pairbtn', { type: 'button', on: { click: () => beginPair('') } }, icon('scan'), h('span', { text: 'Pair with my Leeway' }));
+    return h('button.cn-btn.cn-pairbtn.cn-btn--two', { type: 'button', 'data-link': PAIR_LINK, 'aria-label': 'Pair with my Leeway, opens in Telegram', on: { click: () => openOut(PAIR_LINK) } },
+      icon('scan'), h('span.cn-btn__two', null, h('span', { text: 'Pair with my Leeway' }), h('small', { text: 'Opens in Telegram' })));
   }
   /**
    * "Try it now": inside Telegram, a real Leeway for 20 minutes (the live demo) first and the sample (the offline preview)
    * second; outside Telegram the live demo cannot sign in, so its button opens it in Telegram (a t.me link to
    * #/console/live-demo) instead of ending on an error.
    */
+  // pairing needs a sign-in: Telegram's, or the dev page's test relay (?api=1)
+  function canPair() { return Boolean(tg.inTelegram) || ctx?.signedIn === true; }
+  function openOut(link) {
+    haptic('light');
+    try { if (tg.openTelegramLink?.(link) !== false) return; } catch { /* old shell */ }
+    try { if (tg.openLink?.(link) !== false) return; } catch { /* */ }
+    globalThis.open?.(link, '_blank', 'noopener');
+  }
   function tryChoice() {
     if (S.live?.busy) return;
     const inTg = Boolean(tg.inTelegram);
-    const openTg = () => {
-      haptic('light');
-      try { if (tg.openTelegramLink?.(LIVE_DEMO_LINK) !== false) return; } catch { /* old shell */ }
-      try { if (tg.openLink?.(LIVE_DEMO_LINK) !== false) return; } catch { /* */ }
-      globalThis.open?.(LIVE_DEMO_LINK, '_blank', 'noopener');
-    };
+    const openTg = () => openOut(LIVE_DEMO_LINK);
     const live = inTg
       ? h('button.cn-btn.cn-btn--gold', { type: 'button', on: { click: () => { s.close(); beginLiveDemo(); } } }, icon('agent'), h('span', { text: 'Run a real Leeway for 20 min' }))
       : h('button.cn-btn.cn-btn--gold', { type: 'button', 'data-link': LIVE_DEMO_LINK, on: { click: openTg } }, icon('agent'), h('span', { text: 'Open in Telegram' }));

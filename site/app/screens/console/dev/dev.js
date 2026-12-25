@@ -30,6 +30,6 @@ const store = { get: (k, d = null) => (mem.has(k) ? mem.get(k) : d), set: (k, v)
 const sub = location.hash.replace(/^#\/?/, '').split('/').slice(1).filter(Boolean);
 // ?pairwait=<ms>: a shorter wait for Leeway's pairing nonce (the browser shots' timeout checks); the app uses 2 minutes
 const timing = Number(q.get('pairwait')) > 0 ? { pairNonceMs: Number(q.get('pairwait')) } : undefined;
-const ctrl = mount(document.getElementById('root'), { api, tg, store, nav: () => {}, t: (k) => k, route: { id: 'console', sub }, ...(timing && { timing }) });
+const ctrl = mount(document.getElementById('root'), { api, tg, store, nav: (p, o) => { calls.push(['nav', p, o || null]); return true; }, t: (k) => k, route: { id: 'console', sub }, signedIn: Boolean(q.get('api')), ...(timing && { timing }) });
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && backFn) backFn(); });
 window.__console = { ctrl, calls, back: () => backFn?.() };

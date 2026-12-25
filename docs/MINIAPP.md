@@ -94,6 +94,11 @@ The live demo agent (`#/console/live-demo`, screens/console/livedemo.js; communi
 to this phone through the real relay: the demo terminal on the pairing screen takes the phone's code and prints the
 demo machine's own code to type back. It is added next to the owner's own pairing, never in place of it, and Home
 shows its card only while nothing is paired. "Offline preview" (`#/console/demo`) is the sample console on this phone.
+Both are "Try it now" ("No install" under it) on Home and on the Console welcome. Outside Telegram, where pairing
+cannot sign in, "Try it now" is the gold button and "Pair with my Leeway" (second, "Opens in Telegram") opens
+`startapp=console__pair`. The Insights tile opens `#/insights` with `ctx.nav(path, { push: true })`, so Back returns to
+the Console although Insights is listed under More. A path the app does not know (`#/nope`) opens Home with a short
+word; a known screen with an odd sub path opens that screen; launch parameters (`#tgWebAppData=...`) are not paths.
 
 Sound (`core/sound/`, Web Audio synthesis, no audio files): main.js makes one `createSound({ win, tg })` and hands it to
 the shell (`ctx.sound`; a silent stand-in without one). Tab, back and sheet sounds come from the shell; screens play

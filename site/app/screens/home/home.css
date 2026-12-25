@@ -195,6 +195,9 @@
 .scr-home .hm-lead__s { margin: 8px 0 16px; font-size: 13px; line-height: 1.45; color: var(--hm-mute); }
 .scr-home .hm-lead__go { display: grid; gap: 8px; }
 .scr-home .hm-lead__go .hm-btn { width: 100%; min-height: 50px; }
+/* review 18ba F12: "Try it now" with "No install" under it */
+.scr-home .hm-btn--two { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 6px 12px; }
+.scr-home .hm-btn__s { font: 500 11.5px/1 var(--hm-sans); opacity: .72; }
 .scr-home .hm-lead__go .hm-btn--primary { background: var(--lw-gold-btn, var(--hm-grad)); box-shadow: none; }
 .scr-home .hm-grid--top { margin-bottom: 16px; }
 /* the island under the first card: the map of the app, full bleed as before */

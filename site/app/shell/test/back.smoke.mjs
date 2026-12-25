@@ -111,6 +111,15 @@ async function browserRun() {
   await p.ev('document.querySelector(".scr-console .cn-tile:nth-child(2)").click()'); await p.until(`${view} === "ledger"`); await sleep(350);
   await p.ev('document.querySelector("#tabs .lw-tab[data-tab=console]").click()');
   check('the lit Console tab tapped again on Ledger returns to the inbox', await p.until(`${view} === "home"`, 4000));
+  // review 18ba F12: Insights opened from the Console tile lives under More, but Back returns to the Console
+  await sleep(350);
+  await p.ev('[...document.querySelectorAll(".scr-console .cn-tile--wide")].find((x) => /Insights/.test(x.textContent)).click()');
+  check('Console tile -> Insights: it opens Insights', await p.until(`${SCREEN} === "insights"`, 6000));
+  await sleep(500);
+  const insBack = await p.ev(BACK);
+  check('Insights from the Console: a Back is on screen', Boolean(insBack && insBack.ok), JSON.stringify(insBack));
+  await p.ev(`document.elementFromPoint(${insBack?.x || 0}, ${insBack?.y || 0})?.closest('button, a')?.click()`);
+  check('Insights from the Console: Back returns to the Console inbox, not to More', await p.until(`${SCREEN} === "console" && ${view} === "home"`, 4000), await p.ev(SCREEN));
   await sleep(350);
   check('after all that: no Back on the inbox, still in the app', (await p.ev(BACK)) === null && (await p.ev('location.pathname')).endsWith('/app/'));
   const errs = await pageErrors(p);
