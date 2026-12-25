@@ -1290,7 +1290,7 @@ export function normalizeNativeLogs(result) {
  * sender to pay with; that inflow is funding, not income, so it does not offset the outgoing value, and
  * `token` is valued at `usd` when no price source has it (USDC on testnets).
  */
-export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [], expectedApprovals = [], swapRoute = false, funding = null, action = null, fee = null }) {
+export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei = 0n, fundSender = false, merchant = '', grantScope, preCalls = [], expectedApprovals = [], swapRoute = false, routeOut = null, funding = null, action = null, fee = null }) {
   const c = ctx.CHAINS[chain];
   if (!c) throw new Error(`unsupported chain "${chain}"`);
   from = lc(from); to = lc(to);
@@ -1421,7 +1421,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // trace the call again with the sender's balance overridden (tracing only) so the asset changes are still shown.
   const errMsg = sim.ok ? '' : String(sim.err?.message ?? sim.err ?? '').replace(/^RPC error:\s*/, '');
   if (!sim.ok && !fundSender && (sim.err?.code === -38014 || /insufficient funds/i.test(errMsg))) {
-    const traced = await simulateTx(ctx, { chain, from, to, data, valueWei, fundSender: true, merchant, grantScope, preCalls, expectedApprovals, swapRoute });
+    const traced = await simulateTx(ctx, { chain, from, to, data, valueWei, fundSender: true, merchant, grantScope, preCalls, expectedApprovals, swapRoute, routeOut });
     const why = `sender has insufficient funds (${errMsg})`;
     return {
       ...traced, verdict: 'WILL_REVERT', status: 'reverted', revert_reason: why,
@@ -1487,6 +1487,11 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const logOut = new Map(), logIn = new Map(); // `${account} ${asset}` -> gross amount (never netted)
   const bump = (m, k, v) => m.set(k, (m.get(k) ?? 0n) + v);
   const approvals = [], nfts = [], recipients = new Set(), accountChanges = [], logAuthority = [];
+  // a swap on Leeway's own route (swapQuote `routeOut.sold`): the recipients of anything leaving the measured accounts
+  // other than the sold token leaving the sender (LEEWAY_ALLOWLIST_PARTIES `bind` below)
+  const soldToken = swapRoute && routeOut?.sold ? lc(routeOut.sold) : null;
+  const notSoldTo = new Set();
+  const rcv = (x, sold = false) => { recipients.add(x); if (!sold) notSoldTo.add(x); };
   const dataNonZero = (d) => /[1-9a-f]/i.test(String(d || '0x').slice(2));
   // 0.8 on-chain limits: the pull the planner prepended (exactly one of funding.calls, and the owner-signed flow by
   // spendPermissionPull) is not the agent's grant, nor a raw contract call; its SpendPermissionApproved event neither
@@ -1519,12 +1524,12 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     else if (t0 === T_PERMIT2_LOCKDOWN && l.topics.length === 2 && ownerOf(l.topics[1]) && /^0x[0-9a-f]{128}$/i.test(String(l.data))) revoked.push({ token: '0x' + lc(l.data).slice(26, 66), spender: '0x' + lc(l.data).slice(90, 130), via: 'permit2', permit2: token, owner: ownerOf(l.topics[1]) });
     if (t0 === T_TRANSFER && l.topics.length === 3) {
       const a = topicAddr(l.topics[1]), b = topicAddr(l.topics[2]), amt = firstWord(l.data);
-      if (a !== b && measured.has(a)) { bump(logOut, `${a} ${token}`, amt); if (b !== from) recipients.add(b); }
+      if (a !== b && measured.has(a)) { bump(logOut, `${a} ${token}`, amt); if (b !== from) rcv(b, a === from && token === soldToken); }
       if (a !== b && measured.has(b) && !isFundingIn(a, b, token)) bump(logIn, `${b} ${token}`, amt);
     } else if (t0 === T_TRANSFER && l.topics.length === 4 && ownerOf(l.topics[1])) {
       const b = topicAddr(l.topics[2]);
       nfts.push({ collection: token, token_id: BigInt(l.topics[3]).toString(), to: b, ...byOther(ownerOf(l.topics[1])) });
-      if (b !== from) recipients.add(b);
+      if (b !== from) rcv(b);
     } else if (t0 === T_WITHDRAWAL && l.topics.length === 2 && WRAPPED_NATIVE.has(token) && ownerOf(l.topics[1])) {
       bump(logOut, `${topicAddr(l.topics[1])} ${token}`, firstWord(l.data)); // wrapped coin burned (the coin paid back is traced as native in)
     } else if (t0 === T_DEPOSIT && l.topics.length === 2 && WRAPPED_NATIVE.has(token) && ownerOf(l.topics[1])) {
@@ -1539,14 +1544,14 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
           else { const ids = decodeWordArray(body, 0), vals = decodeWordArray(body, 1); items = ids && vals && ids.length === vals.length ? ids.map((x, i) => [BigInt('0x' + x), BigInt('0x' + vals[i])]) : null; }
         }
         for (const [id, amount] of items ?? [[null, null]]) nfts.push({ standard: 'ERC-1155', collection: token, token_id: id == null ? 'undecodable' : id.toString(), amount: amount == null ? 'unknown' : amount.toString(), to: dst, ...byOther(src) });
-        if (dst !== from) recipients.add(dst);
+        if (dst !== from) rcv(dst);
       }
     } else if (t0 === T_6909_TRANSFER && l.topics.length === 4 && ownerOf(l.topics[1])) {
       const src = topicAddr(l.topics[1]), dst = topicAddr(l.topics[2]);
       if (src !== dst) {
         const amt = String(l.data || '0x').slice(66, 130);
         nfts.push({ standard: 'ERC-6909', collection: token, token_id: BigInt(l.topics[3]).toString(), amount: /^[0-9a-fA-F]{64}$/.test(amt) ? BigInt('0x' + amt).toString() : 'unknown', to: dst, ...byOther(src) });
-        if (dst !== from) recipients.add(dst);
+        if (dst !== from) rcv(dst);
       }
     } else if (t0 === T_APPROVAL && l.topics.length === 3 && ownerOf(l.topics[1])) {
       approvals.push({ token, spender: topicAddr(l.topics[2]), raw: BigInt(l.data === '0x' ? 0 : l.data), ...byOther(ownerOf(l.topics[1])) });
@@ -1827,6 +1832,36 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const noCode = tooManyToRead ? [] : untraced.filter((a) => isNoCode(a === to ? code : codeOf.get(a)));
   const recipientCandidates = swapRoute ? null : [...new Set([...traced, ...bridgeTo, ...plainTo, ...outflowPayees, ...noCode, ...unverified])];
   const recipientsIncomplete = lookalikeIncomplete || tooManyToRead;
+  // Every address that receives value in this transaction (policy.js `receivers`, the denylist): the receiving side of every
+  // traced transfer, whoever moved it (value a called contract passes on, shares minted to someone, a forwarder's payout),
+  // and the destination-chain recipients of known bridge calls. Never the sender, its measured accounts or a burn address
+  const bridgedAll = agentCalls.filter((x) => !revokeOnly(x)).map((x) => bridgeRecipients(x.data));
+  const receivers = [...new Set([...tracedTo, ...recipients, ...bridgedAll.flatMap((b) => b.addresses)])].filter(payable_);
+  // LEEWAY_ALLOWLIST_PARTIES=on (policy.js `bind`, 1.11): the addresses the allowlist binds besides the counterparty. Every
+  // receiver above and every spender granted a right (a revoke grants none, wherever it is in a batch); a bridge recipient
+  // no address can stand for is `bindUnverified` (a human decides). A swap on Leeway's own route (swapQuote, `swapRoute`)
+  // is an exchange, not a payment, only when ALL of these hold: the simulation shows the bought token reaching the sender
+  // at or above the quote's minimum (`routeOut.min`), and what leaves the sender of the sold token totals at most the
+  // quoted amount in (`routeOut.max`). Then the sold token, up to the quoted amount in, may go to any address the route
+  // chose (the router, its executor, a pool), and the exact allowance for the pinned router is not bound. Anything else
+  // stays bound: another token or native value leaving the wallet, more than the quoted amount, and every receiver when
+  // the bought token does not arrive. A delivery only counts when the bought token is one a Transfer log cannot fake:
+  // the native coin or a token of Leeway's known-token list for the chain (TOKENS). For any other bought token the
+  // exchange is passed beside the strict `bind` (`bindExchange`), and the policy uses it only when the owner lists that
+  // token on every allowlist in force; otherwise every receiver is bound
+  const delivered = Boolean(swapRoute && routeOut?.token && routeOut.min != null) && ins.some(([o, t, v]) => o === from && t === lc(routeOut.token) && v >= BigInt(routeOut.min));
+  const soldTotal = soldToken ? outs.filter(([o, t]) => o === from && t === soldToken).reduce((sum, [, , v]) => sum + v, 0n) : 0n;
+  const exchange = delivered && soldToken != null && routeOut.max != null && soldTotal <= BigInt(routeOut.max);
+  const routeGrant = (a) => exchange && a.spender === to && lc(a.token) === soldToken && !a.all && !a.nft && !a.operator && !a.permit2 && a.raw <= BigInt(routeOut.max);
+  const grantees = approvals.filter((a) => granting(a) && !routeGrant(a)).map((x) => x.spender);
+  // native value leaving the sender of a route that sells a token: bound to the router it is sent to
+  const nativeBeyond = exchange && soldToken !== NATIVE && outs.some(([o, t, v]) => o === from && t === NATIVE && v > 0n) ? [to] : [];
+  const exchangeBind = exchange ? [...new Set([...[...recipients].filter((a) => payable_(a) && notSoldTo.has(a)), ...nativeBeyond, ...grantees])] : null;
+  const strictBind = [...new Set([...receivers, ...approvals.filter(granting).map((x) => x.spender)])];
+  const boughtKnown = exchange && (lc(routeOut.token) === NATIVE || curatedToken(chain, routeOut.token));
+  const bind = boughtKnown ? exchangeBind : strictBind;
+  const bindExchange = exchange && !boughtKnown ? { token: lc(routeOut.token), bind: exchangeBind } : null;
+  const bindUnverified = [...new Set(bridgedAll.flatMap((b) => b.unverified))];
   // contracts the agent calls with calldata other than a plain token transfer: an allowlisted or pinned contract counts as
   // known only there, never as the payee of a plain transfer (red team AL-2)
   // (the token of a plain transfer is called; its payee never counts as called, nor a native transfer's target)
@@ -1839,7 +1874,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // call that moves nothing is parked). The new-recipient rule and the ledger check apply to every such spend, however
   // small its USD estimate (red team AM-3).
   const movesValue = outs.length > 0 || nfts.length > 0 || agentCalls.some((x) => BigInt(x.value || 0) > 0n);
-  let policy = ctx.evaluate({ valueUsd: outUsd, unpriced, movesValue, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.map((x) => x.spender)], screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates, called: calledContracts, ...(recipientsIncomplete && { recipientsIncomplete: true }) }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
+  let policy = ctx.evaluate({ valueUsd: outUsd, unpriced, movesValue, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.filter(granting).map((x) => x.spender)], receivers, bind, ...(bindExchange && { bindExchange }), ...(bindUnverified.length && { bindUnverified }), screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates, called: calledContracts, ...(recipientsIncomplete && { recipientsIncomplete: true }) }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   const park = (reason) => {
@@ -2055,7 +2090,7 @@ export async function swapQuote(ctx, { chain, sell, buy, amount, slippageBps = 5
           plan = [{ step: 'approve', token: tin.address, symbol: tin.symbol, spender: router, amount: formatUnits(amountIn, tin.decimals, tin.decimals), exact: true, current_allowance: formatUnits(allowance, tin.decimals, tin.decimals) }, ...plan];
         }
       }
-      simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', grantScope, swapRoute: true, action: { ...swapAction, contract: router }, preCalls: [...fundingCalls.map((c) => ({ to: c.to, data: c.data })), ...(approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [])], ...(funding && { funding: { ...funding, calls: fundingCalls } }), expectedApprovals: tin.native ? [] : [{ token: tin.address, spender: router, max: amountIn.toString() }] });
+      simulation = await simulateTx(ctx, { chain, from: sender, to: router, data: b.data.data, valueWei: BigInt(b.data.transactionValue || 0), fundSender: fundSender && tin.address === NATIVE, merchant: 'kyberswap', grantScope, swapRoute: true, routeOut: { token: tout.address, min: minOut.toString(), sold: tin.address, max: amountIn.toString() }, action: { ...swapAction, contract: router }, preCalls: [...fundingCalls.map((c) => ({ to: c.to, data: c.data })), ...(approveTx ? [{ to: approveTx.to, data: approveTx.data }] : [])], ...(funding && { funding: { ...funding, calls: fundingCalls } }), expectedApprovals: tin.native ? [] : [{ token: tin.address, spender: router, max: amountIn.toString() }] });
       if (simulation.status === 'reverted' && !tin.native) simulation.hint = `selling an ERC-20 needs enough ${tin.symbol} in the wallet${approveTx ? '' : ' and an allowance for the router ' + router}`;
       // fail closed: a swap that could not be simulated is never OK_TO_SWAP
       check('simulation', simulation.status === 'success' ? 'pass' : 'fail', simulation.status === 'success' ? `succeeds on block ${simulation.block}, receives ${simulation.asset_changes.find((x) => x.direction === 'in')?.amount ?? '?'} ${tout.symbol}`

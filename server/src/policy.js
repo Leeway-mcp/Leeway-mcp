@@ -3854,7 +3854,7 @@ export function allowlistPartiesOf({ who = '', parties = [], bind = null } = {})
   return [...new Set(list.filter((x) => typeof x === 'string' && x).map(normCounterparty))].filter((p) => p && p !== who);
 }
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], receivers = null, bind = null, bindUnverified = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, movesValue, recipientsIncomplete = false }) {
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], receivers = null, bind = null, bindExchange = null, bindUnverified = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, movesValue, recipientsIncomplete = false }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateSeen(c, now, claims);
@@ -3914,9 +3914,14 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // LEEWAY_ALLOWLIST_PARTIES=on (1.11, opt-in): every address the spend binds must be on the list too (allowlistPartiesOf),
   // by the same rule as the counterparty: value moves, refused; nothing moves, parked; a priced payment within the
   // micro-allowance exempt. A bridge destination no address can stand for is parked. Off (the default), nothing below runs.
+  // A swap on Leeway's own route that bought a token outside Leeway's known-token list (onchain.js `bindExchange`): its
+  // narrower exchange binding counts only when that token is on every allowlist in force; else `bind` (every receiver)
   const apOn = Boolean(policy.allowlistParties && who && (policy.allowlist.length || A?.allowlist));
-  const apBound = policy.allowlistParties && Array.isArray(bind) ? allowlistPartiesOf({ bind }) : null;
-  const apParties = apOn ? allowlistPartiesOf({ who, parties, bind }) : [];
+  const exToken = bindExchange && typeof bindExchange === 'object' && Array.isArray(bindExchange.bind) ? normCounterparty(bindExchange.token) : '';
+  const exListed = Boolean(exToken && (policy.allowlist.length || A?.allowlist) && (!policy.allowlist.length || policy.allowlist.includes(exToken)) && (!A?.allowlist || A.allowlist.includes(exToken)));
+  const bindIn = exListed ? bindExchange.bind : bind;
+  const apBound = policy.allowlistParties && Array.isArray(bindIn) ? allowlistPartiesOf({ bind: bindIn }) : null;
+  const apParties = apOn ? allowlistPartiesOf({ who, parties, bind: bindIn }) : [];
   const offG = policy.allowlist.length ? apParties.filter((p) => !policy.allowlist.includes(p)) : [];
   const offA = A?.allowlist ? apParties.filter((p) => !A.allowlist.includes(p) && !offG.includes(p)) : [];
   const names = (xs) => `${xs.slice(0, 3).map(shownParty).join(', ')}${xs.length > 3 ? ` (+${xs.length - 3})` : ''}`;

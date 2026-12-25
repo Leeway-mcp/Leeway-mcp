@@ -1260,11 +1260,26 @@ export function unpinnedCustomLedger(ev = null, e = env) {
   };
 }
 
-// the time of the owner-state head when an older version recorded it while LEEWAY_ALLOWLIST_PARTIES was on (its record lacks
-// the switch, which this version keeps: "kept: limits.allowlistParties"), else null
-const OLDER_KEPT_AP = /^(tightened|adopted|unprotected) \(read as an older version reads it; kept: [^)]*limits\.allowlistParties/;
-export const olderUnenforcedAt = (f) => { const h = f?.history?.at(-1); return h && OLDER_KEPT_AP.test(String(h.how ?? '')) ? String(h.at ?? '') : null; };
-export const olderUnenforcedText = (at) => `an older Leeway version (1.10 or earlier) started on this state folder${at ? ` at ${at.slice(0, 16).replace('T', ' ')} UTC` : ''} while LEEWAY_ALLOWLIST_PARTIES was on. That version does not enforce it: the spends it decided were checked against the allowlist by their counterparty only, not by every address they pay. Review the ledger entries since then (the ledger file, or the owner dashboard). The owner state keeps the switch on, and a start of this version with it on records the state again. If you did not start an older version, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md`;
+// the time an older version last recorded the owner state while LEEWAY_ALLOWLIST_PARTIES was on (its record lacks the
+// switch, which this version keeps: "kept: limits.allowlistParties"), else null. The whole history is read, not only its
+// head: a record anything running as this OS user can append (a tightening needs no proof) must not hide it (red team
+// round 2, N4). What clears it: a later change confirmed on this version with the owner key or the Telegram owner chat
+// (a record only the owner can make), or an owner state started over (`owner-state reset`: a new history). With
+// LEEWAY_UNKEYED_OWNER=agent-can-approve (`opt-out`: no owner proof exists, the agent is its own owner) any later record of
+// this version clears it, as nothing there is the owner's alone
+const OLDER_KEPT_AP = /^(?:tightened|adopted|unprotected|confirmed \([^)]*\)) \(read as an older version reads it; kept: [^)]*limits\.allowlistParties/;
+const OWNER_CONFIRMED = /^confirmed \((?:owner key|Telegram owner chat)\)/;
+export const olderUnenforcedAt = (f) => {
+  const optOut = f?.accepted?.owner?.mode === 'opt-out';
+  let at = null;
+  for (const h of Array.isArray(f?.history) ? f.history : []) {
+    const how = String(h?.how ?? '');
+    if (OLDER_KEPT_AP.test(how)) at = String(h.at ?? '') || 'an unknown time';
+    else if (at !== null && !how.includes('read as an older version') && (optOut || OWNER_CONFIRMED.test(how))) at = null;
+  }
+  return at;
+};
+export const olderUnenforcedText = (at) => `an older Leeway version (1.10 or earlier) started on this state folder${at && at !== 'an unknown time' ? ` at ${at.slice(0, 16).replace('T', ' ')} UTC` : ''} while LEEWAY_ALLOWLIST_PARTIES was on. That version does not enforce it: the spends it decided were checked against the allowlist by their counterparty only, not by every address they pay. Review the ledger entries since then (the ledger file, or the owner dashboard). The owner state keeps the switch on. This warning stays, at every start and in doctor, until an owner-state change is confirmed on this version with the owner key or the Telegram owner chat, or the owner state is started over (\`leeway-mcp owner-state reset\`); with ${UNKEYED_ENV}=${UNKEYED_VALUE} the next start of this version clears it. If you did not start an older version, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md`;
 /** One line for a state: owner, Telegram, the main limits, execution. */
 export function describe(s) {
   const o = s.owner.mode === 'key' ? `owner key ${fp(s.owner.key)}` : s.owner.mode === 'opt-out' ? `no owner key, ${UNKEYED_ENV}=${UNKEYED_VALUE}` : 'no owner key';

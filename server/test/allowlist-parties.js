@@ -30,6 +30,9 @@ const VAULT = '0x' + '11'.repeat(20); // listed contract
 const POOL = '0x' + '22'.repeat(20); // not listed
 const ROUTER = '0x' + '33'.repeat(20);
 const EXEC = '0x' + '66'.repeat(20); // the aggregator's executor (not listed)
+const OTHER = '0x' + '77'.repeat(20); // a bought token outside Leeway's known-token list (listed in one run)
+const BASE_USDC = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913'; // Base's USDC: in Leeway's known-token list
+const EVIL = '0x' + '78'.repeat(20); // a bought token the agent picked: its Transfer logs prove nothing
 const FROM = '0x9999999999999999999999999999999999999999';
 const USDC = '0x036cbd53842c5426634e7929541ec2318f3dcf7e'; // base-sepolia
 const word = (n) => BigInt.asUintN(256, BigInt(n)).toString(16).padStart(64, '0');
@@ -65,6 +68,10 @@ if (MODE === 'eval') {
     // `bind` (the simulation) is what binds when given; `parties` then counts for the denylist and budgets only
     bind_off: ev({ valueUsd: 20, recipient: VAULT, parties: [], bind: [B], movesValue: true, action: { type: 'contract_call' } }),
     bind_over_parties: ev({ valueUsd: 20, recipient: VAULT, parties: [B], bind: [C], movesValue: true, action: { type: 'contract_call' } }),
+    // N1: a swap on Leeway's own route that bought a token outside the known-token list passes its exchange binding beside
+    // `bind`: it counts only when that token is listed (USDC is on LIST; OTHER is not)
+    exchange_listed: ev({ valueUsd: 20, merchant: 'kyberswap', bind: [EXEC], bindExchange: { token: USDC, bind: [] }, movesValue: true, action: { type: 'swap', chain: 'base' } }),
+    exchange_unlisted: ev({ valueUsd: 20, merchant: 'kyberswap', bind: [EXEC], bindExchange: { token: OTHER, bind: [] }, movesValue: true, action: { type: 'swap', chain: 'base' } }),
     // a bridge destination no address can stand for: the owner decides
     bind_unverified: ev({ valueUsd: 20, recipient: VAULT, bind: [], bindUnverified: ['a bytes32 recipient with non-zero upper bytes'], movesValue: true, action: { type: 'contract_call' } }),
     // a permit the firewall decodes (firewall.js guardSignature): every spender is a party (the first is the counterparty)
@@ -106,6 +113,9 @@ if (MODE === 'agent') {
     x402_payto_off: ev({ valueUsd: 20, merchant: 'api.example.com', parties: [B], recipients: [], x402: true, x402Host: 'api.example.com' }),
     x402_payto_on: ev({ valueUsd: 20, merchant: 'api.example.com', parties: [A], recipients: [], x402: true, x402Host: 'api.example.com' }),
     call_party_off: ev({ valueUsd: 20, recipient: A, parties: [B], movesValue: true }),
+    // N1: the exchange binding counts only when the bought token is on every allowlist in force (A is on the agent's)
+    exchange_listed: ev({ valueUsd: 20, recipient: A, bind: [B], bindExchange: { token: A, bind: [] }, movesValue: true }),
+    exchange_unlisted: ev({ valueUsd: 20, recipient: A, bind: [B], bindExchange: { token: C, bind: [] }, movesValue: true }),
   });
   process.exit(0);
 }
@@ -145,6 +155,13 @@ if (MODE === 'sim') {
       const amt = BigInt('0x' + d.slice(10, 74)), pulled = d.startsWith('0xc3') ? BigInt('0x' + d.slice(74, 138)) : amt;
       return [xfer(USDC, x.from, EXECUTOR, pulled), xfer(USDC, EXECUTOR, POOL, pulled), xfer(NATIVE, POOL, x.from, swapOutNative), ...(d.startsWith('0xc2') ? [xfer(NATIVE, x.from, B, 1_000_000_000_000_000n)] : [])];
     }
+    // the same sale of USDC for OTHER, a token outside Leeway's known-token list (its delivery is only a Transfer log)
+    if (to === ROUTER && d.startsWith('0xc4c4c4c4')) { const amt = BigInt('0x' + d.slice(10, 74)); return [xfer(USDC, x.from, EXECUTOR, amt), xfer(USDC, EXECUTOR, POOL, amt), xfer(OTHER, POOL, x.from, 10n ** 18n)]; }
+    // S2 (red team round 2): a "route" that sends the sold USDC straight to the address it names, while a token the agent
+    // picked (EVIL) emits a Transfer to the wallet: a delivery nothing backs
+    if (to === ROUTER && d.startsWith('0x51000002')) { const dst = '0x' + d.slice(34, 74); return [xfer(USDC, x.from, dst, 20_000_000n), xfer(EVIL, POOL, x.from, 10n ** 24n)]; }
+    // the same on Base, buying Base's USDC (a token of Leeway's known-token list, not on LIST)
+    if (to === ROUTER && d.startsWith('0xc5c5c5c5')) return [xfer(NATIVE, x.from, ROUTER, v), xfer(NATIVE, ROUTER, POOL, v), xfer(BASE_USDC, POOL, x.from, swapOut)];
     // a route on the pinned router: native in, the router pays the pool, the pool pays the bought USDC to the wallet
     if (to === ROUTER && d.startsWith('0xc0c0c0c0')) return [xfer(NATIVE, x.from, ROUTER, v), xfer(NATIVE, ROUTER, POOL, v), xfer(USDC, POOL, x.from, swapOut)];
     if (to === ROUTER) return [xfer(USDC, x.from, POOL, 5_000_000n)];
@@ -182,6 +199,10 @@ if (MODE === 'sim') {
   res.kyber_short = await kyber('0xc1c1c1c1', { min: '3000000000000000' });
   res.kyber_native_beyond = await kyber('0xc1c1c1c1', { valueWei: 1_000_000_000_000_000n });
   res.kyber_no_check = await kyber('0xc1c1c1c1', { routeOut: {} });
+  // N1: the bought token is outside Leeway's known-token list: the exchange counts only when the owner lists that token
+  res.kyber_other = await kyber('0xc4c4c4c4', { routeOut: { token: OTHER, min: '1000000000000000000', sold: USDC, max: '5000000' } });
+  res.route_known_token = await sim({ chain: 'base', to: ROUTER, data: '0xc5c5c5c5', valueWei: 5_000_000_000_000_000n, ...swap, action: { type: 'swap', chain: 'base' }, routeOut: { token: BASE_USDC, min: '9000000', sold: NATIVE, max: '5000000000000000' } });
+  res.S2_fake_delivery = await sim({ to: ROUTER, data: '0x51000002' + word(BigInt(B)), ...swap, routeOut: { token: EVIL, min: '1', sold: USDC, max: '20000000' }, expectedApprovals: [] });
   // a native sale (the coin sent to the router as call value), the bought USDC back at the minimum or not
   res.route_delivered = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, ...swap, routeOut: { token: USDC, min: '9000000', sold: NATIVE, max: '5000000000000000' } });
   res.route_short = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, ...swap, routeOut: { token: USDC, min: '11000000', sold: NATIVE, max: '5000000000000000' } });
@@ -210,6 +231,23 @@ if (MODE === 'config') {
     cmpOn: T.compareSetting('LEEWAY_ALLOWLIST_PARTIES', false, true), cmpOff: T.compareSetting('LEEWAY_ALLOWLIST_PARTIES', true, false),
     strictValid: T.validateTemplate(strict, { name: 'shopping-agent' }), offInvalid: T.validateTemplate(offTpl, { name: 'shopping-agent' }),
   });
+  process.exit(0);
+}
+
+// N4 (red team round 2, poc-mask-older): append an unsigned record shaped as this version writes it (a tightening needs no
+// proof: anything running as this OS user can write one), so the owner state head no longer looks like an older version's
+if (MODE === 'mask') {
+  const O = await import(pathToFileURL(path.join(SRC, 'ownerstate.js')).href);
+  const ev = O.evaluateOwnerState();
+  const recs = ev.records.filter((r) => !r.computedHere);
+  const f = O.fold(recs);
+  const s = JSON.parse(JSON.stringify(f.accepted));
+  s.limits.allowlistParties = true;
+  s.limits.dailyLimitUsd = Number(s.limits.dailyLimitUsd) - 1;
+  const r = { v: 1, at: new Date().toISOString(), kind: 'tightened', from: f.acceptedHash, to: O.stateHash(s), state: s, knows: O.KNOWS };
+  fs.appendFileSync(ev.file, JSON.stringify(r) + '\n');
+  const f2 = O.fold([...recs, r]);
+  out({ taken: f2.acceptedHash === r.to, headHow: f2.history.at(-1)?.how ?? null });
   process.exit(0);
 }
 
@@ -294,6 +332,9 @@ const has = (r, re) => (r?.why ?? []).some((x) => re.test(x));
   check('on: `bind` (the simulation) binds: an off-list address in it is refused', on.bind_off.d === 'deny' && on.bind_off.why.some((x) => x.startsWith(`${B} is not on the allowlist (a party`)), on.bind_off);
   check('on: with `bind` given, `parties` does not bind (they count for the denylist and budgets)', on.bind_over_parties.d === 'allow', on.bind_over_parties);
   check('on: the bound addresses are kept with the decision (`bound`), so a later re-evaluation binds the same ones', JSON.stringify(on.bind_off.bound) === JSON.stringify([B]) && off.bind_off.bound === null, { on: on.bind_off.bound, off: off.bind_off.bound });
+  check('N1 on: a route exchange buying a listed token binds what the exchange binds (the sold token\'s receivers are not bound)', on.exchange_listed.d === 'allow' && JSON.stringify(on.exchange_listed.bound) === '[]', on.exchange_listed);
+  check('N1 on: buying a token outside the known-token list that is not listed: every receiver is bound (refused, naming it)', on.exchange_unlisted.d === 'deny' && on.exchange_unlisted.why.some((x) => x.startsWith(`${EXEC} is not on the allowlist (a party`)) && JSON.stringify(on.exchange_unlisted.bound) === JSON.stringify([EXEC]), on.exchange_unlisted);
+  check('N1 off: the exchange binding changes nothing', off.exchange_listed.d === 'allow' && off.exchange_unlisted.d === 'allow', { a: off.exchange_listed, b: off.exchange_unlisted });
   check('on: a bridge destination no address can stand for is parked for the owner', on.bind_unverified.d === 'needs_approval' && has(on.bind_unverified, UNVERIFIED_RE), on.bind_unverified);
   check('on: ... and no grant covers that park', on.grant_unverified?.d === 'needs_approval' && !on.grant_unverified.grant && has(on.grant_unverified, UNVERIFIED_RE), on.grant_unverified);
   check('on: a grant for the counterparty never covers an off-list bound address when value moves (deny is sticky)', on.grant_bind_off?.d === 'deny' && !on.grant_bind_off.grant, on.grant_bind_off);
@@ -323,12 +364,17 @@ const has = (r, re) => (r?.why ?? []).some((x) => re.test(x));
   check('agent allowlist, off: an off-list pay-to of a host on the agent\'s list is allowed (as before)', off.x402_payto_off.d === 'allow', off);
   check('agent allowlist, on: it is refused, naming the agent\'s list', on.x402_payto_off.d === 'deny' && on.x402_payto_off.why.some((x) => x.includes(`${B} is not on the allowlist of agent bot (a party of this spend`)), on.x402_payto_off);
   check('agent allowlist, on: a listed pay-to is allowed, and a contract call reaching an off-list address is refused', on.x402_payto_on.d === 'allow' && on.call_party_off.d === 'deny', on);
+  const both = child('agent', scratch({ LEEWAY_ALLOWLIST: `${A},${C},api.example.com`, LEEWAY_ALLOWLIST_PARTIES: 'on' }));
+  check('N1 agent: a route exchange buying a token on the agent\'s list (and the global one) binds what the exchange binds', on.exchange_listed.d === 'allow' && both.exchange_listed.d === 'allow', { on: on.exchange_listed, both: both.exchange_listed });
+  check('N1 agent: a bought token on the global list but not the agent\'s: every receiver is bound (refused)', both.exchange_unlisted.d === 'deny' && both.exchange_unlisted.why.some((x) => x.startsWith(B)), both.exchange_unlisted);
+  check('N1 agent: ... and with no global list, a token off the agent\'s list: refused, naming the agent\'s list', on.exchange_unlisted.d === 'deny' && on.exchange_unlisted.why.some((x) => x.includes(`${B} is not on the allowlist of agent bot`)), on.exchange_unlisted);
 }
 
 // 3. the simulation passes what binds (onchain.js simulateTx `bind`, mocked chain)
 {
   const off = child('sim', scratch({ LEEWAY_ALLOWLIST: LIST }));
   const on = child('sim', scratch({ LEEWAY_ALLOWLIST: LIST, LEEWAY_ALLOWLIST_PARTIES: 'on' }));
+  const listed = child('sim', scratch({ LEEWAY_ALLOWLIST: `${LIST},${OTHER}`, LEEWAY_ALLOWLIST_PARTIES: 'on' }));
   const names = (r, x) => r.d === 'deny' && r.why.some((w) => w.startsWith(`${x} is not on the allowlist (a party`) && HOW_RE.test(w));
   check('sim, off: a deposit into a listed vault whose USDC reaches an off-list pool is allowed (as before)', off.deposit_off.d === 'allow' && off.deposit_off.who === VAULT, off.deposit_off);
   check('sim, on: the same deposit is refused, naming the pool and how to list it', names(on.deposit_off, POOL), on.deposit_off);
@@ -353,12 +399,18 @@ const has = (r, re) => (r?.why ?? []).some((x) => re.test(x));
   check('R1-R7 off: no party reason anywhere', ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7a', 'R7b'].every((k) => !has(off[k], PARTY_RE)), off);
   // Leeway's own route: exempt only for the sold token, at most the quoted amount, with the bought token delivered
   const refusedNaming = (r, x) => r.d === 'deny' && r.why.some((w) => PARTY_RE.test(w) && w.includes(x));
-  check('kyber on: a KyberSwap-shaped sale (sold token to the executor, bought coin back at the minimum) is allowed; the executor, pool and router are not bound', on.kyber.d === 'allow' && on.kyber.who === 'kyberswap' && !has(on.kyber, PARTY_RE), on.kyber);
+  check('kyber on: a KyberSwap-shaped sale (sold token to the executor, bought coin back at the minimum) is allowed; the executor, pool and router are not bound (the native coin is a known token; it is not on the list)', on.kyber.d === 'allow' && on.kyber.who === 'kyberswap' && !has(on.kyber, PARTY_RE), on.kyber);
   check('kyber on: a sold-token outflow above the quoted amount in is refused (the executor is bound)', refusedNaming(on.kyber_over, EXEC), on.kyber_over);
   check('kyber on: a second outflow of another asset (coin to B) is refused, naming B', refusedNaming(on.kyber_second_token, B), on.kyber_second_token);
   check('kyber on: the bought coin below the minimum: every receiver is bound (refused)', on.kyber_short.d === 'deny' && has(on.kyber_short, PARTY_RE), on.kyber_short);
   check('kyber on: native value beyond the quote, sent with a token sale, is bound to the router (refused)', refusedNaming(on.kyber_native_beyond, ROUTER), on.kyber_native_beyond);
   check('kyber on: without the delivery check (no minimum), every receiver is bound (refused)', on.kyber_no_check.d === 'deny' && has(on.kyber_no_check, PARTY_RE), on.kyber_no_check);
+  check('N1 kyber on: a sale for a token outside the known-token list that is not listed: every receiver is bound (the executor, refused)', refusedNaming(on.kyber_other, EXEC), on.kyber_other);
+  check('N1 route on: a sale buying a token of Leeway\'s known-token list (Base USDC, not on the allowlist) at the minimum is allowed', on.route_known_token.d === 'allow' && !has(on.route_known_token, PARTY_RE), on.route_known_token);
+  check('N1 S2 on: a "delivery" of a token the agent picked does not exempt the sold USDC sent straight to an off-list address (refused, naming it)', refusedNaming(on.S2_fake_delivery, B), on.S2_fake_delivery);
+  check('N1 kyber listed: the same sale with the bought token on the allowlist is allowed (the executor and pool are not bound)', listed.kyber_other.d === 'allow' && !has(listed.kyber_other, PARTY_RE), listed.kyber_other);
+  check('N1 S2 listed: listing another token does not exempt the fake delivery (refused, naming B)', refusedNaming(listed.S2_fake_delivery, B), listed.S2_fake_delivery);
+  check('N1 off: the sale and S2 are unchanged with the switch off (allowed)', off.kyber_other.d === 'allow' && off.S2_fake_delivery.d === 'allow', { a: off.kyber_other, b: off.S2_fake_delivery });
   check('kyber off: the same sales are unchanged (allowed)', ['kyber', 'kyber_over', 'kyber_short'].every((k) => off[k].d === 'allow'), { a: off.kyber, b: off.kyber_over, c: off.kyber_short });
   check('route on: a native sale whose bought USDC reaches the wallet at the minimum is allowed', on.route_delivered.d === 'allow' && on.route_delivered.who === 'kyberswap' && !has(on.route_delivered, PARTY_RE), on.route_delivered);
   check('route on: below the minimum, every receiver is bound (the router and the pool)', refusedNaming(on.route_short, POOL), on.route_short);
@@ -458,7 +510,11 @@ if (process.env.LEEWAY_TEST_OLDER_110) {
   const older = spawnSync(process.execPath, [SELF, 'start-older'], { env: { ...home, OLDER_SRC: path.join(process.env.LEEWAY_TEST_OLDER_110, 'src') }, encoding: 'utf8', timeout: 120000 });
   const s2 = child('start', home);
   const s3 = child('start', home);
-  check('older version: the 1.11 start after a 1.10 start warns once that the switch was not enforced, and the switch stays on', !s1.olderWarned && /@@/.test(older.stdout || '') && s2.olderWarned && s2.setting === true && s2.decision === 'deny' && !s3.olderWarned, { s1, s2, s3, older: (older.stdout || '').slice(-300) + (older.stderr || '').slice(-300) });
+  check('older version: the 1.11 start after a 1.10 start warns that the switch was not enforced, and the switch stays on', !s1.olderWarned && /@@/.test(older.stdout || '') && s2.olderWarned && s2.setting === true && s2.decision === 'deny', { s1, s2, older: (older.stdout || '').slice(-300) + (older.stderr || '').slice(-300) });
+  check('older version (N4): the next start of this version still warns (it records the state again, which clears nothing)', s3.olderWarned && s3.setting === true, s3);
+  const mask = child('mask', home);
+  const s4 = child('start', home);
+  check('older version (N4): an unsigned record of this version appended to the owner state does not hide the warning', mask.taken && !/read as an older version/.test(String(mask.headHow)) && s4.olderWarned, { mask, s4 });
 } else console.log('- older-version start (F7): skipped (set LEEWAY_TEST_OLDER_110 to a 1.10 server folder)');
 
 fs.rmSync(root, { recursive: true, force: true });

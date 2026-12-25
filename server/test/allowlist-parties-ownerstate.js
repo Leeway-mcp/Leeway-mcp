@@ -75,7 +75,25 @@ const corpus = {};
   check('older start: the head an older version recorded while the switch was on is reported (olderUnenforcedAt)', O.olderUnenforcedAt(f10) === t10.at && /does not enforce it/.test(O.olderUnenforcedText(t10.at)), O.olderUnenforcedAt(f10));
   const again = rec('tightened', f10.acceptedHash, st(40, true), O.KNOWS, { at: '2026-12-25T00:05:00Z' });
   const fa = O.fold([a, t10, again]);
-  check('older start: once this version records the state again (switch on), it is not reported again', fa.ignored.length === 0 && ap(fa) && O.olderUnenforcedAt(fa) === null, { ignored: fa.ignored.map((x) => x.why), at: O.olderUnenforcedAt(fa) });
+  // N4 (red team round 2): a record anything running as this OS user can append (a tightening needs no proof), shaped as
+  // this version writes it, does not hide the older start (the whole history is read, not only its head)
+  check('older start (N4): an unsigned record of this version after it (switch on) does not hide it', fa.ignored.length === 0 && ap(fa) && O.olderUnenforcedAt(fa) === t10.at, { ignored: fa.ignored.map((x) => x.why), at: O.olderUnenforcedAt(fa) });
+  const more = rec('tightened', fa.acceptedHash, st(30, true), O.KNOWS, { at: '2026-12-25T00:06:00Z' });
+  check('older start (N4): ... nor do several of them', O.olderUnenforcedAt(O.fold([a, t10, again, more])) === t10.at);
+  // a change the owner confirms on this version with the owner key clears it (a record only the owner can make)
+  const hc = heldRec(fa, st(60, true), '00000000000000a1');
+  const fc = O.fold([a, t10, again, hc, conf111(hc)]);
+  check('older start (N4): a change confirmed on this version with the owner key after it clears it', fc.ignored.length === 0 && fc.accepted.limits.dailyLimitUsd === 60 && /^confirmed \(owner key\)/.test(fc.history.at(-1).how) && O.olderUnenforcedAt(fc) === null, { ignored: fc.ignored.map((x) => x.why), how: fc.history.at(-1)?.how, at: O.olderUnenforcedAt(fc) });
+  // ... but a confirmation an older version signs is an older version running: it is reported (its time)
+  const ho = heldRec(f10, st(60, false), '00000000000000a2', LEGACY);
+  const fo = O.fold([a, t10, ho, conf110(ho)]);
+  check('older start (N4): a confirmation signed by an older version while the switch was on is reported, not a clearing', fo.ignored.length === 0 && /read as an older version/.test(fo.history.at(-1).how) && O.olderUnenforcedAt(fo) === fo.history.at(-1).at, { ignored: fo.ignored.map((x) => x.why), how: fo.history.at(-1)?.how, at: O.olderUnenforcedAt(fo) });
+  // with LEEWAY_UNKEYED_OWNER=agent-can-approve no owner proof exists: the next record of this version clears it
+  const optOut = (x) => ({ ...x, owner: { mode: 'opt-out', key: null } });
+  const ao = anchorOf(optOut(ON)), t10o = rec('tightened', O.fold([ao]).acceptedHash, optOut(st(40, false)), LEGACY);
+  const f10o = O.fold([ao, t10o]);
+  const againO = rec('tightened', f10o.acceptedHash, optOut(st(40, true)), O.KNOWS, { at: '2026-12-25T00:05:00Z' });
+  check('older start (N4): with no owner proof possible (opt-out), it is reported, and the next record of this version clears it', O.olderUnenforcedAt(f10o) === t10o.at && O.olderUnenforcedAt(O.fold([ao, t10o, againO])) === null, { a: O.olderUnenforcedAt(f10o), b: O.olderUnenforcedAt(O.fold([ao, t10o, againO])), ignored: O.fold([ao, t10o, againO]).ignored.map((x) => x.why) });
   const aOff = anchorOf(OFF), tOff = rec('tightened', O.fold([aOff]).acceptedHash, st(40, false), LEGACY);
   check('older start: an older record while the switch was off is not reported (nothing was kept)', O.olderUnenforcedAt(O.fold([aOff, tOff])) === null);
   check('describe: the "in force" line names the switch when on, and only then', /allowlist parties on/.test(O.describe(ON)) && !/allowlist parties/.test(O.describe(OFF)), [O.describe(ON), O.describe(OFF)]);

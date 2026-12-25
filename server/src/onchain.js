@@ -1841,10 +1841,13 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // no address can stand for is `bindUnverified` (a human decides). A swap on Leeway's own route (swapQuote, `swapRoute`)
   // is an exchange, not a payment, only when ALL of these hold: the simulation shows the bought token reaching the sender
   // at or above the quote's minimum (`routeOut.min`), and what leaves the sender of the sold token totals at most the
-  // quoted amount in (`routeOut.max`). Then the sold token's outflow (to the router, its executor or a pool) and the
-  // exact allowance for the pinned router are not bound, and neither are the transfers between the aggregator's pools.
-  // Anything else stays bound: another token or native value leaving the wallet, more than the quoted amount, and every
-  // receiver when the bought token does not arrive
+  // quoted amount in (`routeOut.max`). Then the sold token, up to the quoted amount in, may go to any address the route
+  // chose (the router, its executor, a pool), and the exact allowance for the pinned router is not bound. Anything else
+  // stays bound: another token or native value leaving the wallet, more than the quoted amount, and every receiver when
+  // the bought token does not arrive. A delivery only counts when the bought token is one a Transfer log cannot fake:
+  // the native coin or a token of Leeway's known-token list for the chain (TOKENS). For any other bought token the
+  // exchange is passed beside the strict `bind` (`bindExchange`), and the policy uses it only when the owner lists that
+  // token on every allowlist in force; otherwise every receiver is bound
   const delivered = Boolean(swapRoute && routeOut?.token && routeOut.min != null) && ins.some(([o, t, v]) => o === from && t === lc(routeOut.token) && v >= BigInt(routeOut.min));
   const soldTotal = soldToken ? outs.filter(([o, t]) => o === from && t === soldToken).reduce((sum, [, , v]) => sum + v, 0n) : 0n;
   const exchange = delivered && soldToken != null && routeOut.max != null && soldTotal <= BigInt(routeOut.max);
@@ -1852,7 +1855,11 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const grantees = approvals.filter((a) => granting(a) && !routeGrant(a)).map((x) => x.spender);
   // native value leaving the sender of a route that sells a token: bound to the router it is sent to
   const nativeBeyond = exchange && soldToken !== NATIVE && outs.some(([o, t, v]) => o === from && t === NATIVE && v > 0n) ? [to] : [];
-  const bind = [...new Set([...(exchange ? [...recipients].filter((a) => payable_(a) && notSoldTo.has(a)) : receivers), ...nativeBeyond, ...grantees])];
+  const exchangeBind = exchange ? [...new Set([...[...recipients].filter((a) => payable_(a) && notSoldTo.has(a)), ...nativeBeyond, ...grantees])] : null;
+  const strictBind = [...new Set([...receivers, ...approvals.filter(granting).map((x) => x.spender)])];
+  const boughtKnown = exchange && (lc(routeOut.token) === NATIVE || curatedToken(chain, routeOut.token));
+  const bind = boughtKnown ? exchangeBind : strictBind;
+  const bindExchange = exchange && !boughtKnown ? { token: lc(routeOut.token), bind: exchangeBind } : null;
   const bindUnverified = [...new Set(bridgedAll.flatMap((b) => b.unverified))];
   // contracts the agent calls with calldata other than a plain token transfer: an allowlisted or pinned contract counts as
   // known only there, never as the payee of a plain transfer (red team AL-2)
@@ -1866,7 +1873,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // call that moves nothing is parked). The new-recipient rule and the ledger check apply to every such spend, however
   // small its USD estimate (red team AM-3).
   const movesValue = outs.length > 0 || nfts.length > 0 || agentCalls.some((x) => BigInt(x.value || 0) > 0n);
-  let policy = ctx.evaluate({ valueUsd: outUsd, unpriced, movesValue, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.filter(granting).map((x) => x.spender)], receivers, bind, ...(bindUnverified.length && { bindUnverified }), screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates, called: calledContracts, ...(recipientsIncomplete && { recipientsIncomplete: true }) }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
+  let policy = ctx.evaluate({ valueUsd: outUsd, unpriced, movesValue, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.filter(granting).map((x) => x.spender)], receivers, bind, ...(bindExchange && { bindExchange }), ...(bindUnverified.length && { bindUnverified }), screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates, called: calledContracts, ...(recipientsIncomplete && { recipientsIncomplete: true }) }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   const park = (reason) => {
