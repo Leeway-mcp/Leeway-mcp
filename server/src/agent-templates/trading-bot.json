@@ -10,11 +10,11 @@
     },
     "LEEWAY_PER_TX_LIMIT_USD": {
       "value": "20",
-      "why": "A trade above $20 asks you; an intent mandate or grant you give can cover it."
+      "why": "Above $20 a trade is over the per-transaction limit, and the micro-allowance never pays it. Every trade above the $1 micro-allowance asks you anyway: LEEWAY_REQUIRE_APPROVAL stays on (a config file cannot turn it off). An intent mandate or grant you give can cover a trade."
     },
     "LEEWAY_DAILY_LIMIT_USD": {
       "value": "50",
-      "why": "The daily stop: once $50 of trades (the USD value sold) went through in a UTC day, every further trade asks you, unless a grant or intent mandate you gave covers it; each grant is capped by LEEWAY_GRANT_MAX_USD and all mandates together by LEEWAY_INTENT_DAILY_CAP_USD a day, and both follow this limit. Leeway has no profit-and-loss stop."
+      "why": "The daily budget: once $50 of trades (the USD value sold) went through in a UTC day, not even a trade under the $1 micro-allowance passes on its own, and every further trade asks you unless a grant or intent mandate you gave covers it; each grant is capped by LEEWAY_GRANT_MAX_USD and all mandates together by LEEWAY_INTENT_DAILY_CAP_USD a day, and both follow this limit. Leeway has no profit-and-loss stop."
     },
     "LEEWAY_HARD_CAP_USD": {
       "value": "200",

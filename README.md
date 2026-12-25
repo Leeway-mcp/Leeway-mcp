@@ -112,6 +112,8 @@ First: an owner key (`npx -y leeway-mcp setup` from 1.9.0, or `npx -y leeway-mcp
 claude mcp add -e LEEWAY_PROFILE=readonly -e LEEWAY_EXECUTION=off --transport stdio leeway -- npx -y leeway-mcp
 ```
 
+`claude mcp add` writes `~/.claude.json` (local scope by default: this project only, and it wins over the project's `.mcp.json`). `setup` writes `.mcp.json` and never `~/.claude.json`, so it cannot pin your owner key in an entry added this way. It says so, and prints the `claude mcp remove` line and a `claude mcp add` line that carries the pin and your settings.
+
 **Claude Desktop**: download [`leeway-mcp.mcpb`](https://github.com/Leeway-mcp/Leeway-mcp/releases/latest/download/leeway-mcp.mcpb) (the bundle attached to the latest release) and double-click it. It starts read-only (`readonly` profile, signing off); the tool profile, limits, chains and Telegram are set in a settings form. Or paste the JSON below into `claude_desktop_config.json`.
 
 **Any other MCP client** (Claude Desktop, Cursor's `.cursor/mcp.json`, Windsurf, ...): the Cursor and VS Code buttons above install exactly this server entry (VS Code keeps it under `"servers"` in `.vscode/mcp.json`, with `"type": "stdio"`).
@@ -215,6 +217,8 @@ It asks for the profile, the network (Base Sepolia testnet by default), daily / 
 - Only `LEEWAY_*` keys. An unknown key (`unknown setting LEEWAY_DAILY_LIMT_USD; did you mean LEEWAY_DAILY_LIMIT_USD?`), duplicate key, malformed line, unclosed quote, control character, file over 64 KB, symlink or (POSIX) a file or directory other users can write stops the server. `LEEWAY_CONFIG=<file>` uses another file (it must exist: a missing file stops the server), `LEEWAY_CONFIG=none` ignores it.
 
 Refusing to run without a terminal keeps the wizard out of scripts and logs; it is not a security boundary (an agent with a shell can fake a terminal). The protection is where the settings land.
+
+**From a one-click install to paying.** The one-click entries above set `LEEWAY_EXECUTION=off`. When `setup` widens such an entry to a profile that can pay, it asks whether to remove `LEEWAY_EXECUTION=off` (default yes when every chain is a testnet, no otherwise). If you keep it, the agent sees `x402_pay` and every call is refused, and if Leeway already started that way, removing it later is held until you run `leeway-mcp owner-key confirm`. `doctor` checks the environment it runs in, which is your shell, not your MCP client: when a client config starts Leeway with other values (profile, execution, chains, limits), it says which ones, and `leeway-mcp doctor --client <config file> [--entry <name>]` runs it with that entry's environment.
 
 ## Use with your framework
 

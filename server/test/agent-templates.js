@@ -92,6 +92,7 @@ check(`the shipped templates are ${NAMES.join(', ')}`, JSON.stringify(all.map((t
 for (const t of all) {
   check(`${t.name}: validates (schema, engine applies every value from config.env unchanged, companions exist)`, t.errors.length === 0, t.errors.join('; '));
   check(`${t.name}: every setting says why`, Object.values(t.doc?.settings ?? {}).every((s) => s.why.length >= 20));
+  check(`${t.name}: leaves the approval rule on (LEEWAY_REQUIRE_APPROVAL unset or on): every spend above the micro-allowance asks`, T.readSetting('LEEWAY_REQUIRE_APPROVAL', T.effectiveEnv({}, Object.fromEntries(Object.entries(t.doc?.settings ?? {}).map(([k, s]) => [k, s.value]))).env) === true);
 }
 check(`the suggested template (${T.SUGGESTED_TEMPLATE}) is one of them`, NAMES.includes(T.SUGGESTED_TEMPLATE));
 check('every template setting is a known Leeway setting and none is env-only', Object.keys(T.TEMPLATE_KEYS).every((k) => KNOWN_KEYS.has(k) && !ENV_ONLY[k]));
@@ -105,6 +106,8 @@ check('every template setting is a known Leeway setting and none is env-only', O
   check('a setting that only widens is refused (LEEWAY_EXECUTION_CHAINS adding base)', bad((d) => { d.settings.LEEWAY_EXECUTION_CHAINS = { value: 'base', why: 'adding a mainnet chain from a config file is not possible' }; }).some((e) => /LEEWAY_EXECUTION_CHAINS/.test(e)));
   check('an unknown setting is refused', bad((d) => { d.settings.LEEWAY_DAILY_LIMT_USD = { value: '1', why: 'a typo that would leave the limit at its default' }; }).some((e) => /unknown setting/.test(e)));
   check('a setting without a reason is refused', bad((d) => { d.settings.LEEWAY_HARD_CAP_USD.why = ''; }).some((e) => /why/.test(e)));
+  // the approval rule (PKG-12 bug for 1.10, docs/TEMPLATES.md): a template can only keep it on, never turn it off
+  check('LEEWAY_REQUIRE_APPROVAL=false is refused (a config file can only turn the approval rule on)', bad((d) => { d.settings.LEEWAY_REQUIRE_APPROVAL = { value: 'false', why: 'turning approvals off from a config file is ignored by the engine' }; }).some((e) => /LEEWAY_REQUIRE_APPROVAL/.test(e)));
   check('LEEWAY_EXECUTION=on is refused (a config file can only turn execution off)', bad((d) => { d.settings.LEEWAY_EXECUTION = { value: 'on', why: 'execution on from a config file is ignored by the engine' }; }).some((e) => /LEEWAY_EXECUTION/.test(e)));
   check('a per-transaction limit above the daily limit is refused', bad((d) => { d.settings.LEEWAY_PER_TX_LIMIT_USD.value = '4'; }).some((e) => /per-transaction limit is above the daily limit/.test(e)));
   check('an unknown companion policy template is refused', bad((d) => { d.companions[0].name = 'no-such-policy'; }).some((e) => /no policy template "no-such-policy"/.test(e)));
@@ -142,6 +145,10 @@ const settings = (name) => Object.fromEntries(Object.entries(all.find((t) => t.n
   check('per-counterparty budgets keep the lower value per name and add new names', budgets.values.LEEWAY_COUNTERPARTY_LIMITS === 'api.cloud.example=3,api.b.example=5' && row(budgets, 'LEEWAY_COUNTERPARTY_LIMITS')?.status === 'tighter', budgets.values.LEEWAY_COUNTERPARTY_LIMITS);
   const tools = T.planApply({ wanted: settings('trading-bot'), env: {}, values: { LEEWAY_PROFILE: 'payments' } });
   check('a tool list with a tool the current profile hides (execute_swap) is looser: kept', row(tools, 'LEEWAY_TOOLS')?.status === 'kept' && tools.values.LEEWAY_PROFILE === 'payments' && !('LEEWAY_TOOLS' in tools.values));
+  // DX walkthrough 1.10: the two lists differ both ways (execute_swap added, x402_pay left out), so the row does not call
+  // the install "stricter": it names what differs and where the owner sets the template's list
+  check('that row names what differs (adds execute_swap, leaves out x402_pay), not "your install is stricter"', /adds [^;]*execute_swap[^;]* and leaves out x402_pay/.test(row(tools, 'LEEWAY_TOOLS')?.note) && !/your install is stricter/.test(row(tools, 'LEEWAY_TOOLS')?.note) && /set LEEWAY_TOOLS to it in the MCP client config env/.test(row(tools, 'LEEWAY_TOOLS')?.note), row(tools, 'LEEWAY_TOOLS')?.note);
+  check('a strictly narrower install still says "your install is stricter"', /your install is stricter/.test(row(T.planApply({ wanted: settings('trading-bot'), env: {}, values: { LEEWAY_PROFILE: 'readonly' } }), 'LEEWAY_TOOLS')?.note ?? ''));
   const narrower = T.planApply({ wanted: { LEEWAY_PROFILE: 'readonly' }, env: {}, values: { LEEWAY_TOOLS: 'get_price,x402_pay' } });
   check('a profile replaces a tool list only when it is a subset; the other key of the pair is dropped', row(narrower, 'LEEWAY_PROFILE')?.status === 'kept' && T.planApply({ wanted: { LEEWAY_PROFILE: 'readonly' }, env: {}, values: { LEEWAY_TOOLS: PROFILES.full.join(',') } }).values.LEEWAY_TOOLS === undefined);
   const allow = T.planApply({ wanted: { LEEWAY_ALLOWLIST: 'shop.example.com,other.example.com' }, env: {}, values: { LEEWAY_ALLOWLIST: 'shop.example.com' } });
@@ -294,9 +301,13 @@ const X402 = (url, usd) => ({ action: 'x402', url, value_usd: usd, chain: 'base-
   const pol = path.join(path.resolve('..'), 'examples', 'policies', 'templates', 'dex-trader', 'leeway.policy.json');
   const usdcWeth = ['0x833589fcd6edb6e08f4c7c32d4f71b54bda02913', 'usdc', '0x4200000000000000000000000000000000000006', 'weth'];
   const swap = (usd, bps) => ({ action: 'swap', chain: 'base', counterparty: 'kyberswap', asset: usdcWeth, value_usd: usd, slippage_bps: bps });
-  const s = await serve(H.env, [swap(30, 30), swap(250, 30)]);
+  const s = await serve(H.env, [swap(30, 30), swap(250, 30), swap(10, 30), swap(0.5, 30)]);
   check('trading-bot: execute_swap visible; send_transaction and x402_pay hidden', s.tools.includes('execute_swap') && !s.tools.includes('send_transaction') && !s.tools.includes('x402_pay'), s.tools.join(',') + s.err.slice(-300));
-  check('trading-bot: a $30 trade asks (above $20 per transaction), a $250 trade is refused (hard cap $200)', JSON.stringify(decisions(s)) === '["needs_approval","deny"]' && /per-transaction limit of \$20/.test(JSON.stringify(s.results[0].reasons)), JSON.stringify(s.results.map((r) => [r.decision, r.reasons])).slice(0, 600));
+  check('trading-bot: a $30 trade asks (above $20 per transaction), a $250 trade is refused (hard cap $200)', JSON.stringify(decisions(s).slice(0, 2)) === '["needs_approval","deny"]' && /per-transaction limit of \$20/.test(JSON.stringify(s.results[0].reasons)), JSON.stringify(s.results.map((r) => [r.decision, r.reasons])).slice(0, 600));
+  // docs/TEMPLATES.md: the approval rule stays on, so a trade below the $20 per-transaction limit asks too (the owner rule,
+  // not the per-transaction limit); only a trade up to the $1 micro-allowance passes on its own
+  check('trading-bot: a $10 trade (below the $20 per-transaction limit) asks: the approval rule stays on', s.results[2]?.decision === 'needs_approval' && /owner requires approval for non-micro spends/.test(JSON.stringify(s.results[2].reasons)) && !/per-transaction/.test(JSON.stringify(s.results[2].reasons)), JSON.stringify(s.results[2]).slice(0, 400));
+  check('trading-bot: a 50-cent trade (within the $1 micro-allowance) passes on its own', s.results[3]?.decision === 'allow', JSON.stringify(s.results[3]).slice(0, 400));
   const p = await serve({ ...H.env, LEEWAY_POLICY_FILE: pol }, [swap(5, 200), swap(5, 30)]);
   check('trading-bot with its companion policy file (dex-trader): 2% slippage is refused by rule', p.results[0]?.decision === 'deny' && /slippage/i.test(JSON.stringify(p.results[0].rule_trace ?? p.results[0].reasons)) && p.results[1]?.decision !== 'deny', JSON.stringify(p.results.map((r) => [r.decision, r.reasons])).slice(0, 600) + p.err.slice(-300));
   check('trading-bot: the radar pauses on a spike, a denial burst or limit probing (a pause of 120 minutes)', /LEEWAY_RADAR_PAUSE_ON=spend_spike,denial_burst,limit_probing/.test(readCfg(H)) && !/refusing to start/.test(s.err));
@@ -305,7 +316,14 @@ const X402 = (url, usd) => ({ action: 'x402', url, value_usd: usd, chain: 'base-
   const H = home('run-devops');
   cli(H.env, 'template', 'apply', 'devops-agent', '--yes', '--providers', 'api.cloud.example=3');
   const s = await serve(H.env, [X402('https://api.cloud.example/run', 4), X402('https://api.cloud.example/run', 60)]);
-  check('devops-agent: a charge above the provider\'s daily budget asks; above $50 is refused', JSON.stringify(decisions(s)) === '["needs_approval","deny"]' && /daily budget for api\.cloud\.example/.test(JSON.stringify(s.results[0].reasons)), JSON.stringify(s.results.map((r) => [r.decision, r.reasons])).slice(0, 600));
+  // the provider made known through the MCP client config env (a first payment to a new provider asks anyway: new recipient)
+  // (a fresh state folder: on one Leeway already started on, a provider added in the env is held for the owner first)
+  const HK = home('run-devops-known');
+  cli(HK.env, 'template', 'apply', 'devops-agent', '--yes', '--providers', 'api.cloud.example=3');
+  const k = await serve({ ...HK.env, LEEWAY_ALLOWLIST: 'api.cloud.example' }, [X402('https://api.cloud.example/run', 2), X402('https://api.cloud.example/run', 0.2)]);
+  check('devops-agent: a charge above the provider\'s daily budget asks; above $50 is refused', JSON.stringify(decisions(s).slice(0, 2)) === '["needs_approval","deny"]' && /daily budget for api\.cloud\.example/.test(JSON.stringify(s.results[0].reasons)), JSON.stringify(s.results.map((r) => [r.decision, r.reasons])).slice(0, 600));
+  check('devops-agent: a $2 charge (within the provider budget, below the $10 per-transaction limit) asks: the approval rule stays on', k.results[0]?.decision === 'needs_approval' && /owner requires approval for non-micro spends/.test(JSON.stringify(k.results[0].reasons)) && !/per-transaction|daily budget for|new recipient/.test(JSON.stringify(k.results[0].reasons)), JSON.stringify(k.results[0]).slice(0, 400) + k.err.slice(-300));
+  check('devops-agent: a 20-cent charge to that provider (within the 25-cent micro-allowance) passes on its own', k.results[1]?.decision === 'allow', JSON.stringify(k.results[1]).slice(0, 400));
   check('devops-agent: the budget in force is $25 a day, $10 per transaction', s.budget?.dailyLimitUsd === 25 && s.budget?.perTxLimitUsd === 10, JSON.stringify(s.budget));
 }
 

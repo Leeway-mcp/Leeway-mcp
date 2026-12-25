@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { planConfigEdit, lineDiff, runSetup, setupTargets, writeWithBackup, NO_TTY_TEXT, NEVER_WRITTEN } from '../src/setup.js';
+import { planConfigEdit, lineDiff, runSetup, setupTargets, writeWithBackup, NO_TTY_TEXT, NEVER_WRITTEN, execOffKept, testnetOnly, claudeCodeEntries, claudeCodeEntryAdvice, doctorForClient } from '../src/setup.js';
 import { runWizard, TOKEN_PLACEHOLDER } from '../src/init.js';
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-setup-'));
@@ -117,6 +117,83 @@ const scripted = (answers) => { const q = [...answers], asked = []; return { ask
   const l3 = [];
   await runSetup({ ...scripted(['n', 'n']), out: (l) => l3.push(l), targets, wizard: async () => ({ written: true, clientEnv: { LEEWAY_PROFILE: 'readonly' } }) });
   check('no owner key pinned: a WARNING says whoever creates one first is the owner', /WARNING: no owner key is pinned/.test(l3.join('\n')));
+}
+{
+  // DX walkthrough 1.10 (F1): the README's one-click entry carries LEEWAY_EXECUTION=off. Setup with the payments profile
+  // kept it silently: the agent saw x402_pay, every payment was refused, and the first start anchored execution off
+  const H2 = path.join(ROOT, 'home-exec'), P2 = path.join(ROOT, 'proj-exec');
+  fs.mkdirSync(H2, { recursive: true }); fs.mkdirSync(P2, { recursive: true });
+  const t2 = setupTargets({ platform: 'win32', home: H2, env: { APPDATA: path.join(H2, 'AppData', 'Roaming') }, project: P2 }).filter((t) => t.path === path.join(P2, '.mcp.json'));
+  const oneClick = () => fs.writeFileSync(t2[0].path, JSON.stringify({ mcpServers: { leeway: { command: 'npx', args: ['-y', 'leeway-mcp'], env: { LEEWAY_PROFILE: 'readonly', LEEWAY_EXECUTION: 'off', LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_PER_TX_LIMIT_USD: '25' } } } }, null, 2) + '\n');
+  const PAY = { LEEWAY_PROFILE: 'payments', LEEWAY_EXECUTION_CHAINS: 'base-sepolia', LEEWAY_OWNER_PUBKEY: PIN };
+  const envOf = () => JSON.parse(fs.readFileSync(t2[0].path, 'utf8')).mcpServers.leeway.env;
+  check('execOffKept: LEEWAY_EXECUTION=off kept next to a profile that can sign, not next to readonly or an explicit off', execOffKept([{ entry: 'leeway', key: 'LEEWAY_EXECUTION', value: 'off' }], PAY).length === 1 && execOffKept([{ entry: 'leeway', key: 'LEEWAY_EXECUTION', value: 'off' }], { LEEWAY_PROFILE: 'readonly' }).length === 0 && execOffKept([{ entry: 'leeway', key: 'LEEWAY_EXECUTION', value: 'off' }], { ...PAY, LEEWAY_EXECUTION: 'off' }).length === 0 && execOffKept([{ entry: 'leeway', key: 'LEEWAY_EXECUTION', value: 'on' }], PAY).length === 0);
+  check('testnetOnly: base-sepolia yes; a mainnet or an unknown name no', testnetOnly('base-sepolia') && testnetOnly('base-sepolia,sepolia') && !testnetOnly('base') && !testnetOnly('base-sepolia,base') && !testnetOnly('nope') && !testnetOnly(''));
+  oneClick();
+  const a = scripted([]); // Enter all the way: the defaults
+  const lines = [];
+  await runSetup({ ...a, out: (l) => lines.push(l), targets: t2, wizard: async () => ({ written: true, clientEnv: PAY }), ownerState: () => null, isolation: () => ({}) });
+  const text = lines.join('\n');
+  check('payments over a one-click entry: setup names the kept LEEWAY_EXECUTION=off and what it would do', /"leeway" has LEEWAY_EXECUTION=off \(a read-only install sets it\)/.test(text) && /every payment would be refused/.test(text), text.slice(0, 600));
+  check('it asks before removing it; on a testnet the default (Enter) removes it', a.asked.some((x) => /Remove LEEWAY_EXECUTION=off from "leeway", so the agent can sign on base-sepolia\? \[y\/n\] \(y\)/.test(x)) && !('LEEWAY_EXECUTION' in envOf()) && envOf().LEEWAY_PROFILE === 'payments', JSON.stringify(a.asked) + JSON.stringify(envOf()));
+  oneClick();
+  const b = scripted(['n', 'y']);
+  const l2 = [];
+  await runSetup({ ...b, out: (l) => l2.push(l), targets: t2, wizard: async () => ({ written: true, clientEnv: PAY }), ownerState: () => ({ anchored: true, mode: 'key', key: PIN }), isolation: () => ({}) });
+  check('answered n: it is kept and setup says nothing can sign through that entry', envOf().LEEWAY_EXECUTION === 'off' && /Kept: nothing can sign through "leeway"/.test(l2.join('\n')), l2.join('\n').slice(0, 600));
+  check('on an anchored state folder setup says the change is held until the owner confirms it', /turning execution on is held until you confirm it/.test(l2.join('\n')));
+  oneClick();
+  const c = scripted([]);
+  await runSetup({ ...c, out: () => {}, targets: t2, wizard: async () => ({ written: true, clientEnv: { ...PAY, LEEWAY_EXECUTION_CHAINS: 'base' } }), ownerState: () => null, isolation: () => ({}) });
+  check('with a mainnet chain the default (Enter) keeps it off', c.asked.some((x) => /Remove LEEWAY_EXECUTION=off .*\[y\/n\] \(n\)/.test(x)) && envOf().LEEWAY_EXECUTION === 'off', JSON.stringify(c.asked));
+  oneClick();
+  const d = scripted([]);
+  await runSetup({ ...d, out: () => {}, targets: t2, wizard: async () => ({ written: true, clientEnv: { LEEWAY_PROFILE: 'readonly', LEEWAY_EXECUTION: 'off', LEEWAY_OWNER_PUBKEY: PIN } }), ownerState: () => null, isolation: () => ({}) });
+  check('readonly over the same entry: not asked, execution stays off', !d.asked.some((x) => /Remove LEEWAY_EXECUTION/.test(x)) && envOf().LEEWAY_EXECUTION === 'off');
+}
+{
+  // DX walkthrough 1.10: the README's `claude mcp add` line writes ~/.claude.json (local scope), which setup never writes.
+  // Setup and doctor read it (never write it) and name an entry without the pin, with the commands that replace it
+  const H3 = path.join(ROOT, 'home-cc'), P3 = path.join(ROOT, 'proj-cc');
+  fs.mkdirSync(H3, { recursive: true }); fs.mkdirSync(P3, { recursive: true });
+  const cj = path.join(H3, '.claude.json');
+  const doc = { numStartups: 4, mcpServers: { lw: { type: 'stdio', command: 'npx', args: ['-y', 'leeway-mcp@1.9.0'], env: { LEEWAY_OWNER_PUBKEY: PIN } }, other: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem'] } }, projects: { [P3]: { mcpServers: { leeway: { type: 'stdio', command: 'npx', args: ['-y', 'leeway-mcp'], env: { LEEWAY_PROFILE: 'readonly', LEEWAY_EXECUTION: 'off' } } } } } };
+  fs.writeFileSync(cj, JSON.stringify(doc, null, 2));
+  const before = fs.readFileSync(cj, 'utf8');
+  const found = claudeCodeEntries({ platform: 'win32', home: H3, env: {} });
+  const loc = found.find((x) => x.scope === 'local'), usr = found.find((x) => x.scope === 'user');
+  check('claudeCodeEntries: the user-scope and the local-scope Leeway entries, not the other server', found.length === 2 && loc?.entry === 'leeway' && path.resolve(loc.project) === path.resolve(P3) && loc.pin === null && loc.env.LEEWAY_EXECUTION === 'off' && usr?.entry === 'lw' && usr.pin === PIN, JSON.stringify(found));
+  const adv = claudeCodeEntryAdvice(loc, PIN);
+  check('the advice names the file, the scope and the exact commands (claude mcp remove ... -s local, then the claude mcp add line)', /WARNING: Claude Code/.test(adv) && adv.includes(cj) && /local scope, project /.test(adv) && /`claude mcp remove leeway -s local`/.test(adv) && /`claude mcp add` line above/.test(adv), adv);
+  check('an entry that carries the pin needs no advice; one pinning another key says so', claudeCodeEntryAdvice(usr, PIN) === null && /pinning ANOTHER owner key/.test(claudeCodeEntryAdvice(usr, OTHER_PIN)));
+  const lines = [];
+  await runSetup({ ...scripted([]), out: (l) => lines.push(l), targets: [], wizard: async () => ({ written: true, clientEnv: { LEEWAY_PROFILE: 'payments', LEEWAY_OWNER_PUBKEY: PIN } }), ownerState: () => null, isolation: () => ({}), claudeCode: () => found });
+  check('setup prints the advice for the unpinned entry only', lines.filter((l) => /WARNING: Claude Code/.test(l)).length === 1 && /claude mcp remove leeway -s local/.test(lines.join('\n')), lines.join('\n').slice(0, 800));
+  check('~/.claude.json is never written', fs.readFileSync(cj, 'utf8') === before);
+  check('a file that is not JSON has no entries (no throw)', (() => { fs.writeFileSync(path.join(H3, '.claude.json'), '{ not json'); try { return claudeCodeEntries({ platform: 'win32', home: H3, env: {} }).length === 0; } finally { fs.writeFileSync(cj, before); } })());
+}
+{
+  // `leeway-mcp doctor --client <file>`: refusals that say what to give it (the run itself: test/console.js-style CLI below)
+  const errs = [];
+  const P4 = path.join(ROOT, 'proj-dfc');
+  fs.mkdirSync(P4, { recursive: true });
+  const two = path.join(P4, 'two.json'), none = path.join(P4, 'none.json');
+  fs.writeFileSync(two, JSON.stringify({ mcpServers: { a: { command: 'npx', args: ['-y', 'leeway-mcp'] }, b: { command: 'npx', args: ['-y', 'leeway-mcp'] } } }));
+  fs.writeFileSync(none, JSON.stringify({ mcpServers: { x: { command: 'npx', args: ['-y', 'other-mcp'] } } }));
+  const r1 = await doctorForClient(path.join(P4, 'missing.json'), null, { out: () => {}, err: (s) => errs.push(s) });
+  const r2 = await doctorForClient(two, null, { out: () => {}, err: (s) => errs.push(s) });
+  const r3 = await doctorForClient(none, null, { out: () => {}, err: (s) => errs.push(s) });
+  const r4 = await doctorForClient(two, 'c', { out: () => {}, err: (s) => errs.push(s) });
+  const H5 = path.join(ROOT, 'home-dfc');
+  fs.mkdirSync(path.join(H5, 'AppData', 'Local'), { recursive: true }); fs.mkdirSync(path.join(H5, 'AppData', 'Roaming'), { recursive: true });
+  const one = path.join(P4, '.mcp.json');
+  fs.writeFileSync(one, JSON.stringify({ mcpServers: { leeway: { command: 'npx', args: ['-y', 'leeway-mcp'], env: { LEEWAY_PROFILE: 'payments', LEEWAY_EXECUTION: 'off' } } } }));
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_')));
+  const run = spawnSync(process.execPath, [path.resolve('src/index.js'), 'doctor', '--client', one], { cwd: P4, encoding: 'utf8', timeout: 90000, env: { ...clean, HOME: H5, USERPROFILE: H5, APPDATA: path.join(H5, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(H5, 'AppData', 'Local'), LEEWAY_PROFILE: 'readonly' } });
+  check('doctor --client runs doctor with that entry\'s env (this shell\'s LEEWAY_PROFILE=readonly left out): payments with execution off is a warning that says how to let the agent pay', /doctor with the env of "leeway" in /.test(run.stdout) && /tool profile\s+payments/.test(run.stdout) && /! execution\s+off \(LEEWAY_EXECUTION=off\), but the tool profile lists x402_pay/.test(run.stdout) && /remove LEEWAY_EXECUTION=off from the env block/.test(run.stdout), (run.stdout + run.stderr).slice(-1500));
+  const run2 = spawnSync(process.execPath, [path.resolve('src/index.js'), 'doctor'], { cwd: P4, encoding: 'utf8', timeout: 90000, env: { ...clean, HOME: H5, USERPROFILE: H5, APPDATA: path.join(H5, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(H5, 'AppData', 'Local') } });
+  check('doctor in a shell without the client env: a client config row names what that entry starts Leeway with, and the --client command', /! client config\s+"leeway" in [^\n]*\.mcp\.json starts Leeway with [^\n]*LEEWAY_EXECUTION off \(here: on\)/.test(run2.stdout) && /the agent sees x402_pay and every call is refused/.test(run2.stdout) && /leeway-mcp doctor --client [^\n]*\.mcp\.json/.test(run2.stdout), (run2.stdout + run2.stderr).slice(-1500));
+  check('doctor --client: a missing file, two entries without --entry, no Leeway entry, an unknown --entry: exit 1 with what to do', [r1, r2, r3, r4].every((r) => r === 1) && /does not exist/.test(errs[0]) && /2 Leeway entries \("a", "b"\): name one with --entry/.test(errs[1]) && /no server that runs leeway-mcp/.test(errs[2]) && /not "c"/.test(errs[3]), errs.join(' | '));
 }
 {
   // P2-1 (hands-on review 1.9.0 release, drv/g-planted.mjs): a project .mcp.json whose Leeway entry was planted with keys

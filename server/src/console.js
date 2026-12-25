@@ -27,7 +27,8 @@ import { checkDecisionPage } from './decisions.js';
 import { teamHostSetting } from './teamhttp.js';
 import { shownText } from './content.js';
 import { activeTools, resolveTools, PROFILES } from './profiles.js';
-import { loaded as configLoaded, readConfigFile } from './configfile.js';
+import { loaded as configLoaded, readConfigFile, parseConfig } from './configfile.js';
+import { clientEnvs, effectiveEnv, readSetting, showSetting } from './agenttemplates.js';
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { approvePinsText } from './approvalpins.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
@@ -37,7 +38,7 @@ import { agentsEnabled, listAgents, registryErrors, registrySource, registryNeed
 import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, vetoText, vetoOffIgnored, linkCanApprove, rosterState, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, rosterLegacyNote } from './team.js';
 import { printable } from './teamlog.js';
 import { proxySettings, probeProxy, showUrl } from './firewall.js';
-import { netTrustRisk, clientPins, setupTargets } from './setup.js';
+import { netTrustRisk, clientPins, setupTargets, claudeCodeEntries } from './setup.js';
 import { urlError, loopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
 import { smtpSecurity } from './smtp.js';
@@ -333,6 +334,17 @@ export function notIsolatedLines({ chains = [], iso = isolationSignals() } = {})
  * when it serves HTTP (LEEWAY_HTTP_TOKEN or an agent registry; `probe` names another loopback URL, e.g. the firewall's
  * http://127.0.0.1:8545/health). Prints only the problems and the summary.
  */
+// the Leeway entries `claude mcp add` wrote into ~/.claude.json that apply here: user scope, and local scope for this
+// folder (DX walkthrough 1.10; setup never writes that file). label: the entry name and its scope
+const samePath = (a, b) => { const x = path.resolve(String(a ?? '')), y = path.resolve(String(b ?? '')); return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y; };
+function claudeCodeHere() {
+  try { return claudeCodeEntries().filter((x) => x.scope === 'user' || samePath(x.project, process.cwd())).map((x) => ({ ...x, label: `${x.entry} (${x.scope === 'local' ? 'local scope' : 'user scope'}, claude mcp add)` })); } catch { return []; }
+}
+// the tools that sign or move value (the tool profile row, the execution row and the client config row)
+const SIGNING_TOOLS = ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'revoke_onchain_permission', 'x402_mcp_pay'];
+// the settings the client config row compares (what the agent can do and spend), DX walkthrough 1.10
+const CLIENT_DIFF_KEYS = ['LEEWAY_PROFILE', 'LEEWAY_EXECUTION', 'LEEWAY_EXECUTION_CHAINS', 'LEEWAY_DAILY_LIMIT_USD', 'LEEWAY_PER_TX_LIMIT_USD', 'LEEWAY_HARD_CAP_USD', 'LEEWAY_MICRO_ALLOWANCE_USD', 'LEEWAY_REQUIRE_APPROVAL', 'LEEWAY_POLICY_FILE'];
+
 export async function doctor({ env = process.env, out = console.log, host, port, version = '', health = false, probe = null } = {}) {
   const rows = [];
   const ok = (label, detail) => rows.push(['✓', label, detail]);
@@ -361,7 +373,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const tp = env === process.env ? activeTools : resolveTools(env);
   if (tp.errors.length) bad('tool profile', tp.errors.join('; '), `use LEEWAY_PROFILE=${Object.keys(PROFILES).join('|')} or a valid LEEWAY_TOOLS list; the server refuses to start until then`);
   else {
-    const writes = tp.tools.filter((t) => ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'revoke_onchain_permission', 'x402_mcp_pay'].includes(t));
+    const writes = tp.tools.filter((t) => SIGNING_TOOLS.includes(t));
     ok('tool profile', `${tp.profile} (${tp.source}) · ${tp.tools.length} tools · ${writes.length ? `can sign: ${writes.join(', ')}` : 'read-only: no tool can sign'}`);
     if (tp.source === 'LEEWAY_TOOLS' && String(env.LEEWAY_PROFILE ?? '').trim()) warn('tool profile', `LEEWAY_TOOLS replaces LEEWAY_PROFILE=${String(env.LEEWAY_PROFILE).trim()}: the profile is not applied`, 'unset one of them; LEEWAY_TOOLS wins whenever it is set');
   }
@@ -552,13 +564,46 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       if (eff1?.execution && eff1.execution.enabled !== true) execOff = t1?.probation && t1.shadow && t1.shadow.execution?.enabled !== true ? PROBATION_EXECUTION_OFF : 'LEEWAY_EXECUTION is on here, but the anchored owner state keeps execution off (the owner state row says what is held and how the owner confirms it)';
     } catch { /* the owner state row says why */ }
   }
-  if (!execution.enabled) ok('execution', 'off (LEEWAY_EXECUTION=off): no tool can sign');
+  // a profile that can sign with execution off (DX walkthrough 1.10, F1): a read-only install's LEEWAY_EXECUTION=off kept
+  // after the profile was widened. The agent sees the signing tools and every call is refused
+  const signingTools = tp.errors.length ? [] : tp.tools.filter((t) => SIGNING_TOOLS.includes(t));
+  if (!execution.enabled && signingTools.length) warn('execution', `off (LEEWAY_EXECUTION=off), but the tool profile lists ${signingTools.join(', ')}: the agent sees ${signingTools.length > 1 ? 'them' : 'it'}, and every call is refused ("execution is turned off")`, `to let the agent pay or sign, remove LEEWAY_EXECUTION=off from the env block of the Leeway entry in your MCP client config (\`npx -y leeway-mcp setup\` asks to) and restart the client; once Leeway has started on this state folder, that change is held until you confirm it (\`leeway-mcp owner-key changes\`). To stay read-only, set LEEWAY_PROFILE=readonly instead`);
+  else if (!execution.enabled) ok('execution', 'off (LEEWAY_EXECUTION=off): no tool can sign');
   else if (execOff) warn('execution', `off: no tool can sign · ${execOff}`, 'see the owner trust and owner state rows');
   else if (!execution.chains.length) warn('execution', 'on, but no chain enabled', 'set LEEWAY_EXECUTION_CHAINS=base-sepolia');
   else {
     const mains = execution.chains.filter((c) => !CHAINS[c].testnet);
     if (mains.length) warn('execution', `${execution.chains.join(', ')} · MAINNET enabled: ${mains.join(', ')}${noWallet}`, 'real funds move on mainnet; keep LEEWAY_EXECUTION_CHAINS=base-sepolia until your limits are proven');
     else ok('execution', `${execution.chains.join(', ')} (testnet only)${noWallet}`);
+  }
+  // what an MCP client starts Leeway with (DX walkthrough 1.10, F5): a doctor run in a shell has the shell's environment,
+  // not the client's, and the rows above describe the shell. The Leeway entries of the client configs setup knows are
+  // read (never written), merged with the same config file, and a setting that changes what the agent can do is named
+  // when the entry's value differs. `doctor --client <file>` runs doctor with that entry's env
+  if (env === process.env) {
+    let entries = [];
+    try { entries = clientEnvs(setupTargets({ project: process.cwd() })); } catch { entries = []; }
+    entries.push(...claudeCodeHere().map((x) => ({ client: x.client, file: x.file, entry: x.label, env: x.env, claudeJson: true })));
+    let values = {};
+    try { const r = cf?.file ? readConfigFile(cf.file) : null; if (r?.text != null && !r.errors.length) values = parseConfig(r.text, cf.file).values; } catch { values = {}; }
+    const shell = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('LEEWAY_')));
+    for (const c of entries) {
+      let mine;
+      try { const m = effectiveEnv(c.env, values); if (m.status.errors.length) continue; mine = m.env; } catch { continue; }
+      const diffs = [];
+      for (const k of CLIENT_DIFF_KEYS) {
+        const a = k === 'LEEWAY_EXECUTION_CHAINS' || k === 'LEEWAY_POLICY_FILE' ? String(shell[k] ?? (k === 'LEEWAY_EXECUTION_CHAINS' ? 'base-sepolia' : '')).trim() : readSetting(k, shell);
+        const b = k === 'LEEWAY_EXECUTION_CHAINS' || k === 'LEEWAY_POLICY_FILE' ? String(mine[k] ?? (k === 'LEEWAY_EXECUTION_CHAINS' ? 'base-sepolia' : '')).trim() : readSetting(k, mine);
+        const sa = typeof a === 'string' ? a || 'none' : showSetting(k, a), sb = typeof b === 'string' ? b || 'none' : showSetting(k, b);
+        if (sa !== sb) diffs.push({ k, here: sa, there: sb });
+      }
+      if (!diffs.length) continue;
+      const theirTools = readSetting('LEEWAY_PROFILE', mine);
+      const theirSigning = theirTools.errors?.length ? [] : theirTools.tools.filter((t) => SIGNING_TOOLS.includes(t));
+      const offThere = readSetting('LEEWAY_EXECUTION', mine) === false && theirSigning.length > 0;
+      const where = `"${c.entry}" in ${c.file}`;
+      warn('client config', `${where} starts Leeway with ${diffs.map((d) => `${d.k} ${d.there} (here: ${d.here})`).join(', ')}: the rows above describe the environment this doctor runs in, not that client's${!c.claudeJson ? '' : /\(local/.test(c.entry) ? `. Claude Code starts this entry, not the project's .mcp.json, when both name a server "${c.entry.split(' ')[0]}" (local scope comes first)` : `. Claude Code starts this entry in every project without a "${c.entry.split(' ')[0]}" server of its own`}${offThere ? `. With LEEWAY_EXECUTION off there, the agent sees ${theirSigning.join(', ')} and every call is refused` : ''}`, `${c.claudeJson ? `replace it: \`claude mcp remove ${c.entry.split(' ')[0]} -s ${/\(local/.test(c.entry) ? 'local' : 'user'}\`, then the \`claude mcp add\` line \`npx -y leeway-mcp setup\` prints` : `check what that client runs: \`leeway-mcp doctor --client ${c.file}\``}${offThere ? '; to let the agent pay, remove LEEWAY_EXECUTION=off from that entry (`npx -y leeway-mcp setup` asks to) and restart the client' : ''}`);
+    }
   }
   // no public Avalanche RPC answers eth_simulateV1 with state overrides: nothing leaving can be traced, the simulation's
   // verdict is REVIEW, and the executor parks every REVIEW for a human, so every transaction asks the owner, plain AVAX
@@ -873,11 +918,12 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const pk = ownerPublicKeyB64(), fp = ownerKeyFingerprint(pk);
     let entries = [];
     try { entries = clientPins(setupTargets({ project: process.cwd() })); } catch { entries = []; }
+    entries.push(...claudeCodeHere().map((x) => ({ client: x.client, file: x.file, entry: x.label, pin: x.pin, cc: true })));
     const where = (xs) => [...new Set(xs.map((x) => `"${x.entry}" in ${x.file}`))].join(', ');
     const same = entries.filter((x) => x.pin === pk), other = entries.filter((x) => x.pin && x.pin !== pk), none = entries.filter((x) => !x.pin);
     if (other.length) bad('owner key', `the key file ${ownerKeyFile} (${fp}) is not the key your MCP client config pins: ${where(other)} pins ${[...new Set(other.map((x) => { try { return ownerKeyFingerprint(x.pin); } catch { return 'an invalid key'; } }))].join(', ')}. A server that client starts trusts only its pin; this shell trusts the file`, 'if you did not replace the key file, something running as your OS user did: do not sign with it (docs/AGENT_PROOF.md). Compare with `leeway-mcp owner-key show` and the fingerprint setup showed you');
     else if (same.length && !none.length) ok('owner key', `pinned (LEEWAY_OWNER_PUBKEY) in ${where(same)} · ${fp}: the server that client starts trusts only that key. This shell's environment has no pin (it is not the client's), so this doctor read the key file ${ownerKeyFile}, which matches`);
-    else if (same.length) warn('owner key', `pinned in ${where(same)} · ${fp}, but not in ${where(none)}, and not in this shell's environment (this doctor read the key file ${ownerKeyFile})`, `run \`npx -y leeway-mcp setup\` again to pin it in the other entries too, or add LEEWAY_OWNER_PUBKEY=${pk} to their env`);
+    else if (same.length) warn('owner key', `pinned in ${where(same)} · ${fp}, but not in ${where(none)}, and not in this shell's environment (this doctor read the key file ${ownerKeyFile})`, `${none.some((x) => x.cc) ? 'setup does not write ~/.claude.json: replace a `claude mcp add` entry with `claude mcp remove <name> -s <scope>` and the `claude mcp add` line setup prints; for the others, ' : ''}run \`npx -y leeway-mcp setup\` again to pin it in the other entries too, or add LEEWAY_OWNER_PUBKEY=${pk} to their env`);
     else warn('owner key', `on, but not pinned: no MCP client config Leeway knows (${entries.length ? where(entries) : 'none found'}) and not this environment pins it. Trusted from ${ownerKeyFile}, which anything running as this OS user could replace (${fp})`, `run \`npx -y leeway-mcp setup\` in your own terminal to pin it (or set LEEWAY_OWNER_PUBKEY=${pk} in the MCP client config env)`);
   }
   // the opt-out with a chain that is not a testnet in LEEWAY_EXECUTION_CHAINS is a problem: anything running as this OS

@@ -82,7 +82,9 @@ export const execution = {
 execution.configured = execution.enabled;
 execution.offBy = null;
 /** Why a signing tool is refused with execution off: LEEWAY_EXECUTION=off, or the owner state in force. */
-export const executionOffText = () => (execution.offBy ? `execution is off: ${execution.offBy}` : 'execution is turned off (LEEWAY_EXECUTION=off)');
+// the refusal the agent relays to the owner: what turns signing on, not only that it is off (DX walkthrough 1.10, F1)
+export const EXECUTION_OFF_TEXT = 'execution is turned off (LEEWAY_EXECUTION=off): nothing can sign. To let the agent pay, the owner removes LEEWAY_EXECUTION=off from the env block of the Leeway entry in the MCP client config and restarts the client (`leeway-mcp doctor` shows the setting and what else is needed)';
+export const executionOffText = () => (execution.offBy ? `execution is off: ${execution.offBy}` : EXECUTION_OFF_TEXT);
 // The owner-key opt-out is for throwaway testnet setups (1.5.2, red team F4): with execution on a chain that is not a
 // testnet and no owner key, it stops the server and every command (doctor still runs and names it). Before, doctor
 // reported it and the server started anyway, so an agent that could edit the client config and restart the server got

@@ -18,7 +18,7 @@
     },
     "LEEWAY_PER_TX_LIMIT_USD": {
       "value": "10",
-      "why": "A charge above $10 is over the per-transaction limit and asks you; a budget session or grant you start can cover it."
+      "why": "A charge above $10 is over the per-transaction limit, and the micro-allowance never pays it. Every charge above the 25-cent micro-allowance asks you anyway (LEEWAY_REQUIRE_APPROVAL stays on); a budget session or grant you start can cover it."
     },
     "LEEWAY_DAILY_LIMIT_USD": {
       "value": "25",

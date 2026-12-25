@@ -24,12 +24,20 @@ These are not the policy-file templates of `leeway-mcp policy templates` ([POLIC
 | Template | For | In short |
 |---|---|---|
 | `read-only` | An agent that only reads (prices, scans, quotes, simulations) | Profile `readonly`, signing off, every limit $0. **Suggested for a first install.** |
-| `research-agent` | An agent that buys data from paid APIs over x402 | Profile `payments`; calls up to $0.05 pass, $1 a day of those; $0.50 per call asks; $3 a day; above $2 refused |
+| `research-agent` | An agent that buys data from paid APIs over x402 | Profile `payments`; calls up to $0.05 pass, $1 a day of those; every call above $0.05 asks (above $0.50 it is also over the per-call limit); $3 a day; above $2 refused |
 | `shopping-agent` | An agent that buys from a few merchants you name | Profile `payments`; asks for the merchant allowlist; every purchase asks; $20 per purchase, $40 a day; above $100 refused; first payments to new recipients parked |
-| `trading-bot` | An agent that trades through the guarded swap | A tool list with `execute_swap` and no transfers or x402; $20 per trade asks; the daily stop at $50; above $200 refused; 12 trades an hour; radar pause; companions for slippage caps and a gateway preset |
-| `devops-agent` | An agent that pays cloud and API usage, and may loop | Profile `payments`; asks for a daily budget per provider; charges up to $0.25 pass; $10 per charge asks; $25 a day; above $50 refused; velocity limits; radar pause |
+| `trading-bot` | An agent that trades through the guarded swap | A tool list with `execute_swap` and no transfers or x402; trades up to $1 pass (Leeway's default micro-allowance), every trade above $1 asks (above $20 it is also over the per-trade limit); $50 a day; above $200 refused; 12 trades an hour; radar pause; companions for slippage caps and a gateway preset |
+| `devops-agent` | An agent that pays cloud and API usage, and may loop | Profile `payments`; asks for a daily budget per provider; charges up to $0.25 pass, every charge above $0.25 asks (above $10 it is also over the per-charge limit); $25 a day; above $50 refused; velocity limits; radar pause |
 
 `leeway-mcp template show <name>` prints each setting with its reason. The files are in `server/src/agent-templates/`.
+
+**In every template, each spend above the micro-allowance asks you.** No template turns off Leeway's approval rule
+(`LEEWAY_REQUIRE_APPROVAL`, on by default): a config file can only turn it on. A spend up to the micro-allowance
+passes on its own (within the micro daily cap and the velocity limits); every spend above it asks you, unless a grant,
+budget session or intent mandate you started covers it. The per-transaction and daily limits never let a spend through
+on their own: they bound what the micro-allowance pays and what a grant, session or mandate can cover, and a spend
+above them says so in its reasons. Letting spends up to the per-transaction limit pass without asking is the owner's
+choice, in the MCP client config env (see "What no template does").
 
 ### read-only
 
@@ -50,7 +58,7 @@ Companion: the `read-only-research` policy template (refuses every spend by rule
 | `LEEWAY_PROFILE` | `payments` | `x402_pay` and the status tools; no `send_transaction`, `execute_swap` or `revoke_allowance` |
 | `LEEWAY_MICRO_ALLOWANCE_USD` | `0.05` | A call up to 5 cents is paid without asking; above it, you approve |
 | `LEEWAY_MICRO_DAILY_USD` | `1` | At most $1 a UTC day of those |
-| `LEEWAY_PER_TX_LIMIT_USD` | `0.5` | Above 50 cents asks (a grant or budget session you start can cover it) |
+| `LEEWAY_PER_TX_LIMIT_USD` | `0.5` | Above 50 cents a call is over the per-transaction limit; every call above the 5-cent micro-allowance asks you anyway (a grant or budget session you start can cover it) |
 | `LEEWAY_DAILY_LIMIT_USD` | `3` | $3 a UTC day; the grant, session and mandate caps follow it |
 | `LEEWAY_HARD_CAP_USD` | `2` | Above $2 refused outright: a research call never costs that much |
 | `LEEWAY_GRANT_MAX_HOURS`, `LEEWAY_SESSION_MAX_HOURS` | `8` | A grant or budget session lasts a working day at most |
@@ -86,8 +94,8 @@ those entries, and the allowlist still applies. The plan row says which case you
 | Setting | Value | Why |
 |---|---|---|
 | `LEEWAY_TOOLS` | the read-only tools, `execute_swap`, `revoke_allowance`, `propose_intent`, wallet and approval status | No `send_transaction` and no `x402_pay`: only the guarded swap moves money |
-| `LEEWAY_PER_TX_LIMIT_USD` | `20` | A trade above $20 asks (an intent mandate or grant can cover it) |
-| `LEEWAY_DAILY_LIMIT_USD` | `50` | The daily stop: past $50 of trades in a UTC day, every trade asks, unless a grant or mandate you gave covers it |
+| `LEEWAY_PER_TX_LIMIT_USD` | `20` | Above $20 a trade is over the per-transaction limit. Every trade above the $1 micro-allowance asks you anyway; an intent mandate or grant you give can cover it |
+| `LEEWAY_DAILY_LIMIT_USD` | `50` | The daily budget: past $50 of trades in a UTC day not even a $1 trade passes on its own, and a grant or mandate covers no more than this limit allows |
 | `LEEWAY_HARD_CAP_USD` | `200` | Above $200 refused outright |
 | `LEEWAY_MAX_TX_PER_HOUR` | `12` | A runaway loop surfaces to you |
 | `LEEWAY_NEW_RECIPIENT` | `approve` | No new payees without your approval, if the tool list is ever widened; the guarded swap names no recipient |
@@ -114,7 +122,7 @@ Not covered: a stop on profit and loss. Leeway counts what is spent or sold, not
 | `LEEWAY_COUNTERPARTY_LIMITS` | asked (`--providers host=USD,...`, optional) | Each provider gets a daily budget; a payment above what is left of it asks |
 | `LEEWAY_MICRO_ALLOWANCE_USD` | `0.25` | A charge up to 25 cents passes |
 | `LEEWAY_MICRO_DAILY_USD` | `2` | At most $2 a UTC day of those |
-| `LEEWAY_PER_TX_LIMIT_USD` | `10` | Above $10 asks |
+| `LEEWAY_PER_TX_LIMIT_USD` | `10` | Above $10 a charge is over the per-transaction limit; every charge above the 25-cent micro-allowance asks you anyway (a budget session or grant can cover it) |
 | `LEEWAY_DAILY_LIMIT_USD` | `25` | $25 a UTC day |
 | `LEEWAY_HARD_CAP_USD` | `50` | Above $50 refused outright |
 | `LEEWAY_MAX_TX_PER_HOUR`, `LEEWAY_MAX_MICRO_PER_HOUR` | `10`, `6` | A retry loop surfaces to you |
@@ -126,6 +134,10 @@ Companion (optional): the `x402-api-consumer` policy template.
 
 ### What no template does
 
+- **Turn off the approval rule.** `LEEWAY_REQUIRE_APPROVAL` stays on: every spend above the micro-allowance asks you
+  unless a grant, budget session or intent mandate covers it. A config file can only turn it on. If you want spends up
+  to the per-transaction limit to pass without asking, set `LEEWAY_REQUIRE_APPROVAL=false` in the MCP client config env
+  yourself; once Leeway has started, that change is held until you confirm it with your owner key.
 - **Add a chain.** A config file can only narrow `LEEWAY_EXECUTION_CHAINS` (`base-sepolia` by default). To sign on Base
   or another mainnet, add the chain to the MCP client config env yourself. Once Leeway has started, that change is held
   until you confirm it with your owner key.
