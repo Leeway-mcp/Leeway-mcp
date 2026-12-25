@@ -239,6 +239,8 @@
 @media (prefers-reduced-motion: reduce) {
   .scr-policy *, .scr-policy *::before, .scr-policy *::after { animation: none !important; transition: none !important; }
 }
+/* the way to the Policy Lab (screens/lab) */
+.scr-policy .pb-lab { width: 100%; margin-top: 12px; }
 
 /* ── design pass (DIRECTION.md) ── controls are neutral (the chosen tab, segment or pick is lit ink); gold is the
    switch that is on and the one primary button; labels in sentence case; titles and figures in Instrument Sans. */

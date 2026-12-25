@@ -54,6 +54,8 @@ export function excludedBy(rel) {
     if (dirs.includes('test')) return 'app/**/test/';
     if (dirs.includes('dev')) return 'app/**/dev/';
     if (/^dev\.(?:html|js|mjs|css)$/.test(base)) return 'app/**/dev.{html,js,css}';
+    // a package.json under app/ only tells Node (the tests) that the .js files are modules; the browser never reads it
+    if (base === 'package.json') return 'app/**/package.json';
   }
   if (/\.(?:test|smoke|browser)\.mjs$/.test(base)) return '*.test/.smoke/.browser.mjs';
   if (/\.fixture\./.test(base)) return '*.fixture.*';

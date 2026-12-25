@@ -22,7 +22,7 @@ const site = (files) => {
 test('rules: tests, dev folders and pages, test/smoke/browser files, fixtures and build inputs are left out', () => {
   for (const rel of ['app/core/test/a.mjs', 'app/screens/island/test/dev.html', 'app/core/sound/dev/index.html', 'app/dev/index.html',
     'app/screens/daily/dev.html', 'app/screens/check/dev.js', 'x/y.test.mjs', 'app/z.smoke.mjs', 'app/core/q.browser.mjs', 'app/a.fixture.json',
-    'app/engine/build.mjs', 'app/engine/stubs/otel.js', 'app/screens/verify/build.mjs', 'app/screens/verify/stubs/verified.js']) assert.ok(excludedBy(rel), rel);
+    'app/engine/build.mjs', 'app/engine/stubs/otel.js', 'app/screens/verify/build.mjs', 'app/screens/verify/stubs/verified.js', 'app/engine/package.json', 'app/screens/lab/package.json']) assert.ok(excludedBy(rel), rel);
   for (const rel of ['index.html', 'app/main.js', 'app/engine/leeway-engine.js', 'app/screens/verify/ledger-tools.js', 'app/core/sound/index.js',
     'app/screens/allowances/wallet/index.html', 'app/screens/allowances/wallet/wallet.js', 'docs/img/npm-test.jpg', 'developers.html', 'devs.css', 'bounties/demo/latest.json']) assert.equal(excludedBy(rel), null, rel);
 });

@@ -166,6 +166,7 @@ export function mount(root, ctx = {}) {
       h('button.pb-btn.pb-btn--gold', { attrs: { type: 'button' }, data: { go: 'sim' }, on: { click: () => setTab('sim') } }, [icon('play'), h('span', { text: 'Simulate a day' })]),
       h('button.pb-btn', { attrs: { type: 'button' }, data: { go: 'export' }, on: { click: () => setTab('export') } }, [icon('export'), h('span', { text: 'Export' })]),
     ]));
+    body.append(labButton());
     body.append(h('p.pb-foot', {}, [h('button.pb-link', { attrs: { type: 'button' }, data: { act: 'defaults' }, text: 'Back to Leeway\u2019s defaults', on: { click: () => change(defaultSetup(), { keepCards: true }) } })]));
   }
   function presetRail(list) {
@@ -448,6 +449,7 @@ export function mount(root, ctx = {}) {
         if (doc && exportTab !== 'env') body.append(pathEditor());
       }
     }
+    body.append(labButton());
     body.append(qrCard());
     body.append(h('ul.pb-notes', {}, [
       h('li', { text: 'Run npx -y leeway-mcp setup yourself first: it creates your owner key and pins it in your client configs. The simulator assumes an owner key and a Telegram owner chat.' }),
@@ -455,6 +457,11 @@ export function mount(root, ctx = {}) {
       setup.env.LEEWAY_RADAR_PAUSE_ON ? h('li', { text: 'The radar pause rules are enforced by the server\u2019s spend radar; the simulator does not run it.' }) : null,
       setup.team ? h('li', { text: 'Team approvals (the quorum) and per-agent budgets need a roster and multi-agent mode; the simulator runs one owner and one agent.' }) : null,
     ]));
+  }
+  // Policy Lab (screens/lab): this setup replayed over the owner's own ledger, by the same share token
+  function labButton() {
+    const go = () => { const to = `#/lab/${shareToken(setup)}`; haptic('light'); if (typeof ctx.nav !== 'function' || ctx.nav(to) === false) location.hash = to; };
+    return h('button.pb-btn.pb-lab', { attrs: { type: 'button' }, data: { go: 'lab' }, on: { click: go } }, [icon('play'), h('span', { text: 'Test this policy on my history' })]);
   }
   function pathEditor() {
     return h('div.pb-field', { data: { key: 'policyPath' } }, [

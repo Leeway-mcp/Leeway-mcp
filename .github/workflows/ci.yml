@@ -190,6 +190,12 @@ jobs:
           node site/app/screens/verify/test/css.test.mjs
           node site/app/screens/verify/test/parity.test.mjs --seeds 3
           node site/app/screens/merchants/test/model.test.mjs
+      - name: "Mini App Policy Lab (offline: whole ledgers replayed on the browser bundle give the recorded decisions and server/src's byte for byte, the Lab names server/src's rules, its figures add up)"
+        run: |
+          node site/app/engine/build.mjs --check
+          node site/app/engine/test/replay.test.mjs --random 10
+          node site/app/screens/lab/test/rules.test.mjs
+          node site/app/screens/lab/test/model.test.mjs
       - name: Extension package validates
         run: node extension/scripts/pack.mjs
   policy-check-pinned-engine:

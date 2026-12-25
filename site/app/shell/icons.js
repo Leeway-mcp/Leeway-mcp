@@ -39,6 +39,8 @@ export const ICONS = Object.freeze({
   chart: P('<path d="M4 20h16"/><path d="M7 16v-5"/><path d="M12 16V7"/><path d="M17 16v-3"/>'),
   stop: P('<path d="M8.5 3.5h7l5 5v7l-5 5h-7l-5-5v-7Z"/><path d="M9 12h6"/>'),
   store: P('<path d="M4 9.5 5.5 4h13L20 9.5"/><path d="M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0"/><path d="M5.5 12v8h13v-8"/><path d="M10 20v-4.5h4V20"/>'),
+  // Policy Lab (screens/lab): a flask, the same paths as the screen's meta.iconPaths
+  flask: P('<path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/><path d="M7.5 15h9"/>'),
   seal: P('<path d="M12 3 14 5.2l3-.4.6 3 2.6 1.6-1.3 2.6 1.3 2.6-2.6 1.6-.6 3-3-.4L12 21l-2-2.2-3 .4-.6-3-2.6-1.6L5.1 12 3.8 9.4l2.6-1.6.6-3 3 .4Z"/><path d="m9 12 2 2 4-4"/>'),
   x: P('<path d="M7 7l10 10"/><path d="M17 7 7 17"/>'),
   bang: P('<path d="M12 6v8"/><path d="M12 18v.1"/>'),
