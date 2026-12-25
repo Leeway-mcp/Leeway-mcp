@@ -2,7 +2,8 @@
 // on a free tightening, and every record an older version writes or signs keeps it on. Pure folds over hand-built records
 // with a throwaway ed25519 owner key, then the same records folded by an older version (LEEWAY_TEST_OLDER_110: a folder
 // with a 1.10 server's src/ and node_modules; skipped without), which must take the same records, end on the same owner
-// state head, and carry the setting (it does not enforce it) instead of dropping it. Offline, scratch HOME.
+// state head, and carry the setting (it does not enforce it) instead of dropping it. With it, F-1 end to end too: server
+// starts of this version and a confirmation with the older version's CLI code (red team 1.11 owner state). Offline, scratch HOME.
 import { pathToFileURL } from 'node:url';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -144,6 +145,82 @@ const corpus = {};
   corpus['opt-out, turned off (unprotected)'] = [a, u];
 }
 
+{
+  // red team 1.11 owner state, F-1: Leeway never writes `allowlistParties: false` (a state holds the field only when on),
+  // but a held record needs no proof, so an agent can append one carrying it with a bait change. A confirmation an older
+  // version signs (it cannot show the switch) never turns it off: an explicit `false` is inherited like a missing field,
+  // unless a v4 proof names the switch. The record is still taken with its own hash (the same head for every version)
+  const a = anchorOf(ON), f0 = O.fold([a]);
+  const bait = { ...st(25, true), limits: { ...st(25, true).limits, allowlistParties: false } };
+  const h = heldRec(f0, bait, '00112233445566f1');
+  const f10 = O.fold([a, h, conf110(h)]);
+  check('F-1: an explicit `false` in a held record confirmed by 1.10 (sig3 only): the bait applies, the switch stays on, the record\'s own hash', f10.ignored.length === 0 && ap(f10) && f10.accepted.limits.dailyLimitUsd === 25 && f10.acceptedHash === h.to && /kept: limits\.allowlistParties/.test(f10.history.at(-1).how), { ignored: f10.ignored.map((x) => x.why), how: f10.history.at(-1)?.how });
+  const h3 = heldRec(f0, bait, '00112233445566f2', LEGACY);
+  const f3 = O.fold([a, h3, conf110(h3)]);
+  check('F-1: ... the same with a 1.10-shaped held record (`knows` the TTL only)', f3.ignored.length === 0 && ap(f3) && f3.accepted.limits.dailyLimitUsd === 25);
+  const h2 = heldRec(f0, bait, '00112233445566f3', undefined);
+  delete h2.knows;
+  const c2 = { v: 1, at: '2026-12-25T00:03:00Z', kind: 'confirmed', change: h2.change, nonce: h2.nonce, from: h2.from, to: h2.to, state: h2.state, via: 'owner', by: 'cli', proof: { via: 'owner', sig: sign(O.changePayload(h2, 'confirm', 2)) } };
+  const f2 = O.fold([a, h2, c2]);
+  check('F-1: ... and with a 1.5.x-shaped record and v2 decision (no `knows`)', f2.ignored.length === 0 && ap(f2) && f2.accepted.limits.dailyLimitUsd === 25, f2.ignored.map((x) => x.why));
+  const strip = { ...conf111(h), proof: { ...conf111(h).proof, sig4: undefined } };
+  const fs4 = O.fold([a, h, strip]);
+  check('F-1: ... and with a 1.11 decision whose sig4 was stripped', fs4.ignored.length === 0 && ap(fs4) && fs4.accepted.limits.dailyLimitUsd === 25);
+  const f11 = O.fold([a, h, conf111(h)]);
+  check('F-1: confirmed by this version (v4 names the switch, the owner was shown "on -> off"): off applies', f11.ignored.length === 0 && !ap(f11) && f11.accepted.limits.dailyLimitUsd === 25 && h.items.includes(ITEM), { ignored: f11.ignored.map((x) => x.why), items: h.items });
+  const wrong = { ...st(25, true), limits: { ...st(25, true).limits, allowlistParties: 0 } };
+  const hw = heldRec(f0, wrong, '00112233445566f4');
+  const fw0 = O.fold([a, hw, conf110(hw)]);
+  check('F-1: a value Leeway never writes (0) reads as on and is never set aside', fw0.ignored.length === 0 && ap(fw0));
+  corpus['F-1: explicit false, confirmed by 1.10'] = [a, h, conf110(h)];
+  corpus['F-1: explicit false (1.10-shaped held record), confirmed by 1.10'] = [a, h3, conf110(h3)];
+  corpus['F-1: explicit false, v2 decision'] = [a, h2, c2];
+  corpus['F-1: explicit false, 1.11 decision with sig4 stripped'] = [a, h, strip];
+  corpus['F-1: explicit false, confirmed by 1.11'] = [a, h, conf111(h)];
+}
+{
+  // red team 1.11 owner state, F-2: after an older start (the F7 warning), only a confirmation whose v4 proof binds the
+  // switch (made by 1.11) clears it; one an older version made, with the switch carried explicitly on, does not
+  const a = anchorOf(ON), f0 = O.fold([a]);
+  const t10 = rec('tightened', f0.acceptedHash, st(40, false), LEGACY);
+  const f10 = O.fold([a, t10]);
+  const h = heldRec(f10, st(45, true), '00112233445566e1');
+  const fo = O.fold([a, t10, h, conf110(h)]);
+  check('F-2: a confirmation by 1.10 of a change that carries the switch on (nothing inherited) does not clear the older-start warning', fo.ignored.length === 0 && ap(fo) && fo.accepted.limits.dailyLimitUsd === 45 && /^confirmed \(owner key\)/.test(fo.history.at(-1).how) && O.olderUnenforcedAt(fo) === t10.at, { how: fo.history.at(-1)?.how, at: O.olderUnenforcedAt(fo) });
+  const s4 = { ...conf111(h), proof: { ...conf111(h).proof, sig4: undefined } };
+  check('F-2: ... nor does a 1.11 decision with sig4 stripped', O.olderUnenforcedAt(O.fold([a, t10, h, s4])) === t10.at);
+  const fn = O.fold([a, t10, h, conf111(h)]);
+  check('F-2: a confirmation by this version (sig4 binds the switch) clears it, and its history entry says what it proves', O.olderUnenforcedAt(fn) === null && Array.isArray(fn.history.at(-1).proves) && fn.history.at(-1).proves.includes('limits.allowlistParties'), fn.history.at(-1));
+}
+{
+  // the other 1.11 owner-state field a held record can carry explicitly: the circuit breaker (limits.breaker). A value that
+  // is not a valid breaker sets the record aside (fails closed); a valid looser one confirmed by 1.10 is kept no looser
+  const BRK = { on: true, outflowPct: 50, outflowUsd: null, outflowMin: 15, denials: 5, denialsMin: 10, newPayees: 3, newPayeesMin: 60, failedPayments: 3, failedPaymentsMin: 30, signals: ['outflow', 'denials', 'new_payees', 'failed_payments'] };
+  const withBr = (s, br) => ({ ...s, limits: { ...s.limits, breaker: br } });
+  const a = anchorOf(withBr(ON, BRK)), f0 = O.fold([a]);
+  const brOk = f0.ignored.length === 0 && f0.accepted.limits.breaker;
+  check('breaker: the anchor with the breaker on is taken', Boolean(brOk), f0.ignored.map((x) => x.why));
+  if (brOk) {
+    [false, null, true, 0, 'off', [], {}].forEach((v, i) => {
+      const hb = heldRec(f0, withBr(st(25, true), v), `00112233445566c${i}`);
+      const fb = O.fold([a, hb, conf110(hb)]);
+      check(`breaker: an explicit ${JSON.stringify(v)} in a held record confirmed by 1.10: set aside (fails closed), the breaker stays on`, fb.accepted.limits.breaker?.denials === 5 && fb.accepted.limits.dailyLimitUsd === 50 && fb.ignored.length >= 1, { ignored: fb.ignored.map((x) => x.why), br: fb.accepted.limits.breaker });
+    });
+    const loose = withBr(st(25, true), { ...f0.accepted.limits.breaker, denials: 50 });
+    const hl = heldRec(f0, loose, '00112233445566d9');
+    const fl = O.fold([a, hl, conf110(hl)]);
+    check('breaker: a valid looser breaker confirmed by 1.10 (no sigBreaker): taken, the breaker kept no looser (keepBreaker)', fl.ignored.length === 0 && fl.accepted.limits.breaker?.denials === 5 && fl.accepted.limits.dailyLimitUsd === 25 && fl.acceptedHash === hl.to, { ignored: fl.ignored.map((x) => x.why), br: fl.accepted.limits.breaker });
+    corpus['breaker: a looser breaker, confirmed by 1.10'] = [a, hl, conf110(hl)];
+  }
+}
+{
+  // red team 1.11 owner state, Q2: the default advice for a held change names this version's CLI (an older CLI cannot
+  // show the 1.11 settings), from package.json, so it is right after the release bump without an edit
+  const version = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')).version;
+  const adv = O.heldAdvice({ change: 'C0FFEE0000000000A', items: ['LEEWAY_DAILY_LIMIT_USD 50 -> 100'] });
+  check(`Q2: the default confirm advice names \`npx -y leeway-mcp@${version} owner-key confirm <id>\``, adv.includes(`\`npx -y leeway-mcp@${version} owner-key confirm C0FFEE0000000000A\``), adv);
+}
+
 // 3. an older version (1.10) reading these records: the same records taken, the same head, the switch carried
 if (!OO) console.log('- older version not given (LEEWAY_TEST_OLDER_110): the cross-version folds are skipped');
 else {
@@ -155,8 +232,84 @@ else {
     // the older version does not enforce the switch, but carries it in the state it accepted (never off where this version
     // reads on), so its records never drop it from the chain; where this version turned it off with a decision the older
     // one cannot read in full, the older one keeps it on
-    check(`${v} on "${name}": the switch is carried (on wherever this version reads on)`, !ap(n) || O.flagOn(o.accepted.limits, 'allowlistParties'), o.accepted.limits);
+    // (F-1: a record that itself holds `false` is carried as it is by the older version, which does not read the field;
+    // this version keeps the switch on, and on every record an older version writes after it: checked below)
+    if (!name.startsWith('F-1: explicit false') || /confirmed by 1\.11$/.test(name)) check(`${v} on "${name}": the switch is carried (on wherever this version reads on)`, !ap(n) || O.flagOn(o.accepted.limits, 'allowlistParties'), o.accepted.limits);
+    else {
+      // the older version's next record (a tightening from the state it accepted, `false` included): this version keeps it on
+      const next = { ...o.accepted, limits: { ...o.accepted.limits, dailyLimitUsd: 20 } };
+      const t = rec('tightened', o.acceptedHash, next, LEGACY, { at: '2026-12-25T00:09:00Z' });
+      const n2 = O.fold([...recs, t]), o2 = OO.fold([...recs, t]);
+      check(`${v} on "${name}": the older version carries the record's \`false\`, and its next record keeps the switch on here, on the same head`, ap(n) && ap(n2) && n2.ignored.length === 0 && n2.accepted.limits.dailyLimitUsd === 20 && n2.head === o2.head, { n2: n2.ignored.map((x) => x.why), ap: ap(n2) });
+    }
   }
+}
+
+// 4. F-1 end to end (red team 1.11 owner state, poc-flagfalse): server starts of this version, a held record the agent
+// appends with `allowlistParties: false` and a bait daily-limit raise, the owner's confirmation with the OLDER version's
+// CLI code (its decideChange, as `owner-key confirm` runs it: it shows only the bait), then the next start of this
+// version: the switch stays on, and this version and the older one fold the file to the same head. Children, each in its
+// own scratch HOME under ROOT, without any LEEWAY_* of the caller
+if (!OLDER) console.log('- F-1 end to end with the older CLI: skipped (set LEEWAY_TEST_OLDER_110)');
+else {
+  const { spawnSync } = await import('node:child_process');
+  const SRC = path.resolve('src'), OSRC = path.join(OLDER, 'src');
+  const PASS = 'allowlist parties ownerstate test passphrase';
+  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_')));
+  const script = (X, env, code, src = SRC) => {
+    const f = path.join(X.h, `s${crypto.randomBytes(4).toString('hex')}.mjs`);
+    fs.writeFileSync(f, code.replaceAll('SRC/', pathToFileURL(src).href + '/'));
+    const r = spawnSync(process.execPath, [f], { env, encoding: 'utf8', timeout: 120000, cwd: path.dirname(src) });
+    try { return JSON.parse(r.stdout.trim().split('\n').at(-1)); } catch { return { error: `${r.stdout}${r.stderr}`.slice(-1500) }; }
+  };
+  const homeOf = (name) => {
+    const h = path.join(ROOT, `e2e-${name}`);
+    for (const d of ['AppData/Local', 'AppData/Roaming', 'tmp']) fs.mkdirSync(path.join(h, d), { recursive: true });
+    const cfg = path.join(h, 'config.env'), tmp = path.join(h, 'tmp');
+    const env = { ...base, HOME: h, USERPROFILE: h, APPDATA: path.join(h, 'AppData', 'Roaming'), LOCALAPPDATA: path.join(h, 'AppData', 'Local'), TEMP: tmp, TMP: tmp, TMPDIR: tmp, LEEWAY_CONFIG: cfg, LEEWAY_EXECUTION: 'off', LEEWAY_RADAR: 'off', LEEWAY_SANCTIONS: 'off', LEEWAY_MALICIOUS_LIST: 'off' };
+    const X = { h, cfg, file: path.join(h, '.leeway-mcp', 'ledger.owner.jsonl') };
+    const keyFile = path.join(h, 'keys', 'owner-key.json');
+    const k = script(X, env, `import { initOwnerKey } from 'SRC/owner.js'; console.log(JSON.stringify(initOwnerKey(${JSON.stringify(PASS)}, ${JSON.stringify(keyFile)})));`);
+    X.env = { ...env, LEEWAY_OWNER_KEY_FILE: keyFile, LEEWAY_OWNER_PUBKEY: k.publicKey };
+    return X;
+  };
+  // a server start as far as the owner state goes (index.js commitOwnerState)
+  const start = (X) => script(X, X.env, `import 'SRC/load-config.js'; import { evaluateOwnerState } from 'SRC/ownerstate.js'; import { applyOwnerStateWithTrust, recordLimitsInForce, probationEffective, markSeen } from 'SRC/ownertrust.js'; import { breakerConfig } from 'SRC/breaker.js'; import { policy } from 'SRC/policy.js';
+    const before = evaluateOwnerState()?.recorded?.head ?? null; const ev = evaluateOwnerState({ write: true }); try { markSeen(before); } catch {}
+    const tr = applyOwnerStateWithTrust(ev); try { recordLimitsInForce(probationEffective(tr, ev)); } catch {}
+    console.log(JSON.stringify({ flag: policy.allowlistParties === true, daily: policy.dailyLimitUsd, breaker: breakerConfig.enabled === true, denials: breakerConfig.denials ?? null, held: ev.held.length }));`);
+  const forge = (X, mut) => script(X, X.env, `const O = await import('SRC/ownerstate.js'); const fs = await import('node:fs'); const crypto = await import('node:crypto');
+    const file = ${JSON.stringify(X.file)}; const f = O.fold(O.readRecords(file).records);
+    const s = JSON.parse(JSON.stringify(f.accepted)); (${mut})(s.limits);
+    const to = O.stateHash(s); const r = { v: 1, at: new Date().toISOString(), kind: 'held', change: O.changeId(f.acceptedHash, to), nonce: crypto.randomBytes(8).toString('hex'), base: f.head, from: f.acceptedHash, to, state: s, knows: O.KNOWS, items: ['LEEWAY_DAILY_LIMIT_USD 20 -> 25'] };
+    fs.appendFileSync(file, JSON.stringify(r) + '\\n'); console.log(JSON.stringify({ change: r.change }));`);
+  // the owner confirms with the CLI code of tree `src`: what it lists before the passphrase, then decideChange
+  const confirm = (X, id, src) => script(X, X.env, `import 'SRC/load-config.js'; const O = await import('SRC/ownerstate.js'); const W = await import('SRC/owner.js');
+    const ev = O.evaluateOwnerState(); const shown = O.heldChange(ev, ${JSON.stringify(id)}).items;
+    let res; try { res = O.decideChange(${JSON.stringify(id)}, { signer: W.unlockOwnerKey(${JSON.stringify(PASS)}, process.env.LEEWAY_OWNER_KEY_FILE), ev }); res = { ok: true }; } catch (e) { res = { error: e.message }; }
+    console.log(JSON.stringify({ shown, res }));`, src);
+  const headAt = (X, src) => script(X, X.env, `const O = await import('SRC/ownerstate.js'); const f = O.fold(O.readRecords(${JSON.stringify(X.file)}).records); console.log(JSON.stringify({ head: f.head, ignored: f.ignored.length }));`, src);
+  const CFG = 'LEEWAY_ALLOWLIST_PARTIES=on\nLEEWAY_BREAKER=on\nLEEWAY_BREAKER_DENIALS=5\nLEEWAY_DAILY_LIMIT_USD=20\n';
+  const scenario = (name, mut, src, agentCfg = 'LEEWAY_BREAKER=on\nLEEWAY_BREAKER_DENIALS=5\nLEEWAY_DAILY_LIMIT_USD=25\n') => {
+    const X = homeOf(name);
+    fs.writeFileSync(X.cfg, CFG);
+    start(X); const s0 = start(X);
+    const fg = forge(X, mut);
+    const c = confirm(X, fg.change, src);
+    fs.writeFileSync(X.cfg, agentCfg); // the agent's settings for the next start: the switch not set, daily 25
+    const s1 = start(X);
+    return { s0, fg, c, s1, heads: [headAt(X, SRC), headAt(X, OSRC)] };
+  };
+  const v = `older ${JSON.parse(fs.readFileSync(path.join(OLDER, 'package.json'), 'utf8')).version}`;
+  const sameHead = (r) => r.heads[0].head && r.heads[0].head === r.heads[1].head && r.heads[0].ignored === r.heads[1].ignored;
+  const A = scenario('a', '(l) => { l.dailyLimitUsd = 25; l.allowlistParties = false; }', OSRC);
+  check(`F-1 e2e: the ${v} CLI shows only the bait and confirms it`, A.s0.flag === true && A.c.res?.ok === true && !(A.c.shown ?? []).some((i) => /ALLOWLIST_PARTIES/.test(i)), A.c);
+  check(`F-1 e2e: after that confirmation the next start of this version keeps the switch on (the bait applies)`, A.s1.flag === true && A.s1.daily === 25, A.s1);
+  check(`F-1 e2e: this version and ${v} fold the file to the same head`, sameHead(A), A.heads);
+  const E = scenario('e', '(l) => { l.dailyLimitUsd = 25; l.breaker = { ...l.breaker, denials: 50 }; }', OSRC, 'LEEWAY_ALLOWLIST_PARTIES=on\nLEEWAY_BREAKER=on\nLEEWAY_BREAKER_DENIALS=50\nLEEWAY_DAILY_LIMIT_USD=25\n');
+  check(`F-1 e2e (breaker): a looser breaker in the bait, confirmed with the ${v} CLI: the breaker is kept at 5 denials, same head`, E.c.res?.ok === true && E.s1.breaker === true && E.s1.denials === 5 && E.s1.flag === true && sameHead(E), { c: E.c, s1: E.s1, heads: E.heads });
+  const F = scenario('f', '(l) => { l.dailyLimitUsd = 25; l.allowlistParties = false; }', SRC);
+  check('F-1 e2e (control): the CLI of this version shows "on -> off" before the passphrase, and its confirmation turns the switch off', (F.c.shown ?? []).includes(ITEM) && F.c.res?.ok === true && F.s1.flag === false && sameHead(F), { c: F.c, s1: F.s1, heads: F.heads });
 }
 
 fs.rmSync(ROOT, { recursive: true, force: true });

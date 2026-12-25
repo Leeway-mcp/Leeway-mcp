@@ -92,7 +92,10 @@ export const flagOn = (l, k) => Boolean(l && typeof l === 'object' && Object.has
 // 1.11: `limits.breaker` too (the circuit breaker, held only while on: a record of this version without it has it off),
 // and the 1.11 switches (FLAGS). The v3 decision signature binds only the fields 1.6.0 to 1.10 know (KNOWS_V3, the same
 // as LEGACY_KNOWS), so those versions still verify a decision this version writes; v4 binds every field of `knows`
-// (decisionKnows), and the breaker is also bound by its own signature (breakerPayload)
+// (decisionKnows). The circuit breaker's proof is its own signature (breakerPayload, proof.sigBreaker: v4-shaped, it binds
+// the held record and its `knows`): a looser breaker that is still on is taken with a valid one alone (keepBreaker), and
+// sig4 matters only for removing the breaker entirely, as a missing field is inherited unless a v4 proves it (inheritMissing;
+// red team 1.11 owner state, F-3)
 export const KNOWS_V3 = Object.keys(HIGHER).map((k) => `limits.${k}`);
 export const KNOWS = [...[...Object.keys(HIGHER), ...Object.keys(FLAGS)].map((k) => `limits.${k}`), 'limits.breaker'];
 // what 1.6.0 to 1.10 name in `knows` (their KNOWS): a decision they sign binds only these (decisionKnows)
@@ -392,6 +395,12 @@ function proofOk(acc, payload, proof, tgNow) {
 //     the decision does not prove is inherited from the accepted state when it is read (inheritMissing), so a confirmation
 //     an older version signed never loosens a setting it cannot show (a 1.11 switch stays on)
 // (the circuit breaker, 1.11, is also checked by its own signature on a confirmation: breakerShownOk, keepBreaker)
+// Known, and kept as it is (red team 1.11 owner state, F-4): an edit to a genuine confirmation can make versions read it
+// differently, e.g. sig3 stripped (this version takes it with sig4, 1.6.0 to 1.10 need sig3 and set it aside) or `knows`
+// edited to a 1.11 field only (this version finds no v3 over the legacy fields and sets it aside; older versions take it
+// with v2). Neither goes past what the owner confirmed, and each needs a genuine owner confirmation first: the effect is a
+// split of the owner state heads between versions, which fails closed (a denial of service: the heads disagree, starts
+// warn, and the copies outside the state folder heal it unless the agent edits them too), never a loosening
 function decisionKnows(acc, h, r, decision, tgNow) {
   const k = knowsOf(r), p = r.proof && typeof r.proof === 'object' ? r.proof : null;
   if (!k.length) return proofOk(acc, changePayload(h, decision, 2), r.proof, tgNow) ? [] : null;
@@ -509,7 +518,13 @@ export function inheritMissing(acc, s, known = []) {
   for (const n of NESTED) {
     const a = acc[n], b = s[n];
     if (!a || typeof a !== 'object' || Array.isArray(a) || !b || typeof b !== 'object' || Array.isArray(b) || !(n in s)) continue;
-    const miss = Object.keys(a).filter((k) => !(k in b) && !(KNOWS.includes(`${n}.${k}`) && known.includes(`${n}.${k}`)));
+    // a 1.11 switch (FLAGS) that is on in `acc` and not on in the record is inherited, like a missing field, unless the
+    // record's proven `knows` names it: Leeway never writes an explicit `false` (a state holds the field only when on), so
+    // a held change carrying one, confirmed by an older version that cannot show the switch, never turns it off. The
+    // record is still taken with its own hash, so every version stays on the same head (red team 1.11 owner state, F-1).
+    // The circuit breaker needs no such rule: keepBreaker compares values, and any value that is not a valid breaker makes
+    // the record invalid here (set aside: fails closed)
+    const miss = Object.keys(a).filter((k) => (!(k in b) || (n === 'limits' && Object.hasOwn(FLAGS, k) && flagOn(a, k) && !flagOn(b, k))) && !(KNOWS.includes(`${n}.${k}`) && known.includes(`${n}.${k}`)));
     if (miss.length) { out[n] = { ...b, ...Object.fromEntries(miss.map((k) => [k, a[k]])) }; fields.push(...miss.map((k) => `${n}.${k}`)); }
   }
   return { state: fields.length ? out : s, fields };
@@ -548,7 +563,9 @@ export function fold(records, { tgNow = telegramIdentity(), onTake = null } = {}
   // `hash`: the hash the record wrote (`to`), which differs from stateHash(s) when fields were inherited (inheritMissing)
   // `key`: the owner key of the state taken (display only: `team sign` says which owner key of this history signed a roster;
   // nothing counts a roster signed with a key that is not the one in force)
-  const take = (r, s, how, hash = stateHash(s)) => { acc = s; accHash = hash; head = nextHead(head, r); heads.add(head); history.push({ at: r.at, how, hash: accHash, head, change: r.change ?? null, via: r.via ?? null, key: s?.owner?.mode === 'key' && typeof s.owner.key === 'string' ? s.owner.key : null }); if (onTake) onTake(r, s, how, head); };
+  // `proves` (a confirmation): the `knows` its proof binds (decisionKnows), so a reader can tell a 1.11 confirmation (v4,
+  // the 1.11 fields included) from one an older version signed (olderUnenforcedAt)
+  const take = (r, s, how, hash = stateHash(s), proves = null) => { acc = s; accHash = hash; head = nextHead(head, r); heads.add(head); history.push({ at: r.at, how, hash: accHash, head, change: r.change ?? null, via: r.via ?? null, key: s?.owner?.mode === 'key' && typeof s.owner.key === 'string' ? s.owner.key : null, ...(Array.isArray(proves) && { proves: [...proves] }) }); if (onTake) onTake(r, s, how, head); };
   let proven = null;
   const answers = (r) => { const h = heldByNonce.get(r.nonce); return h && h.change === r.change && h.from === r.from && h.to === r.to && h.base === head && h.from === accHash && !used.has(r.nonce) && !withdrawn.has(r.nonce) ? h : null; };
   for (const r of records) {
@@ -579,7 +596,7 @@ export function fold(records, { tgNow = telegramIdentity(), onTake = null } = {}
       const kb = breakerShownOk(acc, answers(r), r, tgNow) ? { state: k0.state, fields: [] } : keepBreaker(acc, k0.state);
       const k = { state: kb.state, fields: [...k0.fields, ...kb.fields] };
       const kept = k.fields.length ? ` (confirmed with an older version that cannot show it${kb.fields.length && r.proof.via === 'telegram' && acc.owner.mode === 'key' ? ', or in the Telegram owner chat while an owner key is anchored' : ''}; kept: ${k.fields.join(', ')})` : '';
-      used.add(r.nonce); take(r, k.state, `${howD(`confirmed (${r.proof.via === 'owner' ? 'owner key' : 'Telegram owner chat'})`)}${kept}`, r.to);
+      used.add(r.nonce); take(r, k.state, `${howD(`confirmed (${r.proof.via === 'owner' ? 'owner key' : 'Telegram owner chat'})`)}${kept}`, r.to, proven);
     }
     else ignored.push({ r, why: r.kind === 'confirmed' && used.has(r.nonce) ? 'a replayed confirmation' : `an unproven ${r.kind ?? 'record'}` });
   }
@@ -1335,7 +1352,8 @@ export function unpinnedCustomLedger(ev = null, e = env) {
 // switch, which this version keeps: "kept: limits.allowlistParties"), else null. The whole history is read, not only its
 // head: a record anything running as this OS user can append (a tightening needs no proof) must not hide it (red team
 // round 2, N4). What clears it: a later change confirmed on this version with the owner key or the Telegram owner chat
-// (a record only the owner can make), or an owner state started over (`owner-state reset`: a new history). With
+// (a record only the owner can make; its proof must bind limits.allowlistParties, which only a v4 signature of 1.11 does:
+// a confirmation an older CLI signed does not clear it, red team 1.11 owner state, F-2), or an owner state started over (`owner-state reset`: a new history). With
 // LEEWAY_UNKEYED_OWNER=agent-can-approve (`opt-out`: no owner proof exists, the agent is its own owner) any later record of
 // this version clears it, as nothing there is the owner's alone
 const OLDER_KEPT_AP = /^(?:tightened|adopted|unprotected|confirmed \([^)]*\)) \(read as an older version reads it; kept: [^)]*limits\.allowlistParties/;
@@ -1346,7 +1364,7 @@ export const olderUnenforcedAt = (f) => {
   for (const h of Array.isArray(f?.history) ? f.history : []) {
     const how = String(h?.how ?? '');
     if (OLDER_KEPT_AP.test(how)) at = String(h.at ?? '') || 'an unknown time';
-    else if (at !== null && !how.includes('read as an older version') && (optOut || OWNER_CONFIRMED.test(how))) at = null;
+    else if (at !== null && !how.includes('read as an older version') && (optOut || (OWNER_CONFIRMED.test(how) && Array.isArray(h.proves) && h.proves.includes('limits.allowlistParties')))) at = null;
   }
   return at;
 };
@@ -1369,7 +1387,9 @@ export function describe(s) {
 // nothing anchored can confirm a change: no owner key and no Telegram owner chat (a strict install without either)
 const noConfirmer = (acc) => acc.owner.mode !== 'key' && acc.telegram == null;
 const NO_CONFIRMER = (id) => `nothing on this install can confirm it (no owner key and no Telegram owner chat were anchored). If you made this change: run \`leeway-mcp owner-key init\` yourself (it is accepted as the first owner key, with a WARNING and a ledger entry), restart your MCP client, then confirm the change with \`leeway-mcp owner-key confirm <id>\` (\`owner-key changes\` lists it), or set the old value back (the next start with the anchored settings withdraws it); if you did not, something running as your OS user (the agent?) changed Leeway's settings (${id}): see docs/AGENT_PROOF.md`;
-const HOW_TO_CONFIRM = (id) => `if you made this change, confirm it with \`leeway-mcp owner-key confirm ${id}\` (your owner passphrase) or the button in the Telegram owner chat, then restart your MCP client; to undo it, set the old value back and restart (a start with the anchored settings withdraws it); if you did not make it, something running as your OS user (the agent?) changed Leeway's settings: see docs/AGENT_PROOF.md`;
+// the version that writes this advice (THIS_CLI, from package.json): an older CLI first on PATH cannot show every setting
+// of this version (red team 1.11 owner state, Q2), as for BREAKER_KEY and HOW_TO_CONFIRM_KEPT
+const HOW_TO_CONFIRM = (id) => `if you made this change, confirm it with \`${THIS_CLI} owner-key confirm ${id}\` (your owner passphrase) or the button in the Telegram owner chat, then restart your MCP client; to undo it, set the old value back and restart (a start with the anchored settings withdraws it); if you did not make it, something running as your OS user (the agent?) changed Leeway's settings: see docs/AGENT_PROOF.md`;
 // a change an older version's confirmation kept in part (the micro daily cap: keepUnshown): confirmed again with this
 // version, named exactly, since a \`leeway-mcp\` that resolves to 1.5.2 would keep it again at the next start (review r2, F3-2)
 const HOW_TO_CONFIRM_KEPT = (id) => `if you made this change, confirm it with this version: \`${THIS_CLI} owner-key confirm ${id}\` (your owner passphrase; an older version cannot show this setting, so its confirmation keeps it again) or the button in the Telegram owner chat, then restart your MCP client; to undo it, set the old value back and restart (a start with the anchored settings withdraws it); if you did not make it, something running as your OS user (the agent?) changed Leeway's settings: see docs/AGENT_PROOF.md`;
@@ -1509,6 +1529,37 @@ export function breakerProtection(ev) {
   else text = `off in the owner state: turning it on is recorded at the next server start (free), and from then on loosening it needs ${who}${tgOnly ? ` (${tgNote})` : ''}`;
   const protectedBy = bound ? 'probation' : anchoredOn ? (by === 'owner key' ? 'owner_key' : tgOnly ? 'telegram' : null) : null;
   return { protected: protectedBy === 'owner_key' || protectedBy === 'probation', protectedBy, anchoredOn, anchored, inForce, probation: Boolean(bound), by, held, text };
+}
+/**
+ * Who confirms turning a 1.11 switch (FLAGS, today LEEWAY_ALLOWLIST_PARTIES) off, for doctor and the Owner Console (red
+ * team 1.11 owner state, F-5). A switch is confirmed like a limit: by the owner key, or by the Telegram owner chat (with an
+ * owner key too, unlike the circuit breaker, which only the owner key loosens when one is set: docs/BREAKER.md). Without an
+ * owner key the Telegram owner chat alone confirms it, and anything that reads its bot token can, so that is `!` like the
+ * breaker row (RT-3), not owner protection. On probation the bound keeps the switch on as recorded (ownertrust.js).
+ * {protected, protectedBy: 'owner_key' | 'probation' | 'telegram' | null, anchoredOn, by, held: [change ids that turn it off], text}
+ */
+export function flagProtection(ev, k = 'allowlistParties') {
+  const acc = ev?.recorded?.accepted ?? null;
+  const name = FLAGS[k]?.env ?? k;
+  const held = ev ? allHeld(ev).filter((h) => (h.items ?? []).some((i) => i.startsWith(`${name} `))).map((h) => h.change) : [];
+  if (!acc) return { protected: false, protectedBy: null, anchoredOn: false, by: null, held, text: 'not owner-protected yet: the first server start anchors the owner state' };
+  const anchoredOn = flagOn(acc.limits, k);
+  let shadowOn = false;
+  try { shadowOn = flagOn(ownerTrust({ records: ev.records })?.shadow?.limits, k); } catch { shadowOn = false; }
+  const bound = shadowOn && !anchoredOn;
+  const heldNow = held.length ? ` (held now: ${held.join(', ')})` : '';
+  if (bound) return { protected: true, protectedBy: 'probation', anchoredOn, by: null, held, text: 'kept on by the probation bound (an owner-state reset, or an owner state anchored on a used ledger) until probation is lifted (docs/AGENT_PROOF.md, "What lifts probation")' };
+  if (acc.owner?.mode === 'opt-out') return { protected: false, protectedBy: null, anchoredOn, by: null, held, text: `not owner-protected: ${UNKEYED_ENV}=${UNKEYED_VALUE} is anchored, so turning it off applies without confirmation` };
+  const keyed = acc.owner?.mode === 'key';
+  const by = keyed ? 'owner key' : acc.telegram ? 'Telegram owner chat' : null;
+  const who = keyed ? `the owner key${acc.telegram ? ' or the Telegram owner chat' : ''}` : by ? 'the Telegram owner chat' : 'an owner (no owner key or Telegram owner chat is anchored yet, so nothing can confirm it)';
+  const tgOnly = by === 'Telegram owner chat';
+  const tgNote = 'protected by the Telegram owner chat only: anything that can read its bot token can confirm turning it off. An owner key (`leeway-mcp owner-key init`) confirms owner changes in your own terminal; the switch is confirmed like a limit, so with an owner key the Telegram owner chat can confirm it too (docs/POLICY.md), unlike the circuit breaker';
+  const text = !anchoredOn ? `off in the owner state: turning it on is recorded at the next server start (free), and from then on turning it off needs ${who}${tgOnly ? ` (${tgNote})` : ''}`
+    : tgOnly ? `${tgNote}: on in the owner state; turning it off is held until the Telegram owner chat confirms it${heldNow}`
+    : `owner-protected: on in the owner state; turning it off is held until ${who} confirms it${heldNow}`;
+  const protectedBy = anchoredOn ? (keyed ? 'owner_key' : tgOnly ? 'telegram' : null) : null;
+  return { protected: protectedBy === 'owner_key', protectedBy, anchoredOn, by, held, text };
 }
 /**
  * Confirms (or rejects) a held change: `signer` is the anchored owner key's private key (CLI) or 'telegram' (the server,

@@ -208,7 +208,7 @@ let pub = null;
   const id = heldId(s.err);
   check('raising the daily limit is held (as since 1.5.2)', Boolean(id) && s.budget?.dailyLimitUsd === 20, (s.err.match(/WARNING: owner change[^\n]*/) ?? [''])[0].slice(0, 200));
   const line = (s.err.match(/WARNING: owner change C[^\n]*/) ?? [''])[0];
-  check('P3: the held-change advice on probation does not send the owner to `owner-key confirm`, and says what works', /on probation/.test(line) && !/confirm it with `leeway-mcp owner-key confirm/.test(line) && /leeway-mcp setup/.test(line), line.slice(0, 400));
+  check('P3: the held-change advice on probation does not send the owner to `owner-key confirm`, and says what works', /on probation/.test(line) && !/confirm it with `(?:npx -y )?leeway-mcp(?:@[0-9.]+)? owner-key confirm/.test(line) && /leeway-mcp setup/.test(line), line.slice(0, 400));
   const c = cli(loose, 'owner-key', 'confirm', id ?? 'C0');
   check('`owner-key confirm` with the unconfirmed key refuses a loosening (before any passphrase prompt)', c.status !== 0 && /not confirmed: the owner key is unconfirmed \(1\.9\.0 probation/.test(c.stderr), c.stderr.slice(0, 300));
   const r = script(loose, CONFIRM_WITH_KEY(id));
