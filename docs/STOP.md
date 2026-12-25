@@ -20,7 +20,9 @@ leeway-mcp resume                                    # owner only: asks for the 
 `stop` also never refuses on a typo (since 1.10): a mistyped or unknown option (`stop -f`, `stop --resaon x`), an
 option without its value, or a `--for` that is not a duration (`--for 30`, `--for 2q`, `--for 0m`) still records the
 stop, and then prints a warning on stderr that names the problem, with the usage line. Exit 0, as for any recorded
-stop. A bad `--for` stops without an end: only the owner's resume lifts it. `stop --status` only reads, and refuses an
+stop. A bad `--for` stops without an end: only the owner's resume lifts it. `--for` given twice (`--for 5m --for 2h`)
+takes the safer value, the longest, or no end if one of them is not a duration; `--reason` given twice records both.
+Each prints a warning. `stop --status` only reads, and refuses an
 unknown option with exit 2 like every other command ([EXIT_CODES.md](EXIT_CODES.md)).
 
 The circuit breaker ([BREAKER.md](BREAKER.md), `LEEWAY_BREAKER=on`) pulls the same switch by itself when money leaves

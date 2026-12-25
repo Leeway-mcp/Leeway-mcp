@@ -107,6 +107,19 @@ export const OPTIONS = Object.freeze({
   // these check their own options and exit 2 on an unknown one
   doctor: 'self', watch: 'self', isolate: 'self', allowances: 'self', template: 'self', try: 'self', replay: 'self', scan: 'self', new: 'self',
 });
+// The value options a command reads every occurrence of (index.js `opts()`, merchant.js `all()`; `--arg` is raw), so
+// they may be given more than once (docs: TEAM_APPROVALS.md `--as alice --as bob`, examples/mandates `--payee`, `--rail`).
+// Any other value option given twice is a usage error (re-review 1.10, R1: `grant x 10 2 --per-tx 9 --per-tx 0.5` kept
+// the first value without a word). '*': every command that reads it (`--as`: one prompt per approver)
+export const REPEATABLE = Object.freeze({
+  '*': Object.freeze(['as']),
+  session: Object.freeze(['merchant']),
+  upstream: Object.freeze(['agents', 'env-from']),
+  mandate: Object.freeze(['chain', 'payee', 'rail']),
+  team: Object.freeze(['approver']),
+  merchant: Object.freeze(['add-issuer', 'revoke', 'rotate-out']),
+});
+export const repeatable = (cmd, name) => REPEATABLE['*'].includes(name) || (REPEATABLE[ALIAS[cmd] ?? cmd] ?? []).includes(name);
 // the other names of a command, and the subcommand an alias always runs (`sessions` is `session list`)
 const ALIAS = { sessions: 'session', intents: 'intent', mandates: 'mandate', firewall: 'proxy' };
 const ALIAS_SUB = { sessions: 'list', intents: 'list', mandates: 'list' };
@@ -175,7 +188,7 @@ const shown = (s) => String(s).replace(/[^\x20-\x7e]/g, '?').slice(0, 60);
  * options (subcommands, ids, amounts, a lone `-`) are left to the command. Commands not in the table ('self', help,
  * stdio) are not checked here. `tail` ends the message ("nothing was done"; `stop` says the stop is recorded anyway).
  */
-export function unknownOption(cmd, args, { tail = 'nothing was done' } = {}) {
+export function unknownOption(cmd, args, { tail = 'nothing was done', repeats = true } = {}) {
   const top = specFor(cmd);
   if (!top || top === 'self') return null;
   // `init --template <name> ...` runs `template apply`, which knows the template's own prompt options and checks them
@@ -184,6 +197,7 @@ export function unknownOption(cmd, args, { tail = 'nothing was done' } = {}) {
   const value = new Set(spec.value ?? []), flag = new Set(spec.flag ?? []), raw = new Set(spec.raw ?? []), optional = new Set(spec.optional ?? []);
   const known = [...value, ...flag, ...raw, ...optional];
   const here = where ? ` for ${where}` : '';
+  const given = new Map();
   for (let i = 0; i < args.length; i++) {
     const a = String(args[i]);
     if (!/^--?[A-Za-z]/.test(a)) continue;
@@ -192,6 +206,9 @@ export function unknownOption(cmd, args, { tail = 'nothing was done' } = {}) {
     if (name !== null && value.has(name)) {
       const next = args[i + 1] == null ? null : String(args[i + 1]);
       if (next == null || next.startsWith('--') || next.trim() === '') return `${cmd}: ${shown(a)} needs a value${next == null ? '' : next.trim() === '' ? ' (it is empty)' : ` (the next word, ${shown(next)}, is an option)`}; ${tail}`;
+      // a single-value option given twice: which one was meant is not known (re-review 1.10, R1)
+      if (repeats && given.has(name) && !repeatable(cmd, name)) return `${cmd}: ${shown(a)} given twice (${given.get(name) === next ? `${shown(next).slice(0, 24)} both times` : `${shown(given.get(name)).slice(0, 24)} and ${shown(next).slice(0, 24)}`}): give it once; ${tail}`;
+      if (!given.has(name)) given.set(name, next);
       i++;
       continue;
     }

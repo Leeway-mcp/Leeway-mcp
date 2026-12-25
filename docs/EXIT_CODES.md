@@ -31,9 +31,17 @@ reads: write `--name value`.
   nothing (1.9.1 and the first 1.10 builds created them without the cap). A negative number is a value (`--per-tx -1`;
   the command then judges it). An option whose value is optional (`ledger anchor --tx`, `passport issue --label`,
   `passkey revoke --resign`) can still stand alone.
+- **A single-value option is given once.** `grant api.example.com 10 2 --per-tx 9 --per-tx 0.5` is a usage error
+  (`--per-tx given twice (9 and 0.5)`), as is the same value twice: which one was meant is not known, and up to the
+  first 1.10 builds the first one won without a word. Template prompts (`template apply ... --merchants`) too. The
+  options a command reads every time they are given stay repeatable: `--as` (one approver each), `session start
+  --merchant`, `mandate issue --payee`, `--rail` and `--chain`, `team ... --approver`, `upstream add --agents`,
+  `--env-from` and `--arg`, and `merchant ... --add-issuer`, `--revoke` and `--rotate-out`.
 - **`stop` always stops.** The panic button fails closed: `stop` with an unknown option, an option without its value or
   a `--for` that is not a duration still records the stop, then prints a warning on stderr that names the problem and
   the usage line, and exits 0 like any recorded stop (a bad `--for` stops without an end, until the owner resumes).
+  `--for` given more than once takes the longest (none that ends if one is not a duration), and `--reason` more than
+  once records them together, each with a warning.
   `stop --status` only reads and refuses an unknown option with exit 2. [STOP.md](STOP.md)
 - **stdio.** The MCP server started without a command (`leeway-mcp`, stdio) is the one exception: it ignores words it
   does not know, as before, so an MCP client config that passes extra arguments keeps starting it.

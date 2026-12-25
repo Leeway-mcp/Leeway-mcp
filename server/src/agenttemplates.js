@@ -552,6 +552,8 @@ export async function templateMain(argv, io) {
     if (!known.has(f)) { err(`unknown option ${a.slice(0, 60)}${doc.prompts.length ? ` (template ${name} takes ${doc.prompts.map((p) => `--${p.flag}`).join(', ')})` : ''}\n${TEMPLATE_USAGE}`); return 2; }
     if (doc.prompts.some((p) => p.flag === f)) {
       if (argv[i + 1] == null || (argv[i + 1].startsWith('--') && argv[i + 1] !== '-')) { err(`--${f} needs a value`); return 2; }
+      // a limit given twice: which one was meant is not known (re-review 1.10, R1)
+      if (Object.hasOwn(answers, f)) { err(`--${f} given twice (${String(answers[f]).slice(0, 24)} and ${String(argv[i + 1]).slice(0, 24)}): give it once; nothing was written\n${TEMPLATE_USAGE}`); return 2; }
       answers[f] = argv[++i];
     }
   }

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { OPTIONS, specFor, unknownOption, allOptions } from '../src/cliopts.js';
+import { OPTIONS, specFor, unknownOption, allOptions, REPEATABLE } from '../src/cliopts.js';
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const INDEX = path.join(SRC, 'index.js');
@@ -133,6 +133,12 @@ const known = (cmd) => allOptions(cmd);
   check('F2 unit: a negative number is still a value (--per-tx -1: the command judges it)', u('grant', [...g, '--per-tx', '-1']) === null && u('agents', ['add', 'b', '--daily', '-5']) === null);
   check('F2 unit: an optional-value option still stands alone (ledger anchor --tx, passport issue --label, passkey revoke --resign)', u('ledger', ['anchor', '--tx']) === null && u('passport', ['issue', '--label']) === null && u('passkey', ['revoke', '--resign']) === null);
   check('F2 unit: a raw option still takes an option-looking word (upstream add --arg --port)', u('upstream', ['add', 'x', '--command', 'node', '--arg', '--port']) === null);
+  // re-review 1.10, R1: a single-value option given twice is a usage error; the repeatable ones stay repeatable
+  check('R1 unit: grant x 5 2 --per-tx 9 --per-tx 0.5 -> "--per-tx given twice (9 and 0.5)"', /grant: --per-tx given twice \(9 and 0\.5\): give it once; nothing was done/.test(u('grant', [...g, '--per-tx', '9', '--per-tx', '0.5']) ?? ''));
+  check('R1 unit: the same value twice is refused too, and agents add --daily, session start --budget, grant --agent', /given twice \(9 both times\)/.test(u('grant', [...g, '--per-tx', '9', '--per-tx', '9']) ?? '') && [u('agents', ['add', 'b', '--daily', '5', '--daily', '6']), u('session', ['start', '--budget', '5', '--budget', '50', '--per-payment', '1', '--merchant', 'm', '--hours', '1']), u('grant', [...g, '--agent', 'a', '--agent', 'b'])].every((m) => /given twice/.test(m ?? '')));
+  check('R1 unit: the documented repeatable options stay repeatable (--merchant, --as, mandate --payee/--rail/--chain, team --approver, upstream --agents/--env-from/--arg, merchant --revoke)', [u('session', ['start', '--merchant', 'a', '--merchant', 'b', '--budget', '5', '--per-payment', '1', '--hours', '1']), u('session', ['approve', 'id', '--as', 'alice', '--as', 'bob']), u('mandate', ['issue', '--payee', 'a', '--payee', 'b', '--rail', 'x', '--rail', 'y', '--chain', 'base', '--chain', 'polygon']), u('team', ['init', '--approver', 'a=k', '--approver', 'b=k']), u('upstream', ['add', 'x', '--agents', 'a', '--agents', 'b', '--env-from', 'A', '--env-from', 'B', '--arg', '1', '--arg', '2']), u('merchant', ['keys', '--revoke', 'a', '--revoke', 'b'])].every((m) => m === null));
+  check('R1 unit: every option index.js reads with opts() is repeatable for some command (the list cannot fall behind)', (() => { const src = fs.readFileSync(INDEX, 'utf8'); const names = [...new Set([...src.matchAll(/\bopts\('([a-z-]+)'\)/g)].map((m) => m[1]))]; return names.length >= 8 && names.every((n) => Object.values(REPEATABLE).some((l) => l.includes(n))); })());
+  check('R1 unit: stop takes a repeat without refusing (index.js picks the safer value)', u('stop', ['--for', '5m', '--for', '30'], { repeats: false }) === null);
   check('F3 unit: stop words its message for the stop that goes ahead', /stop: unknown option -f \(did you mean --for\?\); it was ignored: the stop is recorded anyway/.test(u('stop', ['-f'], { tail: 'it was ignored: the stop is recorded anyway' }) ?? ''));
 }
 
@@ -217,6 +223,13 @@ for (const [i, c] of calls.entries()) {
   }
   const grants = fs.existsSync(env.LEEWAY_GRANTS) ? fs.readFileSync(env.LEEWAY_GRANTS, 'utf8') : '';
   const sessions = fs.existsSync(env.LEEWAY_SESSIONS) ? fs.readFileSync(env.LEEWAY_SESSIONS, 'utf8') : '';
+  // re-review 1.10, R1 through the CLI: a repeated single-value option creates nothing
+  {
+    const rr = await all([[...G, '--per-tx', '9', '--per-tx', '0.5'], ['agents', 'add', 'bot2', '--daily', '5', '--daily', '6'], ['template', 'apply', 'shopping-agent', '--dry-run', '--merchants', 'a.example', '--merchants', 'b.example']]);
+    check('R1: grant f1.example 5 2 --per-tx 9 --per-tx 0.5 -> exit 2, "given twice", a usage line', rr[0].code === 2 && /--per-tx given twice \(9 and 0\.5\)/.test(rr[0].err) && /usage: leeway-mcp grant/.test(rr[0].err), `${rr[0].code} ${rr[0].err.slice(0, 200)}`);
+    check('R1: agents add bot2 --daily 5 --daily 6 -> exit 2', rr[1].code === 2 && /--daily given twice/.test(rr[1].err), `${rr[1].code} ${rr[1].err.slice(0, 200)}`);
+    check('R1: template apply shopping-agent --merchants a --merchants b -> exit 2 (template prompts too)', rr[2].code === 2 && /--merchants given twice \(a\.example and b\.example\)/.test(rr[2].err), `${rr[2].code} ${rr[2].err.slice(0, 200)}`);
+  }
   check('F1/F2: no grant and no session was created by any of them', !/f1\.example/.test(grants) && !/f1s\.example/.test(sessions));
   check('F1/F2: no agent was added', !fs.existsSync(path.join(home, '.leeway-mcp', 'agents.json')) || !/bot2/.test(fs.readFileSync(path.join(home, '.leeway-mcp', 'agents.json'), 'utf8')));
   // the documented session start still runs, with every term it was given
@@ -260,6 +273,15 @@ for (const [i, c] of calls.entries()) {
   check('F3: stop --status (it only reads) still refuses an unknown option (exit 2)', sb.code === 2 && /unknown option --bogus/.test(sb.err), String(sb.code));
   const okStop = await run3(['stop', '--reason', 'drill', '--for', '2h']);
   check('F3: a well-formed stop prints no warning', okStop.code === 0 && !/warning: stop:/.test(okStop.err) && Boolean(stops().at(-1).until), okStop.err.slice(0, 200));
+  // re-review 1.10, R1: a repeated --for still stops, with the safer value (the longest, or none that ends) and a warning
+  const t0 = Date.now();
+  const r1 = await run3(['stop', '--for', '5m', '--for', '2h']);
+  const s1 = stops().at(-1);
+  check('R1: stop --for 5m --for 2h -> stopped (exit 0) for the longer, 2h, with a warning', r1.code === 0 && /STOPPED since/.test(r1.out) && Date.parse(s1.until) - t0 > 100 * 60_000 && /--for given 2 times \(5m, 2h\): the longest, 2h, is used/.test(r1.err), `${r1.code} ${s1?.until} ${r1.err.slice(0, 200)}`);
+  const r2 = await run3(['stop', '--for', '5m', '--for', '30']);
+  check('R1: stop --for 5m --for 30 -> stopped without an end (one is not a duration), with a warning', r2.code === 0 && !stops().at(-1).until && /one is not a duration/.test(r2.err), `${r2.code} ${r2.err.slice(0, 200)}`);
+  const r3 = await run3(['stop', '--reason', 'a', '--reason', 'b']);
+  check('R1: stop --reason a --reason b -> stopped, both reasons recorded, a warning', r3.code === 0 && stops().at(-1).reason === 'a / b' && /--reason given 2 times/.test(r3.err), `${r3.code} ${JSON.stringify(stops().at(-1))}`);
 }
 
 // known options still work

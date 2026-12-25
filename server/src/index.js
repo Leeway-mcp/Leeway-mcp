@@ -251,7 +251,7 @@ if (!COMMANDS.includes(cmd)) {
 const stopAction = cmd === 'stop' && !argv.includes('--status');
 let stopOptionWarning = null;
 {
-  const bad = cmd === 'stdio' || cmd === 'help' ? null : unknownOption(cmd, argv.slice(1), stopAction ? { tail: 'it was ignored: the stop is recorded anyway' } : undefined);
+  const bad = cmd === 'stdio' || cmd === 'help' ? null : unknownOption(cmd, argv.slice(1), stopAction ? { tail: 'it was ignored: the stop is recorded anyway', repeats: false } : undefined);
   if (bad && stopAction) stopOptionWarning = bad;
   else if (bad) {
     console.error(`${bad}\n${usageFor(cmd) ?? `usage: leeway-mcp ${cmd} (see leeway-mcp ${cmd} --help)`}`);
@@ -901,12 +901,25 @@ switch (cmd) {
     const STOP_USAGE = 'usage: leeway-mcp stop [--reason <text>] [--for <N>m|<N>h|<N>d]   (--for: the stop lifts itself after that time)';
     const stopWarnings = stopOptionWarning ? [stopOptionWarning] : [];
     const word = (name) => { const v = opt(name); return v == null || String(v).startsWith('--') ? null : v; };
+    // every value given (re-review 1.10, R1: `stop --for 5m --for 30` lifted at 5m without a word)
+    const words = (name) => argv.flatMap((a, i) => (a === `--${name}` && argv[i + 1] != null && !String(argv[i + 1]).startsWith('--') ? [argv[i + 1]] : []));
+    const fors = words('for');
     const dur = word('for');
+    const durMinutes = (d) => { const x = /^(\d{1,6})(m|h|d)$/.exec(String(d).trim()); return x ? Number(x[1]) * { m: 1, h: 60, d: 1440 }[x[2]] : null; };
     const m = dur == null ? null : /^(\d{1,6})(m|h|d)$/.exec(String(dur).trim());
     let minutes = m ? Number(m[1]) * { m: 1, h: 60, d: 1440 }[m[2]] : null;
     if (dur != null && !m) stopWarnings.push(`stop: --for ${printable(String(dur)).slice(0, 40)} is not a duration (<N>m, <N>h or <N>d): the stop is recorded without an end, until the owner resumes`);
     if (minutes === 0) { minutes = null; stopWarnings.push('stop: --for must be more than 0: the stop is recorded without an end, until the owner resumes'); }
-    const reason = String(word('reason') ?? '');
+    if (fors.length > 1) {
+      // the safer reading: the longest stop, or none that ends if any of them is not a valid duration
+      const all = fors.map(durMinutes);
+      const valid = all.every((x) => x != null && x > 0);
+      minutes = valid ? Math.max(...all) : null;
+      stopWarnings.push(`stop: --for given ${fors.length} times (${fors.map((f) => printable(String(f)).slice(0, 16)).join(', ')}): ${valid ? `the longest, ${fors[all.indexOf(minutes)]}, is used` : 'one is not a duration, so the stop is recorded without an end, until the owner resumes'}`);
+    }
+    const reasons = words('reason');
+    if (reasons.length > 1) stopWarnings.push(`stop: --reason given ${reasons.length} times: they are recorded together`);
+    const reason = reasons.length > 1 ? reasons.map(String).join(' / ') : String(word('reason') ?? '');
     if (reason.length > STOP_REASON_MAX) console.error(`[leeway-mcp] the reason is cut to ${STOP_REASON_MAX} characters`);
     let r;
     try { r = stopSpending({ by: 'cli', reason, minutes }); } catch (e) { console.error(`the stop could not be written to the ledger: ${e.message}`); process.exit(1); }
