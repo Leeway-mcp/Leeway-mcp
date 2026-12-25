@@ -49,7 +49,7 @@ try {
   {
     const p = await openPage(browser, { width: 390, height: 844, mobile: true, scale: 3, reducedMotion: true, extraScript: HOOKS, shots });
     await p.go(`${origin}/app/#/more`);
-    check('More lists Setup and Health in Tools, after Verify', await p.until('[...document.querySelectorAll(".scr-more [data-nav]")].map((e) => e.dataset.nav).join().includes("#/verify,#/setup,#/health")', 6000));
+    check('More lists Setup and Health in Tools, after Verify and Agent Passport', await p.until('[...document.querySelectorAll(".scr-more [data-nav]")].map((e) => e.dataset.nav).join().includes("#/verify,#/passport,#/setup,#/health")', 6000));
     await p.shot('00-more');
     await p.ev(tap('.scr-more [data-nav="#/setup"]'));
     check('setup: opens on step 1, Client', await p.until(`${STEP} === "client" && location.hash === "#/setup"`, 6000));

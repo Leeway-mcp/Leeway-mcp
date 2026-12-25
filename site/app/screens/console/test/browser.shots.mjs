@@ -279,7 +279,9 @@ try {
   // earlier answer (the same envelope again, and another signed answer to STOP 1). Neither confirms STOP 2
   await live.ev('window.__toasts = []; new MutationObserver(() => window.__toasts.push(document.querySelector(".cn-toast").textContent)).observe(document.querySelector(".cn-toast"), { childList: true, characterData: true, subtree: true })');
   const stopOnce = async () => { await live.press('.cn-stop'); await live.until('!!document.querySelector(".cn-sheet--stop .cn-hold--stop")'); await live.press('.cn-hold--stop', 1500); return nextOf('stop'); };
-  check('STOP sheet (F1): names the machine it stops', await (async () => { await live.press('.cn-stop'); const ok = await live.until('!!document.querySelector(".cn-sheet--stop .cn-mchip")'); await live.shot('20a-stop-sheet-machine'); await live.ev('window.__console.back()'); await sleep(400); return ok; })());
+  // let the re-render from the state just pushed settle first (without --shots nothing else waits here, and a press that
+  // straddles the re-render lands on the replaced button)
+  check('STOP sheet (F1): names the machine it stops', await (async () => { await sleep(700); await live.press('.cn-stop'); const ok = await live.until('!!document.querySelector(".cn-sheet--stop .cn-mchip")'); await live.shot('20a-stop-sheet-machine'); await live.ev('window.__console.back()'); await sleep(400); return ok; })());
   const stop1 = await stopOnce();
   const stopState = { since: new Date().toISOString(), by: `console:${dev.id.slice(0, 8)}`, reason: 'from the Owner Console', until: null, count: 1 };
   const ans1 = await sealTo('result', { ref: stop1.n, kind: 'stop', ok: true, code: 'ok', message: 'spending is stopped', stop: { seq: 312, since: stopState.since } });
