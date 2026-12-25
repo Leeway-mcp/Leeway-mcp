@@ -17,7 +17,7 @@
 //      still needs the owner key (an unsigned, a Telegram or a wrong-passphrase resume is refused);
 //   5. the red team 1.11 round 1 regressions: an owner-state reset keeps the breaker on through the probation bound
 //      (RT-1), spends and refusals another process wrote trip it (RT-2), Telegram-only protection is a `!` row (RT-3),
-//      the stop card works wherever /stop does and
+//      `ledger anchor --send` runs with the owner state in force (RT-4), the stop card works wherever /stop does and
 //      records who pressed it (RT-5, RT-6), a later version's breaker field is ignored but never loosens it (RT-7), an
 //      invalid anchored value fails closed to Leeway's defaults (RT-8), and a trip sends the stop card once.
 // Offline; every case has its own scratch HOME.
@@ -395,6 +395,21 @@ const DENY6 = `for (let i = 0; i < 6; i++) P.recordEvent('policy_denied', { coun
   check('RT-3: Telegram-only protection: doctor shows `!` and says anything that reads the bot token can confirm; set an owner key', /^! circuit breaker/.test(d3) && /protected by the Telegram owner chat only: anything that can read its bot token can confirm a loosening/.test(d3) && !/owner-protected:/.test(d3), d3);
   check('RT-3: the console row says protected_by telegram and owner_protected false', t3.settings?.[0]?.protected_by === 'telegram' && t3.settings[0].owner_protected === false, JSON.stringify(t3.settings ?? t3.error).slice(0, 300));
   check('RT-3: with an owner key the console row says protected_by owner_key', sRow?.protected_by === 'owner_key' && sRow.owner_protected === true);
+}
+
+// RT-4: `ledger anchor --send` runs with the owner state in force (execution off there), not the agent's env
+{
+  const G = home('rt4-anchor');
+  const GO = ownerOf(G);
+  fs.writeFileSync(G.cfg, 'LEEWAY_BREAKER=on\n');
+  startOf(G, GO);
+  fs.writeFileSync(G.cfg, '# agent\n');
+  const stubLog = path.join(G.h, 'stub.jsonl');
+  const env = { ...GO, LEEWAY_EXECUTION: 'on', LEEWAY_REQUIRE_APPROVAL: 'false', LEEWAY_BREAKER: 'off', LEEWAY_AGENT_KEY: '0x' + crypto.randomBytes(32).toString('hex'), STUB_LOG: stubLog };
+  const before = ledger(G).length;
+  const g = run(env, ['--import', pathToFileURL(path.resolve('test/fixtures/chain-stub.mjs')).href, 'src/index.js', 'ledger', 'anchor', '--send']);
+  const sent = fs.existsSync(stubLog) ? fs.readFileSync(stubLog, 'utf8').split('\n').filter((l) => /sendRawTransaction/.test(l)).length : 0;
+  check('RT-4: `ledger anchor --send` with execution on in the agent env is refused by the anchored execution switch (nothing signed or sent)', g.status !== 0 && sent === 0 && /execution is off/.test(`${g.stdout}${g.stderr}`) && !ledger(G).slice(before).some((e) => e.kind === 'ledger_anchor' || e.kind === 'approval_requested'), `${g.stdout}${g.stderr}`.trim().split('\n').at(-1));
 }
 
 // RT-5, RT-6: the stop card where /stop works (the Telegram owner chat held by another chat id), and who pressed it

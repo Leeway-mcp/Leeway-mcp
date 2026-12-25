@@ -313,7 +313,13 @@ if (SERVER_CMDS.includes(cmd)) {
 } else if (OWNER_STATE_CLI.includes(cmd) && !verifyOnly) {
   // fail closed: an owner state that cannot be verified lets no key-signed owner action count (doctor reports it; the
   // server refuses to start)
-  try { ownerEval = evaluateOwnerState(); applyOwnerStateWithTrust(ownerEval, { limits: false }); } catch (e) { refuseOwnerKeyFor(`the owner state cannot be verified: ${e.message}`); }
+  // `ledger anchor --send` signs and sends a transaction through the executor, as a server does: it runs with the owner
+  // state in force in full (execution switch, limits, the circuit breaker), not with this terminal's settings
+  const spends = cmd === 'ledger' && argv[1] === 'anchor' && argv.includes('--send');
+  try { ownerEval = evaluateOwnerState(); applyOwnerStateWithTrust(ownerEval, { limits: spends }); } catch (e) {
+    refuseOwnerKeyFor(`the owner state cannot be verified: ${e.message}`);
+    if (spends) { console.error(`leeway-mcp: not sent: the owner state cannot be verified (${e.message}), so the limits in force are not known`); process.exit(1); }
+  }
 }
 // The server's start, once its own settings passed their checks: anchors, records tightenings and held changes, withdraws
 // held changes when it starts with the anchored settings. The firewall proxy (`follow`) only anchors a state folder nobody

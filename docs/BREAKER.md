@@ -233,5 +233,5 @@ confirms, `doctor` and the Owner Console settings list say whether it is protect
 ([STOP.md](STOP.md#the-stop-card-1110)). Also: an owner-state reset with the breaker removed keeps it on through the
 probation bound (and 1.10 reads that folder to the same head), refusals another process wrote with the breaker off trip
 an idle server (with `LEEWAY_TEST_OLDER_110`, the writer is the real 1.10), a trip sends the stop card once,
-Telegram-only protection is a `!` row, a later version's
+Telegram-only protection is a `!` row, `ledger anchor --send` runs with the owner state in force, a later version's
 breaker field is ignored but never loosens it, and an invalid anchored value runs at Leeway's defaults.
