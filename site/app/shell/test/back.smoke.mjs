@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startServer, launchChrome, openPage, pageErrors, fakeTelegram, sleep } from './_browser.mjs';
+import { startServer, launchChrome, openPage, pageErrors, fakeTelegram, sleep, HIT } from './_browser.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const distAt = process.argv.indexOf('--dist');
@@ -71,8 +71,22 @@ async function browserRun() {
     if (!(await p.until(`${SCREEN} === "${tab}"`, 4000))) wrong.push(`${id}: Back went to ${await p.ev(SCREEN)}, not ${tab}`);
   }
   check(`browser: every screen that is not a tab (${kids.length}) shows a Back on screen`, missing.length === 0, missing.join(', '));
-  // F13 (tap targets) adds: every Back is at least 44x44 px
+  check('browser: every Back takes taps over at least 44x44 px (review 18ba F13)', small.length === 0, small.join(', '));
   check('browser: each Back, tapped at its centre, returns to the screen\'s tab', wrong.length === 0, wrong.join(' | '));
+
+  // review 18ba F13: the small controls the review measured take taps over 44 x 44 px, and nothing (the tab bar) covers them
+  const small13 = [];
+  for (const [label, route, sel] of [['island lighthouse label', '#/home', '.scr-home .isl-pin'], ['Settings "Set up Leeway"', '#/settings', '.scr-settings__setup'],
+    ['Policy Builder "Back to Leeway\u2019s defaults"', '#/policy', '.scr-policy .pb-link[data-act=defaults]'], ['Daily Break "next in"', '#/daily', '.scr-daily .dy-next'],
+    ['Console sample "Exit"', '#/console/demo', '.scr-console .cn-demo .cn-link']]) {
+    await p.ev(`window.__app.nav(${JSON.stringify(route)})`);
+    await p.until(`!!document.querySelector(${JSON.stringify(sel)})?.getClientRects().length`, 8000); await sleep(500);
+    const r = await p.ev(HIT(sel));
+    if (!r?.ok) small13.push(`${label}: ${JSON.stringify(r)}`);
+  }
+  check('F13: island label, "Set up Leeway", "Back to Leeway\u2019s defaults", "next in", Console sample Exit: 44x44 px tap areas, not covered', small13.length === 0, small13.join(' | '));
+  if (await p.ev('!!document.querySelector(".scr-console .cn-demo")')) await p.ev('document.querySelector(".scr-console .cn-demo .cn-link").click()');
+  await sleep(600);
 
   // the browser's Back stays in the app: More > Health, then Back
   await p.ev('window.__app.nav("#/more")'); await p.until(`${SCREEN} === "more"`);
@@ -98,7 +112,7 @@ async function browserRun() {
     await p.until(`${view} === "${v}"`, 4000); await sleep(450);
     const b = await p.ev(BACK);
     await p.shot(`back-console-${v}`);
-    check(`Console sample, ${name}: a Back is on screen (${b?.kind || 'none'}), not covered`, b && b.ok, JSON.stringify(b));
+    check(`Console sample, ${name}: a Back is on screen (${b?.kind || 'none'}), not covered, at least 44x44 px (F13)`, b && b.ok && b.w >= 44 && b.h >= 44, JSON.stringify(b));
     if (b?.ok) await press(b.x, b.y);
     check(`Console sample, ${name}: Back returns to the inbox`, await p.until(`${view} === "home" && !!document.querySelector(".cn-appr")`, 4000));
     await sleep(350);

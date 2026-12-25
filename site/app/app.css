@@ -463,3 +463,7 @@ body[data-screen="burns"] .tabs__ind { background: linear-gradient(180deg, rgba(
 .toast { border-radius: var(--lw-r-m); }
 /* the legacy back arrow matches the ds one (ds/components.css .lw-iconbtn): one shape for one control */
 .back { width: 36px; height: 36px; border-radius: var(--lw-r-m); background: var(--lw-surface-1); }
+
+/* review 18ba F13: the first app's .back takes taps over 44 x 44 px (it still looks 36 px) */
+.back { position: relative; }
+.back::before { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }

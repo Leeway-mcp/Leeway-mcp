@@ -111,3 +111,16 @@ export async function openPage(browser, { width, height, mobile, scale = 2, redu
 }
 
 export const pageErrors = async (p) => [...p.exceptions, ...(await p.ev('window.__errs')), ...(await p.ev('window.__csp')).map((c) => `CSP ${c}`), ...p.consoleErrors.filter((e) => !/favicon/.test(e))];
+
+/**
+ * A control's tap area (review 18ba F13): its box or the invisible ::before that pads it, and real hit tests at its
+ * centre and 21 px up, down, left and right (a 44 px target). Scrolled to the centre first; null when not on screen.
+ */
+export const HIT = (sel) => `(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => x.getClientRects().length); if (!e) return null;
+  e.scrollIntoView({ block: 'center', behavior: 'instant' });
+  const r = e.getBoundingClientRect(), b = getComputedStyle(e, '::before');
+  const pad = b.content && b.content !== 'none' && b.position === 'absolute';
+  const w = Math.max(r.width, pad ? parseFloat(b.width) || 0 : 0), h = Math.max(r.height, pad ? parseFloat(b.height) || 0 : 0);
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const taps = [[0, 0], [0, -21], [0, 21], [-21, 0], [21, 0]].filter(([dx, dy]) => { const at = document.elementFromPoint(cx + dx, cy + dy); return !!at && (at === e || e.contains(at)); }).length;
+  return { size: Math.round(w) + 'x' + Math.round(h), taps, ok: w >= 44 && h >= 44 && taps === 5 }; })()`;

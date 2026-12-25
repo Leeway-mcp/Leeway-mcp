@@ -20,6 +20,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { HIT } from '../../../shell/test/_browser.mjs'; // review 18ba F13: the shared tap-area probe
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const consoleDir = path.resolve(here, '..');
@@ -388,6 +389,8 @@ try {
     await pg3.go(`${DEV}?api=1&user=1001`);
     check('N4: "Add another machine?" names the current machine by its label (from its signed state), not "Your Leeway"', await pg3.until('document.body.textContent.includes("another machine?") && document.body.textContent.includes("Now: Studio laptop")', 10000));
     check('N3: while the owner decides, the console of the current machine keeps running (its link, its STOP on the strip)', await pg3.until(`${dbg('S.link')} !== null && ${dbg('S.rec.machineId')} === ${JSON.stringify(machine.id)} && !!document.querySelector(".cn-pstrip__stop")`));
+    const hitStrip = await pg3.ev(HIT('.cn-pstrip__stop'));
+    check('F13: the pairing strip\'s STOP takes taps over 44x44 px (it still looks 36 px tall), nothing covers it', Boolean(hitStrip?.ok), JSON.stringify(hitStrip));
     await pg3.clickText('Add this machine');
     await pg3.until('document.body.textContent.includes("The key matches")');
     await pg3.clickText('The key matches');
@@ -432,6 +435,8 @@ try {
     await pg3.ev('document.querySelector(".cn-scroll").scrollTop = 0');
     await pg3.shot('32-machine-switcher-home');
     // N1 (critical): the STOP of the machine that is not shown, from home
+    const hitRow = await pg3.ev(HIT(`.cn-mrow[data-machine="${M3.id}"] .cn-mrow__stop`));
+    check('F13: a per-machine STOP takes taps over 44x44 px (it still looks 34 px tall), nothing covers it', Boolean(hitRow?.ok), JSON.stringify(hitRow));
     await pg3.press(`.cn-mrow[data-machine="${M3.id}"] .cn-mrow__stop`);
     check('N1/N5/F6: that machine\'s STOP sheet is titled "Stop Office mini?" and names it, with its full 64-bit key fingerprint', await pg3.until(`!!document.querySelector(".cn-sheet--stop .cn-hold--stop") && document.querySelector(".cn-sheet--stop h3")?.textContent === "Stop Office mini?" && document.querySelector(".cn-sheet--stop .cn-mchip")?.textContent.includes("Office mini") && document.querySelector(".cn-sheet--stop .cn-mchip code")?.textContent === ${JSON.stringify(fp3)}`));
     await pg3.shot('33-stop-sheet-second-machine');

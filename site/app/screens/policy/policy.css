@@ -12,7 +12,7 @@
   --pb-mono: var(--mono, "JetBrains Mono", ui-monospace, Menlo, monospace);
   --pb-out: var(--out, cubic-bezier(.22, 1, .36, 1));
   --pb-glass: linear-gradient(180deg, rgba(255, 255, 255, .055), rgba(255, 255, 255, .018));
-  font-family: var(--pb-sans); color: var(--pb-fg); font-size: 15px; line-height: 1.45; display: block; padding-bottom: 40px;
+  font-family: var(--pb-sans); color: var(--pb-fg); font-size: 15px; line-height: 1.45; display: block; padding-bottom: calc(var(--sab, 0px) + var(--tabs-h, 0px) + 40px); /* review 18ba F13: the last control clears the tab bar */
 }
 .scr-policy * { box-sizing: border-box; }
 .scr-policy p, .scr-policy h1, .scr-policy h2, .scr-policy ul, .scr-policy ol, .scr-policy figure { margin: 0; padding: 0; }
@@ -272,3 +272,7 @@
 .scr-policy .pb-brand { color: var(--lw-fg); }
 .scr-policy .pb-brand__ico { fill: none; }
 .scr-policy .pb-notes li::before { background: var(--lw-mute-2); }
+
+/* review 18ba F13: the text links ("Back to Leeway's defaults") take taps over 44 px */
+.scr-policy .pb-link { position: relative; }
+.scr-policy .pb-link::before { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }

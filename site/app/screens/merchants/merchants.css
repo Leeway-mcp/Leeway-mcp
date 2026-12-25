@@ -13,7 +13,7 @@
   --xp-serif: var(--lw-serif, "Instrument Serif", ui-serif, Georgia, serif);
   --xp-mono-f: var(--lw-mono, "JetBrains Mono", ui-monospace, Menlo, monospace);
   --xp-out: var(--lw-ease-out, cubic-bezier(.22, 1, .36, 1));
-  font-family: var(--xp-sans); color: var(--xp-fg); font-size: 15px; line-height: 1.45; display: block; padding-bottom: 32px;
+  font-family: var(--xp-sans); color: var(--xp-fg); font-size: 15px; line-height: 1.45; display: block; padding-bottom: calc(var(--sab, 0px) + var(--tabs-h, 0px) + 32px); /* review 18ba F13: the last control clears the tab bar */
 }
 .scr-merchants * { box-sizing: border-box; }
 .scr-merchants p, .scr-merchants h1, .scr-merchants h2, .scr-merchants h3, .scr-merchants ul, .scr-merchants ol { margin: 0; padding: 0; }
@@ -283,3 +283,7 @@
 .scr-merchants .xp-chart__axis span:nth-child(2) { color: var(--lw-fg-2); }
 .scr-merchants .xp-event__host { color: var(--lw-fg); text-decoration-color: var(--lw-line-3); }
 .scr-merchants .xp-watch__ico { border-radius: var(--lw-r-s); color: var(--lw-fg-2); background: var(--lw-surface-2); box-shadow: none; }
+
+/* review 18ba F13: the detail page's Back takes taps over 44 px of height */
+.scr-merchants .xp-back { position: relative; }
+.scr-merchants .xp-back::before { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }

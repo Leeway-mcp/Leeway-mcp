@@ -501,3 +501,8 @@
 .scr-console .cn-raw[open] > summary::after { content: ' \2212'; }
 .scr-console .cn-raw code { overflow-wrap: anywhere; font-size: 12px; }
 .scr-console .cn-needs { font-size: 12.5px; line-height: 1.4; margin: 0; }
+
+/* review 18ba F13: 44 px tap targets round the small controls (a per-machine STOP, the pairing strip's STOP, the demo
+   banner's Exit). An invisible ::before carries the hit area, so the look does not change. */
+.scr-console .cn-mrow__stop, .scr-console .cn-pstrip__stop, .scr-console .cn-demo .cn-link { position: relative; }
+.scr-console .cn-mrow__stop::before, .scr-console .cn-pstrip__stop::before, .scr-console .cn-demo .cn-link::before { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }

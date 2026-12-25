@@ -255,3 +255,7 @@ button.lw-lrow:active { background: var(--lw-surface-2); }
   button.lw-row:hover, button.lw-lrow:hover { background: rgba(255, 255, 255, .02); }
   .lw-btn.is-secondary:hover { background: var(--lw-surface-3); }
 }
+
+/* review 18ba F13: the header Back stays a 36 px square to look at and takes taps over 44 x 44 px */
+.lw-head__back { position: relative; }
+.lw-head__back::before { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }

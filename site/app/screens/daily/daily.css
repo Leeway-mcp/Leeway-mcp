@@ -13,7 +13,7 @@
   --dy-out: var(--out, cubic-bezier(.22, 1, .36, 1));
   --dy-glass: linear-gradient(180deg, rgba(255, 255, 255, .055), rgba(255, 255, 255, .02));
   font-family: var(--dy-sans); color: var(--dy-fg); font-size: 15px; line-height: 1.45;
-  display: block; padding-bottom: 28px;
+  display: block; padding-bottom: calc(var(--sab, 0px) + var(--tabs-h, 0px) + 28px); /* review 18ba F13: the last control clears the tab bar */
 }
 .scr-daily * { box-sizing: border-box; }
 .scr-daily p, .scr-daily h1, .scr-daily h2, .scr-daily ul, .scr-daily ol { margin: 0; padding: 0; }
@@ -190,3 +190,7 @@
 .scr-daily .dy-res__raw > summary { cursor: pointer; font-size: 11.5px; color: var(--lw-mute); list-style: none; padding: 2px 0; }
 .scr-daily .dy-res__raw > summary::-webkit-details-marker { display: none; }
 .scr-daily .dy-res__raw[open] > summary { margin-bottom: 6px; }
+
+/* review 18ba F13: "next in ..." takes taps over 44 px */
+.scr-daily .dy-next { position: relative; }
+.scr-daily .dy-next::before { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }

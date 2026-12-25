@@ -38,3 +38,7 @@
 .scr-settings .scr-settings__offer-acts button { height: 36px; padding: 0 14px; border-radius: var(--lw-r-s, 10px); font-size: 14px; font-weight: 600; }
 .scr-settings .scr-settings__offer-no { color: var(--lw-mute, #9b9aa8); background: transparent; }
 .scr-settings .scr-settings__offer-on { color: var(--lw-fg, #f4f3f7); background: rgba(255, 255, 255, .07); border: 1px solid var(--lw-line-2, rgba(255, 255, 255, .12)); }
+
+/* review 18ba F13: "Set up Leeway" takes taps over 44 px */
+.scr-settings .scr-settings__setup { position: relative; }
+.scr-settings .scr-settings__setup::before { content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%); }

@@ -13,7 +13,7 @@
   --xp-serif: var(--lw-serif, "Instrument Serif", ui-serif, Georgia, serif);
   --xp-mono-f: var(--lw-mono, "JetBrains Mono", ui-monospace, Menlo, monospace);
   --xp-out: var(--lw-ease-out, cubic-bezier(.22, 1, .36, 1));
-  font-family: var(--xp-sans); color: var(--xp-fg); font-size: 15px; line-height: 1.45; display: block; padding-bottom: 32px;
+  font-family: var(--xp-sans); color: var(--xp-fg); font-size: 15px; line-height: 1.45; display: block; padding-bottom: calc(var(--sab, 0px) + var(--tabs-h, 0px) + 32px); /* review 18ba F13: the last control clears the tab bar */
 }
 .scr-verify * { box-sizing: border-box; }
 .scr-verify p, .scr-verify h1, .scr-verify h2, .scr-verify h3, .scr-verify ul, .scr-verify ol { margin: 0; padding: 0; }
