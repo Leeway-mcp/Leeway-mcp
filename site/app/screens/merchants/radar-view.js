@@ -81,9 +81,15 @@ export function createRadarView(env) {
     const validEndpoints = rows.reduce((n, m) => n + (m.valid | 0), 0);
     const changes = rows.reduce((n, m) => n + (m.changes7d | 0), 0);
     const head = h('header.xp-head', {}, [
-      h('p.xp-kicker', { text: 'x402 Market · live, unpaid probes' }),
-      h('h1.xp-title', {}, ['Who your agents could pay, ', h('em', { text: 'right now.' })]),
-      h('p.xp-lede', { text: 'Every paid API in Leeway\'s x402 index, checked by Leeway itself without paying: what it asks now, whether its 402 is valid, and what changed.' }),
+      // review 18ba F9: "live" and "right now" only while the probes are live; the sample and a paused or off service say what they are
+      ...(summary.sample === true
+        ? [h('p.xp-kicker', { text: 'x402 Market · sample data' }), h('h1.xp-title', {}, ['Who your agents ', h('em', { text: 'could pay.' })]),
+          h('p.xp-lede', { text: 'Made-up merchants (example.* hosts) that show what this screen does: what each paid API asks, whether its 402 is valid, and what changed.' })]
+        : !summary.on || summary.paused
+          ? [h('p.xp-kicker', { text: 'x402 Market · unpaid probes' }), h('h1.xp-title', {}, ['Who your agents ', h('em', { text: 'could pay.' })]),
+            h('p.xp-lede', { text: 'Paid APIs in Leeway\'s x402 index as Leeway last checked them without paying: what each asked, whether its 402 was valid, and what changed.' })]
+          : [h('p.xp-kicker', { text: 'x402 Market · live, unpaid probes' }), h('h1.xp-title', {}, ['Who your agents could pay, ', h('em', { text: 'right now.' })]),
+            h('p.xp-lede', { text: 'Every paid API in Leeway\'s x402 index, checked by Leeway itself without paying: what it asks now, whether its 402 is valid, and what changed.' })]),
     ]);
     const live = h('section.xp-card.xp-card--gold.xp-livecard', {}, [
       h('div.xp-livecard__top', {}, [livePill(), h('span.xp-mono.xp-mute.xp-small', { text: `every ${summary.cadenceMin} min · ${summary.following?.endpoints ?? 0} endpoints` })]),
@@ -113,13 +119,14 @@ export function createRadarView(env) {
     search.value = state.q || '';
     search.addEventListener('input', () => { state.q = search.value; save(); paint(); });
     const chip = (label, key) => h(`button.xp-chip${state[key] ? '.is-on' : ''}`, { attrs: { type: 'button', 'aria-pressed': String(Boolean(state[key])) }, text: label, on: { click: (ev) => { state[key] = !state[key]; save(); haptic('select'); ev.currentTarget.classList.toggle('is-on', state[key]); ev.currentTarget.setAttribute('aria-pressed', String(state[key])); paint(); } } });
-    const filters = h('div.xp-chips', { attrs: { role: 'group', 'aria-label': 'Filters' } }, [chip('Valid now', 'valid'), chip('Leeway pays in', 'payable'), chip('Changed this week', 'changed')]);
+    const tempCount = rows.filter((m) => M.isTemporaryHost(m.host)).length;
+    const filters = h('div.xp-chips', { attrs: { role: 'group', 'aria-label': 'Filters' } }, [chip('Valid now', 'valid'), chip('Leeway pays in', 'payable'), chip('Changed this week', 'changed'), tempCount ? chip(`Temporary hosts · ${tempCount}`, 'temp') : null]);
     const sorts = h('div.xp-chips.xp-sorts', { attrs: { role: 'group', 'aria-label': 'Order' } }, [h('span.xp-sorts__k', {}, [icon('sort')]), ...R.SORTS.map((s) => h(`button.xp-chip${state.sort === s.id ? '.is-on' : ''}`, { attrs: { type: 'button', 'aria-pressed': String(state.sort === s.id) }, text: s.label, on: { click: () => { state.sort = s.id; save(); haptic('select'); [...sorts.querySelectorAll('.xp-chip')].forEach((b, i) => { const on = R.SORTS[i].id === s.id; b.classList.toggle('is-on', on); b.setAttribute('aria-pressed', String(on)); }); paint(); } } }))]);
     const count = h('p.xp-count.xp-mono');
     const list = h('ul.xp-list', { attrs: { 'aria-label': 'Merchants' } });
     function paint() {
-      const shown = R.sortRows(R.filterRows(rows, { q: state.q, valid: state.valid, payable: state.payable, changed: state.changed, watching: only }), state.sort);
-      count.textContent = `${shown.length} of ${only ? only.size : rows.length} hosts · ${R.sortNote(state.sort)}`;
+      const shown = R.sortRows(R.filterRows(rows, { q: state.q, valid: state.valid, payable: state.payable, changed: state.changed, watching: only, hideTemporary: !state.temp }), state.sort);
+      count.textContent = `${shown.length} of ${only ? only.size : rows.length} hosts · ${R.sortNote(state.sort)}${tempCount && !state.temp && !only ? ` · ${tempCount} temporary host${tempCount === 1 ? '' : 's'} hidden` : ''}`;
       clear(list);
       if (!shown.length) list.append(h('li.xp-empty', {}, [h('p', { text: only && !only.size ? 'You watch no merchant yet.' : 'No host matches.' }), h('p.xp-mute', { text: only && !only.size ? 'Open one and tap "Watch this merchant".' : 'Clear a filter or the search.' })]));
       shown.forEach((m, i) => list.append(rise(row(m), Math.min(i, 12) * 22)));

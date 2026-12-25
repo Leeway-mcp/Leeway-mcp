@@ -9,6 +9,18 @@ export const INDEX_URL = new URL('../../../x402-index/index.json', import.meta.u
 export const SCHEMA = 'leeway-x402-index';
 /** Leeway treats an index older than this as unknown (server/src/x402index.js, README "Use in Leeway"). */
 export const STALE_DAYS = 8;
+// review 18ba F9: tunnel and dynamic-DNS hosts (a developer's laptop behind a tunnel, gone tomorrow) are hidden by default
+const TEMP_SUFFIXES = Object.freeze([
+  'duckdns.org', 'pinggy.link', 'pinggy-free.link', 'pinggy.online', 'pinggy.io', 'ngrok.io', 'ngrok.app', 'ngrok.dev', 'ngrok-free.app',
+  'ngrok-free.dev', 'trycloudflare.com', 'loca.lt', 'localtunnel.me', 'serveo.net', 'serveousercontent.com', 'lhr.life', 'localhost.run',
+  'tunnelmole.net', 'bore.pub', 'devtunnels.ms', 'telebit.io', 'playit.gg', 'ply.gg', 'zrok.io', 'loclx.io', 'localto.net', 'pagekite.me',
+  'no-ip.org', 'ddns.net', 'hopto.org', 'zapto.org', 'serveo.io', 'app.github.dev',
+]);
+/** A tunnel or dynamic-DNS host (ngrok, pinggy, duckdns, trycloudflare, loca.lt, serveo, …): temporary, hidden by default. */
+export function isTemporaryHost(host) {
+  const h = String(host ?? '').toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+  return TEMP_SUFFIXES.some((s) => h === s || h.endsWith(`.${s}`));
+}
 const DAY = 86_400_000;
 const isObj = (x) => x != null && typeof x === 'object' && !Array.isArray(x);
 const str = (v, n = 200) => (typeof v === 'string' ? v.slice(0, n) : '');
@@ -196,9 +208,10 @@ export function historyOf(ep) {
  * `maxUsd`: at least one option Leeway values at or under it; `payable`: at least one option Leeway pays in;
  * `listed`: listed by a source in the latest crawl.
  */
-export function filterMerchants(list, { q = '', network = '', maxUsd = null, payable = false, listed = false } = {}, tables = null) {
+export function filterMerchants(list, { q = '', network = '', maxUsd = null, payable = false, listed = false, hideTemporary = false } = {}, tables = null) {
   const s = String(q).trim().toLowerCase();
   return list.filter((m) => {
+    if (hideTemporary && isTemporaryHost(m.host)) return false;
     if (s && !m.host.toLowerCase().includes(s) && !m.endpoints.some((e) => e.path.toLowerCase().includes(s))) return false;
     if (network && !m.networks.includes(network)) return false;
     if (listed && !m.listedNow) return false;

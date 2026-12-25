@@ -9,7 +9,7 @@ import { h, clear, icon, pill, stamp, rise, copyBtn, fmtTime, fmtDay, ICONS } fr
 import * as M from './model.js';
 import { createRadarView } from './radar-view.js';
 
-export const meta = Object.freeze({ id: 'merchants', title: 'x402 Market', icon: 'store', iconPaths: Object.freeze([...ICONS.store]), order: 30, needs: Object.freeze([]), parent: 'more', kicker: 'Live x402 merchants' });
+export const meta = Object.freeze({ id: 'merchants', title: 'x402 Market', icon: 'store', iconPaths: Object.freeze([...ICONS.store]), order: 30, needs: Object.freeze([]), parent: 'more', kicker: 'x402 merchants, probed without paying' });
 
 const PRICE_STEPS = [{ id: 'any', label: 'Any cost', max: null }, { id: 'c1', label: '≤ $0.01', max: 0.01 }, { id: 'c10', label: '≤ $0.10', max: 0.1 }, { id: 'd1', label: '≤ $1', max: 1 }];
 const slugOf = (host) => host.replace(/\./g, '_').slice(0, 64);
@@ -26,7 +26,7 @@ export function mount(root, ctx = {}) {
   let alive = true, index = null, list = [], tables = null, createEngine = null, sub = ctx.route?.sub?.[0] ?? null, scrollY = 0;
   let radar = null, radarWhy = null, ticker = null, toolsFailed = false;
   const toolWaiters = [];
-  const state = { q: '', network: '', cost: 'any', payable: false, listed: false, ...readState() };
+  const state = { q: '', network: '', cost: 'any', payable: false, listed: false, temp: false, ...readState() };
   const rstate = { seg: 'all', sort: 'az', q: '', valid: false, payable: false, changed: false, ...readState('radar') };
 
   root.classList.add('scr-merchants');
@@ -103,9 +103,10 @@ export function mount(root, ctx = {}) {
   function renderList() {
     const f = M.freshness(index, now());
     const head = h('header.xp-head', {}, [
-      h('p.xp-kicker', { text: 'x402 index · facts, not ratings' }),
+      // review 18ba F9: an index older than STALE_DAYS is a snapshot, said so on top (it is never refreshed from here)
+      h('p.xp-kicker', { text: f.stale && f.at ? `x402 index · snapshot from ${fmtDay(f.at)}` : 'x402 index · facts, not ratings' }),
       h('h1.xp-title', {}, ['Who your agent ', h('em', { text: 'could pay.' })]),
-      h('p.xp-lede', { text: 'Paid APIs from Leeway\'s open x402 index, probed without paying. What each asked for, how it changed, and what Leeway would do with it.' }),
+      h('p.xp-lede', { text: f.stale ? 'A snapshot of Leeway\'s open x402 index: paid APIs as they answered unpaid probes when it was built, and what Leeway would do with each. Costs and hosts may have changed since.' : 'Paid APIs from Leeway\'s open x402 index, probed without paying. What each asked for, how it changed, and what Leeway would do with it.' }),
     ]);
     const s = index.summary ?? {};
     const facts = h('section.xp-card.xp-card--gold.xp-index', {}, [
@@ -114,19 +115,21 @@ export function mount(root, ctx = {}) {
         stat(String(index.endpoints.length), 'endpoints'),
         stat(Number.isFinite(s.readable_402_this_run) ? String(s.readable_402_this_run) : '—', 'readable 402s'),
       ]),
-      h('p.xp-index__meta', {}, [icon('clock'), h('span', { text: `Built ${fmtDay(f.at)}${f.days != null ? ` · ${f.days === 0 ? 'today' : `${f.days} day${f.days === 1 ? '' : 's'} ago`}` : ''} · method ${String(index.method_version ?? '?').slice(0, 12)}` })]),
+      h('p.xp-index__meta', {}, [icon('clock'), h('span', { text: `${f.stale ? 'Snapshot from' : 'Built'} ${fmtDay(f.at)}${f.days != null ? ` · ${f.days === 0 ? 'today' : `${f.days} day${f.days === 1 ? '' : 's'} ago`}` : ''} · method ${String(index.method_version ?? '?').slice(0, 12)}` })]),
       f.stale ? h('p.xp-note.xp-note--hold', {}, [icon('alert'), h('span', { text: `Older than ${M.STALE_DAYS} days: Leeway's x402_index policy rules would treat this copy as unknown. The facts below are as of the build.` })]) : null,
       radarWhy ? h('p.xp-note.xp-radar-off', {}, [icon('radar'), h('span', { text: `Live x402 Market: ${radarWhy}. This is the published index as built, not a live check.` })]) : null,
     ]);
     const search = h('input.xp-search__in', { attrs: { type: 'search', placeholder: 'Search a host or a path', 'aria-label': 'Search merchants', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', maxlength: 120, value: state.q } });
     search.value = state.q;
     search.addEventListener('input', () => { state.q = search.value; saveState(); paintRows(); });
+    const tempCount = list.filter((m) => M.isTemporaryHost(m.host)).length;
     const nets = M.networkCounts(list);
     const netChips = h('div.xp-chips', { attrs: { role: 'group', 'aria-label': 'Network' } }, [chip('All networks', !state.network, () => { state.network = ''; }), ...nets.map((n) => chip(`${n.label} · ${n.n}`, state.network === n.id, () => { state.network = state.network === n.id ? '' : n.id; }))]);
     const priceChips = h('div.xp-seg', { attrs: { role: 'group', 'aria-label': 'Cost per call' } }, PRICE_STEPS.map((p) => h(`button.xp-seg__b${state.cost === p.id ? '.is-on' : ''}`, { attrs: { type: 'button', 'aria-pressed': String(state.cost === p.id), disabled: p.max != null && !tables }, text: p.label, on: { click: () => { state.cost = p.id; saveState(); haptic('select'); render(); } } })));
     const toggles = h('div.xp-chips', {}, [
       chip('Leeway pays in', state.payable, () => { state.payable = !state.payable; }, !tables),
       chip('Listed now', state.listed, () => { state.listed = !state.listed; }),
+      tempCount ? chip(`Temporary hosts · ${tempCount}`, state.temp, () => { state.temp = !state.temp; }) : null,
     ]);
     const count = h('p.xp-count.xp-mono');
     const rows = h('ul.xp-list', { attrs: { 'aria-label': 'Merchants' } });
@@ -136,8 +139,8 @@ export function mount(root, ctx = {}) {
     paintRows();
     function paintRows() {
       const maxUsd = PRICE_STEPS.find((p) => p.id === state.cost)?.max ?? null;
-      const shown = M.filterMerchants(list, { q: state.q, network: state.network, maxUsd, payable: state.payable, listed: state.listed }, tables);
-      count.textContent = `${shown.length} of ${list.length} hosts · A to Z, not ranked`;
+      const shown = M.filterMerchants(list, { q: state.q, network: state.network, maxUsd, payable: state.payable, listed: state.listed, hideTemporary: !state.temp }, tables);
+      count.textContent = `${shown.length} of ${list.length} hosts · A to Z, not ranked${tempCount && !state.temp ? ` · ${tempCount} temporary host${tempCount === 1 ? '' : 's'} hidden (tunnels, dynamic DNS)` : ''}`;
       clear(rows);
       if (!shown.length) rows.append(h('li.xp-empty', {}, [h('p', { text: 'No host matches.' }), h('p.xp-mute', { text: 'Clear a filter or the search.' })]));
       shown.forEach((m, i) => rows.append(rise(row(m), Math.min(i, 12) * 22)));

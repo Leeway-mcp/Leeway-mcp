@@ -98,5 +98,11 @@ check('the published index: some merchants Leeway pays in, some it does not', M.
 // review 18ba F7: no bare chain ids or unit counts
 check('F7: a chain id with no name reads "Unknown network (id …)"; a service\'s "Chain 123" too', M.netLabel('eip155:1187947933') === 'Unknown network (id 1187947933)' && M.netLabel('eip155:8453') === 'Base' && M.chainName('Chain 1187947933') === 'Unknown network (id 1187947933)' && M.chainName('Base') === 'Base');
 check('F7: an amount Leeway does not value is grouped and says so', M.rawAmount({ amount: '40000' }) === '40,000 base units, no USD value' && M.groupDigits('1234567890123456789') === '1,234,567,890,123,456,789');
+// review 18ba F9: tunnel and dynamic-DNS hosts
+check('F9: tunnel / dynamic-DNS hosts are temporary (duckdns, pinggy, ngrok, trycloudflare, loca.lt, serveo, localtunnel)', ['olympusai.duckdns.org', 'wxxut-38-190-138-230.run.pinggy-free.link', 'abc.ngrok-free.app', 'x.ngrok.io', 'y.trycloudflare.com', 'z.loca.lt', 'w.serveo.net', 'q.localtunnel.me', 'A.DUCKDNS.ORG.'].every(M.isTemporaryHost) && !['api.example.com', 'rehqwsypjnjirhuiapqh.supabase.co', 'duckdns.org.example', 'notngrok.io'].some(M.isTemporaryHost));
+{
+  const L = [{ host: 'a.example', endpoints: [], networks: [] }, { host: 'b.duckdns.org', endpoints: [], networks: [] }];
+  check('F9: filterMerchants hides them only when asked', M.filterMerchants(L, { hideTemporary: true }).map((m) => m.host).join() === 'a.example' && M.filterMerchants(L, {}).length === 2);
+}
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exitCode = 1;

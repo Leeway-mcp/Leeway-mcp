@@ -30,6 +30,7 @@ try {
   await B.open('/app/screens/merchants/dev.html?radar=1');
   await B.waitFor(`document.querySelectorAll('.xp-rrow').length === ${rows.length}`);
   await sleep(600);
+  check('F9: live probes: "x402 Market · live, unpaid probes"', /live, unpaid probes/.test(await B.text('.xp-kicker')));
   check(`the list shows all ${rows.length} hosts, A to Z`, (await B.ev(titles)).join() === az.join(), (await B.ev(titles)).join());
   check('the live card: "Live", the cadence and the last refresh minutes ago', /Live/.test(await B.text('.xp-live')) && /every 30 min/.test(await B.text('.xp-livecard')) && /Last refresh \d\d:\d\d UTC \((just now|\d+ min ago)\)/.test(await B.text('.xp-livecard .xp-index__meta')), await B.text('.xp-livecard'));
   const dots = await B.ev('[...document.querySelectorAll(".xp-rrow")].map((b) => [b.dataset.host, (b.querySelector(".xp-avatar .xp-dot").className.match(/xp-dot--(\\w+)/) || [])[1]])');
@@ -119,6 +120,11 @@ try {
   check('no uncaught error, no CSP violation (radar)', !errs.length && !csp.length, [...errs, ...csp].join(' | '));
 
   // kill switch: the published index, and why
+  // review 18ba F9: the sample says it is a sample; "live" and "right now" belong to live probes only
+  await B.open('/app/screens/merchants/dev.html?radar=sample');
+  await B.waitFor('!!document.querySelector(".xp-livecard")', 15000);
+  check('F9: sample data: "x402 Market · sample data", no "live" or "right now" in the head', /x402 Market · sample data/.test(await B.text('.xp-kicker')) && !/\blive\b|right now/i.test(await B.text('.xp-head')) && /Sample/.test(await B.text('.xp-live')), await B.text('.xp-head'));
+  await B.shot('radar-sample-head');
   await B.open('/app/screens/merchants/dev.html?radar=off');
   await B.waitFor('document.querySelectorAll(".xp-row").length > 5');
   check('?radar=off: the published index with "Live x402 Market: off on this server"', /Live x402 Market: off on this server/.test(await B.text('.xp-radar-off')) && !(await B.ev('document.querySelector(".xp-rrow")')));

@@ -103,5 +103,6 @@ check('demo: kill switch answer', e2?.code === 'radar_off' && e2?.status === 503
 const a = await D.api('radar/alerts', { method: 'POST', body: { on: false } });
 check('demo: alerts pause', a.alerts.account === false);
 
+check('F9: radar rows hide temporary hosts when asked, except one you watch', (() => { const rows = [{ host: 'a.example' }, { host: 'b.ngrok-free.app' }]; return R.filterRows(rows, { hideTemporary: true }).length === 1 && R.filterRows(rows, {}).length === 2 && R.filterRows(rows, { hideTemporary: true, watching: new Set(['b.ngrok-free.app']) }).map((m) => m.host).join() === 'b.ngrok-free.app'; })());
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -24,31 +24,43 @@ const T = createLedgerTools({});
 const tables = { pins: T.mod('data.js').X402_USDC, networks: T.mod('x402-networks.js').X402_NETWORKS };
 const payable = list.find((m) => m.endpoints.some((e) => e.options.some((o) => M.optionVerdict(o, tables, { version: e.lastProbe.version }).payable)));
 const unpayable = list.find((m) => m.endpoints.some((e) => e.options.length) && !m.endpoints.some((e) => e.options.some((o) => M.optionVerdict(o, tables, { version: e.lastProbe.version }).payable)));
+// review 18ba F9: tunnel and dynamic-DNS hosts are hidden by default; the list shows the rest
+const visible = list.filter((m) => !M.isTemporaryHost(m.host));
+const temps = list.length - visible.length;
 const B = await startBrowser({ shots });
 try {
   await B.open('/app/screens/merchants/dev.html');
-  await B.waitFor(`document.querySelectorAll('.xp-row').length === ${list.length}`);
+  await B.waitFor(`document.querySelectorAll('.xp-row').length === ${visible.length}`);
   await B.waitFor('!document.querySelector(".xp-seg__b[disabled]")', 20_000); // the engine tables are in
   const hosts = await B.ev('[...document.querySelectorAll(".xp-row__title")].map((e) => e.textContent)');
-  check(`the list shows all ${list.length} hosts of the index, A to Z`, hosts.join() === list.map((m) => m.host).join() && [...hosts].sort().join() === hosts.join());
+  check(`the list shows the ${visible.length} lasting hosts of the index, A to Z (${temps} temporary hosts hidden)`, hosts.join() === visible.map((m) => m.host).join() && [...hosts].sort().join() === hosts.join());
   const stats = await B.ev('[...document.querySelectorAll(".xp-stat__v")].map((e) => e.textContent)');
   check('the index card: hosts and endpoints from the file', stats[0] === String(list.length) && stats[1] === String(index.endpoints.length), stats.join());
   const f = M.freshness(index);
   check('the build date and, when older than 8 days, the staleness note', (await B.text('.xp-index__meta')).includes('method') && (!f.stale || /Older than 8 days/.test(await B.text('.xp-note--hold'))));
+  check('F9: an index older than 8 days says "Snapshot from <date>" and never "live" or "right now"', !f.stale || (/^x402 index · snapshot from \d/.test(await B.text('.xp-kicker')) && /^Snapshot from /.test(await B.text('.xp-index__meta')) && /may have changed since/.test(await B.text('.xp-lede')) && !/\blive\b|right now/i.test(await B.text('.xp-head'))), await B.text('.xp-head'));
+  check(`F9: the count line says ${temps} temporary hosts are hidden`, temps === 0 || new RegExp(`${temps} temporary hosts? hidden`).test(await B.text('.xp-count')), await B.text('.xp-count'));
+  if (temps) {
+    await B.ev(`[...document.querySelectorAll('.xp-chip')].find((b) => b.textContent.startsWith('Temporary hosts')).click(), true`);
+    await B.waitFor(`document.querySelectorAll('.xp-row').length === ${list.length}`);
+    check('F9: "Temporary hosts" shows them too', (await B.ev('[...document.querySelectorAll(".xp-row__title")].map((e) => e.textContent)')).join() === list.map((m) => m.host).join());
+    await B.ev(`[...document.querySelectorAll('.xp-chip')].find((b) => b.textContent.startsWith('Temporary hosts')).click(), true`);
+    await B.waitFor(`document.querySelectorAll('.xp-row').length === ${visible.length}`);
+  }
   check('the count line says it is not ranked', /A to Z, not ranked/.test(await B.text('.xp-count')));
   await B.shot('merchants-01-list');
 
   // search
   await B.ev(`(() => { const i = document.querySelector('.xp-search__in'); i.value = 'hugen'; i.dispatchEvent(new Event('input')); })(), true`);
   await sleep(150);
-  const wantQ = M.filterMerchants(list, { q: 'hugen' }, tables).map((m) => m.host);
+  const wantQ = M.filterMerchants(list, { q: 'hugen', hideTemporary: true }, tables).map((m) => m.host);
   check(`search "hugen" shows ${wantQ.length} hosts, the same as model.js`, (await B.ev('[...document.querySelectorAll(".xp-row__title")].map((e) => e.textContent)')).join() === wantQ.join());
   await B.ev(`(() => { const i = document.querySelector('.xp-search__in'); i.value = ''; i.dispatchEvent(new Event('input')); })(), true`);
   // network filter
   const net = M.networkCounts(list).find((n) => n.label === 'Solana') ?? M.networkCounts(list)[0];
   await B.ev(`[...document.querySelectorAll('.xp-chip')].find((b) => b.textContent.startsWith(${JSON.stringify(`${net.label} ·`)})).click(), true`);
   await sleep(200);
-  const wantN = M.filterMerchants(list, { network: net.id }, tables).map((m) => m.host);
+  const wantN = M.filterMerchants(list, { network: net.id, hideTemporary: true }, tables).map((m) => m.host);
   check(`the ${net.label} filter shows ${wantN.length} hosts`, (await B.ev('[...document.querySelectorAll(".xp-row__title")].map((e) => e.textContent)')).join() === wantN.join() && wantN.length === net.n);
   await B.shot('merchants-02-filter-network');
   await B.ev(`[...document.querySelectorAll('.xp-chip')].find((b) => b.textContent === 'All networks').click(), true`);
@@ -56,8 +68,8 @@ try {
   // price filter
   await B.ev(`[...document.querySelectorAll('.xp-seg__b')].find((b) => b.textContent === '≤ $0.01').click(), true`);
   await sleep(200);
-  const wantP = M.filterMerchants(list, { maxUsd: 0.01 }, tables).map((m) => m.host);
-  check(`the ≤ $0.01 filter shows ${wantP.length} hosts`, (await B.ev('[...document.querySelectorAll(".xp-row__title")].map((e) => e.textContent)')).join() === wantP.join() && wantP.length < list.length);
+  const wantP = M.filterMerchants(list, { maxUsd: 0.01, hideTemporary: true }, tables).map((m) => m.host);
+  check(`the ≤ $0.01 filter shows ${wantP.length} hosts`, (await B.ev('[...document.querySelectorAll(".xp-row__title")].map((e) => e.textContent)')).join() === wantP.join() && wantP.length < visible.length);
   await B.ev(`[...document.querySelectorAll('.xp-seg__b')].find((b) => b.textContent === 'Any cost').click(), true`);
   await sleep(150);
 
@@ -79,7 +91,7 @@ try {
   check('"Check this merchant" routes to check?url=<the endpoint>', navs.at(-1) === M.checkRoute(pick.ep.key), navs.at(-1));
   // back
   await B.ev('document.querySelector(".xp-back").click(), true');
-  await B.waitFor(`document.querySelectorAll('.xp-row').length === ${list.length}`);
+  await B.waitFor(`document.querySelectorAll('.xp-row').length === ${visible.length}`);
   check('back returns to the full list', true);
 
   // a merchant Leeway does not pay in

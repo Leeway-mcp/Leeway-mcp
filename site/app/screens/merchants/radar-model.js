@@ -2,6 +2,7 @@
 // (/app-api/radar/*, community/crew/lib/miniapp/radar.mjs): what each endpoint of Leeway's x402 index answered to an
 // unpaid probe, the cost it asks now, its 7-day history and its changes. Facts, never ratings: the default order is
 // A to Z, any other order is the reader's choice and is labelled as such, and a failed probe is shown as failed.
+import { isTemporaryHost } from './model.js';
 
 /** What a probe saw, in words (radar-probe.mjs KINDS). tone: ok | hold | no | mute. */
 export const KIND_WORDS = Object.freeze({
@@ -50,9 +51,10 @@ export function sortRows(rows, id = 'az') {
 export const sortNote = (id) => (id === 'az' ? 'A to Z, not ranked' : `sorted by ${(SORTS.find((s) => s.id === id) || SORTS[0]).label.toLowerCase()}, not a rating`);
 
 /** Filters: q (host), valid (valid 402 on every checked endpoint now), payable (an option Leeway pays), changed (7 days), watching. */
-export function filterRows(rows, { q = '', valid = false, payable = false, changed = false, watching = null } = {}) {
+export function filterRows(rows, { q = '', valid = false, payable = false, changed = false, watching = null, hideTemporary = false } = {}) {
   const s = String(q).trim().toLowerCase();
   return rows.filter((m) => {
+    if (hideTemporary && isTemporaryHost(m.host) && !(watching && watching.has(m.host))) return false;
     if (s && !m.host.toLowerCase().includes(s)) return false;
     if (valid && m.status !== 'valid') return false;
     if (payable && !m.payable) return false;

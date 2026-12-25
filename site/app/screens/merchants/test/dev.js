@@ -10,6 +10,8 @@ const { ctx, rec, attach } = stubCtx({ storage: globalThis.sessionStorage });
 const m = q.get('m');
 const rq = q.get('radar');
 const radar = rq ? radarDemo({ mode: rq === 'off' ? 'off' : rq === 'auth' ? 'auth' : 'on', delayMs: 150 }) : null;
+// ?radar=sample: the same week marked sample (as the app's ?demo=1 serves it), for the sample wording
+if (radar && rq === 'sample') { const api = radar.api; radar.api = async (p, o) => { const r = await api(p, o); return r && typeof r === 'object' && !Array.isArray(r) ? { ...r, sample: true } : r; }; }
 if (radar) { ctx.api = radar.api; if (rq !== 'off' && rq !== 'auth') document.querySelector('.xp-dev__tag').textContent = 'Dev preview · Radar sample week'; }
 const screen = mount(document.getElementById('root'), { ...ctx, route: { id: 'merchants', sub: m ? [m.replace(/\./g, '_')] : [] } });
 attach(screen);
