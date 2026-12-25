@@ -369,7 +369,12 @@ export function planApply({ wanted, env = {}, values = {}, trusted = false, loos
     const ign = after.status.ignored.find((x) => x.key === k);
     const over = after.status.overridden.includes(k) || (kind === 'tools' && after.status.overridden.some((x) => ['LEEWAY_PROFILE', 'LEEWAY_TOOLS'].includes(x)));
     if (d === 'looser') {
-      if (!loosen) { row.note = 'your install is stricter: kept (a template never loosens; see --loosen)'; row.result = row.current; }
+      // a tool list that is neither within nor around the current one (trading-bot's list over the payments profile: it adds
+      // execute_swap, leaves out x402_pay) is not "stricter": the row says what differs (DX walkthrough 1.10)
+      const extra = kind === 'tools' ? b.tools.filter((x) => !a.tools.includes(x)) : [];
+      const lacks = kind === 'tools' ? a.tools.filter((x) => !b.tools.includes(x)) : [];
+      if (!loosen && lacks.length) { row.note = `the template's list adds ${extra.join(', ')} and leaves out ${lacks.join(', ')}; a template never adds a tool, so the current list stays. For the template's list, set LEEWAY_TOOLS to it in the MCP client config env yourself (\`leeway-mcp template show <name>\` prints it)`; row.result = row.current; }
+      else if (!loosen) { row.note = 'your install is stricter: kept (a template never loosens; see --loosen)'; row.result = row.current; }
       else if (!TRACKED.includes(k)) { row.status = 'refused'; row.note = 'not loosened: Leeway does not hold a change of this setting for your confirmation, so a template never loosens it (change it yourself if you mean to)'; row.result = row.current; }
       else if (loosenWhy) { row.status = 'refused'; row.note = `not loosened: ${loosenWhy}`; row.result = row.current; }
       else { row.status = 'loosen'; row.note = `looser than now: written, and HELD at the next start until you confirm it with ${confirmHow}`; Object.assign(next, cand); if (kind === 'tools') delete next[k === 'LEEWAY_PROFILE' ? 'LEEWAY_TOOLS' : 'LEEWAY_PROFILE']; }
@@ -456,7 +461,7 @@ export function clientEnvGaps(wanted, values, entries, { trusted = false } = {})
     for (const k of Object.keys(wanted)) {
       if (!TEMPLATE_KEYS[k]) continue;
       const own = readSetting(k, effectiveEnv({}, { [k]: wanted[k] }).env), now = readSetting(k, e);
-      if (compareSetting(k, own, now) === 'looser') out.push({ client: c.client, file: c.file, entry: c.entry, key: k, value: showSetting(k, now) });
+      if (compareSetting(k, own, now) === 'looser') out.push({ client: c.client, file: c.file, entry: c.entry, key: k, value: showSetting(k, now), ...(TEMPLATE_KEYS[k] === 'tools' && { extra: now.tools.filter((x) => !own.tools.includes(x)) }) });
     }
   }
   return out;
@@ -588,7 +593,7 @@ export async function templateMain(argv, io) {
     for (const p of unanswered) out(`  ${p.key.padEnd(w)}  (not given: pass --${p.flag} <value>; asked at apply)`);
     if (plan.kept.length && !loosen) out(`\n${plan.kept.length} setting${plan.kept.length > 1 ? 's are' : ' is'} stricter on your install than in the template and stay${plan.kept.length > 1 ? '' : 's'} as ${plan.kept.length > 1 ? 'they are' : 'it is'}. A template never loosens anything unless you pass --loosen (then Leeway holds the change until you confirm it with your owner key).`);
     if (plan.overridden.length) out(`\nWARNING: ${plan.overridden.join(', ')} ${plan.overridden.length > 1 ? 'are' : 'is'} NOT in force: the MCP client config env sets a wider value, and a config file cannot narrow it. Until you change it there, this install does not do what the template says.`);
-    for (const g of gaps) out(`\nWARNING: ${g.key} is NOT in force for ${g.client} (${g.file}, entry "${g.entry}"): its env sets ${g.value}, wider than the template's, and a config file cannot narrow it there. Change it in that file.`);
+    for (const g of gaps) out(`\nWARNING: ${g.key} is NOT in force for ${g.client} (${g.file}, entry "${g.entry}"): its env sets ${g.value}, ${g.extra?.length ? `with ${g.extra.join(', ')}, which the template's list leaves out` : 'wider than the template\'s'}, and a config file cannot narrow it there. Change it in that file.`);
     if (owner?.held) out(`\nNOTE: ${owner.held} owner change${owner.held > 1 ? 's are' : ' is'} held already (leeway-mcp owner-key changes): the anchored values stay in force whatever this file says.`);
     if (plan.changed) { out(`\n${file ?? 'config.env'}${r.exists ? '' : ' (new file)'}:`); for (const l of lineDiff(r.text ?? '', after).filter((x) => x.trim())) out(`  ${l}`); }
   }
