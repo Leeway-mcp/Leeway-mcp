@@ -122,6 +122,12 @@ let A;
   const unknown = await call('GET', `${M}/m/${b64(16)}/inbox`, { token: A.tok });
   check('wrong token and unknown mailbox answer the same 401', wrong.status === 401 && unknown.status === 401 && wrong.json.error === unknown.json.error);
   check('no token: 401', (await call('GET', `${M}/m/${A.mbox}/inbox`)).status === 401);
+  // summaryFor (the Mini App home feed): counts and times for this user only, never a mailbox, token or envelope
+  const sum = relay.summaryFor('1001');
+  check('summaryFor: one pairing for its user, online after the machine polled', sum.paired === 1 && sum.online === true && sum.stopQueued === false && Number.isFinite(sum.machineSeenAt), JSON.stringify(sum));
+  check('summaryFor: only counts and times (no mailbox, token, pairing id or envelope)', Object.keys(sum).sort().join() === 'lastStateAt,machineSeenAt,online,paired,stopQueued' && ![A.mbox, A.tok, A.pair, sha256hex(A.tok)].some((x) => JSON.stringify(sum).includes(x)));
+  const other = relay.summaryFor('2002');
+  check('summaryFor: another user sees nothing (paired 0, online and stopQueued null)', other.paired === 0 && other.online === null && other.stopQueued === null && other.lastStateAt === null);
   // state: latest only, the device's outbox long-poll wakes on it
   const stWait = call('GET', `${D}/m/${A.mbox}/outbox?wait=5&state_after=0`, { user: '1001' });
   await sleep(120);

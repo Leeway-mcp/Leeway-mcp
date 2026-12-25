@@ -172,10 +172,11 @@ export function createT(...tables) {
 }
 
 /** Builds the frozen ctx a screen's mount() receives. */
-export function createCtx({ screen, route, session, tg, nav, ui = null, storage = null, copy = {}, screenCopy = null, signal = null }) {
+export function createCtx({ screen, route, session, tg, nav, ui = null, storage = null, copy = {}, screenCopy = null, signal = null, preview = false }) {
   const api = (path, opts = {}) => session.api(path, { ...opts, signal: opts.signal || signal });
   return Object.freeze({
-    api, tg, nav, ui, signal, route: Object.freeze({ ...route, sub: Object.freeze([...(route?.sub || [])]) }),
+    // preview: the local ?demo=1 run (shell/demo.js), where the sample session answers as if signed in inside Telegram
+    preview: Boolean(preview), api, tg, nav, ui, signal, route: Object.freeze({ ...route, sub: Object.freeze([...(route?.sub || [])]) }),
     sub: typeof route?.sub?.[0] === 'string' ? route.sub[0] : '',
     screen, store: createStore(screen, storage), t: createT(screenCopy, copy),
   });

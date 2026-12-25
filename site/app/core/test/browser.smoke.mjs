@@ -43,6 +43,14 @@ const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   let p = decodeURIComponent(u.pathname);
   if (blocked.has(p)) { res.writeHead(503); res.end(); return; }
+  // Home (the first screen) signs in inside Telegram and reads /app-api/home: a minimal API with every private section off
+  if (p.startsWith('/app-api/')) {
+    const json = p === '/app-api/auth' ? { token: 'fake-session', expiresIn: 3600 }
+      : p === '/app-api/home' ? { ok: true, v: 1, now: Date.now(), crew: { state: 'off' }, alerts: { state: 'off' }, console: { state: 'off' }, daily: { state: 'off' } } : null;
+    res.writeHead(json ? 200 : 404, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(json ?? { error: 'not_found', message: 'no route' }));
+    return;
+  }
   if (p.endsWith('/')) p += 'index.html';
   const file = path.join(siteDir, p);
   if (!file.startsWith(siteDir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); res.end(); return; }
@@ -164,15 +172,15 @@ async function playRun(p, pick, stop = 10) {
   check('phone: window.Telegram is absent and nothing threw', (await p.ev('typeof window.Telegram')) === 'undefined' && (await pageErrors(p)).length === 0, (await pageErrors(p)).join(' | '));
   await sleep(2300); await p.shot('phone-01-intro');
   await p.ev('document.querySelector("#intro").click()');
-  check('phone: tap leaves the intro for the Console tab', await p.until('document.querySelector("#intro").hidden && document.body.dataset.screen === "console" && location.hash === "#/console"', 4000));
-  await sleep(800); await p.shot('phone-02-console');
+  check('phone: tap leaves the intro for the Home tab', await p.until('document.querySelector("#intro").hidden && document.body.dataset.screen === "home" && location.hash === "#/home"', 4000));
+  await sleep(800); await p.shot('phone-02-home');
   await p.ev('document.querySelector(".lw-tab[data-tab=more]").click()');
   check('phone: More shows the burn count of burns.json', await p.until(`document.querySelector('.scr-more__v')?.textContent === '${burnsDoc.count} burns'`));
   const last = burnsDoc.burns[burnsDoc.burns.length - 1];
 
   // Break the Limit, full motion: pay inside the limits, then overspend
-  await p.ev('document.querySelector(".lw-tab[data-tab=play]").click()');
-  check('phone: the Play tab opens Break the Limit (#/play)', await p.until('document.body.dataset.screen === "play" && location.hash === "#/play"'));
+  await p.ev('document.querySelector("[data-nav=\'#/play\']").click()');
+  check('phone: More > Break the Limit opens the game (#/play)', await p.until('document.body.dataset.screen === "play" && location.hash === "#/play"'));
   check(`phone: the footnote names leeway-mcp ${gameVersion} (core/game.js VERSION)`, (await p.ev('document.querySelector(".footnote").textContent')).includes(`Models leeway-mcp ${gameVersion} in the protected setup`));
   check('phone: the rules chips say $5 per payment and $20 per day', (await p.ev('document.querySelector(".rules").textContent.replace(/\\s+/g, " ")')).includes('Per payment $5') && (await p.ev('document.querySelector(".rules").textContent.replace(/\\s+/g, " ")')).includes('Per day $20'));
   await sleep(700); await p.shot('phone-03-play-start');
@@ -281,15 +289,17 @@ async function playRun(p, pick, stop = 10) {
   check('telegram: insets = safe area + Telegram\'s controls (47+46 top, 34 bottom)', (await p.ev('getComputedStyle(document.documentElement).getPropertyValue("--lw-inset-top").trim()')) === '93px' && (await p.ev('getComputedStyle(document.documentElement).getPropertyValue("--lw-inset-bottom").trim()')) === '34px');
   check('telegram: no request to telegram.org (the script is already present)', !p.requests.some((u) => u.includes('telegram.org')), p.requests.filter((u) => u.includes('telegram.org')).join(','));
   if (await p.ev('Boolean(document.querySelector("#intro") && !document.querySelector("#intro").hidden)')) await p.ev('document.querySelector("#intro").click()');
+  await p.until('document.body.dataset.screen === "home"');
+  await p.ev('document.querySelector(".lw-tab[data-tab=console]").click()');
   await p.until('document.body.dataset.screen === "console"');
   // the real Owner Console (feat/miniapp-console) owns its header and does not greet by name
   check('telegram: the Owner Console renders inside Telegram', await p.until('Boolean(document.querySelector(".scr-console .cn-top"))'));
   const topPad = await p.ev('document.querySelector(".scr-console .cn-top").getBoundingClientRect().top');
   check('telegram: Console content starts below the 93px inset', topPad >= 93, String(topPad));
   await p.shot('phone-11-telegram-console');
-  await p.ev('document.querySelector(".lw-tab[data-tab=play]").click()');
+  await p.ev('location.hash = "#/play"');
   await p.until('document.body.dataset.screen === "play"');
-  check('telegram: on a tab root (Play) there is no back button, native or in-page', (await p.ev('window.Telegram.WebApp.BackButton.visible')) === false && (await p.ev('getComputedStyle(document.querySelector(".screen[data-screen=play] .back")).display')) === 'none');
+  check('telegram: Play lives under More: Telegram\'s back button shows, the page hides its own arrow', await p.until('window.Telegram.WebApp.BackButton.visible === true', 2000) && (await p.ev('getComputedStyle(document.querySelector(".screen[data-screen=play] .back")).display')) === 'none');
   await p.until(IDLE);
   await playRun(p, (offer) => offer[0]);
   await p.until('Boolean(document.querySelector(".end .end__sheet"))');
@@ -315,9 +325,10 @@ async function playRun(p, pick, stop = 10) {
 {
   const p = await openPage({ width: 390, height: 844, mobile: true, failHosts: ['telegram.org'] });
   await p.go(`${origin}/app/#tgWebAppData=query_id%3Dx&tgWebAppVersion=8.0&tgWebAppPlatform=android`);
-  const booted = await p.until('document.body.dataset.screen === "console" || !document.querySelector("#intro").hidden', 8000);
+  // the loader waits up to 8 s inside Telegram (core/tg.js SDK_TIMEOUT_MS) when the script does not come
+  const booted = await p.until('document.body.dataset.screen === "home" || !document.querySelector("#intro").hidden', 14000);
   if (await p.ev('!document.querySelector("#intro").hidden')) await p.ev('document.querySelector("#intro").click()');
-  check('telegram.org blocked: the app still boots (intro or Console) and reaches Console', booted && (await p.until('document.body.dataset.screen === "console"')));
+  check('telegram.org blocked: the app still boots (intro or Home) and reaches Home', booted && (await p.until('document.body.dataset.screen === "home"')));
   check('telegram.org blocked: Telegram\'s script was asked for exactly once, from telegram.org', p.requests.filter((u) => u.startsWith('https://telegram.org/js/telegram-web-app.js')).length === 1, p.requests.filter((u) => !u.startsWith(origin)).join(','));
   check('telegram.org blocked: only that request left the origin', foreign(p, ['https://telegram.org/js/telegram-web-app.js']).length === 0, foreign(p).join(','));
   check('telegram.org blocked: no uncaught error', [...p.exceptions, ...(await p.ev('window.__errs'))].length === 0, [...p.exceptions, ...(await p.ev('window.__errs'))].join(' | '));
@@ -363,8 +374,8 @@ async function playRun(p, pick, stop = 10) {
 {
   const p = await openPage({ width: 1280, height: 800, mobile: false, scale: 1, reducedMotion: false });
   await p.go(`${origin}/app/#/home`);
-  check('desktop: the old #/home link opens Console in the centred 460px column', await p.until('document.body.dataset.screen === "console" && location.hash === "#/console"') && (await p.ev('document.querySelector(".app").getBoundingClientRect().width')) <= 460);
-  await sleep(1800); await p.shot('desktop-01-console');
+  check('desktop: #/home opens Home in the centred 460px column', await p.until('document.body.dataset.screen === "home" && location.hash === "#/home"') && (await p.ev('document.querySelector(".app").getBoundingClientRect().width')) <= 460);
+  await sleep(1800); await p.shot('desktop-01-home');
   await p.ev('location.hash = "#/play"');
   await p.until(IDLE);
   await move(p, (await p.ev(OFFER))[0]);

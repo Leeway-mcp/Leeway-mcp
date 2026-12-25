@@ -20,6 +20,8 @@ export function createDemoSession() {
     ]);
     const crew = crewStub('active').ctx.api, daily = dailyStub({}).ctx.api;
     return async (rel, opts) => {
+      if (rel === 'home') return demoHome(crew, daily);
+      if (rel.startsWith('home/')) throw new ApiError('not_found', 'This alert is no longer here (alerts are kept 7 days).', 404);
       if (rel.startsWith('crew/')) return crew(rel, opts);
       if (rel.startsWith('daily/')) return daily(`/app-api/${rel}`, opts);
       if (rel === 'check') {
@@ -42,6 +44,27 @@ export function createDemoSession() {
     get signedIn() { return true; },
     signOut() {},
     onChange() { return () => {}; },
+  };
+}
+
+/**
+ * GET /app-api/home for the demo: the same sections community/crew/lib/miniapp/home.mjs builds, from the crew and daily
+ * fixtures; the console section says one machine is paired and online (the Console tab runs its own demo).
+ */
+async function demoHome(crew, daily) {
+  const now = Date.now();
+  const [me, al, t] = await Promise.all([crew('crew/me', {}), crew('crew/alerts', {}), daily('/app-api/daily/today', {}).catch(() => null)]);
+  const p = me.pass || {};
+  return {
+    ok: true, v: 1, now,
+    crew: { state: 'ok', pass: p.state, preview: me.preview, open: me.open, launched: me.launched, granted: !!p.granted, grantedUntil: p.granted?.until ?? null,
+      countdownMs: p.countdownMs, activeAt: p.activeAt, graceEnds: p.graceEnds, backAt: p.backAt, progress: p.progress, wallets: (me.wallets || []).length,
+      watches: me.counts?.watches ?? 0, watchesActive: me.counts?.watchesActive ?? 0, agentAlerts: me.agentAlerts },
+    alerts: (al.items || []).length
+      ? { state: 'ok', keepDays: al.keepDays, count: al.items.length, latest: al.items.slice(0, 3).map((a) => ({ ref: null, kind: a.kind, chainName: a.chainName, wallet: a.wallet, summary: a.summary, created: a.created, tx: a.tx })) }
+      : { state: 'empty', keepDays: al.keepDays ?? 7, count: 0, latest: [] },
+    console: { state: 'ok', paired: 1, online: true, lastStateAt: now - 90_000, stopQueued: false },
+    daily: t ? { state: 'ok', day: t.day, number: t.number, scenario: t.scenario, endsAt: t.endsAt, players: 12, you: null } : { state: 'off' },
   };
 }
 

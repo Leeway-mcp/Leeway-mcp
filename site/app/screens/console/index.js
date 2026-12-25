@@ -11,6 +11,8 @@ import { h, icon, usd, valueText, shortId, shortAddr, hhmm, ago, left, shown, ho
 
 export const meta = { id: 'console', title: 'Console', icon: 'console', order: 10, needs: [], tab: true, kicker: 'Owner console' };
 
+// Home (screens/home/feed.js readConsoleSummary) reads { pending, at } from here and trusts it for 10 minutes
+export const SUMMARY_KEY = 'lw:console:summary';
 const STOP_FALLBACK = ['`leeway-mcp stop` in a terminal on that machine', '/stop in your Telegram owner chat'];
 const RESULT_TEXT = {
   ok: 'Done.', 'bad-signature': 'Your Leeway did not accept the signature.', 'unknown-device': 'Your Leeway does not know this phone. Pair it again.',
@@ -124,11 +126,19 @@ export function mount(root, ctx) {
     if (s.arrived) { haptic('warning'); toast('A new request is waiting for you', 'gold'); }
     if (was.relay !== S.status.relay || was.online !== S.status.online) render();
   }
+  function publishSummary(pending) {
+    try {
+      if (pending == null) sessionStorage.removeItem(SUMMARY_KEY);
+      else sessionStorage.setItem(SUMMARY_KEY, JSON.stringify({ pending: Math.min(999, pending), at: Date.now() }));
+    } catch { /* storage off */ }
+  }
   function onRefused(r) { S.refused = { ...r, at: Date.now() }; haptic('error'); render(); }
   function onEnv(m) {
     if (m.kind === 'state') {
       const before = new Set((S.state?.pending || []).map((a) => a.id));
       S.state = m.body; S.stateAt = Date.now();
+      // the count only (no request, amount or payee) for Home's console card, this tab only; never from the demo
+      if (S.mode === 'live') publishSummary((m.body?.pending || []).length);
       const fresh = (m.body?.pending || []).filter((a) => !before.has(a.id));
       if (before.size && fresh.length) { haptic('warning'); toast(fresh.length > 1 ? `${fresh.length} new requests are waiting` : 'A new request is waiting for you', 'gold'); }
       render(); return;
@@ -518,7 +528,7 @@ export function mount(root, ctx) {
       try { await S.link?.forget(); } catch { /* the local key goes anyway */ }
       stopLink();
       try { await S.ks.del(S.rec.machineId); } catch { /* gone */ }
-      store.remove('active'); S.rec = null; S.state = null; S.stack = [{ v: 'home' }];
+      store.remove('active'); publishSummary(null); S.rec = null; S.state = null; S.stack = [{ v: 'home' }];
       s.close(); toast('Forgotten on this phone'); boot();
     });
   }

@@ -8,6 +8,7 @@ import { parseRoute, formatRoute } from './shell/router.js';
 import { createSession } from './shell/ctx.js';
 import { createShell } from './shell/shell.js';
 import { SCREENS, DEFAULT_SCREEN, ALIASES } from './screens/index.js';
+import { resolveStart } from './screens/home/deeplink.js';
 import { demoMode, createDemoSession, demoScreens, demoTag } from './shell/demo.js';
 import { anim, EASE, reduced, sleep } from './ui/fx.js';
 
@@ -31,16 +32,12 @@ const shell = createShell({
   els: { stage: $('#stage'), tabsEl: $('#tabs'), sheetHost: $('#sheets'), toastHost: $('#toasts'), mainHost: $('#mainbtn') },
 });
 
-/* ── where to start: Telegram's start parameter (startapp=crew, startapp=console__approvals, startapp=game), the hash, or Console ── */
+/* ── where to start: Telegram's start parameter (screens/home/deeplink.js: startapp=crew__watch, home__a__<ref>, lc1_…), the hash, or Home ── */
 function startRoute() {
-  // an Owner Console pairing link (startapp=lc1_…, 222 characters): core/tg.js's startParam stops at 64, so it is
-  // read from the raw initData; the console screen checks the whole string itself (console/index.js startParamOf)
-  try { if (/^lc1_/.test(new URLSearchParams(tg.initData).get('start_param') || '')) return parseRoute('#/console', registry, ALIASES); } catch { /* no initData */ }
-  const sp = tg.startParam;
-  if (sp) {
-    const r = parseRoute(`#/${sp.split('__').join('/')}`, registry, ALIASES);
-    if (r) return r;
-  }
+  // resolveStart reads an Owner Console pairing (startapp=lc1_…, 222 characters) from the raw initData, since
+  // core/tg.js's startParam stops at 64; anything it does not know opens Home
+  const dl = resolveStart({ startParam: tg.startParam, initData: tg.initData, registry });
+  if (dl) return parseRoute(dl.path, registry, ALIASES);
   return parseRoute(location.hash, registry, ALIASES);
 }
 

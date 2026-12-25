@@ -4,6 +4,7 @@ import { ICONS as DAILY_ICONS } from './daily/dom.js';
 import { ICONS as CREW_ICONS } from './crew/dom.js';
 import { ICONS as POLICY_ICONS } from './policy/dom.js';
 import { ICONS as EXPLORE_ICONS } from './merchants/dom.js';
+import { ICON_PATHS as HOME_ICONS } from './home/dom.js';
 import * as playScreen from './play/index.js';
 import * as moreScreen from './more/index.js';
 import * as burnsScreen from './burns/index.js';
@@ -75,15 +76,19 @@ const tab = (opts) => (m) => asShellTab(m, opts);
 const child = (opts) => (m) => asChild(m, opts);
 
 // The lazy screens: meta (as the module registers it once adapted), loader, adapter.
+// The bottom bar has five tabs: Home, Console, Check, Crew, More (coordinator, 2026-12-25). Everything else is under More:
+// Tools (Policy, Merchants, Verify, ...) and Play (Daily Break, Break the Limit), then Burns, Receipts, About.
+//  home  feat/miniapp-home, already a tab, the first screen
 //  console  feat/miniapp-console, already a tab
-//  check, crew, daily  CONTRACT.md modules (feat/miniapp-check, -crew, -daily) made tabs with the short tab-bar title;
-//    Daily's model pulls in the 1.5 MB engine bundle (site/app/engine/leeway-engine.js)
+//  check, crew  CONTRACT.md modules (feat/miniapp-check, -crew) made tabs with the short tab-bar title
+//  daily  feat/miniapp-daily, under More (Play); its model pulls in the 1.5 MB engine bundle (site/app/engine/leeway-engine.js)
 //  policy  feat/miniapp-policy, under More; its share links are #/policy/p1.<token>
 //  merchants, verify  feat/miniapp-explore, under More, already shell screens; Verify's bundle is large (ledger-tools.js)
 export const LAZY = Object.freeze([
+  { meta: freeze({ id: 'home', title: 'Home', icon: 'sail', iconPaths: HOME_ICONS.lighthouse, order: 0, needs: [], tab: true, kicker: 'Your harbour' }), load: () => import('./home/index.js'), adapt: null },
   { meta: freeze({ id: 'console', title: 'Console', icon: 'console', order: 10, needs: [], tab: true, kicker: 'Owner console' }), load: () => import('./console/index.js'), adapt: null },
   { meta: freeze({ id: 'check', title: 'Check', icon: 'shield', order: 20, needs: ['auth'], tab: true }), load: () => import('./check/index.js'), adapt: tab({ order: 20, title: 'Check' }) },
-  { meta: freeze({ id: 'daily', title: 'Daily', icon: 'bolt', iconPaths: DAILY_ICONS.bolt, order: 25, needs: [], tab: true }), load: () => import('./daily/index.js'), adapt: tab({ order: 25, title: 'Daily' }) },
+  { meta: freeze({ id: 'daily', title: 'Daily Break', icon: 'bolt', iconPaths: DAILY_ICONS.bolt, order: 60, needs: [], parent: 'more' }), load: () => import('./daily/index.js'), adapt: child({ parent: 'more', order: 60 }) },
   { meta: freeze({ id: 'crew', title: 'Crew', icon: 'shield', iconPaths: CREW_ICONS.shield, order: 30, needs: ['auth'], tab: true }), load: () => import('./crew/index.js'), adapt: tab({ order: 30, title: 'Crew' }) },
   { meta: freeze({ id: 'policy', title: 'Policy Builder', icon: 'logo', iconPaths: POLICY_ICONS.logo, order: 15, needs: [], parent: 'more', tail: true }), load: () => import('./policy/index.js'), adapt: child({ parent: 'more', tail: true, routeAsHash: true }) },
   { meta: Object.freeze({ id: 'merchants', title: 'Merchants', icon: 'store', iconPaths: Object.freeze([...EXPLORE_ICONS.store]), order: 30, needs: Object.freeze([]), parent: 'more', kicker: 'x402 index' }), load: () => import('./merchants/index.js'), adapt: null },
@@ -91,8 +96,11 @@ export const LAZY = Object.freeze([
 ].map((e) => Object.freeze(e)));
 const lazy = Object.fromEntries(LAZY.map((e) => [e.meta.id, lazyScreen(e.meta, e.load, e.adapt)]));
 
-export const SCREENS = [lazy.console, lazy.check, lazy.daily, lazy.crew, playScreen, moreScreen, lazy.policy, lazy.merchants, lazy.verify, burnsScreen, receiptsScreen, aboutScreen];
+// Break the Limit (the game, ui/play.js) moves from the bar to More > Play; its module keeps its own meta otherwise
+const playChild = Object.freeze({ meta: Object.freeze({ ...playScreen.meta, tab: false, parent: 'more', order: 61, title: 'Break the Limit' }), mount: playScreen.mount });
+
+export const SCREENS = [lazy.home, lazy.console, lazy.check, lazy.crew, moreScreen, lazy.policy, lazy.merchants, lazy.verify, lazy.daily, playChild, burnsScreen, receiptsScreen, aboutScreen];
 
 // The first screen when a link names none, and old ids that still open something.
-export const DEFAULT_SCREEN = 'console';
-export const ALIASES = new Map([['home', 'console'], ['game', 'play']]);
+export const DEFAULT_SCREEN = 'home';
+export const ALIASES = new Map([['game', 'play']]);

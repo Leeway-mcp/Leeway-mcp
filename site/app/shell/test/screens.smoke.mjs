@@ -88,12 +88,20 @@ try {
   // ---- 1. demo mode: every tab with sample data -------------------------------------------------------------------
   {
     const p = await openPage();
-    await p.go(`${origin}/app/?demo=1#/console`);
-    check('demo: Console opens first', await p.until(visible('console')));
+    await p.go(`${origin}/app/?demo=1`);
+    // a first open with no hash shows the intro; a tap hands over to the default screen, Home
+    if (await p.until(`!document.querySelector('#intro').hidden`, 3000)) await p.ev(`document.querySelector('#intro').click(), true`);
+    check('demo: Home opens first (no hash, after the intro)', await p.until(visible('home'), 8000));
     await p.until('document.fonts.status === "loaded"');
     const tabs = await p.ev(`[...document.querySelectorAll('.lw-tab')].map((b) => b.dataset.tab).join(',')`);
-    check('the tab bar: Console, Check, Daily, Crew, Play, More', tabs === 'console,check,daily,crew,play,more', tabs);
+    check('the tab bar: Home, Console, Check, Crew, More', tabs === 'home,console,check,crew,more', tabs);
     check('demo: the "Demo · sample data" tag shows', await p.ev(`document.querySelector('.lw-demo-tag')?.textContent.startsWith('Demo') === true`));
+    check('Home: the signed-in feed from the sample session (pass, console, Daily Break)', await p.until(`${SCR('home')}.querySelectorAll('.hm-card__k').length >= 3 && /Console/i.test(${SCR('home')}.textContent) && /Daily Break/.test(${SCR('home')}.textContent)`, 15000), await p.ev(`${SCR('home')}.textContent.slice(0, 240)`));
+    check('the engine bundle is not loaded on Home', !engineLoaded(p));
+    await sleep(1200); await p.shot('00-home');
+
+    await p.ev(tab('console'));
+    check('Console opens from its tab', await p.until(visible('console')));
     check('Owner Console runs its demo', await p.until(`/Demo Leeway/.test(${SCR('console')}.textContent) && ${SCR('console')}.querySelector('.cn-appr')`, 15000), await p.ev(`${SCR('console')}.textContent.slice(0, 200)`));
     check('the engine bundle is not loaded at start', !engineLoaded(p));
     await sleep(1200);
@@ -110,8 +118,8 @@ try {
     if (await p.ev(`!!${saveBtn}`)) await p.ev(`${saveBtn}.click()`);
     check('Check: a saved address is kept in the tab outside Telegram (not on the server)', await p.until(`/Kept in this browser tab only/.test(${SCR('check')}.querySelector('.ck-hist')?.textContent || '')`, 3000));
 
-    await p.ev(tab('daily'));
-    check('Daily Break opens and deals today\'s scenario (the engine loads now)', await p.until(`${visible('daily')} && ${SCR('daily')}.querySelector('.dy-move')`, 20000), await p.ev(`${SCR('daily')}.textContent.slice(0, 160)`));
+    await p.ev(`location.hash = '#/daily'`);
+    check('Daily Break (More > Play) opens and deals today\'s scenario (the engine loads now)', await p.until(`${visible('daily')} && ${SCR('daily')}.querySelector('.dy-move')`, 20000), await p.ev(`${SCR('daily')}.textContent.slice(0, 160)`));
     await p.shot('03-daily');
     await p.ev(`${SCR('daily')}.querySelector('.dy-move').click()`);
     await sleep(700);
@@ -125,8 +133,8 @@ try {
     check('Crew: its sub-page goes in the hash (#/crew/watch)', await p.until(`location.hash === '#/crew/watch'`, 3000), await p.ev('location.hash'));
     await sleep(900); await p.shot('04b-crew-watch');
 
-    await p.ev(tab('play'));
-    check('Play opens with the engine (lazily)', await p.until(`${visible('play')} && document.querySelector('[data-engine="on"]') !== null`, 15000), await p.ev(`document.querySelector('[data-engine]')?.dataset.engine || 'none'`));
+    await p.ev(`location.hash = '#/play'`);
+    check('Break the Limit (More > Play) opens with the engine (lazily)', await p.until(`${visible('play')} && document.querySelector('[data-engine="on"]') !== null`, 15000), await p.ev(`document.querySelector('[data-engine]')?.dataset.engine || 'none'`));
     await p.until(`document.querySelectorAll('.screen[data-screen="play"] .move').length > 0`);
     await p.ev(`document.querySelector('.screen[data-screen="play"] .move').click()`);
     check('Play: a move gets a receipt', await p.until(`document.querySelectorAll('.rcpt').length > 0`, 8000));
@@ -183,8 +191,11 @@ try {
     await p.ev(tab('console'));
     check('plain browser: Console opens on its welcome (it needs no session to show it)', await p.until(`${visible('console')} && /Pair with my Leeway/.test(${SCR('console')}.textContent)`, 8000));
     await sleep(900); await p.shot('10-console-welcome');
-    await p.ev(tab('daily'));
+    await p.ev(`location.hash = '#/daily'`);
     check('plain browser: Daily Break plays without a session', await p.until(`${visible('daily')} && ${SCR('daily')}.querySelector('.dy-move')`, 20000));
+    await p.ev(tab('home'));
+    check('plain browser: Home shows the public cards and the way into Telegram, with no /app-api call', await p.until(`${visible('home')} && /Open in Telegram/.test(${SCR('home')}.textContent)`, 10000) && !p.requests.some((u) => u.includes('/app-api/')), await p.ev(`${SCR('home')}?.textContent.slice(0, 200)`));
+    await sleep(900); await p.shot('10b-home-outside-telegram');
     check('plain browser: no Demo tag', !(await p.ev(`!!document.querySelector('.lw-demo-tag')`)));
     const errs = await errorsOf(p);
     check('plain browser: no uncaught error, no CSP violation', errs.length === 0, errs.join(' | '));

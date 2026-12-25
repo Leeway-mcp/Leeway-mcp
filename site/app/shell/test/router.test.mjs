@@ -125,8 +125,9 @@ check('app: the default screen and every alias target are registered', appReg.ha
   }
   check('app: the lazy screens are the registered ones', S2.LAZY.every((e) => S2.SCREENS.find((x) => x.meta.id === e.meta.id)?.meta === e.meta));
 }
-check('app: the tab bar is Console, Check, Daily, Crew, Play, More', appReg.tabs().map((s) => s.meta.id).join(',') === 'console,check,daily,crew,play,more');
-check('app: More holds Burns, Policy, Receipts, About, Merchants, Verify', appReg.children('more').map((s) => s.meta.id).join(',') === 'burns,policy,receipts,about,merchants,verify', appReg.children('more').map((s) => s.meta.id).join(','));
+check('app: the tab bar is Home, Console, Check, Crew, More (five tabs)', appReg.tabs().map((s) => s.meta.id).join(',') === 'home,console,check,crew,more', appReg.tabs().map((s) => s.meta.id).join(','));
+check('app: Home is the first screen; #/home is no longer an alias', S.DEFAULT_SCREEN === 'home' && !S.ALIASES.has('home') && S.ALIASES.get('game') === 'play');
+check('app: More holds the tools (Policy, Merchants, Verify), Play (Daily Break, Break the Limit), Burns, Receipts, About', appReg.children('more').map((s) => s.meta.id).sort().join(',') === 'about,burns,daily,merchants,play,policy,receipts,verify', appReg.children('more').map((s) => s.meta.id).join(','));
 check('app: every screen with css !== false ships screens/<id>/<id>.css', metas.every((x) => x.meta.css === false || fs.existsSync(path.join(appDir, 'screens', x.id, `${x.id}.css`))));
 check('app: every screen css is scoped under .scr-<id>', metas.filter((x) => x.meta.css !== false).every((x) => {
   const css = fs.readFileSync(path.join(appDir, 'screens', x.id, `${x.id}.css`), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/@keyframes[^{]+\{(?:[^{}]*\{[^}]*\})*[^}]*\}/g, '');

@@ -68,6 +68,8 @@ jobs:
           node site/app/screens/crew/test/view.test.mjs
           node site/app/screens/check/test/model.test.mjs
           node site/app/screens/check/test/saved.test.mjs
+          node site/app/screens/home/test/deeplink.test.mjs
+          node site/app/screens/home/test/model.test.mjs
           for f in site/app/screens/*.js site/app/screens/*/*.js; do
             cp "$f" /tmp/screen.mjs && node --check /tmp/screen.mjs || { echo "syntax error in $f"; exit 1; }
           done

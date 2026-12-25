@@ -380,6 +380,23 @@ export function createConsoleRelay(o) {
   return {
     handle, epoch, gc,
     close() { clearInterval(timer); for (const k of [...waiters.keys()]) wake(k); save(); },
+    /**
+     * Metadata for the Mini App home feed (lib/miniapp/home.mjs, agent miniapp-home): counts and times only, never an
+     * envelope, a mailbox id or a token. userId: the session's Telegram id (kept as the same HMAC as everywhere here).
+     */
+    summaryFor(userId) {
+      const user = userOf(userId), t = now();
+      const mine = [...boxes.values()].filter((b) => b.user === user);
+      for (const b of mine) prune(b, t);
+      const latest = (xs) => xs.reduce((m, x) => (Number.isFinite(x) && x > m ? x : m), 0) || null;
+      return {
+        paired: mine.length,
+        online: mine.length ? mine.some((b) => online(b)) : null,
+        lastStateAt: latest(mine.map((b) => b.state?.at)),
+        machineSeenAt: latest(mine.map((b) => b.seen)),
+        stopQueued: mine.length ? mine.some((b) => b.inbox.some((x) => x.urgent)) : null,
+      };
+    },
     stats: () => ({ mailboxes: boxes.size, claimed: [...boxes.values()].filter((b) => b.user).length, pairsOpen: pairs.size, queued: [...boxes.values()].reduce((s, b) => s + b.inbox.length + b.outbox.length, 0), polls: polls.global }),
   };
 }

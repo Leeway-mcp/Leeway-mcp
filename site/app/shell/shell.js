@@ -168,7 +168,7 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
     s.abort = new AbortController();
     s.facade = tg.forScreen(id, { onBack: (fn) => takeBack(id, fn ? () => fn() : null) });
     const ctx = createCtx({
-      screen: id, route, session, tg: s.facade, nav, storage, copy: COPY, screenCopy: entry.copy, signal: s.abort.signal,
+      screen: id, route, session, tg: s.facade, nav, storage, copy: COPY, screenCopy: entry.copy, signal: s.abort.signal, preview,
       ui: Object.freeze({ toast, sheet, badge: (text) => badge(registry.tabOf(id), text) }),
     });
     try {

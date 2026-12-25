@@ -33,6 +33,8 @@ const srv = await startServer(siteDir, {
     }
     if (headers.authorization !== 'Bearer fake-session-1') return { status: 401, json: { error: { code: 'no_session', message: 'sign in' } } };
     if (p === '/app-api/crew/me') return { status: 200, json: { pass: null } };
+    // Home, the first screen, reads its feed: every private section off
+    if (p === '/app-api/home') return { status: 200, json: { ok: true, v: 1, now: Date.now(), crew: { state: 'off' }, alerts: { state: 'off' }, console: { state: 'off' }, daily: { state: 'off' } } };
     return { status: 404, json: { error: { code: 'not_found', message: 'no route' } } };
   },
 });
@@ -54,13 +56,13 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
   check('browser: ?intro=1 shows the intro', await p.until('!document.querySelector("#intro").hidden && Boolean(document.querySelector(".intro__tap"))'));
   await sleep(2300); await p.shot('phone-00-intro', 0);
   await p.ev('document.querySelector("#intro").click()');
-  check('browser: the intro hands over to Console (#/console)', await p.until(`document.querySelector("#intro").hidden && ${SCREEN} === "console" && location.hash === "#/console"`, 4000));
+  check('browser: the intro hands over to Home (#/home)', await p.until(`document.querySelector("#intro").hidden && ${SCREEN} === "home" && location.hash === "#/home"`, 4000));
   const paint = await p.ev('(performance.getEntriesByName("first-contentful-paint")[0] || {}).startTime || 0');
   check('browser: first contentful paint under 1.5 s on a local server', paint > 0 && paint < 1500, String(paint));
   const tabs = await p.ev('[...document.querySelectorAll(".lw-tab")].map((b) => b.dataset.tab + ":" + b.textContent.trim())');
-  check('tabs: Console, Check, Daily, Crew, Play, More (in that order)', tabs.join(',') === 'console:Console,check:Check,daily:Daily,crew:Crew,play:Play,more:More', tabs.join(','));
-  check('tabs: Console is lit', (await p.ev('document.querySelector(".lw-tab[aria-selected=true]").dataset.tab')) === 'console');
-  await sleep(900); await p.shot('phone-01-console', 300);
+  check('tabs: Home, Console, Check, Crew, More (five, in that order)', tabs.join(',') === 'home:Home,console:Console,check:Check,crew:Crew,more:More', tabs.join(','));
+  check('tabs: Home is lit', (await p.ev('document.querySelector(".lw-tab[aria-selected=true]").dataset.tab')) === 'home');
+  await sleep(900); await p.shot('phone-01-home', 300);
   for (const [id, n] of [['check', '02'], ['crew', '03']]) {
     await p.ev(tap(`.lw-tab[data-tab=${id}]`));
     // a placeholder shows its "coming" badge and loads its CSS; a real screen that needs a session (the Crew Pass
@@ -70,17 +72,17 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
       && (await p.ev(`${gated} || [...document.styleSheets].some((s) => (s.href || '').endsWith('screens/${id}/${id}.css'))`)));
     await sleep(900); await p.shot(`phone-${n}-${id}`, 300);
   }
-  check('lifecycle: a screen that is not kept is unmounted when left (Console, Check gone)', await p.until('!document.querySelector(".scr-console") && !document.querySelector(".scr-check")'));
+  check('lifecycle: a screen that is not kept is unmounted when left (Home, Check gone)', await p.until('!document.querySelector(".scr-home") && !document.querySelector(".scr-check")'));
 
-  // Play is kept: a move survives a tab switch
-  await p.ev(tap('.lw-tab[data-tab=play]'));
+  // Play (More > Play) is kept: a move survives a tab switch
+  await p.ev('location.hash = "#/play"');
   await p.until('[...document.querySelectorAll(".screen[data-screen=play] .move")].some((b) => !b.disabled)');
   await p.ev('document.querySelector(".screen[data-screen=play] .move").click()');
   await p.until('document.querySelectorAll(".rcpt").length === 1 && [...document.querySelectorAll(".screen[data-screen=play] .move")].every((b) => !b.disabled)', 8000);
   await p.ev(tap('.lw-tab[data-tab=crew]')); await p.until(`${SCREEN} === "crew"`);
-  await p.ev(tap('.lw-tab[data-tab=play]')); await p.until(`${SCREEN} === "play"`);
+  await p.ev('location.hash = "#/play"'); await p.until(`${SCREEN} === "play"`);
   check('lifecycle: Play is kept, the run survives a tab switch (1 receipt, move 2 of 10)', await p.until('document.querySelectorAll(".rcpt").length === 1 && document.querySelector("[data-move]").textContent === "Move 2 of 10"'));
-  check('Play is a tab root: no in-page back arrow', (await p.ev('getComputedStyle(document.querySelector(".screen[data-screen=play] .back")).display')) === 'none');
+  check('Play lives under More: the More tab is lit', (await p.ev(TAB)) === 'more');
   await sleep(600); await p.shot('phone-04-play', 300);
 
   // More and its children: push, back, the tab stays lit
@@ -106,7 +108,7 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
   }
   check('run-time odd hashes are ignored: More stays, nothing throws', (await p.ev(SCREEN)) === 'more' && (await pageErrors(p)).length === 0, (await pageErrors(p)).join(' | '));
   await p.ev('location.hash = "#/home"');
-  check('alias: #/home opens Console', await p.until(`${SCREEN} === "console" && location.hash === "#/console"`));
+  check('#/home is the Home tab (no longer an alias of Console)', await p.until(`${SCREEN} === "home" && location.hash === "#/home"`));
   check('nav(): an unregistered path returns false', (await p.ev('window.__app.nav("#/constructor")')) === false && (await p.ev('window.__app.nav("crew")')) === true && (await p.until(`${SCREEN} === "crew"`)));
 
   // sheet, toast, main button stand-in
@@ -199,7 +201,7 @@ const GATED = `window.__app.registry.has('gated') || window.__app.registry.add({
   await q.close();
   const r = await openPage(browser, { width: 390, height: 844, mobile: true, scale: 2, extraScript: fakeTelegram().replace("start_param: ''", "start_param: 'constructor'") });
   await r.go(`${origin}/app/`);
-  check('startapp=constructor opens the default screen, nothing throws', await r.until(`${SCREEN} === "console" || !document.querySelector("#intro").hidden`) && (await pageErrors(r)).length === 0);
+  check('startapp=constructor opens the default screen (Home), nothing throws', await r.until(`${SCREEN} === "home" || !document.querySelector("#intro").hidden`) && (await pageErrors(r)).length === 0);
   await r.close();
 }
 

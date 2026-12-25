@@ -174,6 +174,16 @@ check('shareUrl encodes both parts', T.shareUrl({ text: 'a&b', url: 'https://x.y
   check('opened by Telegram (tgWebApp* in the hash): the official script is loaded from telegram.org', (await T.loadTelegramSdk(tgHash.win)) === 'loaded' && tgHash.added.length === 1 && tgHash.added[0] === T.TG_SDK && T.TG_SDK.startsWith('https://telegram.org/js/telegram-web-app.js'));
   check('Telegram\'s webview proxy or the SDK\'s saved launch parameters also count as Telegram', T.launchedByTelegram(page({ proxy: true }).win) && T.launchedByTelegram(page({ stored: '{"tgWebAppVersion":"8.0"}' }).win));
   check('the script failing inside Telegram resolves (the app runs as in a browser)', (await T.loadTelegramSdk(page({ hash: '#tgWebAppPlatform=android', sdk: 'error' }).win)) === 'failed');
+  check('inside Telegram the script gets 8 s (SDK_TIMEOUT_MS), a plain browser none', T.SDK_TIMEOUT_MS === 8000);
+  {
+    // the default wait: a hanging script inside Telegram is still waited for after 4 s, and given up at 8 s
+    const realSet = globalThis.setTimeout; let asked = null;
+    globalThis.setTimeout = (fn, ms) => { asked = ms; return realSet(fn, 0); };
+    let r; try { r = await T.loadTelegramSdk(page({ hash: '#tgWebAppPlatform=ios', sdk: 'hang' }).win); } finally { globalThis.setTimeout = realSet; }
+    check('a hanging script inside Telegram: the default timer is 8000 ms', asked === 8000 && r === 'timeout', `${asked} ${r}`);
+    const t0 = Date.now(); const pl = await T.loadTelegramSdk(page({}).win);
+    check('a plain browser resolves at once (no timer)', pl === 'skipped' && Date.now() - t0 < 50);
+  }
   check('the script hanging inside Telegram times out', (await T.loadTelegramSdk(page({ hash: '#tgWebAppPlatform=android', sdk: 'hang' }).win, { timeoutMs: 30 })) === 'timeout');
   check('already present: not loaded twice', (await T.loadTelegramSdk({ ...tgHash.win, Telegram: { WebApp: {} } })) === 'present');
   check('a window that throws on access is not Telegram', T.launchedByTelegram({ get location() { throw new Error('x'); } }) === false);

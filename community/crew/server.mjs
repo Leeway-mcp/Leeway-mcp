@@ -54,6 +54,8 @@ import { createWatchEngine } from './lib/watch/engine.mjs';
 import { createMiniAppApi, isMiniAppPath } from './lib/miniapp/index.mjs';
 import { createCheckModule } from './lib/miniapp/check.mjs';
 import { createDailyRoutes } from './lib/miniapp/daily.mjs';
+import { createHomeModule } from './lib/miniapp/home.mjs';
+import { PARAMS as APP, appLinksFromEnv } from './lib/miniapp/links.mjs';
 import { makeNotifier } from './lib/watch/notifier.mjs';
 import { tr } from '../probot/i18n.mjs';
 import { RELAY_PREFIX as CONSOLE_PREFIX, createConsoleRelay } from './lib/miniapp/console-relay.mjs';
@@ -278,6 +280,27 @@ export function configFromEnv(env = process.env) {
 }
 
 /**
+ * Mini App "Open in app" buttons (lib/miniapp/links.mjs, CREW_MINIAPP_LINKS=1) on the service's own notices. The
+ * text of every message stays as it is; only one button row is added. Links off: the senders are returned as given.
+ *   passNotify    pass changes, grace warnings, wallet moves and link notices  -> Crew Pass
+ *   profileNotify profile notices                                              -> Crew Pass, profiles
+ *   agentSend     agent alerts from the member's own leeway-mcp (approval requests, Spend radar, digest)
+ *                 -> the Owner Console when its relay is on (CREW_CONSOLE_RELAY=1), else home
+ * (Wallet Watch alerts get theirs in the engine: createCrewWatch({ appLinks }), one alert's own page.)
+ */
+export function wireAppLinks({ links, store, notify = null, agentSend = null, relayOn = false }) {
+  const byChat = store?.db ? store.db.prepare('SELECT lang FROM members WHERE chat_id = ?') : null;
+  const langOfChat = (chatId) => byChat?.get(String(chatId))?.lang || 'en';
+  if (!links?.enabled) return { passNotify: notify, profileNotify: notify, agentSend, langOfChat };
+  return {
+    passNotify: links.wrapSend(notify, APP.crewPass, { langOfChat }),
+    profileNotify: links.wrapSend(notify, APP.crewProfiles, { langOfChat }),
+    agentSend: links.wrapSend(agentSend, relayOn ? APP.console : APP.home, { langOfChat }),
+    langOfChat,
+  };
+}
+
+/**
  * Wallet Watch inside the Crew process, on the same store object: it polls store.listActiveWatches() (the allowance
  * and paused members are the store's call), records every alert through store.recordAlert() (dedup, 7-day text),
  * keeps its poller state in crew.db (store.watchState, so /delete's VACUUM covers it) and sends alerts through
@@ -360,10 +383,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const launched = makeLaunchSwitch(env.configFile, cfg.launched);
   const linker = createLinker({ store, cfg, verifier: makeSignatureVerifier({ rpcUrl }), exclusions, log, launched, ownerId: env.ownerId });
   let bot = null; let watch = null; let alerts = null; let profiles = null; let buys = null;
+  // Mini App buttons under alerts and notices: CREW_MINIAPP_LINKS=1 (off by default; message texts never change)
+  const { links: appLinks, warning: linksWarning } = appLinksFromEnv(process.env, { botUsername: cfg.botUsername, sessionSecret: process.env.CREW_MINIAPP_SESSION_SECRET || '' });
+  if (linksWarning) console.warn(`[crew] ${linksWarning}`);
+  else if (appLinks.enabled) log(`Mini App links on (${appLinks.mode}): "Open in app" under alerts and notices`);
+  const relayOn = process.env.CREW_CONSOLE_RELAY === '1';
   if (env.botToken) {
     const { createCrewBot } = await import('./bot.mjs');
     const chains = env.watchChains.length ? env.watchChains : cfg.launchChains;
-    try { watch = createCrewWatch({ store, token: env.botToken, chains, opsChatId: env.opsChatId || null, log }); } catch (e) { console.error(`[crew] Wallet Watch: ${e.message}`); process.exit(1); }
+    try { watch = createCrewWatch({ store, token: env.botToken, chains, opsChatId: env.opsChatId || null, log, appLinks }); } catch (e) { console.error(`[crew] Wallet Watch: ${e.message}`); process.exit(1); }
     const tg = makeTelegram(env.botToken);
     const send = (chatId, html) => tg('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true });
     let billing = null;
@@ -375,7 +403,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       alarm(`Leeway Crew: paid agent alerts are off: ${String(e.message).slice(0, 200)}. Crew Pass and the rest run on (docs/OPS-DEPLOY.md, "Crew alarms").`);
     }
     if (env.alertsFeedKey) {
-      try { alerts = createAlerts({ store, feedKey: env.alertsFeedKey, billing, send, publicUrl: env.publicUrl, log }); } catch (e) { console.error(`[crew] agent alerts: ${e.message}`); process.exit(1); }
+      const agentSend = wireAppLinks({ links: appLinks, store, relayOn, agentSend: (chatId, html, buttons = null) => tg('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', disable_web_page_preview: true, ...(buttons?.length && { reply_markup: { inline_keyboard: buttons } }) }) }).agentSend;
+      try { alerts = createAlerts({ store, feedKey: env.alertsFeedKey, billing, send: agentSend, publicUrl: env.publicUrl, log }); } catch (e) { console.error(`[crew] agent alerts: ${e.message}`); process.exit(1); }
     } else log('CREW_ALERTS_FEED_KEY not set: agent alerts are off (/alerts says so)');
     profiles = createProfiles({ store, dir: env.profilesDir, publicUrl: env.publicUrl, log });
     if (env.ownerIdRaw && !env.ownerId) console.warn('[crew] CREW_OWNER_ID is not a numeric Telegram user id (1 to 15 digits): ignored, so owner commands and profile moderation are off');
@@ -408,7 +437,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, alertChatId: env.opsChatId || env.ownerId, log, watch, alerts, billing: alerts ? billing : null, profiles, front, launched, initialOffset });
     if (env.ownerId || env.opsChatId) { ownerAlert = (text) => { log(`alarm: ${text}`); bot.notifyOwner(text); }; for (const t of earlyAlarms.splice(0)) bot.notifyOwner(t); }
   } else log('CREW_BOT_TOKEN not set: API only (no bot, no Telegram notices, no Wallet Watch, no agent alerts, no profiles)');
-  const notify = bot ? bot.notify : null;
+  const { passNotify: notify, profileNotify } = wireAppLinks({ links: appLinks, store, notify: bot ? bot.notify : null });
   const evaluate = (memberId, reason) => evaluateMember({ store, holding, cfg, exclusions, memberId, reason, notify: reason === 'link' ? null : notify, log });
   const { allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies } = env;
   const api = createCrewApi({ store, cfg, linker, evaluate, notify, log, allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies, alerts });
@@ -417,17 +446,20 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   // Mini App "Check before you pay" (lib/miniapp/check.mjs) is a module behind the same sign-in, origin and body checks;
   // linked Crew Pass wallets are compared for look-alikes only, never returned
   // Daily Break leaderboard: replays each run through site/app/screens/daily/model.js from this checkout (503 daily_off without it)
+  // Home feed (lib/miniapp/home.mjs): reads crew, daily and the Owner Console relay's summaryFor (metadata only); the
+  // relay is created below, so home gets a getter
   const daily = createDailyRoutes({ file: path.join(env.dataDir, 'daily.json'), secret: process.env.CREW_MINIAPP_SESSION_SECRET || '', log: (m) => log(`daily: ${m}`) });
   const walletsFor = (sub) => { const m = store.getMemberByTg(sub); return m ? store.walletsOf(m.id).map((w) => w.address) : []; };
+  let consoleRelay = null;
   const miniapp = createMiniAppApi({ store, cfg, linker, botToken: env.botToken, sessionSecret: process.env.CREW_MINIAPP_SESSION_SECRET || '', launched, ownerId: env.ownerId, watch, alertsOn: !!alerts, publicUrl: env.publicUrl, log: (m) => log(`app-api: ${m}`), allowedOrigins, allowLocalhost, trustProxy, proxySecret, trustedProxies,
     modules: {
       check: createCheckModule({ walletsFor, log: (m) => log(`check: ${m}`) }),
       daily,
+      home: createHomeModule({ store, sessionSecret: process.env.CREW_MINIAPP_SESSION_SECRET || '', console: () => consoleRelay, log: (m) => log(`app-api: ${m}`) }),
     } });
   if (!miniapp.auth.enabled) log('Mini App API off: needs CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET (32+ characters)');
   // Owner Console relay: CREW_CONSOLE_RELAY=1. Devices sign in with the Mini App session (the same auth as /app-api/*:
   // CREW_BOT_TOKEN + CREW_MINIAPP_SESSION_SECRET); without it the relay stays off (fail closed, 404).
-  let consoleRelay = null;
   if (process.env.CREW_CONSOLE_RELAY === '1') {
     try {
       if (!miniapp.auth.enabled) throw new Error('Mini App sign-in is off (CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET are needed)');
@@ -486,7 +518,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (!profiles) return;
     try {
       const r = await profiles.refresh();
-      for (const x of r.expiredPending) { const m = store.getMember(x.memberId); if (m && notify) notify(m.chatId, tr(m.lang)(x.kind === 'new' ? 'cw.profile.expiredNew' : 'cw.profile.expiredUpd', { slug: x.slug })); }
+      for (const x of r.expiredPending) { const m = store.getMember(x.memberId); if (m && profileNotify) profileNotify(m.chatId, tr(m.lang)(x.kind === 'new' ? 'cw.profile.expiredNew' : 'cw.profile.expiredUpd', { slug: x.slug })); }
       if (r.rewritten || r.strays || r.expiredPending.length) log(`profiles refresh ${JSON.stringify({ rewritten: r.rewritten, strays: r.strays, expiredInReview: r.expiredPending.length })}`);
     } catch (e) { console.error(`[crew] profiles refresh failed: ${e.message}`); }
   };

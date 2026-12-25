@@ -38,7 +38,13 @@ iconPaths, order, tab or parent, needs, keep, css) and `mount(root, ctx)`, which
 `onRoute`, `show`, `hide`). `ctx.api('crew/me')` calls `/app-api/crew/me` with the session's bearer token; the session
 signs in once with `initData` at `POST /app-api/auth` (the only place `initData` is sent) and signs in again once on a
 401 whose code is `session_expired`, `no_session` or `bad_session`. Routes are `#/<id>/<sub>`; Telegram deep links
-use `startapp=<id>__<sub>`.
+use `startapp=<id>__<sub>` (screens/home/deeplink.js checks them; anything else opens Home). A route may also carry
+`?key=value` pairs (`ctx.route.query`, e.g. `#/check?url=…`) and, for a screen whose meta has `tail: true`, one last
+`<tag>.<payload>` segment (`ctx.route.tail`, e.g. `#/policy/p1.<token>`); the address bar keeps only the path.
+
+The bottom bar has five tabs: **Home, Console, Check, Crew, More**. Home is the first screen. More holds the rest:
+Tools (Policy Builder, Merchants, Verify), Play (Daily Break, Break the Limit), then Burns, Receipts and About. Screens
+other than Home's first paint load on first open (`lazyScreen` in screens/index.js).
 
 Data flows one way: `core/` never touches the DOM except `tg.js` setting four CSS variables on `<html>`
 (`--lw-inset-*`, below). The UI must render every number it shows from `data.js` or `game.js`, never type one in:
@@ -51,7 +57,7 @@ adds Telegram's official script (`https://telegram.org/js/telegram-web-app.js?65
 the Telegram docs use) **only when Telegram opened the page**: Telegram passes `tgWebAppData` / `tgWebAppVersion` /
 `tgWebAppPlatform` in the URL hash, injects `window.TelegramWebviewProxy`, or the script saved its launch parameters in
 `sessionStorage` on an earlier load. The loader resolves, never rejects (`'loaded'`, `'present'`, `'skipped'`,
-`'failed'`, `'timeout'` after 4 s), and `main.js` waits for it before it rewrites `location.hash` (the script reads its
+`'failed'`, `'timeout'` after 8 s inside Telegram; a plain browser never waits), and `main.js` waits for it before it rewrites `location.hash` (the script reads its
 launch parameters there). In a plain browser no request goes to telegram.org, and if the script cannot be loaded
 inside Telegram the app runs as in a browser: no native buttons and no haptics, nothing breaks.
 

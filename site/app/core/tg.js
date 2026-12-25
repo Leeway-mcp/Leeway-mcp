@@ -24,7 +24,9 @@
 // textContent only. Verification belongs on a server (docs/MINIAPP.md, "Crew Pass holders").
 
 export const TG_SDK = 'https://telegram.org/js/telegram-web-app.js?65';
-export const SDK_TIMEOUT_MS = 4000;
+// how long Telegram's script may take, only when Telegram opened the page (a plain browser never waits): 8 s, so a
+// slow phone network does not boot a Telegram session as a plain browser
+export const SDK_TIMEOUT_MS = 8000;
 
 /** True when Telegram opened this page: launch parameters in the URL, Telegram's webview proxy, or the SDK's own copy
  * of the launch parameters from an earlier load in this webview session. */
