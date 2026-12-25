@@ -120,7 +120,7 @@ async function main() {
   check('hash: on a value that is not an entry it throws (or not) exactly as the original, with the same hash', differ.length === 0, JSON.stringify(differ));
 
   const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-ledger-scale-'));
-  const names = ['rotate', 'cli', 'continue', 'concurrent', 'tamper-segment-edit', 'tamper-segment-delete', 'tamper-segment-size', 'tamper-segment-rechained', 'tamper-checkpoint', 'rewind', 'crash', 'older', 'parallel', 'stop-rotated', 'tamper-stop', 'probation-rotated', 'fresh-folder-rotated', 'scan-race', 'deep-line', 'segment-limit', 'marker-era-rotated', 'rename-retry', 'rotate-floor'];
+  const names = ['rotate', 'cli', 'continue', 'concurrent', 'tamper-segment-edit', 'tamper-segment-delete', 'tamper-segment-size', 'tamper-segment-rechained', 'tamper-checkpoint', 'rewind', 'crash', 'older', 'parallel', 'stop-rotated', 'tamper-stop', 'probation-rotated', 'fresh-folder-rotated', 'scan-race', 'deep-line', 'segment-limit', 'marker-era-rotated', 'rename-retry', 'rotate-floor', 'threads-row'];
   const only = process.env.LEDGER_SCALE_ONLY ? new Set(process.env.LEDGER_SCALE_ONLY.split(',')) : null;
   const run = (name) => new Promise((res) => {
     const home = path.join(ROOT, name);
@@ -837,6 +837,20 @@ async function scenario(name) {
       // the server says it at start (stdio, closed at once: the startup warnings are written before it reads stdin)
       const st = spawnSync(process.execPath, [path.join(SERVER, 'src', 'index.js')], { env: env({ LEEWAY_LEDGER_ROTATE_MB: '0.0001' }), input: '', encoding: 'utf8', timeout: 60_000 });
       check('F7: the server warns at start', /WARNING: LEEWAY_LEDGER_ROTATE_MB=0\.0001 is below the minimum of 1 MB: ignored, the ledger is not rotated \(the default\)\. Fix: set LEEWAY_LEDGER_ROTATE_MB to 1 or more/.test(st.stderr), st.stderr.slice(-800));
+      break;
+    }
+    case 'threads-row': {
+      // hands-on review 1.10, F8: LEEWAY_LEDGER_VERIFY_THREADS that is none of 0 to 16 or auto means off (documented), and
+      // doctor now says so; the values that work are read as before
+      const V = await import(srcUrl('ledgerverify.js'));
+      const bad = ['17', '1.5', '-1', 'max', 'atuo'].map((x) => [x, V.verifyThreadsSetting({ LEEWAY_LEDGER_VERIFY_THREADS: x })]);
+      const good = ['0', '1', '16', ' 4 ', 'AUTO', 'auto', ''].map((x) => [x, V.verifyThreadsSetting({ LEEWAY_LEDGER_VERIFY_THREADS: x })]);
+      check('F8: 17, 1.5, -1, max and atuo: 0 threads, marked as ignored', bad.every(([, r]) => r.threads === 0 && r.ignored), S(bad));
+      check('F8: 0 to 16, " 4 ", auto in any case and empty: read as before, not ignored', good.every(([, r]) => !r.ignored) && good[2][1].threads === 16 && good[3][1].threads === 4 && V.verifyThreads({ LEEWAY_LEDGER_VERIFY_THREADS: ' 4 ' }) === 4 && V.verifyThreads({ LEEWAY_LEDGER_VERIFY_THREADS: '17' }) === 0, S(good));
+      const OFF = { LEEWAY_RPC_BASE: 'http://127.0.0.1:9', LEEWAY_RPC_BASE_SEPOLIA: 'http://127.0.0.1:9', LEEWAY_RPC_ETHEREUM: 'http://127.0.0.1:9' };
+      const d = cli(['doctor'], { ...OFF, LEEWAY_LEDGER_VERIFY_THREADS: 'atuo' }), d4 = cli(['doctor'], { ...OFF, LEEWAY_LEDGER_VERIFY_THREADS: '4' }), d0 = cli(['doctor'], OFF);
+      check('F8: doctor shows a row when the setting is set but treated as off, with the fix', /! ledger verify threads\s+LEEWAY_LEDGER_VERIFY_THREADS=atuo is not 0 to 16 or auto: treated as 0/.test(d.stdout) && /set a whole number from 1 to 16, or auto/.test(d.stdout), d.stdout.split('\n').filter((l) => /thread/.test(l)).join(' | ') || d.stdout.slice(-400));
+      check('F8: no row for a value that works, nor when unset', !/ledger verify threads/.test(d4.stdout) && !/ledger verify threads/.test(d0.stdout));
       break;
     }
     default: throw new Error(`unknown scenario ${name}`);

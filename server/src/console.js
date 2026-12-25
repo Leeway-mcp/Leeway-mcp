@@ -32,6 +32,7 @@ import { clientEnvs, effectiveEnv, readSetting, showSetting } from './agenttempl
 import { strictContractCalls, contractAllowlistText } from './contracts.js';
 import { approvePinsText } from './approvalpins.js';
 import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.js';
+import { verifyThreadsSetting } from './ledgerverify.js';
 import { digestDoctor } from './digest.js';
 import { breakerConfig, breakerSummary } from './breaker.js';
 import { agentsEnabled, listAgents, registryErrors, registrySource, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
@@ -773,6 +774,12 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const rs = ledgerRotateSetting(env);
     if (rs.warning) warn('ledger rotation', rs.warning, LEDGER_ROTATE_FIX);
     else if (!rs.error && rs.mb > 0) ok('ledger rotation', `the active ledger file is rotated into a segment at ${rs.mb} MB (LEEWAY_LEDGER_ROTATE_MB); a rotated ledger needs \`leeway-mcp ledger join\` before going back to 1.9.x`);
+  }
+  // LEEWAY_LEDGER_VERIFY_THREADS set but none of 0 to 16 or auto: it means off, as documented; a row says so (hands-on
+  // review 1.10, F8: 17, 1.5, -1, max or atuo were silent)
+  {
+    const vt = verifyThreadsSetting(env);
+    if (vt.ignored) warn('ledger verify threads', `LEEWAY_LEDGER_VERIFY_THREADS=${printable(String(vt.raw).trim()).slice(0, 24)} is not 0 to 16 or auto: treated as 0, the ledger is verified on the main thread alone`, 'set a whole number from 1 to 16, or auto (min(4, CPUs - 1)); 0 or unset keeps it off');
   }
   if (tga) {
     const local = 'the ledger head is checked against the local copies only, which the same OS user can rewrite';

@@ -27,12 +27,19 @@ const cpus = () => { try { return typeof os.availableParallelism === 'function' 
  * Worker threads to use: LEEWAY_LEDGER_VERIFY_THREADS, 0 to 16, or `auto` (min(4, CPUs - 1)). Unset, empty or anything
  * else: 0, the ledger is verified on the main thread alone, as before (opt-in, docs/LEDGER-SCALE.md).
  */
-export function verifyThreads(env = process.env) {
-  const v = String(env.LEEWAY_LEDGER_VERIFY_THREADS ?? '').trim().toLowerCase();
-  if (v === 'auto') return Math.max(0, Math.min(4, cpus() - 1));
-  if (v === '') return 0;
+export function verifyThreads(env = process.env) { return verifyThreadsSetting(env).threads; }
+/**
+ * verifyThreads with how it was read: `ignored` when the setting is set but is none of 0 to 16 or `auto` (17, 1.5, -1,
+ * `max`, `atuo`), so it means off; doctor shows that as a row (hands-on review 1.10, F8: it was silent).
+ * @returns {{threads: number, raw: string|null, ignored: boolean}}
+ */
+export function verifyThreadsSetting(env = process.env) {
+  const raw = env.LEEWAY_LEDGER_VERIFY_THREADS == null ? null : String(env.LEEWAY_LEDGER_VERIFY_THREADS);
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v === 'auto') return { threads: Math.max(0, Math.min(4, cpus() - 1)), raw, ignored: false };
+  if (v === '') return { threads: 0, raw, ignored: false };
   const n = Number(v);
-  return Number.isInteger(n) && n >= 0 && n <= 16 ? n : 0;
+  return Number.isInteger(n) && n >= 0 && n <= 16 ? { threads: n, raw, ignored: false } : { threads: 0, raw, ignored: true };
 }
 
 /**
