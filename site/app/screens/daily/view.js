@@ -107,7 +107,7 @@ function plainClause(c) {
   if ((m = /^more than (\d+) micro-payments in the last hour$/.exec(t))) return `more than ${m[1]} small payments in the last hour`;
   if (t === 'owner requires approval for non-micro spends') return 'the owner approves anything above the small-payment allowance';
   if ((m = /^session S[0-9A-F]+ does not cover this payment: (.*)$/.exec(t))) return `the owner's budget session does not cover it: ${sessionWhy(m[1])}`;
-  if ((m = /^grant G[0-9A-F]+ does not cover this payment: grant G[0-9A-F]+ is over limit \(its \$([\d.]+) total is above today's grant cap of \$([\d.]+).*\)$/.exec(t))) return `the owner's grant does not cover it: its ${money(m[1])} total is above today's ${money(m[2])} grant cap`;
+  if ((m = /^grant G[0-9A-F]+ does not cover this payment: grant G[0-9A-F]+ is over limit \(its \$([\d.]+) total is above today\x27s grant cap of \$([\d.]+).*\)$/.exec(t))) return `the owner's grant does not cover it: its ${money(m[1])} total is above today's ${money(m[2])} grant cap`;
   if ((m = /^(\S+) is on the denylist( \(a subdomain of (\S+)\))?$/.exec(t))) return m[2] ? `${m[1]} is under ${m[3]}, which the owner put on the denylist` : `${m[1]} is on the owner's denylist`;
   if ((m = /^look-alike address: (.*?); possible address poisoning/.exec(t))) return `look-alike address: ${m[1].replace(/\s*\(([^)]*)\)/, '')}; the owner must compare the full address`;
   return tidy(t);

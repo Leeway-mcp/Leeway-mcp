@@ -137,7 +137,7 @@ export function demoTerminal({ code, device, sent, error, onSubmit, flow = null,
 
 /** What the agent is doing: the newest lines last. */
 // the demo agent's lines in plain English: "(session:S4F8…)" is "(from your budget session)", "(approval:…)" is
-// "(you approved it)", "x402_pay https://host/path" is "API call to host". Nothing else is changed.
+// "(you approved it)", an x402_pay line with a URL is "API call to" its host. Nothing else is changed.
 const BY = { session: 'from your budget session', approval: 'you approved it', grant: 'from a standing grant', mandate: 'from a mandate' };
 export function plainLine(t) {
   return String(t ?? '')

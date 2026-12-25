@@ -350,8 +350,12 @@ export function mount(root, ctx) {
     if (l && l !== rec.machineLabel) { rec.machineLabel = l; S.ks?.put(rec).catch(() => {}); }
   }
   /** Re-render, but never over a pairing step with a field or the PIN pad in it (the console runs beside a pairing: N3). */
+  // a state or result that lands while the owner is holding "Hold to approve" / "Hold to stop" waits for the hold to
+  // end: a re-render would replace the button under the finger and cancel the hold (a new request arriving did that)
+  let softLater = 0;
   function soft() {
     if (S.mode === 'pair' && S.pair && ['code', 'error', 'check', 'confirm', 'pin', 'pin2'].includes(S.pair.step)) { refreshStrip(); return; }
+    if (root.querySelector('.is-holding')) { if (!softLater) softLater = setTimeout(() => { softLater = 0; if (alive) soft(); }, 200); return; }
     render();
   }
 
