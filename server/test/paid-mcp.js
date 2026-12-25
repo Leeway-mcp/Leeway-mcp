@@ -130,6 +130,7 @@ console.log('— provenance');
 const realAccepts = (await seen('weather')).accepts;
 const cheaper = await payMcpTool(ctx, { serverUrl: srv.url, tool: 'weather', args: {}, accepts: [{ ...realAccepts[0], amount: '1' }] });
 check('the client claims another price than the server tells Leeway: refused', cheaper.status === 'blocked' && /not the ones the client saw/.test(cheaper.reason), cheaper.reason?.slice(0, 120));
+check('the refusal quotes the server\'s fields as data (cleaned, JSON-quoted)', /\("exact"\/"[^"]+" "\d+" to "0x[0-9a-fA-F]+"/.test(cheaper.reason), cheaper.reason?.slice(0, 200));
 const otherPayTo = await payMcpTool(ctx, { serverUrl: srv.url, tool: 'weather', args: {}, accepts: [{ ...realAccepts[0], payTo: '0x9999999999999999999999999999999999999999' }] });
 check('the client names another pay-to than the server tells Leeway: refused', otherPayTo.status === 'blocked' && /not the ones the client saw/.test(otherPayTo.reason));
 const free = await payMcpTool(ctx, { serverUrl: srv.url, tool: 'free_echo', args: { text: 'hi' }, accepts: realAccepts });

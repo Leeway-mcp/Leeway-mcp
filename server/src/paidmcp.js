@@ -36,6 +36,7 @@ import { payX402, guardRefused, guardOf } from './execute.js';
 import { urlVerdict, guardedFetch, redirectOwnerText } from './outbound.js';
 import { recordEvent, normCounterparty, ledgerHasPaidMcpSpend } from './policy.js';
 import { configErrors } from './config.js';
+import { cleanText } from './mpp.js';
 import { showDiff } from './lookalike-core.js';
 import { challengeFromResult, challengeFromError, META_PAYMENT } from './paidmcp-core.js';
 export { challengeFromResult, challengeFromError, META_PAYMENT, META_PAYMENT_RESPONSE, META_CF_ERROR } from './paidmcp-core.js';
@@ -339,7 +340,9 @@ export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, max
   const theirs = new Set(accepts.filter((o) => o && typeof o === 'object').map(optionKey));
   const both = (Array.isArray(pr.accepts) ? pr.accepts : []).filter((o) => o && typeof o === 'object' && theirs.has(optionKey(o)));
   if (!both.length) {
-    const shown = (pr.accepts ?? []).slice(0, 3).map((o) => `${String(o?.scheme).slice(0, 20)}/${String(o?.network).slice(0, 30)} ${String(o?.amount ?? o?.maxAmountRequired).slice(0, 40)} to ${String(o?.payTo).slice(0, 42)}`).join('; ');
+    // every field is server-written text: cleaned (no control, format or line separator characters), cut and quoted
+    const t = (v, n) => JSON.stringify(cleanText(typeof v === 'string' ? v : JSON.stringify(v ?? null) ?? '', n));
+    const shown = (Array.isArray(pr.accepts) ? pr.accepts : []).filter((o) => o && typeof o === 'object').slice(0, 3).map((o) => `${t(o.scheme, 20)}/${t(o.network, 30)} ${t(o.amount ?? o.maxAmountRequired, 40)} to ${t(o.payTo, 42)}`).join('; ');
     return refuse(`the payment options ${host} gave Leeway for ${tool} (${shown || 'none'}) are not the ones the client saw: the price or the pay-to changed between the two answers, or something between the client and the server altered them. Leeway pays only an option both answers name. ${NOT_SENT}`);
   }
 
