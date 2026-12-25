@@ -78,12 +78,25 @@ export const LOWER = {
 // held); added on the owner's behalf in the 1.5.2 merge (docs/releases/v1.6.0.md).
 export const HIGHER = { reservationTtlSeconds: { env: 'LEEWAY_RESERVATION_TTL_SECONDS', def: RESERVATION_TTL_DEFAULT_SECONDS } };
 const higherOf = (l, k) => { const v = l?.[k]; return typeof v === 'number' && Number.isFinite(v) ? v : HIGHER[k].def; };
+// switches where ON is stricter (1.11), with the setting. A state holds the field (true) only when it is on, so an owner
+// state anchored by an older version (which has no such field) and a 1.11 start with the setting off read the same, and
+// processes of both versions on one state folder record nothing back and forth while it is off. Turning one off is a held
+// loosening (looser), turning it on is a tightening (free). A record of an older version (its `knows` does not name the
+// field) inherits the accepted value (inheritMissing), so a start of an older version never turns it off; such a version
+// does not enforce the setting either, it only carries it in the state. Any value but `false` reads as on (flagOn: a
+// record Leeway never writes only ever reads stricter), and none is set aside for its value, so every version takes the
+// same records as before and agrees on the owner state head.
+export const FLAGS = { allowlistParties: { env: 'LEEWAY_ALLOWLIST_PARTIES' } };
+export const flagOn = (l, k) => Boolean(l && typeof l === 'object' && Object.hasOwn(l, k) && l[k] !== false);
 // the fields a record of this version leaves out at their default (its `knows`), and the ones a record may name there
-// 1.11: `limits.breaker` too (the circuit breaker, held only while on: a record of this version without it has it off).
-// The v3 decision signature binds only the fields 1.6.0 to 1.10 know (KNOWS_V3), so those versions still verify a
-// decision this version writes; the breaker is bound by its own signature (breakerPayload)
+// 1.11: `limits.breaker` too (the circuit breaker, held only while on: a record of this version without it has it off),
+// and the 1.11 switches (FLAGS). The v3 decision signature binds only the fields 1.6.0 to 1.10 know (KNOWS_V3, the same
+// as LEGACY_KNOWS), so those versions still verify a decision this version writes; v4 binds every field of `knows`
+// (decisionKnows), and the breaker is also bound by its own signature (breakerPayload)
 export const KNOWS_V3 = Object.keys(HIGHER).map((k) => `limits.${k}`);
-export const KNOWS = [...KNOWS_V3, 'limits.breaker'];
+export const KNOWS = [...[...Object.keys(HIGHER), ...Object.keys(FLAGS)].map((k) => `limits.${k}`), 'limits.breaker'];
+// what 1.6.0 to 1.10 name in `knows` (their KNOWS): a decision they sign binds only these (decisionKnows)
+export const LEGACY_KNOWS = Object.freeze(['limits.reservationTtlSeconds']);
 const knownOf = (r) => (Array.isArray(r?.knows) ? r.knows.filter((x) => KNOWS.includes(x)) : []);
 const NEW_RECIPIENT_ORDER = ['deny', 'approve', 'off']; // strictest first
 // caps whose default is the daily limit (policy.js)
@@ -132,6 +145,7 @@ function stateWithKey(key) {
   lim.allowlist = [...new Set(policy.allowlist ?? [])].sort();
   lim.denylist = [...new Set(policy.denylist ?? [])].sort();
   lim.newRecipient = policy.newRecipient ?? 'off';
+  for (const k of Object.keys(FLAGS)) if (policy[k] === true) lim[k] = true;
   const ttl = Math.round(reservationTtlMs() / 1000);
   if (ttl !== HIGHER.reservationTtlSeconds.def) lim.reservationTtlSeconds = ttl;
   // the circuit breaker (1.11), as configured here (before the owner state applied the anchored one): only while it is on
@@ -204,6 +218,7 @@ export function looser(a, b) {
   if (rb > ra) out.push(`LEEWAY_NEW_RECIPIENT ${la.newRecipient} -> ${lb.newRecipient}`);
   // the circuit breaker (1.11): off after on, a count or amount raised, a window shortened, a signal dropped
   out.push(...breakerLooser(la.breaker, lb.breaker));
+  for (const [k, { env: name }] of Object.entries(FLAGS)) if (flagOn(la, k) && !flagOn(lb, k)) out.push(`${name} on -> off`);
   const ea = a.execution ?? { enabled: false, chains: [] }, eb = b.execution ?? { enabled: false, chains: [] };
   if (!ea.enabled && eb.enabled) out.push('LEEWAY_EXECUTION off -> on');
   const addc = (eb.chains ?? []).filter((c) => !(ea.chains ?? []).includes(c));
@@ -255,6 +270,7 @@ export function stricterOf(a, b) {
   lim.newRecipient = NEW_RECIPIENT_ORDER[Math.min(NEW_RECIPIENT_ORDER.indexOf(la.newRecipient ?? 'off'), NEW_RECIPIENT_ORDER.indexOf(lb.newRecipient ?? 'off'))] ?? 'deny';
   const brk = breakerStricter(la.breaker, lb.breaker);
   if (brk) lim.breaker = brk;
+  for (const k of Object.keys(FLAGS)) if (flagOn(la, k) || flagOn(lb, k)) lim[k] = true;
   const ea = a.execution ?? { enabled: false, chains: [] }, eb = b.execution ?? { enabled: false, chains: [] };
   const ownerLooser = looser({ ...a, telegram: null, limits: {}, execution: { enabled: true, chains: [] } }, { ...b, telegram: null, limits: {}, execution: { enabled: true, chains: [] } }).length > 0;
   return {
@@ -326,7 +342,12 @@ const invalidWhy = (s) => (validShape(s) && invalidSetting(s) ? `a setting out o
 const knowsOf = (r) => [...new Set(knownOf(r))].sort();
 // the `knows` a v3 signature binds: the fields 1.6.0 to 1.10 know (they verify it with their own KNOWS)
 const knowsOf3 = (r) => knowsOf(r).filter((x) => KNOWS_V3.includes(x));
-export const changePayload = (r, decision = 'confirm', v = knowsOf3(r).length ? 3 : 2) => ({ t: 'leeway-owner-change', v, decision, change: r.change, from: r.from, to: r.to, nonce: r.nonce, base: r.base, ...(v >= 3 && { knows: knowsOf3(r) }) });
+const legacyOf = (k) => k.filter((x) => LEGACY_KNOWS.includes(x));
+// v4 (1.11) binds every field of `knows`, the 1.11 switches (FLAGS) included; v3 binds the ones 1.6.0 to 1.10 know
+// (LEGACY_KNOWS), as they sign it: their KNOWS filters the held record's `knows`. A decision this version writes carries
+// both (sig4 and sig3), so 1.6.0 to 1.10 take it too (decisionKnows)
+const extraKnows = (k) => k.some((x) => !LEGACY_KNOWS.includes(x));
+export const changePayload = (r, decision = 'confirm', v = knowsOf(r).length ? 3 : 2) => ({ t: 'leeway-owner-change', v, decision, change: r.change, from: r.from, to: r.to, nonce: r.nonce, base: r.base, ...(v === 3 && { knows: legacyOf(knowsOf(r)) }), ...(v >= 4 && { knows: knowsOf(r) }) });
 /**
  * The settings a decision's writer shows the owner that 1.5.2 does not: the micro daily cap (1.5.3). 1.5.2 has no micro
  * daily cap, so its CLI and Telegram button never show a raise of it, yet its v2 signature binds the whole target state
@@ -363,13 +384,21 @@ function proofOk(acc, payload, proof, tgNow) {
   return false;
 }
 // a decision record `r` (confirmed or rejected) answering held record `h` is proven: one that names `knows` with v3 over the
-// same `knows` as `h`; one without `knows` with v2 (it is then read as 1.5.x reads it: readState)
-// (1.11: `knows` read as 1.6.0 to 1.10 read it, knowsOf3; the breaker has its own signature, breakerShownOk)
-function decisionOk(acc, h, r, decision, tgNow) {
-  const k = knowsOf3(r);
-  if (!k.length) return proofOk(acc, changePayload(h, decision, 2), r.proof, tgNow);
-  if (canonical(knowsOf3(h)) !== canonical(k)) return false;
-  return proofOk(acc, changePayload(h, decision, 3), r.proof && typeof r.proof === 'object' ? { via: r.proof.via, sig: r.proof.sig3 } : null, tgNow);
+// same `knows` as `h`; one without `knows` with v2 (it is then read as 1.5.x reads it: readState). Returns the `knows` the
+// proof binds (the record is read with these: readState), or null when it is not proven:
+//   - none named: v2, and [] (read as 1.5.x reads it);
+//   - a 1.11 field named (FLAGS): v4 over the same `knows` as `h` (proof.sig4), and all of them;
+//   - else, or without a valid v4: v3 over the fields of `h` that 1.6.0 to 1.10 know (proof.sig3), and only those. A field
+//     the decision does not prove is inherited from the accepted state when it is read (inheritMissing), so a confirmation
+//     an older version signed never loosens a setting it cannot show (a 1.11 switch stays on)
+// (the circuit breaker, 1.11, is also checked by its own signature on a confirmation: breakerShownOk, keepBreaker)
+function decisionKnows(acc, h, r, decision, tgNow) {
+  const k = knowsOf(r), p = r.proof && typeof r.proof === 'object' ? r.proof : null;
+  if (!k.length) return proofOk(acc, changePayload(h, decision, 2), r.proof, tgNow) ? [] : null;
+  if (extraKnows(k) && canonical(knowsOf(h)) === canonical(k) && p && proofOk(acc, changePayload(h, decision, 4), { via: p.via, sig: p.sig4 }, tgNow)) return k;
+  const old = legacyOf(k);
+  if (!old.length || canonical(legacyOf(knowsOf(h))) !== canonical(old)) return null;
+  return p && proofOk(acc, changePayload(h, decision, 3), { via: p.via, sig: p.sig3 }, tgNow) ? old : null;
 }
 // decision `r` answering held record `h` was written by a version that shows the owner the micro daily cap (SHOWS)
 const shownOk = (acc, h, r, decision, tgNow) => Boolean(r.proof && typeof r.proof === 'object' && typeof r.proof.sigShows === 'string')
@@ -520,6 +549,7 @@ export function fold(records, { tgNow = telegramIdentity(), onTake = null } = {}
   // `key`: the owner key of the state taken (display only: `team sign` says which owner key of this history signed a roster;
   // nothing counts a roster signed with a key that is not the one in force)
   const take = (r, s, how, hash = stateHash(s)) => { acc = s; accHash = hash; head = nextHead(head, r); heads.add(head); history.push({ at: r.at, how, hash: accHash, head, change: r.change ?? null, via: r.via ?? null, key: s?.owner?.mode === 'key' && typeof s.owner.key === 'string' ? s.owner.key : null }); if (onTake) onTake(r, s, how, head); };
+  let proven = null;
   const answers = (r) => { const h = heldByNonce.get(r.nonce); return h && h.change === r.change && h.from === r.from && h.to === r.to && h.base === head && h.from === accHash && !used.has(r.nonce) && !withdrawn.has(r.nonce) ? h : null; };
   for (const r of records) {
     const s = r.state;
@@ -529,7 +559,7 @@ export function fold(records, { tgNow = telegramIdentity(), onTake = null } = {}
     // proof: it only drops a pending loosening, and never moves the state (hands-on re-review P2)
     if (r.kind === 'withdrawn' && typeof r.nonce === 'string' && heldByNonce.has(r.nonce)) { withdrawn.add(r.nonce); continue; }
     if (!acc) { ignored.push({ r, why: 'before the anchor' }); continue; }
-    if (r.kind === 'rejected') { const h = answers(r); if (h && decisionOk(acc, h, r, 'reject', tgNow)) rejected.add(r.nonce); else ignored.push({ r, why: 'an unproven or replayed rejection' }); continue; }
+    if (r.kind === 'rejected') { const h = answers(r); if (h && decisionKnows(acc, h, r, 'reject', tgNow)) rejected.add(r.nonce); else ignored.push({ r, why: 'an unproven or replayed rejection' }); continue; }
     if (!validState(s) || r.from !== accHash || stateHash(s) !== r.to) { ignored.push({ r, why: invalidWhy(s) ?? 'does not follow the anchored state', ...(invalidWhy(s) && { invalid: true }) }); continue; }
     const { state: m, fields } = readState(acc, s, r);
     const how = (x) => (fields.length ? `${x} (read as an older version reads it; kept: ${fields.join(', ')})` : x);
@@ -539,14 +569,17 @@ export function fold(records, { tgNow = telegramIdentity(), onTake = null } = {}
     if (r.kind === 'tightened' && !looser(acc, m).length) take(r, m, how('tightened'), r.to);
     else if (r.kind === 'adopted' && adoptable(acc, m) && !looser(withOwner(acc, m.owner), m).length) take(r, m, how('adopted'), r.to);
     else if (r.kind === 'unprotected' && acc.owner.mode === 'opt-out' && m.owner.mode === 'opt-out') take(r, m, how('unprotected'), r.to);
-    else if (r.kind === 'confirmed' && r.change === changeId(r.from, r.to) && answers(r) && decisionOk(acc, answers(r), r, 'confirm', tgNow)) {
+    else if (r.kind === 'confirmed' && r.change === changeId(r.from, r.to) && answers(r) && (proven = decisionKnows(acc, answers(r), r, 'confirm', tgNow))) {
+      // read with the `knows` its proof binds (decisionKnows): a field an older version's signature does not bind is inherited
+      const d = canonical(proven) === canonical(knownOf(r)) ? { state: m, fields } : readState(acc, s, { knows: proven });
+      const howD = (x) => (d.fields.length ? `${x} (read as an older version reads it; kept: ${d.fields.join(', ')})` : x);
       // confirmed with a version that cannot show the micro daily cap (no SHOWS signature: 1.5.2): that cap is not loosened
-      const k0 = shownOk(acc, answers(r), r, 'confirm', tgNow) ? { state: m, fields: [] } : keepUnshown(acc, m);
+      const k0 = shownOk(acc, answers(r), r, 'confirm', tgNow) ? { state: d.state, fields: [] } : keepUnshown(acc, d.state);
       // the circuit breaker (1.11): loosened only by a confirmation that shows it, with the owner key where one is anchored
       const kb = breakerShownOk(acc, answers(r), r, tgNow) ? { state: k0.state, fields: [] } : keepBreaker(acc, k0.state);
       const k = { state: kb.state, fields: [...k0.fields, ...kb.fields] };
       const kept = k.fields.length ? ` (confirmed with an older version that cannot show it${kb.fields.length && r.proof.via === 'telegram' && acc.owner.mode === 'key' ? ', or in the Telegram owner chat while an owner key is anchored' : ''}; kept: ${k.fields.join(', ')})` : '';
-      used.add(r.nonce); take(r, k.state, `${how(`confirmed (${r.proof.via === 'owner' ? 'owner key' : 'Telegram owner chat'})`)}${kept}`, r.to);
+      used.add(r.nonce); take(r, k.state, `${howD(`confirmed (${r.proof.via === 'owner' ? 'owner key' : 'Telegram owner chat'})`)}${kept}`, r.to);
     }
     else ignored.push({ r, why: r.kind === 'confirmed' && used.has(r.nonce) ? 'a replayed confirmation' : `an unproven ${r.kind ?? 'record'}` });
   }
@@ -1090,6 +1123,12 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
     const carried = breakerCarry(f.accepted.limits.breaker, cur.limits.breaker);
     if (carried !== cur.limits.breaker) { cur = { ...cur, limits: { ...cur.limits, breaker: carried } }; curHash = stateHash(cur); }
   }
+  // an older version (1.10 or earlier) started on this state folder while LEEWAY_ALLOWLIST_PARTIES was on: it does not
+  // enforce the switch, and the state it recorded keeps it only because this version reads that record so (inheritMissing).
+  // Said at the start that follows (and by doctor) while that record is the head; a start of this version with the switch
+  // on records the state again, and the warning is not repeated
+  const olderAt = olderUnenforcedAt(f);
+  if (olderAt && write) warnings.push(olderUnenforcedText(olderAt));
   let anchoredNow = false, exemptAlert = null;
   const newlyHeld = [];
   // a record this process only computed (it does not write: doctor, CLI commands, the firewall) is marked, so doctor can
@@ -1222,7 +1261,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
     reset = { seq: L.resetSeq, at: L.resetAt, by: L.resetBy, accepted: seen >= L.resetSeq };
     if (write && !reset.accepted) warnings.push(`the owner state was reset at ${String(L.resetAt ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${L.resetSeq}), and the settings anchored after it are in force: ${describe(fRec.accepted ?? cur)}${resetBreakerNote(fRec.accepted ?? cur)}. If you did not run \`leeway-mcp owner-state reset\`, something running as your OS user (the agent?) replaced what the owner set up: stop the agent and see docs/AGENT_PROOF.md. Once you have checked these settings, run \`leeway-mcp owner-state accept-reset\` in your own terminal (this warning repeats at every start until then)`);
   }
-  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow, exemptAlert };
+  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow, exemptAlert, ...(olderAt && { olderUnenforced: olderAt }) };
 }
 
 // Owner states anchored for other ledgers of this OS user (their copies outside the state folder), looked up in the anchor
@@ -1292,6 +1331,26 @@ export function unpinnedCustomLedger(ev = null, e = env) {
   };
 }
 
+// the time an older version last recorded the owner state while LEEWAY_ALLOWLIST_PARTIES was on (its record lacks the
+// switch, which this version keeps: "kept: limits.allowlistParties"), else null. The whole history is read, not only its
+// head: a record anything running as this OS user can append (a tightening needs no proof) must not hide it (red team
+// round 2, N4). What clears it: a later change confirmed on this version with the owner key or the Telegram owner chat
+// (a record only the owner can make), or an owner state started over (`owner-state reset`: a new history). With
+// LEEWAY_UNKEYED_OWNER=agent-can-approve (`opt-out`: no owner proof exists, the agent is its own owner) any later record of
+// this version clears it, as nothing there is the owner's alone
+const OLDER_KEPT_AP = /^(?:tightened|adopted|unprotected|confirmed \([^)]*\)) \(read as an older version reads it; kept: [^)]*limits\.allowlistParties/;
+const OWNER_CONFIRMED = /^confirmed \((?:owner key|Telegram owner chat)\)/;
+export const olderUnenforcedAt = (f) => {
+  const optOut = f?.accepted?.owner?.mode === 'opt-out';
+  let at = null;
+  for (const h of Array.isArray(f?.history) ? f.history : []) {
+    const how = String(h?.how ?? '');
+    if (OLDER_KEPT_AP.test(how)) at = String(h.at ?? '') || 'an unknown time';
+    else if (at !== null && !how.includes('read as an older version') && (optOut || OWNER_CONFIRMED.test(how))) at = null;
+  }
+  return at;
+};
+export const olderUnenforcedText = (at) => `an older Leeway version (1.10 or earlier) started on this state folder${at && at !== 'an unknown time' ? ` at ${at.slice(0, 16).replace('T', ' ')} UTC` : ''} while LEEWAY_ALLOWLIST_PARTIES was on. That version does not enforce it: the spends it decided were checked against the allowlist by their counterparty only, not by every address they pay. Review the ledger entries since then (the ledger file, or the owner dashboard). The owner state keeps the switch on. This warning stays, at every start and in doctor, until an owner-state change is confirmed on this version with the owner key or the Telegram owner chat, or the owner state is started over (\`leeway-mcp owner-state reset\`); with ${UNKEYED_ENV}=${UNKEYED_VALUE} the next start of this version clears it. If you did not start an older version, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md`;
 /** One line for a state: owner, Telegram, the main limits, execution. */
 // After an owner-state reset (or an anchor on a used ledger) the probation bound keeps the strictest circuit breaker the
 // ledger recorded (ownertrust.js recordedBreaker, red team 1.11 RT-1): the reset warning says so when the state anchored
@@ -1305,7 +1364,7 @@ export function resetBreakerNote(s) {
 export function describe(s) {
   const o = s.owner.mode === 'key' ? `owner key ${fp(s.owner.key)}` : s.owner.mode === 'opt-out' ? `no owner key, ${UNKEYED_ENV}=${UNKEYED_VALUE}` : 'no owner key';
   const l = s.limits ?? {};
-  return `${o} · Telegram owner chat ${s.telegram ? 'on' : 'none'} · $${l.perTxLimitUsd}/tx, $${l.dailyLimitUsd}/day, micro $${l.microAllowanceUsd}${l.microDailyUsd != null ? ` (≤ $${l.microDailyUsd}/day)` : ''}, approval ${l.requireApproval ? 'required' : 'off'} · execution ${s.execution?.enabled ? (s.execution.chains.join(', ') || 'no chain') : 'off'}${l.breaker ? ' · circuit breaker on' : ''}`;
+  return `${o} · Telegram owner chat ${s.telegram ? 'on' : 'none'} · $${l.perTxLimitUsd}/tx, $${l.dailyLimitUsd}/day, micro $${l.microAllowanceUsd}${l.microDailyUsd != null ? ` (≤ $${l.microDailyUsd}/day)` : ''}, approval ${l.requireApproval ? 'required' : 'off'}${flagOn(l, 'allowlistParties') ? ', allowlist parties on' : ''} · execution ${s.execution?.enabled ? (s.execution.chains.join(', ') || 'no chain') : 'off'}${l.breaker ? ' · circuit breaker on' : ''}`;
 }
 // nothing anchored can confirm a change: no owner key and no Telegram owner chat (a strict install without either)
 const noConfirmer = (acc) => acc.owner.mode !== 'key' && acc.telegram == null;
@@ -1371,6 +1430,8 @@ export function applyOwnerState(ev, { limits = true } = {}) {
   policy.allowlist = strings(eff.limits.allowlist) ? [...eff.limits.allowlist] : [NO_COUNTERPARTY];
   if (strings(eff.limits.denylist)) policy.denylist = [...eff.limits.denylist];
   policy.newRecipient = NEW_RECIPIENT_ORDER.includes(eff.limits.newRecipient) ? eff.limits.newRecipient : 'deny';
+  // the 1.11 switches (FLAGS): on when the state in force has them on (undefined when off: policy.js allowlistParties)
+  for (const k of Object.keys(FLAGS)) policy[k] = flagOn(eff.limits, k) || undefined;
   const ttl = eff.limits.reservationTtlSeconds;
   setReservationTtlSeconds(ttl === undefined ? HIGHER.reservationTtlSeconds.def : ttl);
   // the circuit breaker in force (1.11): the anchored one while a looser configured one is held (stricterOf); never
@@ -1407,7 +1468,8 @@ export function heldChange(ev, id) {
 // A held change from == to: the state it asks for is the one accepted, but a setting in it was kept as it was because an
 // older version that cannot show it confirmed (or recorded) that state: the reservation TTL (1.5.x, keepUnknown) or the
 // micro daily cap (1.5.2, keepUnshown). The WARNING says so, so the owner knows why it is held again
-const KEPT_NAMES = [['reservationTtlSeconds', /^LEEWAY_RESERVATION_TTL_SECONDS /, 'the TTL'], ['microDailyUsd', /^LEEWAY_MICRO_DAILY_USD /, 'the micro daily cap'], ['breaker', /^LEEWAY_BREAKER/, 'the circuit breaker']];
+const KEPT_NAMES = [['reservationTtlSeconds', /^LEEWAY_RESERVATION_TTL_SECONDS /, 'the TTL'], ['microDailyUsd', /^LEEWAY_MICRO_DAILY_USD /, 'the micro daily cap'], ['breaker', /^LEEWAY_BREAKER/, 'the circuit breaker'],
+  ...Object.entries(FLAGS).map(([k, { env: name }]) => [k, new RegExp(`^${name} `), name])];
 function itemsOf(items, r, ff) {
   const how = String(ff.history?.at(-1)?.how ?? '');
   const names = r.from === r.to ? KEPT_NAMES.filter(([k, re]) => how.includes(`limits.${k}`) && items.some((i) => re.test(i))).map((x) => x[2]) : [];
@@ -1474,19 +1536,21 @@ export function decideChange(id, { signer, by = 'cli', decision = 'confirm', ev 
     if (signer === 'telegram' && decision === 'confirm' && keyDowngrade(acc, h.state)) throw new Error(KEY_REMOVAL_TG(h.change, acc.owner.key));
     // loosening the circuit breaker with an owner key anchored: the owner key only (1.11), as for lifting a stop
     if (signer === 'telegram' && decision === 'confirm' && breakerNeedsKey(acc, h.state)) throw new Error(BREAKER_TG(h.change));
-    // v2 always (the one 1.5.x checks); v3, which binds `knows`, when the held record has it (changePayload)
+    // v2 always (the one 1.5.x checks); v3, which binds `knows`, when the held record has it (changePayload: the fields
+    // 1.6.0 to 1.10 know, which they check); v4 when it names a 1.11 switch too (decisionKnows)
     // and the v2 payload with SHOWS (what this version shows the owner beyond 1.5.2: keepUnshown), on every decision
     // and (1.11) the breaker payload on a confirmation: this version shows the circuit breaker (breakerPayload)
-    const payload = changePayload(h, decision, 2), payload3 = knowsOf3(h).length ? changePayload(h, decision, 3) : null, payloadShown = shownPayload(h, decision);
+    const payload = changePayload(h, decision, 2), payload3 = legacyOf(knowsOf(h)).length ? changePayload(h, decision, 3) : null, payloadShown = shownPayload(h, decision);
+    const payload4 = extraKnows(knowsOf(h)) ? changePayload(h, decision, 4) : null;
     const payloadBreaker = decision === 'confirm' ? breakerPayload(h, decision) : null;
     let proof = null;
-    if (signer === 'telegram') { const sig = tgAttest(payload), sig3 = payload3 && tgAttest(payload3), sigShows = tgAttest(payloadShown), sigBreaker = payloadBreaker && tgAttest(payloadBreaker); proof = sig && sigShows && acc.telegram && acc.telegram === telegramIdentity() ? { via: 'telegram', sig, ...(sig3 && { sig3 }), sigShows, ...(sigBreaker && { sigBreaker }) } : null; }
+    if (signer === 'telegram') { const sig = tgAttest(payload), sig3 = payload3 && tgAttest(payload3), sig4 = payload4 && tgAttest(payload4), sigShows = tgAttest(payloadShown), sigBreaker = payloadBreaker && tgAttest(payloadBreaker); proof = sig && sigShows && acc.telegram && acc.telegram === telegramIdentity() ? { via: 'telegram', sig, ...(sig3 && { sig3 }), ...(sig4 && { sig4 }), sigShows, ...(sigBreaker && { sigBreaker }) } : null; }
     else if (signer && typeof signer === 'object') {
       if (acc.owner.mode !== 'key') throw new Error('no owner key is anchored: this change can only be confirmed in the Telegram owner chat');
       const pub = crypto.createPublicKey(signer).export({ format: 'der', type: 'spki' }).toString('base64');
       if (pub !== acc.owner.key) throw new Error(`this key (${fp(pub)}) is not the anchored owner key (${fp(acc.owner.key)}): use --key-file with the anchored key's file`);
       const sign = (p) => crypto.sign(null, Buffer.from(canonical(p)), signer).toString('base64');
-      proof = { via: 'owner', sig: sign(payload), ...(payload3 && { sig3: sign(payload3) }), sigShows: sign(payloadShown), ...(payloadBreaker && { sigBreaker: sign(payloadBreaker) }) };
+      proof = { via: 'owner', sig: sign(payload), ...(payload3 && { sig3: sign(payload3) }), ...(payload4 && { sig4: sign(payload4) }), sigShows: sign(payloadShown), ...(payloadBreaker && { sigBreaker: sign(payloadBreaker) }) };
     }
     if (!proof) throw new Error(signer === 'telegram' ? 'this Telegram bot or chat is not the anchored owner chat' : 'a confirmation needs the anchored owner key or the anchored Telegram owner chat');
     const r = { v: 1, at: new Date(now).toISOString(), kind: decision === 'confirm' ? 'confirmed' : 'rejected', change: h.change, nonce: h.nonce, from: h.from, to: h.to, ...(decision === 'confirm' && { state: h.state }), ...(h.knows?.length && { knows: h.knows }), shows: SHOWS, via: proof.via, by: String(by).slice(0, 64), proof };

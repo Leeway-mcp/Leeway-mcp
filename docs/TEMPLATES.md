@@ -249,7 +249,7 @@ before it writes anything. Only the templates shipped with Leeway can be applied
 A template never loosens anything unless you pass `--loosen`. Then:
 
 1. Only settings that Leeway's owner state anchors can be loosened: the limits and caps, `LEEWAY_REQUIRE_APPROVAL`, the
-   lists, `LEEWAY_NEW_RECIPIENT` and execution ([AGENT_PROOF.md](AGENT_PROOF.md)). The tool profile is never loosened
+   lists, `LEEWAY_NEW_RECIPIENT`, `LEEWAY_ALLOWLIST_PARTIES` (1.11) and execution ([AGENT_PROOF.md](AGENT_PROOF.md)). The tool profile is never loosened
    by a template: the owner state does not anchor it, so nothing would hold the change for you.
 2. The owner state must be anchored (Leeway has started on this state folder) with an owner key or a Telegram owner chat
    that can confirm a change. Before the first start, nothing would hold it, so `--loosen` is refused. While the owner
@@ -283,7 +283,7 @@ file.
 Each template is checked when it loads, and by `test/agent-templates.js`:
 
 - every setting is one a template may hold (limits, caps, the profile or tool list, protections that can only be turned
-  on, execution off, the allowlist, denylist, counterparty budgets, `LEEWAY_NEW_RECIPIENT`, radar pause rules), each with
+  on, `LEEWAY_ALLOWLIST_PARTIES=on` in a strict template, execution off, the allowlist, denylist, counterparty budgets, `LEEWAY_NEW_RECIPIENT`, radar pause rules), each with
   a reason;
 - merged into a default environment with the config file's own rule, every value is applied unchanged: a value Leeway
   would ignore from a config file (a limit above its default, a chain added, execution turned on, an env-only setting)

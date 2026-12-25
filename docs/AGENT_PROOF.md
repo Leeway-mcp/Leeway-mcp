@@ -224,6 +224,9 @@ ledger (`ledger.owner.jsonl`), with a copy outside the state folder. The copy go
 - the limits: daily, per transaction, hard cap, micro allowance, the micro daily cap (1.5.3), velocity, the grant, session and intent caps, and
   `LEEWAY_REQUIRE_APPROVAL`;
 - the allowlist, denylist, counterparty limits and `LEEWAY_NEW_RECIPIENT`;
+- since 1.11: `LEEWAY_ALLOWLIST_PARTIES` (turning it off is held, turning it on applies at once). A state anchored by an
+  older version reads as off; an older version that starts on the state folder keeps it as it is (it does not enforce
+  it), and a confirmation signed with an older version never turns it off;
 - whether execution is on, and on which chains;
 - since 1.9.0 (built as 1.6.0): the reservation TTL, `LEEWAY_RESERVATION_TTL_SECONDS` (a lower value is held). The
   1.6.0 MCP spend firewall (`leeway-mcp gateway`) anchors and checks these like the other servers. Not anchored:

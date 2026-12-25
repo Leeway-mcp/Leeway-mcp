@@ -121,24 +121,28 @@ const brkOf = (f) => f.accepted?.limits?.breaker ?? null;
   const head0 = O.fold([a]).head;
   const h = held(a.hash, off, '0123456789abcdef', O.KNOWS, head0);
   const conf = (hh, proof, extra = {}) => ({ v: 1, at: at(), kind: 'confirmed', change: hh.change, nonce: hh.nonce, from: hh.from, to: hh.to, state: hh.state, ...(hh.knows && { knows: hh.knows }), shows: O.SHOWS, via: proof.via, by: 't', proof, ...extra });
-  const full = { via: 'owner', sig: sign(O.changePayload(h, 'confirm', 2)), sig3: sign(O.changePayload(h, 'confirm', 3)), sigShows: sign(O.shownPayload(h)), sigBreaker: sign(O.breakerPayload(h)) };
+  const full = { via: 'owner', sig: sign(O.changePayload(h, 'confirm', 2)), sig3: sign(O.changePayload(h, 'confirm', 3)), sig4: sign(O.changePayload(h, 'confirm', 4)), sigShows: sign(O.shownPayload(h)), sigBreaker: sign(O.breakerPayload(h)) };
   const fKey = O.fold([a, h, conf(h, full)]);
   check('fold: the owner key confirms turning it off (with the breaker signature this version writes)', brkOf(fKey) === null && fKey.history.length === 2 && !fKey.ignored.length);
   const { sigBreaker, ...olderProof } = full;
   const fOlder = O.fold([a, h, conf(h, olderProof)]);
   check('fold: a confirmation without the breaker signature (an older CLI, which never shows the breaker) is taken, but the breaker stays on', brkOf(fOlder)?.denials === 5 && fOlder.history.length === 2 && /kept: limits\.breaker/.test(fOlder.history.at(-1).how), fOlder.history.at(-1)?.how);
   const forged = { ...full, sigBreaker: sign({ ...O.breakerPayload(h), knows: [] }) };
+  // 1.11 integration (with LEEWAY_ALLOWLIST_PARTIES): `limits.breaker` in `knows` is proven by the v4 signature (decisionKnows);
+  // without it the confirmation is read as 1.6.0 to 1.10 read it, and the breaker is inherited, whatever sigBreaker says
+  const { sig4, ...noV4 } = full;
+  check('fold: a breaker signature without the v4 signature (nothing proves limits.breaker in `knows`) keeps the breaker on', brkOf(O.fold([a, h, conf(h, noV4)]))?.denials === 5);
   check('fold: a breaker signature over another payload counts for nothing (the breaker stays on)', brkOf(O.fold([a, h, conf(h, forged)]))?.denials === 5);
   // the Telegram owner chat, with an owner key anchored: never loosens the breaker
   const aTg = anchor(st(KEYED, { breaker: BRK() }, TGID));
   const hTg = held(aTg.hash, st(KEYED, {}, TGID), 'aaaaaaaaaaaaaaaa', O.KNOWS, O.fold([aTg]).head);
-  const tgProof = { via: 'telegram', sig: attest(O.changePayload(hTg, 'confirm', 2)), sig3: attest(O.changePayload(hTg, 'confirm', 3)), sigShows: attest(O.shownPayload(hTg)), sigBreaker: attest(O.breakerPayload(hTg)) };
+  const tgProof = { via: 'telegram', sig: attest(O.changePayload(hTg, 'confirm', 2)), sig3: attest(O.changePayload(hTg, 'confirm', 3)), sig4: attest(O.changePayload(hTg, 'confirm', 4)), sigShows: attest(O.shownPayload(hTg)), sigBreaker: attest(O.breakerPayload(hTg)) };
   const fTgKey = O.fold([aTg, hTg, conf(hTg, tgProof)]);
   check('fold: with an owner key anchored, a Telegram-attested confirmation (the bot token is readable by an agent) keeps the breaker on', brkOf(fTgKey)?.denials === 5 && fTgKey.history.length === 2, fTgKey.history.at(-1)?.how);
   // without an owner key the Telegram owner chat is the owner's channel (as for /resume)
   const aTg2 = anchor(st(STRICT, { breaker: BRK() }, TGID));
   const hTg2 = held(aTg2.hash, st(STRICT, {}, TGID), 'bbbbbbbbbbbbbbbb', O.KNOWS, O.fold([aTg2]).head);
-  const tg2 = { via: 'telegram', sig: attest(O.changePayload(hTg2, 'confirm', 2)), sig3: attest(O.changePayload(hTg2, 'confirm', 3)), sigShows: attest(O.shownPayload(hTg2)), sigBreaker: attest(O.breakerPayload(hTg2)) };
+  const tg2 = { via: 'telegram', sig: attest(O.changePayload(hTg2, 'confirm', 2)), sig3: attest(O.changePayload(hTg2, 'confirm', 3)), sig4: attest(O.changePayload(hTg2, 'confirm', 4)), sigShows: attest(O.shownPayload(hTg2)), sigBreaker: attest(O.breakerPayload(hTg2)) };
   check('fold: without an owner key the Telegram owner chat confirms it (it is the owner channel there)', brkOf(O.fold([aTg2, hTg2, conf(hTg2, tg2)])) === null);
   // the signature formats an older version checks: v2, and v3 over the fields 1.6.0 to 1.10 know
   check('a decision this version writes keeps the v2 and v3 payloads of 1.10 (v3 binds only limits.reservationTtlSeconds); the breaker has its own', O.changePayload(h).v === 3 && JSON.stringify(O.changePayload(h, 'confirm', 3).knows) === '["limits.reservationTtlSeconds"]' && O.breakerPayload(h).v === 4 && O.breakerPayload(h).knows.includes('limits.breaker'));

@@ -79,6 +79,20 @@ export function newRecipientSetting(env = process.env) {
 }
 
 /**
+ * LEEWAY_ALLOWLIST_PARTIES (1.11, opt-in): `off` (default; unset or empty is off) or `on`. On, LEEWAY_ALLOWLIST (and an
+ * agent's own allowlist) binds every party of a spend, not only its counterparty (policy.js allowlistPartiesOf: the x402 /
+ * MPP pay-to, the recipients and granted spenders a simulation traces, the spenders of a signed permit, an MCP gateway
+ * payee). Any other value is a configuration error (the server refuses to start) and reads as `on`, the strictest reading.
+ */
+export function allowlistPartiesSetting(env = process.env) {
+  const raw = env.LEEWAY_ALLOWLIST_PARTIES;
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v === '' || v === 'off') return { on: false, error: null };
+  if (v === 'on') return { on: true, error: null };
+  return { on: true, error: `LEEWAY_ALLOWLIST_PARTIES="${raw}" is invalid: expected on or off` };
+}
+
+/**
  * LEEWAY_X402_PAYTO_CHECK (policy.js payToCheckOf): what happens to an x402 / MPP payment whose pay-to imitates an
  * address this ledger paid (an x402 / MPP pay-to or an on-chain counterparty), a pay-to the same host was paid at, or a
  * configured counterparty (same first and last characters, a different address), and to one whose host was paid at

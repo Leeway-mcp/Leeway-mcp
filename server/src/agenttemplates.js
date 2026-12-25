@@ -53,7 +53,7 @@ const items = (v) => String(v ?? '').split(/[,\s]+/).map((s) => s.trim().toLower
  * file applies (configfile.js mergeConfig) and the engine enforces; validateTemplate checks both for each template.
  *   lower      a number, lower is stricter (default: configfile.js NUM; null there = the effective daily limit)
  *   higher     a number, higher is stricter (configfile.js NUM_HIGHER)
- *   on         a protection, on is stricter
+ *   on         a protection, on is stricter (LEEWAY_ALLOWLIST_PARTIES: off by default; a strict template may turn it on)
  *   execution  LEEWAY_EXECUTION, off is stricter
  *   tools      LEEWAY_PROFILE / LEEWAY_TOOLS, fewer tools is stricter (the two are one setting)
  *   allowlist  LEEWAY_ALLOWLIST, a list that narrows (empty = anyone)
@@ -76,6 +76,7 @@ export const TEMPLATE_KEYS = Object.freeze({
   LEEWAY_BREAKER_FAILED_PAYMENTS: 'lower', LEEWAY_BREAKER_OUTFLOW_MIN: 'higher', LEEWAY_BREAKER_DENIALS_MIN: 'higher',
   LEEWAY_BREAKER_NEW_PAYEES_MIN: 'higher', LEEWAY_BREAKER_FAILED_PAYMENTS_MIN: 'higher', LEEWAY_BREAKER: 'on',
   LEEWAY_REQUIRE_APPROVAL: 'on', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_SANCTIONS: 'on', LEEWAY_MALICIOUS_LIST: 'on', LEEWAY_RADAR: 'on', LEEWAY_UNATTENDED: 'on',
+  LEEWAY_ALLOWLIST_PARTIES: 'on',
   LEEWAY_EXECUTION: 'execution',
   LEEWAY_PROFILE: 'tools', LEEWAY_TOOLS: 'tools',
   LEEWAY_ALLOWLIST: 'allowlist',
@@ -84,7 +85,7 @@ export const TEMPLATE_KEYS = Object.freeze({
   LEEWAY_NEW_RECIPIENT: 'enum',
 });
 /**
- * The settings Leeway's owner state anchors (ownerstate.js LOWER, HIGHER, the lists, LEEWAY_NEW_RECIPIENT and execution):
+ * The settings Leeway's owner state anchors (ownerstate.js LOWER, HIGHER, FLAGS, the lists, LEEWAY_NEW_RECIPIENT and execution):
  * a looser value of one of these, written anywhere, is held at the next start until the owner confirms it. Only these
  * may be loosened with --loosen. test/agent-templates.js checks this list against ownerstate.js.
  */
@@ -93,6 +94,7 @@ export const TRACKED = Object.freeze([
   'LEEWAY_MAX_MICRO_PER_HOUR', 'LEEWAY_GRANT_MAX_HOURS', 'LEEWAY_GRANT_MAX_USD', 'LEEWAY_SESSION_MAX_HOURS', 'LEEWAY_SESSION_DAILY_CAP_USD',
   'LEEWAY_INTENT_MAX_HOURS', 'LEEWAY_INTENT_MAX_USD', 'LEEWAY_INTENT_DAILY_CAP_USD', 'LEEWAY_MICRO_DAILY_USD', 'LEEWAY_RESERVATION_TTL_SECONDS',
   'LEEWAY_REQUIRE_APPROVAL', 'LEEWAY_COUNTERPARTY_LIMITS', 'LEEWAY_ALLOWLIST', 'LEEWAY_DENYLIST', 'LEEWAY_NEW_RECIPIENT', 'LEEWAY_EXECUTION',
+  'LEEWAY_ALLOWLIST_PARTIES',
 ]);
 const PROMPT_KINDS = { counterparties: 'LEEWAY_ALLOWLIST', budgets: 'LEEWAY_COUNTERPARTY_LIMITS' };
 const COMPANION_KINDS = ['policy-template', 'gateway-preset'];
@@ -114,6 +116,7 @@ export function readSetting(k, e) {
     if (k === 'LEEWAY_REQUIRE_APPROVAL') return String(e[k] ?? 'true') !== 'false'; // policy.js: on unless exactly "false"
     if (k === 'LEEWAY_UNATTENDED') return v === 'deny';
     if (k === 'LEEWAY_BREAKER') return ON_WORDS.includes(v); // breaker.js: off unless on (an invalid word stops the server)
+    if (k === 'LEEWAY_ALLOWLIST_PARTIES') return v !== '' && v !== 'off'; // config.js: off unless set; an invalid value reads as on
     return !OFF_WORDS.includes(v); // strict contract calls, screening, the malicious-address list and the radar are on by default
   }
   if (kind === 'execution') return !OFF_WORDS.includes(lc(e[k])); // true: signing is on

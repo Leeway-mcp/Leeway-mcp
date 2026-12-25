@@ -226,7 +226,8 @@ const OFF_WORDS = ['off', 'false', '0', 'no'];
 // LEEWAY_ALLOWANCE_ALERTS (allowancealerts.js) only adds messages: a file may turn it on, never off
 // LEEWAY_CHAIN_COUNTERPARTIES (counterparties.js) only adds holds: a file may turn it on, never off
 // LEEWAY_TELEGRAM_DIGEST (digest.js, the weekly owner digest) only adds a message to the owner chat: a file may turn it on
-const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on', LEEWAY_UNATTENDED: 'deny', LEEWAY_BREAKER: 'on', LEEWAY_ALLOWANCE_ALERTS: 'on', LEEWAY_CHAIN_COUNTERPARTIES: 'on', LEEWAY_TELEGRAM_DIGEST: 'weekly' };
+// LEEWAY_ALLOWLIST_PARTIES (policy.js, 1.11) makes the allowlist bind every party of a spend: a file may turn it on, never off
+const ON_ONLY = { LEEWAY_REQUIRE_APPROVAL: 'true', LEEWAY_STRICT_CONTRACT_CALLS: 'on', LEEWAY_EQ_MARKET_HOURS_ONLY: 'true', LEEWAY_RADAR: 'on', LEEWAY_QUORUM_DENY_VETO: 'on', LEEWAY_UNATTENDED: 'deny', LEEWAY_BREAKER: 'on', LEEWAY_ALLOWANCE_ALERTS: 'on', LEEWAY_CHAIN_COUNTERPARTIES: 'on', LEEWAY_TELEGRAM_DIGEST: 'weekly', LEEWAY_ALLOWLIST_PARTIES: 'on' };
 const FILL = ['LEEWAY_PROFILE', 'LEEWAY_TOOLS', 'LEEWAY_ALLOWLIST', 'LEEWAY_RADAR_DIGEST_UTC_HOUR', 'LEEWAY_TELEGRAM_DIGEST_DAY', 'LEEWAY_TELEGRAM_DIGEST_UTC_HOUR', 'LEEWAY_PROXY_PORT', 'LEEWAY_PROXY_CHAIN']; // unset = widest (or neutral), so any value narrows (the radar and weekly digests only add a message)
 // Firewall signature modes, strictest first: an untrusted file may only move toward the front
 // LEEWAY_NEW_RECIPIENT (policy.js): deny is stricter than approve, approve than off
@@ -360,6 +361,8 @@ export const KNOWN_KEYS = new Set([
   // first payments to new recipients (policy.js): tighten-only in a config file; allowance pins (approvalpins.js): an
   // untrusted file can only narrow the environment's pins
   'LEEWAY_NEW_RECIPIENT', 'LEEWAY_APPROVE_ALLOW',
+  // the allowlist on every party of a spend (policy.js allowlistPartiesOf, 1.11): on-only in a config file
+  'LEEWAY_ALLOWLIST_PARTIES',
   // per-chain RPC overrides (rpcenv.js): env-only
   ...Object.values(RPC_ENV),
 ]);

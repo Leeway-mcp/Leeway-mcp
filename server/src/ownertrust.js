@@ -35,7 +35,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fold, readRecords, stricterOf, telegramIdentity, applyOwnerState, ALERT_EVERY_MS, LOWER } from './ownerstate.js';
+import { fold, readRecords, stricterOf, telegramIdentity, applyOwnerState, ALERT_EVERY_MS, LOWER, flagOn } from './ownerstate.js';
 import { ownerKeyFingerprint, telegramTrustedNow } from './owner.js';
 import { configErrors } from './config.js';
 import { recordEvent, withLock, stateFiles, ledgerOwnerTrust, probationDailyProblem, probationPerTx } from './policy.js';
@@ -155,6 +155,8 @@ export function compactBound(s) {
     deny: [...(l.denylist ?? [])].filter((x) => typeof x === 'string').slice(0, LIST_MAX).sort(),
     cp: Object.fromEntries(Object.entries(l.counterpartyLimits ?? {}).filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v >= 0).slice(0, LIST_MAX).sort()),
     ...(breakerKnown(l.breaker) && { br: breakerKnown(l.breaker) }),
+    // LEEWAY_ALLOWLIST_PARTIES (1.11): only when on, so the entry reads as before while it is off
+    ...(flagOn(l, 'allowlistParties') && { ap: true }),
   };
 }
 // a recorded bound as an owner state, for stricterOf (null when it is not one Leeway wrote)
@@ -164,7 +166,7 @@ function boundState(b) {
   for (const k of Object.keys(LOWER)) if (typeof b.l[k] === 'number' && Number.isFinite(b.l[k]) && b.l[k] >= 0) lim[k] = b.l[k];
   return {
     v: 1, owner: { mode: 'strict', key: null }, telegram: null,
-    limits: { ...lim, requireApproval: b.ra === true, newRecipient: ['deny', 'approve', 'off'].includes(b.nr) ? b.nr : 'off', allowlist: [], denylist: Array.isArray(b.deny) ? b.deny.filter((x) => typeof x === 'string') : [], counterpartyLimits: b.cp && typeof b.cp === 'object' && !Array.isArray(b.cp) ? Object.fromEntries(Object.entries(b.cp).filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) : {}, ...(breakerKnown(b.br) && { breaker: breakerKnown(b.br) }) },
+    limits: { ...lim, requireApproval: b.ra === true, newRecipient: ['deny', 'approve', 'off'].includes(b.nr) ? b.nr : 'off', allowlist: [], denylist: Array.isArray(b.deny) ? b.deny.filter((x) => typeof x === 'string') : [], counterpartyLimits: b.cp && typeof b.cp === 'object' && !Array.isArray(b.cp) ? Object.fromEntries(Object.entries(b.cp).filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) : {}, ...(breakerKnown(b.br) && { breaker: breakerKnown(b.br) }), ...(b.ap === true && { allowlistParties: true }) },
     execution: { enabled: b.ex?.on === true, chains: Array.isArray(b.ex?.chains) ? b.ex.chains.filter((c) => typeof c === 'string') : [] },
   };
 }

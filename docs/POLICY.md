@@ -258,6 +258,79 @@ letting a token approval pass without a human, cannot be a policy-file rule (the
 environment setting `LEEWAY_APPROVE_ALLOW` ([SCREENING.md](SCREENING.md#allowance-pins-leeway_approve_allow)).
 `policy test` fixtures take `"recipient": "new" | "known"` (left out, it is unknown and fails closed).
 
+### The allowlist and the parties of a spend
+
+`LEEWAY_ALLOWLIST` (an environment setting, not a rule) checks the **counterparty** of a spend: the merchant host, the
+called contract, or the payee of a plain transfer of a curated token; a swap on Leeway's own route counts as
+`kyberswap`. By default the other addresses a spend pays are not compared with the allowlist: an x402 pay-to, value a
+called contract passes on, a spender. The denylist and recipient screening check them, and `LEEWAY_COUNTERPARTY_LIMITS`
+and this file's budgets count the pay-to, the addresses the wallet pays directly and the spenders. This default is what
+a list of hosts and protocol names needs: an owner who lists `api.example.com` or `kyberswap` cannot list the pay-to
+addresses or the pools behind them.
+
+To let value reach only listed addresses, there are two ways:
+
+- **`LEEWAY_ALLOWLIST_PARTIES=on`** (1.11, opt-in, off by default). The allowlist (and an agent's own allowlist in
+  multi-agent mode) then also binds the addresses in the table below, by the same rule as the counterparty:
+  - when value moves, an off-list address is refused, and the refusal names it and says how to list it;
+  - when nothing moves (an approval, a $0 call or permit), the spend is parked for you, and no grant, session or mandate
+    covers it;
+  - a priced payment within the micro-allowance is exempt, as for the counterparty.
+
+  This is strict on purpose: a protocol's internal contracts receive value too (a vault's strategy, a pool, a lending
+  market's reserve), so an owner who lists a protocol may have to list the contracts it routes the value through. The
+  refusal names each one. The wallet's own accounts and burn addresses never count.
+
+  Any value other than `on` or `off` stops the server (and reads as `on`). A config file can turn it on, never off.
+  Turning it off after the first start is held until you confirm it with the owner key or the Telegram owner chat
+  ([AGENT_PROOF.md](AGENT_PROOF.md)); turning it on applies at once. `leeway-mcp doctor` shows an `allowlist parties`
+  row whenever an allowlist is set or the switch is on: the setting in force (the anchored owner state, not the
+  terminal's environment), and what it binds. An older version (1.10 or earlier) that starts on the same state folder
+  does not enforce the switch, though the state keeps it. Every start of 1.11 then warns about it (doctor shows it
+  too), so you can review what that version decided. Leeway reads the whole owner-state history for it, so a record
+  appended later does not hide it. The warning clears after an owner-state change you confirm on 1.11 with the owner
+  key or the Telegram owner chat, or after `leeway-mcp owner-state reset`; with `LEEWAY_UNKEYED_OWNER=agent-can-approve`
+  (no owner proof exists) the next start of 1.11 clears it. Leeway can tell only from a record the older version
+  writes.
+- **A policy-file rule** with `counterparty` `not_in` ([above](#allow-lists-in-and-not_in)), which matches the
+  counterparty and the parties the callers pass (the pay-to, the addresses the wallet pays directly, the spenders), with
+  the switch off:
+
+```json
+{ "name": "only-listed-payees", "when": { "counterparty": { "not_in": ["0x1111…1111", "api.example.com"] } }, "effect": "deny" }
+```
+
+What the switch binds, besides the counterparty:
+
+| Action | The counterparty | Addresses the allowlist also binds |
+|---|---|---|
+| x402 / MPP payment | The merchant host | The pay-to the merchant names (the MPP recipient) |
+| Transfer (native, or a plain `transfer` of a curated token) | The payee | Anything else the simulation traces receiving value |
+| Transfer of any other token | The token contract | The payee, and every address the simulation traces receiving value |
+| Contract call (a batch too) | The called contract | Every address the simulation traces receiving value, whoever moved it (shares minted to someone, value the contract forwards, a payout to a beneficiary stored earlier), the recipient of a known bridge call (one no address can stand for is parked), and every spender granted a right (`approve`, `setApprovalForAll`, Permit2, operators) |
+| Approval (`approve(spender, amount)`, `setApprovalForAll`) | The token contract | The spender (parked: nothing moves) |
+| Revoke (`approve(spender, 0)`) | The token contract | None for the revoked spender: a revoke grants nothing, wherever it is in a batch |
+| Permit signed through the firewall (EIP-2612, DAI, Permit2) | The first spender | Every spender the permit names (parked: nothing moves) |
+| EIP-3009 transfer authorization, delegation (firewall) | The payee, the delegate | None besides it |
+| Marketplace order signed through the firewall (Seaport) | The verifying contract | None: an order is always an owner decision, whatever the lists say |
+| Swap on Leeway's own route (`execute_swap`) | `kyberswap` | Exempt only when ALL of these hold: the swap is Leeway's own route (built by the quote, with the pinned router); the bought token is the native coin, a token of Leeway's built-in token list for that chain, or a token on the allowlist (and on the agent's own allowlist, when it has one); the simulation shows the bought token reaching the wallet at or above the quote's minimum; and what leaves the wallet of the sold token totals at most the quoted amount in. Once that delivery is confirmed, the sold token, up to the quoted amount in, may go to any address the route chose (the router, its executor, a pool or any other), and neither the exact allowance for the pinned router nor what moves between other addresses is bound. Anything else that leaves the wallet is bound: another token, native value beyond the quote, more of the sold token than quoted. When any of the conditions fails (a bought token outside that list and off the allowlist, whose delivery a token contract can fake; or the bought token not arriving at the minimum), every address the simulation traces receiving value is bound |
+| MCP gateway call (`leeway-mcp gateway`) | The payee the owner's mapping reads | The addresses beside the payee the mapping reads, a token bought by address included: list that token, or the call is refused. Other addresses in the arguments are not bound; the denylist and screening check them |
+
+`check_policy` (the policy preview) of a swap binds the `parties` it is given: it has no simulation to apply the swap-route rule with, so a preview can be stricter than the real swap.
+
+**A limit: value credited inside a contract.** The switch and the denylist see value that moves: every transfer the
+simulation traces, the recipient of a known bridge call, every spender granted a right. A contract that credits an
+address in its own storage moves the value to the contract only: `depositFor(0xB…, amount)` on an escrow or a staking
+contract that books the deposit to `0xB…` shows no transfer to `0xB…`, so neither the denylist nor the switch checks
+it. The counterparty (the called contract) is checked as always. List only contracts you trust to credit the addresses
+you expect, or have such calls parked for you with a policy-file rule on the contract (`"effect": "needs_approval"`).
+
+A policy-file `not_in` rule and the switch differ in two ways:
+
+- the rule does not see value a called contract passes on (the switch does);
+- the rule compares the router and pools of a swap, so add `"action": ["transfer", "contract_call", "x402", "permit"]`
+  to it if you list `kyberswap`.
+
 ### Screening and reputation
 
 There is no condition on a recipient's screening or reputation result. Screening (`LEEWAY_SANCTIONS`) runs inside the
