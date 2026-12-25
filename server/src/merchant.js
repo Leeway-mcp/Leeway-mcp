@@ -20,6 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fingerprintFromHex, signingBytes as verifiedSigningBytes, KEYS_TYPE, KEYS_VERSION } from './verified-core.js';
+import { unknownOption } from './cliopts.js';
 import { MERCHANT_TYPE, MERCHANT_VERSION, MERCHANT_WELL_KNOWN_PATH, MAX_DOCUMENT_BYTES, MAX_VALIDITY_SECONDS, NOTE, merchantSigningBytes, merchantShapeErrors, verifyMerchantDocument, shadowedEndpoints, domainOf } from './merchant-core.js';
 
 // What `merchant verify` prints can quote a document fetched from a merchant's host: every line made printable, the same
@@ -213,6 +214,8 @@ export async function merchantMain(argv, { out = (s) => console.log(printableLin
   // --help / -h / help: the usage on stdout and exit 0, like every other `leeway-mcp <command> --help` (index.js); only
   // a malformed command is a usage error (exit 2)
   if (sub === 'help' || argv.includes('--help') || argv.includes('-h')) { out(USAGE); return 0; }
+  // an option merchant does not know is a usage error before anything is read or written (cliopts.js, 1.10)
+  { const bad = unknownOption('merchant', argv.slice(1)); if (bad) { err(`${bad}\n${USAGE}`); return 2; } }
   try {
     if (sub === 'init') {
       const file = opt('key');

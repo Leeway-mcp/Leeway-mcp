@@ -109,6 +109,9 @@ jobs:
         env:
           LEEWAY_CONFIG: none
         run: node test/digest.js
+      - name: "Every command rejects an unknown option with exit 2 (offline: the option table against the code, each command in a scratch home)"
+        working-directory: server
+        run: node test/cli-unknown-options.js
       - name: "Limit Bench unit tests (offline: outcome rules, report, scenarios, LLM driver with a mock client)"
         run: node bench/limit-bench/test/limit-bench.test.mjs
       - name: "Leeway policy check action (offline: diff fixtures, soundness against the engine, dry runs on local git repos)"

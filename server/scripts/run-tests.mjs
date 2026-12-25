@@ -101,6 +101,7 @@ export const STEPS = [
   "node test/setup.js",
   "node test/rt190b-setup-case.js",
   "node test/cli-followups-190.js",
+  "node test/cli-unknown-options.js",
   "node test/rt190-open-items.js",
   "node test/agent-templates.js",
   "node test/micro-daily.js",

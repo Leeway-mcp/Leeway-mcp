@@ -38,6 +38,8 @@ const ALLOWED = new Set(['trylaunch.js', 'replay-early.js', 'replay.js', 'scan-e
   // presets.js (scan --suggest, 1.8.0) reads the preset files bundled in src/upstream-presets: node built-ins only, no
   // environment variable, no settings, no state
   'presets.js',
+  // cliopts.js (1.10): the option table every command checks its words against; no import, no environment, no state
+  'cliopts.js',
   // merchant.js signs with the isomorphic cores (no Node API in them, no settings, no state)
   'merchant-entry.js', 'merchant.js', 'merchant-core.js', 'verified-core.js', 'policy-core.js']);
 function closure(file, seen = new Set()) {

@@ -151,6 +151,7 @@ const printErr = (s) => console.error(printableText(s));
 import { teamGrantsEnabled, proposeTeamGrant, voteTeamGrant, revokeTeamGrant, listTeamGrantProposals, teamGrantInfo, termsProblem, normalizedTerms, TEAM_GRANT_ID_RE } from './teamgrants.js';
 import { remoteGrantVote, remoteGrantPropose, remoteGrantRevoke, remoteGrantWithdraw, remoteGrantProposals, revokeReport, recordedReport, UNCONFIRMED_EXIT } from './teamhttp.js';
 import { configErrors, mcpAppsSetting } from './config.js';
+import { unknownOption } from './cliopts.js';
 import { elicitSetting, elicitStartupProblem } from './elicit.js';
 import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
@@ -240,6 +241,16 @@ const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'templa
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(USAGE_EXIT);
+}
+// an option the command does not know is a usage error before anything runs (cliopts.js; hands-on review 1.9.1, F1:
+// `grant x 5 2 --pertx 0.5` created the grant without its cap). The server without a command (stdio) is not checked: an
+// MCP client config may carry words for it that 1.9.1 ignored, and refusing them would stop the agent's server
+{
+  const bad = cmd === 'stdio' || cmd === 'help' ? null : unknownOption(cmd, argv.slice(1));
+  if (bad) {
+    console.error(`${bad}\n${usageFor(cmd) ?? `usage: leeway-mcp ${cmd} (see leeway-mcp ${cmd} --help)`}`);
+    process.exit(USAGE_EXIT);
+  }
 }
 const opt = (name, def) => { const i = argv.indexOf(`--${name}`); return i >= 0 && argv[i + 1] ? argv[i + 1] : def; };
 // every value of a repeatable option: --merchant a.com --merchant b.com (each may also be a comma list)

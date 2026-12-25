@@ -498,6 +498,12 @@ export async function templateMain(argv, io) {
   const flag = (n) => argv.includes(`--${n}`);
   const json = flag('json');
   if (!sub || sub === 'help' || flag('help')) { out(TEMPLATE_USAGE); return sub ? 0 : 2; }
+  // list and show take --json only; apply checks its own options below (with the template's prompts). An unknown option is
+  // a usage error, as for every command (1.10; hands-on review 1.9.1, F1)
+  if (sub === 'list' || sub === 'show') {
+    const extra = argv.slice(1).find((x) => /^--?[A-Za-z]/.test(x) && x !== '--json');
+    if (extra) { err(`unknown option ${extra.replace(/[^\x20-\x7e]/g, '?').slice(0, 60)}\n${TEMPLATE_USAGE}`); return 2; }
+  }
   if (sub === 'list') {
     const list = await listAgentTemplates();
     if (json) { out(JSON.stringify(list.map((t) => ({ name: t.name, title: t.doc?.title ?? null, suggested: t.name === SUGGESTED_TEMPLATE, valid: !t.errors.length, ...(t.errors.length && { errors: t.errors }) })), null, 2)); return list.some((t) => t.errors.length) ? 1 : 0; }
