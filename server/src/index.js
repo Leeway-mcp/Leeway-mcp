@@ -120,6 +120,8 @@ import './new-entry.js'; // `leeway-mcp new`: copy a starter template, offline, 
 import './merchant-entry.js'; // `leeway-mcp merchant`: a seller's key and signed statement, offline except verify <https URL> (merchant.js)
 import './load-config.js'; // first: the config file fills process.env before any module reads it
 import http from 'node:http';
+import { mcpRequestProblem, hookTokenSetting, logFirstRefusal, HOOK_TOKEN_TOOLS } from './httpguard.js';
+import { x402ClientOn } from './x402client.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -2713,6 +2715,10 @@ async function serveHttp() {
   } else if (!agentToken || agentToken.length < 16) { log('refusing to start: set LEEWAY_HTTP_TOKEN (16+ chars) for agent access'); process.exit(1); }
   if (adminToken && agentToken && adminToken === agentToken) { log('refusing to start: LEEWAY_ADMIN_TOKEN must differ from LEEWAY_HTTP_TOKEN, or the agent could approve its own spends'); process.exit(1); }
   if (adminToken && adminToken.length < 16) { log('refusing to start: LEEWAY_ADMIN_TOKEN is shorter than 16 characters; use a long random token (openssl rand -hex 24) or unset it'); process.exit(1); }
+  // the leeway-x402 hook's own token (red team 1.11 RT-9, httpguard.js): x402_authorize, its outcome and approval_status only
+  const hook = hookTokenSetting({ x402Client: x402ClientOn(), multi, others: [agentToken, adminToken] });
+  if (hook.error) { log(`refusing to start: ${hook.error}`); process.exit(1); }
+  const hookToken = hook.token;
   commitOwnerState();
 
   const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
@@ -2762,13 +2768,18 @@ async function serveHttp() {
 
       if (url.pathname === '/mcp') {
         // multi-agent mode: the bearer token decides which agent this request is (constant-time, agents.js)
-        let agent = null;
+        let agent = null, hookOnly = false;
         if (multi) { const r = authenticate(bearer(req)); if (r.ok) agent = r.agent; }
         else if (same(bearer(req), agentToken)) agent = singleAgent();
+        else if (hookToken && same(bearer(req), hookToken)) { agent = singleAgent(); hookOnly = true; }
         if (!agent) return send(res, 401, { jsonrpc: '2.0', error: { code: -32001, message: 'Unauthorized' }, id: null });
+        // Origin and Host, even with a valid token (red team 1.11 RT-9, httpguard.js)
+        const why = mcpRequestProblem(req, { bindHost: host, port: srv.address()?.port ?? port });
+        if (why) logFirstRefusal(req, why);
+        if (why) return send(res, 403, { jsonrpc: '2.0', error: { code: -32001, message: `Forbidden: ${why}` }, id: null });
         if (req.method !== 'POST') return send(res, 405, { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed: stateless server, use POST' }, id: null });
         const payload = await body(req);
-        const server = createServer({ agent });
+        const server = createServer({ agent, ...(hookOnly && { hook: true, tools: (agent.tools ?? []).filter((t) => HOOK_TOKEN_TOOLS.includes(t)) }) });
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
         res.on('close', () => { transport.close(); server.close(); });
         await server.connect(transport);

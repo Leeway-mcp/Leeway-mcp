@@ -146,6 +146,14 @@ Clients that speak Streamable HTTP connect directly, for example Claude Code:
 claude mcp add --transport http leeway http://127.0.0.1:3333/mcp --header "Authorization: Bearer <agent token>"
 ```
 
+**Set `LEEWAY_HTTP_ALLOWED_HOSTS` in `leeway.env`** (from 1.11). Inside the container Leeway binds `0.0.0.0`, where
+it cannot tell which names are this machine, so it checks the `Host` header of `/mcp` requests only against that list;
+unset, any Host passes there (the `Origin` check still refuses web pages). List the names your clients use, for this
+compose file `LEEWAY_HTTP_ALLOWED_HOSTS=leeway:3333,localhost:3333,127.0.0.1:3333`. Then a DNS-rebinding page that
+reaches the published port on `127.0.0.1` is refused too. Behind a TLS proxy or a tunnel, add the name it passes
+([PAY-FROM-CODE.md](PAY-FROM-CODE.md#behind-a-reverse-proxy-or-a-tunnel)); the first 403 in the container's log names
+the Host it received.
+
 Multi-agent mode works the same way: register agents with the owner container
 (`docker compose --profile owner run --rm owner agents add research`), set `LEEWAY_AGENTS_FILE=/data/.leeway-mcp/agents.json`
 in `leeway.env` (environment only), remove `LEEWAY_HTTP_TOKEN`, and give each agent container its own token.

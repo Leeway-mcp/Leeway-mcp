@@ -44,7 +44,7 @@ export const passportFile = (agentId) => path.join(passportDir(), `${agentId}.js
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(HERE, '..', 'package.json'), 'utf8')).version; } catch { return '0.0.0'; } })();
 /** The tools that move funds (doctor's "can sign" list). */
-const PAYING_TOOLS = ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'revoke_onchain_permission', 'x402_mcp_pay'];
+const PAYING_TOOLS = ['send_transaction', 'execute_swap', 'x402_pay', 'revoke_allowance', 'revoke_onchain_permission', 'x402_mcp_pay', 'x402_authorize'];
 
 /** Node adapters for passport-core.js. */
 export const nodeAdapters = Object.freeze({

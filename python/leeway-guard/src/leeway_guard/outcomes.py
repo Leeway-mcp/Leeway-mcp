@@ -28,7 +28,7 @@ ApprovalStatus = Literal["pending", "approved", "denied", "expired", "used", "un
 
 # x402_mcp_pay (paid MCP tools preview, server LEEWAY_PAID_MCP=preview) signs an x402 payment: same as x402_pay here
 #: Leeway MCP tools that sign or move value. Their "parked" outcome maps to the framework's approval flow.
-SIGNING_TOOLS: tuple[str, ...] = ("send_transaction", "execute_swap", "x402_pay", "revoke_allowance", "revoke_onchain_permission", "x402_mcp_pay")
+SIGNING_TOOLS: tuple[str, ...] = ("send_transaction", "execute_swap", "x402_pay", "revoke_allowance", "revoke_onchain_permission", "x402_mcp_pay", "x402_authorize")
 #: Idempotency states under which the first call may have run: never read as "nothing was sent".
 UNKNOWN_STATES = frozenset({"in_flight", "unknown", "conflict", "store_unreadable", "store_full", "commit_failed"})
 _UNKNOWN_ERROR = re.compile(r"recorded outcome, replayed|idempotency store|could not be recorded|outcome unknown")

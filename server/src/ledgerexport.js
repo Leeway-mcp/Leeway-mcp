@@ -230,6 +230,7 @@ export function exportRows(entries, pick = () => true, { statusOf = () => 'verif
     switch (e.kind) {
       case 'policy_denied': return 'denied';
       case 'x402_mcp_refused': case 'x402_unsupported': case 'outbound_refused': return 'refused';
+      case 'x402_client_failed': return 'failed (reported by your app)';
       case 'approval_requested': return 'needs approval';
       case 'approval_decided': return e.decision === 'approve' ? 'approved' : 'denied';
       case 'approval_vote': return `vote: ${e.decision === 'approve' ? 'approve' : 'deny'}`;
@@ -244,6 +245,7 @@ export function exportRows(entries, pick = () => true, { statusOf = () => 'verif
       // the x402 pay-to check (since 1.10: payToCheck, its reason code) comes first in the rules column
       case 'policy_denied': return { approved_by: 'denied', policy_rules: [...codeOf(e), ...(Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160))].join(' | ') };
       case 'x402_mcp_refused': return { approved_by: 'refused (paid MCP server answer)', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
+      case 'x402_client_failed': return { approved_by: 'merchant did not answer 2xx to your app', policy_rules: Number.isInteger(e.httpStatus) ? `HTTP ${e.httpStatus}` : '' };
       case 'x402_unsupported': return { approved_by: 'refused (x402 option not supported)', policy_rules: (Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160)).join(' | ') };
       // the outbound guard refused a merchant or paid MCP target (since 1.5.0): its class, and the host-only reason
       // A refusal of a host name (stage "name") in the agent's own export (the ledger_export tool) says only that the name

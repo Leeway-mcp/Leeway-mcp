@@ -4,13 +4,13 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { z } from 'zod';
 import * as data from './data.js';
-import { evaluate, report, verifyLedger, verifyLedgerFull, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, activePolicyFile, normCounterparty, agentBudget, recipientRuleActive } from './policy.js';
+import { recordEvent, evaluate, report, verifyLedger, verifyLedgerFull, listGrants, listSessions, sessionTemplates, ledgerRewind, policy, activePolicyFile, normCounterparty, agentBudget, recipientRuleActive } from './policy.js';
 import { ACTIONS, methodSelector } from './policyfile.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan, unsupported } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { activeSigner, signerConfigured, signerProblem } from './signers/index.js';
 import { executeTx, executeSwap, payX402, quoteX402, accountRefusal, revokeOnchainPermission } from './execute.js';
-import { getApproval, listApprovals, agentApprovalView } from './approvals.js';
+import { getApproval, getApprovalRecord, listApprovals, agentApprovalView } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
 import { contractCallCheck, accountTargets, knownTokenList, touchedOnlyTokenList } from './contracts.js';
 import { pinAllows } from './approvalpins.js';
@@ -33,7 +33,8 @@ import { mppOn } from './mpp.js';
 import { x402PostOn, POST_BODY_MAX_BYTES, POST_CONTENT_TYPES } from './x402-post.js';
 
 import { paidMcpOn, payMcpTool } from './paidmcp.js';
-import { withIdempotency, toolScope, withoutKeys, KEY_RE, KEY_RULE } from './idempotency.js';
+import { x402ClientOn, authorizeX402, reportClientOutcome, X402_CLIENT_METHODS } from './x402client.js';
+import { withIdempotency, toolScope, withoutKeys, KEY_RE, KEY_RULE, flagRecordOnce } from './idempotency.js';
 import { MAX_HEX_DATA } from './hex.js';
 import { traceTool } from './otel.js';
 import { ownerKeyConfigured, unkeyedOwnerActions, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
@@ -158,7 +159,7 @@ const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancec
  *   the client (if it declared URL elicitation) to open the owner's decision page. The tool result is never changed.
  *   `log`: where the elicitation answers are logged (never the URL).
  */
-export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools, elicit = false, log = () => {} } = {}) {
+export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools, elicit = false, log = () => {}, hook = false } = {}) {
   const server = new McpServerImpl({ name: 'leeway-mcp', version: '1.9.1' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
@@ -174,7 +175,9 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   if (mandatesPreview()) publishPolicyDigest(bind);
   // multi-agent mode: views are scoped to this agent (its grants, sessions, approvals, spend), and every call checks
   // that the agent is still active, so disabling it or rotating its token stops a long-lived stdio session too
-  const mine = bind ? { agent: bind } : {};
+  // `hook`: a request with the hook token (LEEWAY_X402_CLIENT_TOKEN, httpguard.js): its own idempotency scope, no
+  // resources, and approval_status only for x402_authorize approvals (red team 2 K1-K3)
+  const mine = { ...(bind && { agent: bind }), ...(hook && { hook: true }) };
   const alive = (cb) => (bind ? async (...args) => (getAgent(bind) ? cb(...args) : fail(`agent ${bind} is no longer active (disabled, token rotated, or the registry or ledger needs the owner's attention)`)) : cb);
   // MCP Apps approval card (preview, card.js): only with LEEWAY_MCP_APPS=on. Card tools link ui://leeway/approval-card
   // and add the card data to their result `_meta` (the `content` text is unchanged); every tool that is not read-only
@@ -556,10 +559,11 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   }, safe(({ reason, for: dur }) => agentStopSpending({ reason, for: dur, agentId: agent?.id ?? null })));
 
   /* ---------------- resources ---------------- */
-  server.registerResource('policy', 'leeway://policy', { title: 'Active spending policy', mimeType: 'application/json' },
+  // none for the hook token: the app's hook needs no limits or budget to ask for a payment (red team 2 K1)
+  if (!hook) server.registerResource('policy', 'leeway://policy', { title: 'Active spending policy', mimeType: 'application/json' },
     async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(policy, null, 2) }] }));
   // the calling agent's remaining budget (the my_budget tool as a resource)
-  server.registerResource('my-budget', 'leeway://my-budget', { title: 'My remaining budget', mimeType: 'application/json' },
+  if (!hook) server.registerResource('my-budget', 'leeway://my-budget', { title: 'My remaining budget', mimeType: 'application/json' },
     async (uri) => {
       if (bind && !getAgent(bind)) throw new Error(`agent ${bind} is no longer active`);
       return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(agentBudget(bind), null, 2) }] };
@@ -604,7 +608,9 @@ const Decimal = z.string().regex(/^\d+(\.\d+)?$/, 'must be a decimal number');
 // is refused. The key is never part of the action (not hashed into an approval, not written with the spend).
 const IdempotencyKey = z.string().regex(KEY_RE, KEY_RULE).optional().describe('Optional idempotency key (1-128 characters: letters, digits, _ . : -). Repeating a call with the same key and the same arguments returns the recorded outcome (sent, failed, or pending_approval with the same approval_id) instead of running again, also after a restart: records last at least 24 hours after the call finished, 7 days with a transaction hash, and stay open while the call is running or parked; the same key with other arguments is refused. Use one key per intended action, and a new key for a new attempt.');
 /** Run a signing tool's executor once per idempotency key (idempotency.js); without a key, as before. */
-const idempotent = (mine, tool, args, run) => withIdempotency({ key: args.idempotency_key ?? null, scope: toolScope(mine.agent ?? null), tool, params: withoutKeys(args), approvalId: args.approval_id ?? null, agentId: mine.agent ?? null }, run);
+// a hook-token request keeps its own idempotency records: it neither replays nor reports the agent's own calls (red team 2 K2)
+const scopeOf = (mine) => `${toolScope(mine.agent ?? null)}${mine.hook ? '|hook' : ''}`;
+const idempotent = (mine, tool, args, run) => withIdempotency({ key: args.idempotency_key ?? null, scope: scopeOf(mine), tool, params: withoutKeys(args), approvalId: args.approval_id ?? null, agentId: mine.agent ?? null }, run);
 
 /* ---------------- Equity Rails (phase 4, read-only) ---------------- */
 const Ticker = z.string().regex(TICKER_RE, 'must be a stock ticker, e.g. "TSLA"').describe('US stock or ETF ticker, e.g. TSLA, AAPL, NVDA, SPY');
@@ -762,6 +768,35 @@ function registerExecutionTools(server, ctx, mine = {}) {
     }, safe((args) => idempotent(mine, 'x402_mcp_pay', args, () => payMcpTool(ctx, { serverUrl: args.server_url, tool: args.tool, args: args.arguments ?? {}, accepts: args.accepts, maxUsd: args.max_usd, approvalId: args.approval_id }))));
   }
 
+  // LEEWAY_X402_CLIENT=preview (x402client.js, docs/design/x402-client-guard.md): registered only with the flag on; off, the
+  // tool list is unchanged. The client side is the leeway-x402 hook for @x402/fetch and @x402/axios.
+  if (x402ClientOn()) {
+    server.registerTool('x402_authorize', {
+      title: 'Authorize an x402 payment for your own HTTP client (preview)',
+      description: 'Preview (LEEWAY_X402_CLIENT=preview). For a request your own code makes with an x402 client (@x402/fetch, @x402/axios, through the leeway-x402 hook) that the merchant answered with HTTP 402: Leeway requests the URL itself (the same method, no body; a POST only to a host listed in LEEWAY_X402_POST_HOSTS), pays only an option that is also in `accepts` (what the merchant showed the client), through the same gate as x402_pay (Circle USDC or USDG at its pinned address, schemes exact and upto only, no splits, pay-to reputation and look-alike checks, policy, budget sessions for the merchant host, approvals, ledger), and returns the signed payment header as `result` ({ header: "PAYMENT-SIGNATURE" or "X-PAYMENT", value, payload }) for the client to send with the retried request. Leeway does not send the paid request. Recorded as spent when returned. Use one idempotency_key per request: a retry with the same key and arguments returns the same header, never a second payment. Small payments inside the micro-allowance or a budget session go through automatically; others return pending_approval.',
+      inputSchema: {
+        url: z.string().url().max(2048).describe('The URL the client requested (the one that answered 402)'),
+        method: z.enum(X402_CLIENT_METHODS).optional().describe('The HTTP method of the request (default GET). Leeway repeats it without a body to read the price itself; POST only to hosts in LEEWAY_X402_POST_HOSTS'),
+        accepts: z.array(z.record(z.string(), z.unknown())).min(1).max(8).describe('The `accepts` list of the PaymentRequired the merchant returned to the client'),
+        max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price (for upto: the maximum) is above this'),
+        approval_id: ApprovalId,
+        idempotency_key: IdempotencyKey,
+      },
+      annotations: WRITE,
+    }, safe((args) => idempotent(mine, 'x402_authorize', args, () => authorizeX402(ctx, { url: args.url, method: args.method ?? 'GET', accepts: args.accepts, maxUsd: args.max_usd, approvalId: args.approval_id }))));
+    // the merchant's answer to the request the client sent with that header (red team 1.11 RT-6): a failure is counted
+    // like an x402_pay payment whose merchant failed (circuit breaker, spend radar); it never refunds or loosens anything
+    server.registerTool('x402_authorize_outcome', {
+      title: 'Report how the merchant answered a paid request from your own HTTP client (preview)',
+      description: 'Preview (LEEWAY_X402_CLIENT=preview). After your client sent the request with a header x402_authorize handed out, report the merchant\'s HTTP status under the same idempotency_key (0: no answer). A status that is not 2xx is recorded once as a failed paid request, which the circuit breaker (failed_payments) and spend radar count. The spend stays recorded: the merchant can still settle the header until it expires. Nothing is signed, refunded or released.',
+      inputSchema: {
+        idempotency_key: z.string().regex(KEY_RE, KEY_RULE).describe('The idempotency_key of the x402_authorize call that handed out the header'),
+        http_status: z.number().int().min(0).max(599).describe('The HTTP status the merchant answered the paid request with (0: no answer, the connection failed)'),
+      },
+      annotations: WRITE,
+    }, safe((args) => reportClientOutcome(ctx, { idempotencyKey: args.idempotency_key, httpStatus: args.http_status, scope: scopeOf(mine), flagRecordOnce, recordEvent })));
+  }
+
   server.registerTool('list_allowances', {
     title: 'List token allowances',
     description: 'Active ERC-20 approvals a wallet has granted (default: the agent wallet): token, spender, amount ("unlimited" at 2^255 or more), spender risk (contract or wallet, verified, flagged) and a verdict per row: REVOKE (flagged spender, unlimited approval to a wallet, unverified contract), REVIEW (unlimited to a contract, any approval to a wallet) or OK. Source: GoPlus approval index checked against live allowance() reads; on testnets pass `pairs` to read specific token/spender pairs on-chain.',
@@ -824,7 +859,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
     description: 'Status of an approval request: pending, approved, used (approved and already used), denied or expired. Agents cannot approve; only the owner can (Telegram, a decision link from Slack / Discord / email, CLI or admin endpoint).',
     inputSchema: { approval_id: z.string().regex(/^([0-9A-Fa-f]{16}|[0-9A-Fa-f]{6})$/) },
     annotations: { readOnlyHint: true },
-  }, async ({ approval_id }) => { try { const a = getApproval(approval_id, mine); return a ? ok(agentApprovalView(a)) : fail(`no approval with id ${approval_id}`); } catch (e) { return fail(e); } });
+  }, async ({ approval_id }) => { try { const a = !mine.hook || getApprovalRecord(approval_id)?.via === 'sdk' ? getApproval(approval_id, mine) : null; return a ? ok(agentApprovalView(a)) : fail(`no approval with id ${approval_id}`); } catch (e) { return fail(e); } });
 
   server.registerTool('list_approvals', {
     title: 'Recent approvals',

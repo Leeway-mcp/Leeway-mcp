@@ -19,8 +19,9 @@
 //   failed_payments  LEEWAY_BREAKER_FAILED_PAYMENTS paid requests (x402 or MPP) to one merchant whose authorization was
 //                    sent but the merchant failed (HTTP error, redirect or no answer), within
 //                    LEEWAY_BREAKER_FAILED_PAYMENTS_MIN minutes. Read from the entry's `outcome: "failed"`, which
-//                    execute.js sets from the protocol result, never from merchant text. Per merchant (and per agent in
-//                    multi-agent mode).
+//                    execute.js sets from the protocol result, never from merchant text, and from x402_client_failed
+//                    entries (a payment for the agent's own HTTP client whose merchant did not answer 2xx, as that
+//                    client reported it: a report can only add failures). Per merchant (and per agent in multi-agent mode).
 // LEEWAY_BREAKER_SIGNALS narrows which signals may trip it (default: all four).
 //
 // Cost: the policy.js ledger cache folds each entry, once, as it is ingested (entries of other processes too, so every
@@ -154,6 +155,11 @@ export function breakerFold(st, e) {
         if (st.newPayees.length > PAYEES_MAX) st.newPayees.splice(0, st.newPayees.length - PAYEES_MAX);
       }
     }
+  } else if (e.kind === 'x402_client_failed') {
+    // a payment for the agent's own HTTP client (x402_authorize) whose merchant did not answer 2xx (x402_authorize_outcome):
+    // the same signal as an x402_pay spend with outcome "failed" (red team 1.11 RT-6)
+    const payee = typeof e.counterparty === 'string' ? e.counterparty : '';
+    addTo(st.failed, `${ep}|${agentOf(e)}|${payee}|${m}`, { ep, agent: agentOf(e), payee, m }, 1, e.seq);
   } else if (e.kind === 'policy_denied') {
     if (Array.isArray(e.reasons) && e.reasons.some((r) => typeof r === 'string' && r.startsWith(STOP_DENIAL))) return;
     // an aggregate entry stands for the refusals the per-hour cap counted but did not write (policy.js recordEvent)

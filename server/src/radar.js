@@ -284,7 +284,15 @@ export function analyze({ days = 7, now = Date.now(), snapshot = ledgerSnapshot(
     sessions: { started: period.filter((e) => e.kind === 'session_started').length, ended: period.filter((e) => e.kind === 'session_ended').length, used: usage('session') },
     // authorized maximums (x402 upto, MPP): what was reserved, settled and released in the period, and what is at risk now
     reservations: reservationStats(all, period, t),
+    // paid requests whose merchant failed after the authorization was sent: x402 / MPP spends with outcome "failed", and
+    // payments for the agent's own HTTP client its client reported as not 2xx (x402_client_failed, red team 1.11 RT-6)
+    failedPayments: failedStats(period),
   };
+}
+
+function failedStats(period) {
+  const failed = period.filter((e) => (isSpend(e) && e.outcome === 'failed' && (e.tool === 'x402' || e.tool === 'mpp')) || e.kind === 'x402_client_failed');
+  return { count: failed.length, fromClient: failed.filter((e) => e.kind === 'x402_client_failed').length, byCounterparty: groupBy(failed.map((e) => ({ ...e, valueUsd: isSpend(e) ? e.valueUsd : Number(e.usd) || 0 })), (e) => e.counterparty || 'unknown').map(({ key, count }) => ({ counterparty: key, count })) };
 }
 
 /** spend_report: `period` 1d | 7d | 30d | 90d, grouped by day, counterparty, chain, tool, asset or hour (UTC). */
@@ -296,7 +304,7 @@ export function spendReport({ period = '7d', groupBy: by = 'day', now = Date.now
   const groups = key === 'day' ? a.byDay.map((d) => ({ key: d.day, spentUsd: d.spentUsd, count: d.count }))
     : key === 'hour' ? a.hours.map((h) => ({ key: `${String(h.hour).padStart(2, '0')}:00 UTC`, spentUsd: h.spentUsd, count: h.actions }))
     : a[{ counterparty: 'byCounterparty', chain: 'byChain', tool: 'byTool', asset: 'byAsset' }[key]];
-  return { ok: true, period: { name: period in { '1d': 1, '7d': 1, '30d': 1, '90d': 1 } ? period : '7d', ...a.period }, groupBy: key, groups, totals: a.totals, topMerchants: a.topMerchants, approvals: a.approvals, denials: a.denials, grants: a.grants, sessions: a.sessions, reservations: a.reservations, timeOfDay: a.hours.map((h) => h.actions), ledger: a.ledger };
+  return { ok: true, period: { name: period in { '1d': 1, '7d': 1, '30d': 1, '90d': 1 } ? period : '7d', ...a.period }, groupBy: key, groups, totals: a.totals, topMerchants: a.topMerchants, approvals: a.approvals, denials: a.denials, grants: a.grants, sessions: a.sessions, reservations: a.reservations, failedPayments: a.failedPayments, timeOfDay: a.hours.map((h) => h.actions), ledger: a.ledger };
 }
 
 /* ---------------- anomaly rules ---------------- */

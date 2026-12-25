@@ -11,7 +11,8 @@ import { numEnv, configErrors, ledgerRotateSetting, normCounterparty, counterpar
 import { pinSpenders } from './approvalpins.js';
 import { HOST_RE, normSessionMerchant, sessionMerchantMatches, publicSuffixList } from './hosts.js';
 export { normSessionMerchant, sessionMerchantMatches, publicSuffixList };
-import { policyFileFromEnv, applyRules, normAction, normIndexFacts, entryContext, stricter, rank, historyDays, SINGLE_AGENT } from './policyfile.js';
+import { liftsClientHold } from './policy-core.js';
+import { policyFileFromEnv, applyRules, matchRule, normAction, normIndexFacts, entryContext, stricter, rank, historyDays, SINGLE_AGENT } from './policyfile.js';
 import { withFileLock, lockHeartbeat } from './lockfile.js';
 import { screenReasons, screenReasonsDetail, screeningTag } from './sanctions.js';
 import { teamEnabled, tally, requirementFor, payloadHash, castVote, setApproverRevocations, setRosterLedger, rosterEntryProblem, checkTeamStartup, rosterFileVersion, sigHash, progressText, SUBJECTS } from './team.js';
@@ -217,6 +218,26 @@ const policyFile = policyFileFromEnv(env);
 configErrors.push(...policyFile.errors);
 /** The policy file in force: {file, doc, errors, warnings, mode} (file null when LEEWAY_POLICY_FILE is unset). */
 export const activePolicyFile = () => policyFile;
+/**
+ * x402_authorize (red team 1.11 RT-5, N1): whether the policy file explicitly lets a payment from the agent's own HTTP
+ * client go without the owner: an `allow` rule that names `via: sdk` and a merchant list (policy-core liftsClientHold:
+ * never only by "not_in"; an `http_method` that leaves POST out lifts nothing, the method being only declared), and that
+ * matches this payment. Without one every payment from code asks the owner, whatever method it declares: Leeway never
+ * sees the request the header is sent with. `action`: the policy action (execute.js x402Action), `merchant` the host.
+ */
+export function sdkAllowedByPolicy({ action, merchant, valueUsd = 0, agent = null, now = Date.now() } = {}) {
+  const doc = policyFile.doc;
+  if (!doc || !Array.isArray(doc.rules)) return null;
+  const multiAgent = policyMultiAgent();
+  const who = multiAgent ? (agent == null || agent === '' ? null : String(agent)) : SINGLE_AGENT;
+  const act = normAction(action ?? {});
+  const input = { ...act, counterparty: merchant, parties: act.parties ?? [], ...(who && { agent: who }), valueUsd: Number(valueUsd) || 0, at: new Date(now).getTime() };
+  for (const r of doc.rules) {
+    if (!liftsClientHold(r)) continue;
+    if (matchRule(r, input).matched) return r.name;
+  }
+  return null;
+}
 
 // Authorized-maximum reservations (docs/design/authorized-max-budget.md): how long an open reservation counts against the
 // limits before it lapses when nothing settled or released it. A config file may only raise it (configfile.js NUM_HIGHER);
@@ -1043,7 +1064,7 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
     }
     c.valid++; c.last = e; return;
   }
-  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'x402_unsupported' || e?.kind === 'x402_mcp_refused' || e?.kind === 'outbound_refused') { c.valid++; c.last = e; return; }
+  if (e?.kind === 'policy_denied' || e?.kind === 'approval_requested' || e?.kind === 'x402_unsupported' || e?.kind === 'x402_mcp_refused' || e?.kind === 'x402_client_failed' || e?.kind === 'outbound_refused') { c.valid++; c.last = e; return; }
   if (typeof e?.kind === 'string' && e.kind.startsWith('owner_') && typeof e.valueUsd !== 'number') { c.valid++; c.last = e; return; }
   // a radar pause (setRadarPause): not a spend; every process reads the latest-ending one from here, so deleting
   // ledger.pause.json does not lift it
@@ -1863,7 +1884,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(reservation_opened|reservation_released|rewind_acknowledged|verified_issued|passport_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|upstream_changed|upstreams_adopted|vote_refused|radar_pause|spend_stop|spend_resume|stop_revoke|resume_announced|policy_denied|x402_unsupported|x402_mcp_refused|outbound_refused|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+|ledger_rotated)$/;
+export const MARKER_ERA_KINDS = /^(reservation_opened|reservation_released|rewind_acknowledged|verified_issued|passport_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|upstream_changed|upstreams_adopted|vote_refused|radar_pause|spend_stop|spend_resume|stop_revoke|resume_announced|policy_denied|x402_unsupported|x402_mcp_refused|x402_client_failed|outbound_refused|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+|ledger_rotated)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -2264,6 +2285,10 @@ function cleanMeta(m) {
   // never the body itself. A GET has neither, so 1.9.0 entries and GET entries read as before
   if (out.tool === 'x402' && m.httpMethod === 'POST') out.httpMethod = 'POST';
   if (out.tool === 'x402' && m.httpMethod === 'POST' && typeof m.bodyDigest === 'string' && /^[0-9a-f]{64}$/.test(m.bodyDigest)) out.bodyDigest = m.bodyDigest;
+  // an x402 spend authorized for the agent's own HTTP client (x402_authorize, x402client.js: @x402/fetch / @x402/axios hook)
+  if (out.tool === 'x402' && m.via === 'sdk') out.via = 'sdk';
+  // its method as the caller declared it (red team 1.11 RT-1): Leeway never sees that request, so this is a statement only
+  if (out.tool === 'x402' && m.via === 'sdk' && (m.declaredMethod === 'GET' || m.declaredMethod === 'POST')) out.declaredMethod = m.declaredMethod;
   // the amount of `asset` that left (a decimal string in token units, as the simulation or quote gave it); ledger export
   if (typeof m.amount === 'string' && /^\d{1,40}(\.\d{1,36})?$/.test(m.amount)) out.amount = m.amount;
   // since 1.0.4: the raw amount that left, in the token's base units (wei, USDC's 6-decimal units), and which token
@@ -2311,11 +2336,15 @@ export function pathKeyOf(url) {
 // the ledger, its export, `leeway-mcp radar` and the radar dashboard; never policy_denied and never counted by spend
 // radar's rules: a redirect, or a name that moves to a private address, is the merchant's doing, as with x402_unsupported.
 // The entry names the host and the class (`guard`) only, never a resolved address, path or query. Capped per class (laneOf).
+// x402_client_failed (x402client.js, 1.11): the agent's own HTTP client reported that the merchant did not answer 2xx to
+// the request it sent with a header x402_authorize signed (x402_authorize_outcome). The spend stays recorded (the
+// merchant can settle the header until it expires); this entry is the failure the circuit breaker's failed_payments
+// signal and spend radar count, as they count an x402_pay spend with outcome "failed". Once per authorized key.
 // owner state (ownerstate.js, 1.5.2): a looser owner state held, confirmed or rejected, a first owner key accepted without
 // confirmation, the owner state anchored on a used ledger or restored from its copy, the owner key file changed while a
 // server ran. Not spends; `leeway-mcp ledger export` lists them like other events
 export const OWNER_EVENT_KINDS = ['owner_change_held', 'owner_change_confirmed', 'owner_change_rejected', 'owner_key_anchored', 'owner_state_anchored', 'owner_state_changed', 'owner_state_restored', 'owner_state_reset', 'owner_key_file_changed', 'owner_change_withdrawn', 'owner_state_reset_accepted', 'owner_key_confirmed', 'owner_key_disowned', 'owner_trust_seen', 'owner_alert_sent', 'owner_limits_recorded'];
-const EVENT_KINDS = new Set(['policy_denied', 'x402_unsupported', 'x402_mcp_refused', 'outbound_refused', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed', ...OWNER_EVENT_KINDS]);
+const EVENT_KINDS = new Set(['policy_denied', 'x402_unsupported', 'x402_mcp_refused', 'x402_client_failed', 'outbound_refused', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed', ...OWNER_EVENT_KINDS]);
 const EVENT_AGG_MS = 60_000;
 // per-kind caps that differ from EVENT_MAX_PER_HOUR: `max` entries per lane and hour, and above it at most one entry per
 // `aggMs` (the radar does not read these kinds, so the count of what was dropped need not arrive within a minute)
@@ -2406,6 +2435,8 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     // (normalised like a spend entry's action.x402Index), so a refusal or an approval request records every use
     // an approval request whose value could not be priced (1.9.0): usd stays 0 for older readers, this says it is unknown
     if (kind === 'approval_requested' && body.unpriced === true) e.unpriced = true;
+    // x402_client_failed: the HTTP status the agent's client reported (0: no answer)
+    if (kind === 'x402_client_failed' && Number.isInteger(body.httpStatus) && body.httpStatus >= 0 && body.httpStatus <= 599) e.httpStatus = body.httpStatus;
     if ((kind === 'policy_denied' || kind === 'approval_requested') && body.x402Index) { const ix = normIndexFacts(body.x402Index); if (ix) e.x402Index = ix; }
     // the x402 pay-to check that refused or parked it (LEEWAY_X402_PAYTO_CHECK): its code, for the export and radar
     if ((kind === 'policy_denied' || kind === 'approval_requested') && PAYTO_CODES.has(body.payToCheck)) e.payToCheck = body.payToCheck;
