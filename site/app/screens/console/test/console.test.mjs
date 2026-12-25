@@ -7,6 +7,7 @@
 // review of console v2, sections A to D) as regression checks: a phishing pairing link, a stale state, a poisoned clock
 // offset, a tampered keystore record.
 // Run: node site/app/screens/console/test/console.test.mjs
+import '../../../core/test/webcrypto.mjs'; // Node 18: WebCrypto as a global, as in the browser
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

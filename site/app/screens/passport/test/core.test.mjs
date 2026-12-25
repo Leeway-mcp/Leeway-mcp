@@ -8,6 +8,7 @@
 //   - crypto.js does not trust a WebCrypto that accepts a bad signature;
 //   - model.js: keeping, pinning ("same owner as before"), the Owner Console report and the stale verdict ("the owner
 //     has changed the policy since"), bridge.js; the screen's files (no innerHTML, scoped CSS).
+import '../../../core/test/webcrypto.mjs'; // Node 18: WebCrypto as a global, as in the browser
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';

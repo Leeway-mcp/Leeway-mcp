@@ -4,6 +4,7 @@
 // paste; exports round-trip; a leeway-mcp ledger export (made by server/src, in a child with a scratch HOME) is replayed
 // as approximate; a tampered ledger is not replayed.
 // Run: node site/app/screens/lab/test/model.test.mjs
+import '../../../core/test/webcrypto.mjs'; // Node 18: WebCrypto as a global, as in the browser
 import assert from 'node:assert/strict';
 import * as M from '../model.js';
 import { sampleLedger, SAMPLE_POLICY, SAMPLE_DRAFT } from '../sample.js';
