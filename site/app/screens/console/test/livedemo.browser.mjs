@@ -192,6 +192,7 @@ try {
   await pg.shot('07-demo-detail');
   await pg.press('.cn-hold', 1100);
   check('hold to approve opens the PIN pad', await pg.until('!!document.querySelector(".cn-sheet .cn-pin")'));
+  check('PIN pad: the visitor\'s own PIN, no demo PIN named (the live demo agent is a real paired Leeway)', await pg.ev('(() => { const t = document.querySelector(".cn-sheet .cn-pin")?.textContent || ""; return !/Demo PIN|246810/.test(t) && t.includes("Your Leeway checks it"); })()'));
   await pg.type('581327'); await pg.ev('document.querySelector(".cn-pin__ok").click()');
   check('approved: confirmed by the demo Leeway\'s signed result', await pg.until('document.querySelector(".cn-toast")?.textContent.includes("Approved. Confirmed")', 30_000));
   check('timeline: the agent retried with the approval and it was paid', await pg.until('[...document.querySelectorAll(".cn-tl__it")].some((x) => x.textContent.includes("Paid data.example"))', 30_000));

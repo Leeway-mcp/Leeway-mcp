@@ -160,6 +160,7 @@ try {
   const holdAt = await pg.ev('(() => { const e = document.querySelector(".cn-hold"); if (!e) return null; e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()');
   await pg.press('.cn-hold', 1100);
   check('hold to approve opens the PIN pad', await pg.until('!!document.querySelector(".cn-sheet .cn-pin")'), await pg.ev(`(() => { const p = ${JSON.stringify(holdAt)}; const at = p && document.elementFromPoint(p.x, p.y); return JSON.stringify({ holdAt: p, at: at ? at.className || at.tagName : null, hold: !!document.querySelector('.cn-hold'), holdNow: (() => { const r = document.querySelector('.cn-hold')?.getBoundingClientRect(); return r ? [Math.round(r.top), Math.round(r.bottom)] : null; })(), sheets: document.querySelectorAll('.cn-sheet').length, toast: document.querySelector('.cn-toast')?.textContent || null, vh: innerHeight }); })()`));
+  check('demo: the PIN pad names the demo PIN (the offline preview only)', await pg.until('(document.querySelector(".cn-sheet .cn-pin")?.textContent || "").includes("Demo PIN: 246810")'));
   await pg.type('2468');
   await pg.shot('05-demo-pin');
   await pg.type('10');
@@ -281,6 +282,7 @@ try {
   await live.until('!!document.querySelector(".cn-hold")');
   await live.press('.cn-hold', 1000);
   await live.until('!!document.querySelector(".cn-sheet .cn-pin")');
+  check('live: the PIN pad never names a demo PIN (the phone\'s own PIN, checked by Leeway)', await live.ev('(() => { const t = document.querySelector(".cn-sheet .cn-pin")?.textContent || ""; return !/Demo PIN|246810/.test(t) && t.includes("Your Leeway checks it"); })()'));
   await live.type('482913'); await live.ev('document.querySelector(".cn-pin__ok").click()');
   check('live: sent, shown as not confirmed yet', await live.until('document.body.textContent.includes("sent, not confirmed yet")', 10000));
   check('live (F1): the approval screen names the machine too', await live.ev('!!document.querySelector(".cn-pagehead + .cn-mchip")'));
@@ -424,8 +426,10 @@ try {
     const tnow = Date.now();
     const req3 = (id, usd, ageMin) => ({ ...pendingList[0], id, summary: `Pay $${usd} for a GPU hour`, value_usd: usd, counterparty: '0x3333333333333333333333333333333333333333', created_at: new Date(tnow - ageMin * 60_000).toISOString(), expires_at: new Date(tnow + 14 * 60_000).toISOString() });
     const office = (pend, extra = {}) => ({ ...stateBody(pend), machine: { id: M3.id, label: 'Office mini' }, console: { mode: 'full', approve_max_usd: null, use_min: 15, device: { id: d3.id, label: d3.label }, pin_tries_left: 5 }, ...extra });
-    await rc3('POST', `/m/${mbox3}/outbox`, { env: await seal3('result', { ref: cf3.n, kind: 'pair', ok: true, code: 'ok', message: 'paired' }) });
+    // the state first: the phone starts watching the new machine when the pair result lands, and a watch polls every
+    // WATCH_MS (20 s), longer than the check below waits; a state put after the result could miss that first poll
     await rc3('PUT', `/m/${mbox3}/state`, { env: await seal3('state', office([req3('B3000000000000A1', 12, 1), req3('B3000000000000A2', 300, 2)])) });
+    await rc3('POST', `/m/${mbox3}/outbox`, { env: await seal3('result', { ref: cf3.n, kind: 'pair', ok: true, code: 'ok', message: 'paired' }) });
     check('N1: "Add this machine" asks whether the console should show the new machine, naming both', await pg3.until('document.body.textContent.includes("Paired with") && document.body.textContent.includes("Show Office mini") && document.body.textContent.includes("Keep showing Studio laptop")', 15000));
     await pg3.shot('31-added-which-one-to-show');
     await pg3.clickText('Keep showing Studio laptop');
