@@ -413,8 +413,8 @@ check('flag unset: off', (await payMcpTool(ctx, { serverUrl: srv.url, tool: 'wea
   check('AJ-7: a config file (even trusted) cannot turn LEEWAY_PAID_MCP_LOCAL on', loc.LEEWAY_PAID_MCP_LOCAL === undefined);
 }
 
-/* ---------- an owner approval of older terms, used after a newer approval moved the pins (Round 1 report 58: already
-   refused since 1.5.4; this keeps it so) ---------- */
+/* ---------- an owner approval of older terms, used after a newer approval moved the pins (Round 1 report 58; since
+   1.10.0 the approval binds the pins it was asked against, more cases in test/r1-paidmcp-stale-approval.js) ---------- */
 console.log('— approvals used out of order');
 {
   process.env.LEEWAY_PAID_MCP = 'preview';
@@ -436,8 +436,8 @@ console.log('— approvals used out of order');
   check('out of order: the newer approval pays and moves the pins', older.status === 'pending_approval' && newer.status === 'pending_approval' && newerPaid.status === 'authorized' && pins2().payTo.join() === B && pins2().price.join() === '30000', `${newerPaid.status} ${JSON.stringify(pins2())}`);
   Object.assign(st2, { amount: '20000', payTo: PAY_TO });
   const olderPaid = await pay2(older.approval_id);
-  // the pay-to switch back is new since the older approval was given (approvals.js, the 1.5.4 reason-drift check): not used
-  check('out of order: the older approval is not used (the switch back is new since it was approved), the pins stay where the newer approval put them', olderPaid.status === 'pending_approval' && /approval \w+ was not used: new since it was approved: paid MCP pay-to switch/.test(why(olderPaid)) && pins2().payTo.join() === B && pins2().price.join() === '30000', `${olderPaid.status} ${why(olderPaid)} ${JSON.stringify(pins2())}`);
+  // the older approval was asked against other pins (1.10.0: they are part of the approved parameters): refused, nothing signed
+  check('out of order: the older approval is not used (asked against pins that have moved since), the pins stay where the newer approval put them', olderPaid.status === 'blocked' && /approval \w+ was granted for different parameters/.test(why(olderPaid)) && /pinned/.test(String(olderPaid.note)) && !olderPaid.result && pins2().payTo.join() === B && pins2().price.join() === '30000', `${olderPaid.status} ${why(olderPaid)} ${JSON.stringify(pins2())}`);
   const again = await pay2();
   check('out of order: the older terms again, without an approval, park as a pay-to switch', again.status === 'pending_approval' && /pay-to switch/.test(why(again)), `${again.status} ${why(again)}`);
   await c2.close();
