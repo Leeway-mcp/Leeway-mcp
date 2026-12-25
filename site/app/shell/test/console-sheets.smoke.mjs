@@ -3,7 +3,8 @@
 // raised with Hold to approve, and every key (1-9, 0, Delete, then Sign) is tapped with real pointer events at its
 // centre after checking that elementFromPoint there is the key itself; then STOP: "Hold to stop" is held the same way.
 // Once a sheet closes the tab bar is back and works. Run twice: a plain browser, and a fake Telegram with a 34px bottom
-// safe area (the tab bar and the sheets add it).
+// safe area (the tab bar and the sheets add it). v3b's machine STOP and "Stop every machine?" sheets are opened with the
+// console's own sheet builder and checked the same way.
 // Run: LEEWAY_CHROME=<chrome> node site/app/shell/test/console-sheets.smoke.mjs [--shots <dir>] [--dist <dir>]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -132,6 +133,32 @@ async function run(label, { tg }) {
   if (hs?.ok) await press(hs.x, hs.y, 1600);
   check(`${label}: holding it stops spending (confirmed)`, await p.until('!!document.querySelector(".cn-stopped")', 9000));
   check(`${label}: the tab bar is back and works after the sheet`, await p.until('!document.body.classList.contains("has-sheet")', 3000));
+
+  // v3b's sheets (one machine's STOP, "Stop every machine?") come from the same builder (console/ui.js sheet()) into the
+  // same layer; the offline preview has one machine, so they are opened here with that builder and v3b's shapes
+  const v3b = async (name, tone, title) => {
+    const ok = await p.ev(`(async () => {
+      const ui = await import(new URL('screens/console/ui.js', document.baseURI).href);
+      const layer = document.querySelector('.scr-console .cn-layer'); if (!layer) return false;
+      const body = document.createElement('div'); body.className = 'cn-confirm cn-confirm--stop';
+      const h3 = document.createElement('h3'); h3.textContent = ${JSON.stringify(title)};
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'cn-hold cn-hold--stop cn-v3b-probe'; b.textContent = 'Hold to stop';
+      body.append(h3, b);
+      window.__v3bSheet = ui.sheet(layer, body, { tone: ${JSON.stringify(tone)}, label: ${JSON.stringify(name)} });
+      return true;
+    })()`);
+    await sleep(450);
+    const hidden = ok && await tabsHidden();
+    const hit = await p.ev(hitTest('.cn-v3b-probe'));
+    await p.ev('window.__v3bSheet && window.__v3bSheet.close()');
+    const back = await p.until('!document.body.classList.contains("has-sheet")', 3000);
+    return { ok, hidden, hit, back };
+  };
+  for (const [name, title] of [['Stop all spending on Office mini', 'Stop all spending on Office mini?'], ['Stop every machine', 'Stop every machine?']]) {
+    const r = await v3b(name, 'stop', title);
+    check(`${label}: v3b sheet "${title}": the tab bar steps aside, its hold button is on screen and hit, the bar comes back`, r.ok && r.hidden && r.hit?.ok && r.hit.bottom <= r.hit.vh && r.back, JSON.stringify(r));
+  }
+  await p.until('document.querySelector("#tabs").getBoundingClientRect().bottom <= innerHeight + 0.5', 3000); // its slide back in
   const tab = await p.ev(hitTest('#tabs .lw-tab[data-tab="check"]'));
   if (tab?.ok) await press(tab.x, tab.y);
   check(`${label}: a tab is tappable again`, tab?.ok && await p.until('document.body.dataset.tab === "check"', 4000), JSON.stringify(tab));

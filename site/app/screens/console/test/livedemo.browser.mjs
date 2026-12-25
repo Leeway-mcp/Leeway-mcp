@@ -132,13 +132,13 @@ const health = async (pg, name) => {
 
 const t0 = Date.now();
 try {
-  // ---- Home: the card while nothing is paired ---------------------------------------------------------------------
+  // ---- Home: the card while nothing is paired (the dev page's nav() puts the route in ?r=) ---------------------------------------------------------------------
   const home = await openPage();
   await home.go(`${origin}/app/screens/home/dev/dev.html?s=new`);
   check('Home: the product card leads (nothing paired): "An agent asked to pay $12. Leeway held it."', await home.until('(() => { const c = document.querySelector(".hm-lead"); return c && c.textContent.includes("An agent asked to pay $12. Leeway held it.") && c.textContent.includes("Sample"); })()'));
   await home.shot('01-home-lead');
   await home.ev('[...document.querySelectorAll(".hm-lead button")].find((b) => b.textContent.includes("See it")).click()');
-  check('Home: "See it \u2014 no install" opens the live demo inside Telegram (#/console/live-demo)', await home.until('location.hash === "#/console/live-demo"', 3000), await home.ev('location.hash'));
+  check('Home: "See it \u2014 no install" opens the live demo inside Telegram (#/console/live-demo)', await home.until('location.hash === "#/console/live-demo" || decodeURIComponent(location.search).includes("r=#/console/live-demo")', 5000), await home.ev('location.href'));
   await home.go(`${origin}/app/screens/home/dev/dev.html?s=full`);
   check('Home: no product card once a Leeway of your own is paired; the Console summary comes first', await home.until('document.querySelector(".hm-card") && !document.querySelector(".hm-lead") && document.querySelector(".hm-card")?.dataset.card === "console"'));
   await health(home, 'Home');
