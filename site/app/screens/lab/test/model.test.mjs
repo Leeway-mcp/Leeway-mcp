@@ -252,6 +252,16 @@ await test('handoff: offered once, taken once, gone after a minute', async () =>
   assert.equal(takeHandoff(Date.now() + 61_000), null);
   assert.equal(offerLedger({ text: '' }), false);
 });
+await test('handoff: the sample travels with its own text, so the Lab replays the ledger Insights showed', async () => {
+  const S = await import('../sample.js');
+  const s = S.sampleLedger({ now: Date.parse('2026-12-24T18:00:00Z') });
+  assert.equal(offerLedger({ sample: true, text: s.text }), true);
+  const got = takeHandoff();
+  assert.equal(got.sample, true);
+  assert.equal(got.text, s.text);
+  offerLedger({ sample: true });
+  assert.equal(takeHandoff().text, null);
+});
 
 console.log(`\npolicy lab model: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

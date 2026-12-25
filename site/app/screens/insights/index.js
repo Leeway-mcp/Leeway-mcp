@@ -65,11 +65,14 @@ export function mount(root, ctx) {
     } catch (e) { say('error'); toast(e.message || 'This file could not be read.', 'no'); return; }
     render();
   }
+  // the Policy Lab's sample (screens/lab/sample.js: a ledger written by Leeway's own code under a stated policy), so
+  // "Test a policy on this history" hands the Lab the very same entries, merchants and totals
   async function useSample() {
-    const { sampleLedger } = await import('./sample.js');
-    const r = await M.readSource(await sampleLedger({ now: Date.now() }));
-    S.src = { kind: 'sample', events: r.events, integrity: r.integrity, label: 'Sample', at: Date.now() };
-    S.cap = S.cap ?? { usd: 10, source: 'sample daily limit' };
+    const { sampleLedger } = await import('../lab/sample.js');
+    const s = sampleLedger({ now: Date.now() });
+    const r = await M.readSource(s.text);
+    S.src = { kind: 'sample', events: r.events, integrity: r.integrity, label: 'Sample', at: Date.now(), text: s.text };
+    S.cap = S.cap ?? { usd: Number(s.policy.env.LEEWAY_DAILY_LIMIT_USD), source: 'the sample\u2019s daily limit' };
     render();
   }
   // one file, or ledger.jsonl with its ledger.head.json (the head marker lets the check see a cut end)
@@ -250,7 +253,7 @@ export function mount(root, ctx) {
   async function toLab() {
     try {
       const { offerLedger } = await import('../lab/handoff.js');
-      if (S.src?.kind === 'sample') offerLedger({ sample: true });
+      if (S.src?.kind === 'sample') offerLedger({ sample: true, text: S.src.text });
       else if (S.src?.text) offerLedger({ text: S.src.text, label: S.src.label || 'From Insights' });
     } catch { /* the Lab opens empty */ }
     if (typeof ctx.nav !== 'function' || ctx.nav('#/lab') === false) location.hash = '#/lab';

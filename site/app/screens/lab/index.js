@@ -51,11 +51,12 @@ export function mount(root, ctx) {
     } catch (e) { haptic('error'); toast(e.message || 'This file could not be read.', 'no'); return; }
     render();
   }
-  async function useSample() {
+  // text: the very sample ledger Insights showed (handed over), so the Lab replays the same entries, merchants and totals
+  async function useSample(text = null) {
     scroll.replaceChildren(skeleton({ lines: 4, label: 'Writing a sample ledger with Leeway\u2019s own code' }));
     await frame();
-    const { sampleLedger } = await import('./sample.js');
-    const s = sampleLedger({ now: Date.now() });
+    const { sampleLedger, SAMPLE_POLICY, SAMPLE_DRAFT } = await import('./sample.js');
+    const s = typeof text === 'string' && text ? { text, policy: SAMPLE_POLICY, draft: SAMPLE_DRAFT, label: 'Sample ledger (fictional merchants)' } : sampleLedger({ now: Date.now() });
     S.baseline = { ...s.policy, label: s.policy.label, source: 'the sample\u2019s own policy' };
     if (!S.draft) S.draft = { env: { ...s.draft.env }, policyText: s.draft.policyText, label: M.draftLabel(s.draft), source: 'a first draft for the sample', ignored: [] };
     await useLedger(s.text, { label: s.label, kind: 'sample' });
@@ -337,8 +338,8 @@ export function mount(root, ctx) {
   /* ---------------- start ---------------- */
   draftFromTail(ctx.route);
   const handed = takeHandoff();
-  if (handed?.text) useLedger(handed.text, { label: handed.label });
-  else if (handed?.sample) useSample();
+  if (handed?.text && !handed.sample) useLedger(handed.text, { label: handed.label });
+  else if (handed?.sample) useSample(handed.text);
   else render();
   return {
     onRoute(route) { if (draftFromTail(route)) render(); },

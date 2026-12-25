@@ -197,6 +197,7 @@ try {
   await p.until('document.body.dataset.screen === "insights"', 6000);
   await p.ev(tapText('.scr-insights button', 'See it with a sample'));
   await p.until('/Paid ·/i.test(document.querySelector(".scr-insights").innerText)', 10000);
+  check('Insights: the sample is the Lab\'s sample (same fictional merchants)', await p.ev('(() => { const t = document.querySelector(".scr-insights").innerText; return /api\\.data\\.example|news\\.example/.test(t) && !/search\\.example\\.org|llm\\.example\\.io/.test(t); })()'));
   await p.ev(`(() => { const e = [...document.querySelectorAll('.scr-insights .lw-row')].find((x) => /Test a policy on this history/.test(x.textContent)); if (!e) return false; e.scrollIntoView({ block: 'center' }); return true; })()`);
   await p.shot('21-insights-row');
   await p.ev(tapText('.scr-insights .lw-row', 'Test a policy'));
