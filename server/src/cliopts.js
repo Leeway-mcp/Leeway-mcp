@@ -166,8 +166,9 @@ const shown = (s) => String(s).replace(/[^\x20-\x7e]/g, '?').slice(0, 60);
 /**
  * The first option in `args` (the words after the command) that `cmd` does not take, as a message, or null. The options
  * that count are those of the subcommand the words run (`grant propose`, `session start`; OPTIONS `subs`): an option of
- * another subcommand is unknown here, and the message names the subcommand it belongs to. A value option takes the next word
- * unless that word is an option itself (`--agent --pertx 0.5` is an unknown --pertx, not an agent named "--pertx"); a raw
+ * another subcommand is unknown here, and the message names the subcommand it belongs to. A value option needs a value:
+ * at the end of the words, before a word that starts with `--`, or with an empty value it is a usage error (hands-on
+ * review 1.10, F2: `grant x 5 2 --per-tx` created the grant without a cap); a negative number (`-5`) is a value. A raw
  * option (`upstream add --arg <a>`) takes the next word whatever it is; an optional-value option takes it only when it
  * is not an option. `--name=value` is not a form any command reads: it is unknown, with the hint. Words that are not
  * options (subcommands, ids, amounts, a lone `-`) are left to the command. Commands not in the table ('self', help,
@@ -187,7 +188,13 @@ export function unknownOption(cmd, args) {
     if (!/^--?[A-Za-z]/.test(a)) continue;
     const name = a.startsWith('--') ? a.slice(2) : null;
     if (name !== null && raw.has(name)) { i++; continue; }
-    if (name !== null && (value.has(name) || optional.has(name))) { if (args[i + 1] != null && !String(args[i + 1]).startsWith('--')) i++; continue; }
+    if (name !== null && value.has(name)) {
+      const next = args[i + 1] == null ? null : String(args[i + 1]);
+      if (next == null || next.startsWith('--') || next.trim() === '') return `${cmd}: ${shown(a)} needs a value${next == null ? '' : next.trim() === '' ? ' (it is empty)' : ` (the next word, ${shown(next)}, is an option)`}; nothing was done`;
+      i++;
+      continue;
+    }
+    if (name !== null && optional.has(name)) { if (args[i + 1] != null && !String(args[i + 1]).startsWith('--')) i++; continue; }
     if (name !== null && flag.has(name)) continue;
     const eq = name?.indexOf('=') ?? -1;
     const base = eq > 0 ? name.slice(0, eq) : name ?? a.replace(/^-+/, '');

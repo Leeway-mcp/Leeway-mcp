@@ -85,7 +85,7 @@ const known = (cmd) => allOptions(cmd);
   const u = unknownOption;
   check('unit: grant x 5 2 --pertx 0.5 -> unknown --pertx, did you mean --per-tx', /unknown option --pertx for grant <counterparty> <usd> <hours> \(did you mean --per-tx\?\)/.test(u('grant', ['x', '5', '2', '--pertx', '0.5']) ?? ''));
   check('unit: grant x 5 2 --per-tx 0.5 --agent a -> known', u('grant', ['x', '5', '2', '--per-tx', '0.5', '--agent', 'a']) === null);
-  check('unit: a value option does not swallow an option after it (--agent --pertx 0.5)', /--pertx/.test(u('grant', ['x', '5', '2', '--agent', '--pertx', '0.5']) ?? ''));
+  check('unit: a value option does not swallow an option after it (--agent --pertx 0.5: --agent needs a value, naming --pertx)', /--agent needs a value \(the next word, --pertx, is an option\)/.test(u('grant', ['x', '5', '2', '--agent', '--pertx', '0.5']) ?? ''));
   check('unit: --per-tx=0.5 is unknown, with the hint to drop "="', /unknown option --per-tx=0\.5 for grant <counterparty> <usd> <hours> \(write --per-tx <value>, without "="\)/.test(u('grant', ['x', '5', '2', '--per-tx=0.5']) ?? ''));
   check('unit: a single-dash option (-y) is unknown', /unknown option -y/.test(u('ledger', ['verify', '-y']) ?? ''));
   check('unit: a negative number and a lone "-" are words, not options', u('grant', ['x', '-5', '2']) === null && u('ledger', ['verify', '-']) === null);
@@ -125,6 +125,14 @@ const known = (cmd) => allOptions(cmd);
   check('F1 unit: intent approve --as known; intent list --as unknown', u('intent', ['approve', 'I1', '--as', 'a', '--server', 'https://t']) === null && /--as for intent list/.test(u('intents', ['--as', 'a']) ?? ''));
   check('F1 unit: an unknown subcommand is left to the command (its usage line), with every option of the command', u('session', ['strat', '--budget', '5']) === null && u('ledger', ['bogus', '--json']) === null);
 
+  // hands-on review 1.10, F2: a value option needs its value
+  check('F2 unit: grant x 5 2 --per-tx (nothing after) -> "--per-tx needs a value"', /grant: --per-tx needs a value; nothing was done/.test(u('grant', [...g, '--per-tx']) ?? ''));
+  check('F2 unit: grant x 5 2 --per-tx --agent a -> --per-tx needs a value (the next word is an option)', /--per-tx needs a value \(the next word, --agent, is an option\)/.test(u('grant', [...g, '--per-tx', '--agent', 'a']) ?? ''));
+  check('F2 unit: an empty value ("") is no value', /--per-tx needs a value \(it is empty\)/.test(u('grant', [...g, '--per-tx', '']) ?? '') && /needs a value/.test(u('grant', [...g, '--agent', '  ']) ?? ''));
+  check('F2 unit: grant --agent, agents add --daily, session start --agent, ledger export --since: each needs a value', [u('grant', [...g, '--agent']), u('agents', ['add', 'bot2', '--daily']), u('session', [...ss, '--agent']), u('ledger', ['export', '--since']), u('merchant', ['sign', '--key'])].every((m) => /needs a value/.test(m ?? '')));
+  check('F2 unit: a negative number is still a value (--per-tx -1: the command judges it)', u('grant', [...g, '--per-tx', '-1']) === null && u('agents', ['add', 'b', '--daily', '-5']) === null);
+  check('F2 unit: an optional-value option still stands alone (ledger anchor --tx, passport issue --label, passkey revoke --resign)', u('ledger', ['anchor', '--tx']) === null && u('passport', ['issue', '--label']) === null && u('passkey', ['revoke', '--resign']) === null);
+  check('F2 unit: a raw option still takes an option-looking word (upstream add --arg --port)', u('upstream', ['add', 'x', '--command', 'node', '--arg', '--port']) === null);
 }
 
 /* ---------------- 3. every command, end to end ---------------- */
@@ -190,7 +198,7 @@ for (const [i, c] of calls.entries()) {
   check('F1: key status --bogus -> exit 2', ks.code === 2, String(ks.code));
 }
 
-// hands-on review 1.10, F1: an option of a sibling subcommand creates nothing
+// hands-on review 1.10, F1 and F2: an option of a sibling subcommand, or a value option without its value, creates nothing
 {
   const G = ['grant', 'f1.example', '5', '2'];
   const SS = ['session', 'start', '--budget', '5', '--per-payment', '1', '--merchant', 'f1s.example', '--hours', '1'];
@@ -198,17 +206,18 @@ for (const [i, c] of calls.entries()) {
     [[...G, '--per-payment', '0.5'], /did you mean --per-tx\?/], [[...G, '--ttl', '1h'], /an option of grant propose/],
     [[...G, '--budget', '1', '--merchant', 'x', '--max-payments', '1', '--template', 'foo', '--hours', '99', '--local'], /unknown option --budget/],
     [[...SS, '--per-tx', '0.5'], /did you mean --per-payment\?/], [[...SS, '--ttl', '5m'], /an option of session propose/],
-    [['agents', 'rotate', 'bot2', '--daily', '5'], /an option of agents add/],
+    [[...G, '--per-tx'], /--per-tx needs a value/], [[...G, '--agent'], /--agent needs a value/], [[...G, '--per-tx', '--agent', 'a'], /--per-tx needs a value/],
+    [['agents', 'add', 'bot2', '--daily'], /--daily needs a value/], [[...SS, '--agent'], /--agent needs a value/], [['agents', 'rotate', 'bot2', '--daily', '5'], /an option of agents add/],
   ];
   const res = await all(cases.map((c) => c[0]));
   for (const [i, [args, re]] of cases.entries()) {
     const r = res[i];
-    check(`F1: ${args.join(' ')} -> exit 2, ${re.source}, a usage line`, r.code === 2 && re.test(r.err) && /usage: leeway-mcp/.test(r.err) && /nothing was done/.test(r.err), `exit ${r.code}: ${r.err.slice(0, 200)}`);
+    check(`F1/F2: ${args.join(' ')} -> exit 2, ${re.source}, a usage line`, r.code === 2 && re.test(r.err) && /usage: leeway-mcp/.test(r.err) && /nothing was done/.test(r.err), `exit ${r.code}: ${r.err.slice(0, 200)}`);
   }
   const grants = fs.existsSync(env.LEEWAY_GRANTS) ? fs.readFileSync(env.LEEWAY_GRANTS, 'utf8') : '';
   const sessions = fs.existsSync(env.LEEWAY_SESSIONS) ? fs.readFileSync(env.LEEWAY_SESSIONS, 'utf8') : '';
-  check('F1: no grant and no session was created by any of them', !/f1\.example/.test(grants) && !/f1s\.example/.test(sessions));
-  check('F1: no agent was added', !fs.existsSync(path.join(home, '.leeway-mcp', 'agents.json')) || !/bot2/.test(fs.readFileSync(path.join(home, '.leeway-mcp', 'agents.json'), 'utf8')));
+  check('F1/F2: no grant and no session was created by any of them', !/f1\.example/.test(grants) && !/f1s\.example/.test(sessions));
+  check('F1/F2: no agent was added', !fs.existsSync(path.join(home, '.leeway-mcp', 'agents.json')) || !/bot2/.test(fs.readFileSync(path.join(home, '.leeway-mcp', 'agents.json'), 'utf8')));
   // the documented session start still runs, with every term it was given
   const ok = await run([...SS.slice(0, 2), '--budget', '5', '--per-payment', '1', '--merchant', 'f1ok.example', '--hours', '1', '--max-payments', '3']);
   check('F1: session start with its own options -> exit 0, started with its terms', ok.code === 0 && /f1ok\.example/.test(ok.out) && /max \$1 per payment/.test(ok.out) && /at most 3 payments/.test(ok.out), `${ok.code} ${ok.out.slice(0, 200)} ${ok.err.slice(0, 200)}`);

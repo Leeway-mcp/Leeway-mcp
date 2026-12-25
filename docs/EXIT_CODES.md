@@ -26,6 +26,11 @@ reads: write `--name value`.
   `owner-key`, `owner-state`, `approvers`, `passkey` and `console`. `team`, `upstream`, `merchant`, `onchain-limits`
   and `policy` still check against one set for the whole command; their subcommands say when an option does not
   apply where they did before.
+- **A value option needs its value.** An option that takes a value, written last, before a word that starts with `--`,
+  or with an empty value, is a usage error: `grant api.example.com 5 2 --per-tx` and `agents add bot --daily` create
+  nothing (1.9.1 and the first 1.10 builds created them without the cap). A negative number is a value (`--per-tx -1`;
+  the command then judges it). An option whose value is optional (`ledger anchor --tx`, `passport issue --label`,
+  `passkey revoke --resign`) can still stand alone.
 - **stdio.** The MCP server started without a command (`leeway-mcp`, stdio) is the one exception: it ignores words it
   does not know, as before, so an MCP client config that passes extra arguments keeps starting it.
 
