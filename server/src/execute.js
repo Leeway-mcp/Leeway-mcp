@@ -32,7 +32,7 @@ import { randomBytes } from 'node:crypto';
 import { configErrors, unattendedSetting, UNATTENDED_REASON, passportHeaderSetting } from './config.js';
 import { isAddress, getAddress, parseSignature, encodeFunctionData, decodeFunctionData, keccak256, toBytes, domainSeparator } from 'viem';
 import { merchantFetch, merchantUrlVerdict, redirectOwnerText } from './outbound.js';
-import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails, requestKept, postHostRefusal, postHostOwnerText, requestVerb } from './x402-post.js';
+import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails, requestKept, postHostRefusal, postHostOwnerText, requestVerb, CLIENT_BODY_TEXT } from './x402-post.js';
 import { mppOn, MPP_DISABLED, MAX_CHALLENGES, readPaymentChallenges, checkChallenge, nonceFor, credentialFor, credentialHeader, readReceipt, problemTypeOf, merchantUrlProblem, cleanText, challengeRef } from './mpp.js';
 
 const lc = (s) => String(s).toLowerCase();
@@ -1364,10 +1364,12 @@ export async function quoteX402(ctx, { url, fetchImpl, method, body, contentType
  * which challenge of a dual-protocol 402 to pay; auto takes x402 first, then MPP, and never retries with the other
  * protocol in the same call (THREAT_MODEL S33).
  */
-export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto', fetchImpl, method, body, contentType }) {
+export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto', fetchImpl, method, body, contentType, clientRequest }) {
   // x402 POST (preview, x402-post.js): the exact bytes to send twice (unpaid, then paid), their digest bound below into
-  // the approval's parameters and recorded in the ledger. Refused before anything is requested
-  const rq = x402Request({ method, body, contentType });
+  // the approval's parameters and recorded in the ledger. Refused before anything is requested. `clientRequest`
+  // (x402_authorize only, x402client.js; never from a tool's arguments): a POST the caller's own client sends, whose
+  // body Leeway never sees (x402-post.js clientPostRequest); the POST rules below apply to it unchanged
+  const rq = clientRequest?.client === true ? clientRequest : x402Request({ method, body, contentType });
   if (rq.error) return { status: 'blocked', reason: rq.error };
   // the merchant URL is checked before anything is requested, whatever fetch is used: public https only (S49)
   const refused = urlRefusal(ctx, url, 'x402');
@@ -1421,7 +1423,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     // like a policy deny it names the pay-to (1.1.0: x402 spend and deny entries record payTo): the first refused option's,
     // when it is a well-formed address. An event is never a spend, so it never makes an address known (look-alikes)
     const refusedPayTo = (Array.isArray(req?.accepts) ? req.accepts : []).map((o) => (typeof o?.payTo === 'string' ? o.payTo.toLowerCase() : '')).find((a) => /^0x[0-9a-f]{40}$/.test(a));
-    if (schemeReasons.length) recordEvent('x402_unsupported', { tool: 'x402', urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), ...(rq.post && { httpMethod: 'POST', bodyDigest: rq.digest }), ...(refusedPayTo && { payTo: refusedPayTo }), ...(ctx.agent?.id && { agentId: ctx.agent.id }), usd: 0, counterparty: normCounterparty(new URL(url).host), reasons: x402UnsupportedReasons(req, version, schemeReasons) });
+    if (schemeReasons.length) recordEvent('x402_unsupported', { tool: 'x402', urlKey: urlKeyOf(url), pathKey: pathKeyOf(url), sessionHost: sessionHostOf(url), ...(rq.post && { httpMethod: 'POST', ...(rq.digest && { bodyDigest: rq.digest }) }), ...(refusedPayTo && { payTo: refusedPayTo }), ...(ctx.agent?.id && { agentId: ctx.agent.id }), usd: 0, counterparty: normCounterparty(new URL(url).host), reasons: x402UnsupportedReasons(req, version, schemeReasons) });
     return { status: 'blocked', reason: reasons.join('; ') || (protocol === 'mpp' ? `the 402 offers no MPP challenge (${NO_MPP_HEADER})` : '402 response had no payment requirements') };
   }
   const upto = option.scheme === 'upto';
@@ -1533,7 +1535,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const what = upto ? `up to $${usd} ${sym} (upto, charged at the maximum)` : gw ? `$${usd} USDC from the Circle Gateway balance` : `$${usd} ${sym}`;
   const g = await gate({
     kind: 'x402', params, summary: `Pay ${what} to ${merchant} for ${requestVerb(rq)}${summaryUrl(url)}${requestLabel(rq)}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
-    details: { ...requestDetails(rq), out: [{ amount: String(usd), symbol: sym, value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} ${sym} → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: [...(rq.post ? [`POST: the body (Arguments) was written by the agent and is sent with the payment; sha256 ${rq.digest}`] : []), ...(upto ? ['upto: the merchant decides the final amount, up to this maximum'] : gw ? [`Circle Gateway: the authorization for exactly this amount stays valid ${gwDays} days (Gateway requires at least ${gwMinDays}) and is settled in a batch; it counts against the limits from now`] : [])], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
+    details: { ...requestDetails(rq), out: [{ amount: String(usd), symbol: sym, value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} ${sym} → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: [...(rq.client ? [`POST: ${CLIENT_BODY_TEXT}`] : rq.post ? [`POST: the body (Arguments) was written by the agent and is sent with the payment; sha256 ${rq.digest}`] : []), ...(upto ? ['upto: the merchant decides the final amount, up to this maximum'] : gw ? [`Circle Gateway: the authorization for exactly this amount stays valid ${gwDays} days (Gateway requires at least ${gwMinDays}) and is settled in a batch; it counts against the limits from now`] : [])], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
     grantable: false, sessionHost: held?.length ? null : x402Host, meta: x402Meta, agent: ctx.agent, fullArguments: requestKept(rq),
     // upto: the authorized maximum is held as a reservation in the ledger until the settlement is known
     ...(upto && { reserve: { protocol: 'x402-upto', ttlMs: Math.max(reservationTtlMs(), RESERVATION_MIN_MS) } }),
@@ -1665,7 +1667,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
       return { status: 'failed', reason: `the payment could not be marked as sent in the ledger state (${broadcastReason(e).slice(0, 160)})`, note: `nothing was sent to the merchant${pull ? ` (the pulled ${sym} stays in the agent wallet; reconciliation shows it)` : ''}; retry${approvalId ? `. Approval ${approvalId} was used by this attempt: call again without approval_id to request a new approval` : ''}`, ...(approvalId && { approval_used: true }), ...(pull && { pulled_unspent: true, pull }), ...view };
     }
   }
-  const common = { protocol: 'x402', ...(rq.post && { method: 'POST', body_sha256: rq.digest }), scheme: option.scheme, ...(gw && { rail: 'circle-gateway', authorization_valid_until: new Date(Number(validUntil) * 1000).toISOString(), recorded: 'before_sending' }), ...(gatewaySkipped && { gateway_skipped: gatewaySkipped }), amount_usd: usd, charged_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...view, ...(pull && { pull }) };
+  const common = { protocol: 'x402', ...(rq.post && { method: 'POST', ...(rq.digest && { body_sha256: rq.digest }) }), scheme: option.scheme, ...(gw && { rail: 'circle-gateway', authorization_valid_until: new Date(Number(validUntil) * 1000).toISOString(), recorded: 'before_sending' }), ...(gatewaySkipped && { gateway_skipped: gatewaySkipped }), amount_usd: usd, charged_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...view, ...(pull && { pull }) };
   // the body only after the record: a reset or stalled body loses the content, never the spend (1.5.4)
   const readBody = async (paid) => {
     try { return { body: (await paid.text()).slice(0, 4000) }; } catch (e) { return { body: '', body_error: `the paid response body could not be read (${broadcastReason(e).slice(0, 120)}); the payment is recorded against the limits` }; }

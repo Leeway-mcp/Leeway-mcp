@@ -151,6 +151,21 @@ export function x402Request({ method, body, contentType } = {}, { enabled = x402
   return { post: true, method: 'POST', bytes, contentType: ct, digest: bodyDigest(bytes), size: bytes.length, shown: cutUnits(all, BODY_SHOWN_MAX), shownBytes: Buffer.byteLength(all), kept: all.length > BODY_SHOWN_MAX ? cutUnits(all, BODY_KEPT_MAX) : null };
 }
 
+/**
+ * The request of a POST the caller's own x402 client made (x402_authorize, x402client.js, 1.11 "Pay from code"): Leeway
+ * never sees that body, so nothing about it is bound or recorded. Leeway's own probe is a POST with no body; the paid
+ * request is sent by the caller's client, not by Leeway. The approval binds the method and says the body was the
+ * caller's (`body: "client"`, so its hash is never the one of an x402_pay POST, which binds the body it sends), the
+ * ledger entry records the method (no digest), and the card says Leeway did not see the body. The 1.10 POST rules
+ * apply unchanged: the host must be in LEEWAY_X402_POST_HOSTS, nothing is sent while spending is stopped, no MPP, no
+ * intent mandate covers it.
+ */
+export function clientPostRequest() {
+  return Object.freeze({ post: true, client: true, method: 'POST', bytes: Buffer.alloc(0), contentType: null, digest: null, size: 0, shown: '', shownBytes: 0, kept: null });
+}
+/** The text the card and the agent read for a client POST (no body, no digest: Leeway did not see it). */
+export const CLIENT_BODY_TEXT = 'the body was sent by your own HTTP client: Leeway did not see it, and the payment does not bind it';
+
 /** fetch init for the request (unpaid or paid): GET exactly as 1.9.0 sent it; POST with its method, bytes and content type. */
 export function requestInit(r, extraHeaders = {}) {
   if (!r?.post) return { headers: { Accept: 'application/json', ...extraHeaders } };
@@ -158,22 +173,22 @@ export function requestInit(r, extraHeaders = {}) {
 }
 
 /** The approval parameters a POST adds (bound by paramsHash). Nothing for a GET, so 1.9.0 approvals hash as before. */
-export const requestParams = (r) => (r?.post ? { method: 'POST', bodySha256: r.digest, contentType: r.contentType } : {});
+export const requestParams = (r) => (r?.client ? { method: 'POST', body: 'client' } : r?.post ? { method: 'POST', bodySha256: r.digest, contentType: r.contentType } : {});
 /** The ledger fields a POST adds (policy.js cleanMeta keeps them for tool x402). */
-export const requestMeta = (r) => (r?.post ? { httpMethod: 'POST', bodyDigest: r.digest } : {});
+export const requestMeta = (r) => (r?.client ? { httpMethod: 'POST' } : r?.post ? { httpMethod: 'POST', bodyDigest: r.digest } : {});
 /**
  * How the approval summary names the request: "… for POST <url> (body 123 bytes application/json, sha256 0123abcd…89ef)".
  * `requestVerb` goes before the URL (red team 1.10, F4): every channel cuts the summary at 400 characters, and a long
  * host name (twice: merchant and URL) pushed a label after the URL off the end, so the owner read a GET.
  */
 export const requestVerb = (r) => (r?.post ? 'POST ' : '');
-export const requestLabel = (r) => (r?.post ? ` (body ${r.size} bytes${r.contentType ? ` ${r.contentType}` : ''}, sha256 ${r.digest.slice(0, 12)}…${r.digest.slice(-4)})` : '');
+export const requestLabel = (r) => (r?.client ? ' (body sent by your app, not seen by Leeway)' : r?.post ? ` (body ${r.size} bytes${r.contentType ? ` ${r.contentType}` : ''}, sha256 ${r.digest.slice(0, 12)}…${r.digest.slice(-4)})` : '');
 /**
  * The card details a POST adds: the body as the agent wrote it (escaped, see shownBody), for every channel's "Arguments"
  * line (approvals.js boundedDetails). `arguments_bytes` is the size of the escaped text (what the channels count as not
  * shown; the summary names the size sent). A longer body names the size and SHA-256 of the copy the approval record
  * keeps (requestKept), so `leeway-mcp approvals <id>` shows it all and can tell a copy that is not this request's.
  */
-export const requestDetails = (r) => (r?.post ? { arguments: r.shown, arguments_bytes: r.shownBytes ?? r.size, ...(r.kept != null && { arguments_kept: Buffer.byteLength(r.kept), arguments_kept_sha256: createHash('sha256').update(r.kept, 'utf8').digest('hex') }) } : {});
+export const requestDetails = (r) => (r?.client ? {} : r?.post ? { arguments: r.shown, arguments_bytes: r.shownBytes ?? r.size, ...(r.kept != null && { arguments_kept: Buffer.byteLength(r.kept), arguments_kept_sha256: createHash('sha256').update(r.kept, 'utf8').digest('hex') }) } : {});
 /** The text the approval record keeps for `leeway-mcp approvals <id>` (gate fullArguments), or null when the card shows it all. */
-export const requestKept = (r) => (r?.post ? r.kept ?? null : null);
+export const requestKept = (r) => (r?.post && !r.client ? r.kept ?? null : null);

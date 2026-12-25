@@ -26,6 +26,7 @@
 // Nothing here signs: payX402 does, after the gate. The synthetic fetch below hands payX402 the challenge Leeway read
 // and captures the signed header instead of sending it anywhere.
 import { payX402, readPaymentRequired, redirectProblem } from './execute.js';
+import { clientPostRequest } from './x402-post.js';
 import { merchantFetch } from './outbound.js';
 import { configErrors } from './config.js';
 
@@ -45,7 +46,13 @@ export const x402ClientOn = (e = process.env) => String(e.LEEWAY_X402_CLIENT ?? 
 const NOT_SENT = 'Nothing was signed';
 export const X402_CLIENT_DISABLED = `x402 payments for your own HTTP client are disabled (LEEWAY_X402_CLIENT is off; set LEEWAY_X402_CLIENT=preview in the Leeway server env to use the leeway-x402 hook for @x402/fetch and @x402/axios). ${NOT_SENT}`;
 
-/** The methods Leeway repeats to read the price itself (without a body): what x402 paid endpoints use. */
+/**
+ * The methods Leeway repeats to read the price itself (without a body): what x402 paid endpoints use. A POST follows the
+ * 1.10 x402 POST rules (x402-post.js): the merchant host must be listed in LEEWAY_X402_POST_HOSTS (Leeway's own probe is a
+ * request with an effect), nothing is sent while spending is stopped, the policy action carries http_method POST (policy
+ * files can tell it apart), and no intent mandate covers it. The body stays with the caller: the approval and the ledger
+ * entry say POST, never a digest Leeway could not check.
+ */
 export const X402_CLIENT_METHODS = Object.freeze(['GET', 'POST']);
 export const MAX_ACCEPTS = 8;
 export const MAX_ACCEPTS_CHARS = 65536;
@@ -90,7 +97,8 @@ export async function authorizeX402(ctx, { url, method = 'GET', accepts, maxUsd,
     const h = init.headers ?? {};
     const sig = h['PAYMENT-SIGNATURE'] ? ['PAYMENT-SIGNATURE', h['PAYMENT-SIGNATURE']] : h['X-PAYMENT'] ? ['X-PAYMENT', h['X-PAYMENT']] : null;
     if (sig) {
-      captured = { header: sig[0], value: sig[1] };
+      // the opt-in Agent Passport (LEEWAY_PASSPORT_HEADER=on, docs/PASSPORT.md) rides on the paid request: handed over too
+      captured = { header: sig[0], value: sig[1], ...(typeof h['X-Leeway-Passport'] === 'string' && h['X-Leeway-Passport'] && { passport: h['X-Leeway-Passport'] }) };
       return new Response(JSON.stringify({ handed_to_client: true }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     const res = await real(u, { method: m, headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
@@ -109,7 +117,7 @@ export async function authorizeX402(ctx, { url, method = 'GET', accepts, maxUsd,
       : new Response(JSON.stringify(challenge), { status: 402, headers: { 'content-type': 'application/json' } });
   };
 
-  const r = await payX402({ ...ctx, x402Via: 'sdk' }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl: synthetic });
+  const r = await payX402({ ...ctx, x402Via: 'sdk' }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl: synthetic, ...(m === 'POST' && { clientRequest: clientPostRequest() }) });
   if (mismatch) return { status: 'blocked', reason: mismatch, merchant: host };
   if (r.status === 'paid' && captured) {
     const payload = unb64(captured.value);
@@ -118,10 +126,12 @@ export async function authorizeX402(ctx, { url, method = 'GET', accepts, maxUsd,
     return {
       status: 'authorized', ...rest, merchant: host, method: m,
       ...(validBefore && { valid_until: new Date(Number(validBefore) * 1000).toISOString() }),
-      result: { header: captured.header, value: captured.value, payload },
+      result: { header: captured.header, value: captured.value, payload, ...(captured.passport && { extra_headers: { 'X-Leeway-Passport': captured.passport } }) },
       note: `Send the request again with the header result.header: result.value. Recorded as spent now: ${host} can settle it until it expires, whatever it answers. Retry a lost answer with the same idempotency_key to get the same header back, never a second payment.`,
     };
   }
+  // payX402 reported a payment but no header was captured: never "paid" without a header the caller can send
+  if (r.status === 'paid') return { status: 'failed', merchant: host, method: m, reason: 'Leeway recorded a payment but captured no payment header to hand over', note: 'Check spending_report; retry with the same idempotency_key' };
   if (r.status === 'free') return { status: 'free', merchant: host, method: m, http_status: r.http_status, note: `${host} did not ask Leeway to pay (HTTP ${r.http_status} to Leeway's own ${m} request without a body). ${NOT_SENT}` };
   if (r.status === 'pending_approval') return { ...r, merchant: host, method: m, next: `${r.next ?? ''} After the owner approves, call x402_authorize again with the same arguments, the same idempotency_key and approval_id.`.trim() };
   return { ...r, merchant: host, method: m };

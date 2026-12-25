@@ -139,8 +139,17 @@ try {
   const r1b = await pay(`${m.url}/v1/item`);
   check('x402 v1 (JSON body, X-PAYMENT): paid through Leeway', r1b.status === 200 && m.log.at(-1).version === 1 && m.log.at(-1).ok === true, JSON.stringify(m.log.at(-1)));
 
+  // 1.10 x402 POST rules on this path: a POST probe goes only to a host the owner listed (LEEWAY_X402_POST_HOSTS)
+  const postLog0 = m.log.length;
+  let pu = null;
+  try { await pay(`${m.url}/post-only`, { method: 'POST', body: JSON.stringify({ q: 0 }), headers: { 'content-type': 'application/json' } }); } catch (e) { pu = e; }
+  check('POST to a host not in LEEWAY_X402_POST_HOSTS: refused, Leeway sent nothing (the merchant saw only the client\'s POST)', pu instanceof G.LeewayPaymentDenied && /LEEWAY_X402_POST_HOSTS/.test(pu.message) && m.log.length === postLog0 + 1, pu?.message);
+  check('...and the refusal is in the ledger (outbound_refused, guard post_host)', readLines(A_DIR).some((e) => e.kind === 'outbound_refused' && e.guard === 'post_host'));
+  process.env.LEEWAY_X402_POST_HOSTS = `127.0.0.1:${m.port}`;
   const r1c = await pay(`${m.url}/post-only`, { method: 'POST', body: JSON.stringify({ q: 1 }), headers: { 'content-type': 'application/json' } });
   check('POST: Leeway repeats the POST (without the body) to read the price, and the paid POST goes through', r1c.status === 200 && m.log.filter((x) => x.path === '/post-only').every((x) => x.method === 'POST'), JSON.stringify(m.log.filter((x) => x.path === '/post-only')));
+  const postRow = spends().at(-1);
+  check('the POST row: httpMethod POST, via sdk, no body digest (Leeway never saw the body)', postRow.httpMethod === 'POST' && postRow.via === 'sdk' && !('bodyDigest' in postRow), JSON.stringify(postRow));
 
   const callsBefore = leeway.calls.length;
   const rf = await pay(`${m.url}/free`);

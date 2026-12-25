@@ -180,7 +180,10 @@ export function createX402Guard({ leeway, maxUsd = null, waitForApprovalMs = 0, 
       }
       if (o.status === 'authorized') {
         const h = o.result?.header, v = o.result?.value;
-        if ((h === 'PAYMENT-SIGNATURE' || h === 'X-PAYMENT') && typeof v === 'string' && v.length) return { headers: { [h]: v }, outcome: o, idempotencyKey, approvalId: approval };
+        // the opt-in Agent Passport header (LEEWAY_PASSPORT_HEADER=on on the Leeway server) is the only extra header passed on
+        const passport = o.result?.extra_headers?.['X-Leeway-Passport'];
+        const extra = typeof passport === 'string' && /^[\x21-\x7e]{1,8192}$/.test(passport) ? { 'X-Leeway-Passport': passport } : {};
+        if ((h === 'PAYMENT-SIGNATURE' || h === 'X-PAYMENT') && typeof v === 'string' && v.length) return { headers: { [h]: v, ...extra }, outcome: o, idempotencyKey, approvalId: approval };
         throw new LeewayOutcomeUnknown('leeway-x402: Leeway reported a payment but returned no header this package can send. Retry with the same idempotencyKey', { ...meta, outcome: o });
       }
       if (o.commit_failed === true || UNKNOWN_STATES.has(o.idempotency?.state)) throw new LeewayOutcomeUnknown(`leeway-x402: outcome unknown (${cut(o.reason ?? o.status)}). Leeway may have signed: check spending_report, then retry with the same idempotencyKey or a new one`, { ...meta, outcome: o });
