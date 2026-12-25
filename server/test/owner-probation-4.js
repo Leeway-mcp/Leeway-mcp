@@ -324,7 +324,7 @@ const ownerLines = (H) => { try { return fs.readFileSync(path.join(H.d, 'ledger.
   check('control: ... and doctor shows execution on base-sepolia', /^\s*✓ execution\s+base-sepolia/m.test(df.stdout) && !/^\s*! execution\s+off/m.test(df.stdout), execRow(df));
   const Off = scratch('exec-env-off', { ...X, LEEWAY_EXECUTION: 'off' });
   const go = gate(Off);
-  check('control: LEEWAY_EXECUTION=off still says so', go.on === false && go.msg === 'execution is turned off (LEEWAY_EXECUTION=off)', go.msg);
+  check('control: LEEWAY_EXECUTION=off still says so, and what turns signing on', go.on === false && go.msg.startsWith('execution is turned off (LEEWAY_EXECUTION=off): nothing can sign.') && /removes LEEWAY_EXECUTION=off from the env block/.test(go.msg), go.msg);
 }
 
 {
