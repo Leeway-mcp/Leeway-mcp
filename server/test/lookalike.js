@@ -410,7 +410,8 @@ async function mcp(name, { setup = [], calls, env: extra = {} }) {
 }
 const parked = (r) => r.result.status === 'pending_approval' && !r.signed && !r.paid.length;
 const send = (to, value = '0.0001') => ['send_transaction', { chain: 'base-sepolia', to, value }];
-const pay = (payTo, price = '50000') => ['x402_pay', { url: `https://pay.stub/item?pay_to=${payTo}&price=${price}` }];
+// `host`: the seller; since 1.10 a new pay-to of a seller paid before is held (LEEWAY_X402_PAYTO_CHECK, test/x402-payto-check.js)
+const pay = (payTo, price = '50000', host = 'pay.stub') => ['x402_pay', { url: `https://${host}/item?pay_to=${payTo}&price=${price}` }];
 
 const deposit = (to, value = '0.0001') => ['send_transaction', { chain: 'base-sepolia', to: PROTO, value, data: depositData(to) }];
 const [m_1, m_st, m_pc, m_2, m_3, m_d1, m_d2] = await mcp('send', { env: { LEEWAY_CONTRACT_ALLOWLIST: `base-sepolia:${PROTO}` }, calls: [send(getAddress(POISON)), (r) => ['approval_status', { approval_id: r[0].result.approval_id }], ['policy_check', { value_usd: 0.5, recipient: POISON }], send(REAL), send(NEW), deposit(POISON), deposit(NEW)] });
@@ -423,10 +424,10 @@ check('MCP send_transaction: a brand-new unrelated address is signed as before',
 const [gt1, gt2] = await mcp('grant', { setup: [['grant', POISON, '20', '2'], ['grant', NEW, '20', '2']], calls: [send(POISON, '0.001'), send(NEW, '0.001')] });
 check('MCP send_transaction: an owner grant for the look-alike does not cover a $3 transfer (parked)', parked(gt1) && lookalikeReason(gt1.result), JSON.stringify(gt1.result).slice(0, 400));
 check('MCP send_transaction: control: the grant for an unrelated address covers a $3 transfer (signed)', gt2.signed, JSON.stringify(gt2.result).slice(0, 300));
-const [p1, p2, p3] = await mcp('x402', { calls: [pay(POISON), pay(REAL), pay(NEW)] });
+const [p1, p2, p3] = await mcp('x402', { calls: [pay(POISON), pay(REAL), pay(NEW, '50000', 'other.pay.stub')] });
 check('MCP x402_pay: a $0.05 payment whose pay-to is the look-alike is pending_approval with the reason, nothing paid', parked(p1) && lookalikeReason(p1.result), JSON.stringify(p1.result).slice(0, 400));
 check('MCP x402_pay: pay-to the exact known address is paid as before', p2.paid.length === 1 && p2.paid[0].payTo === REAL, JSON.stringify(p2.result).slice(0, 300));
-check('MCP x402_pay: pay-to a brand-new unrelated address is paid as before', p3.paid.length === 1 && p3.paid[0].payTo === NEW, JSON.stringify(p3.result).slice(0, 300));
+check('MCP x402_pay: pay-to a brand-new unrelated address (another seller) is paid as before', p3.paid.length === 1 && p3.paid[0].payTo === NEW, JSON.stringify(p3.result).slice(0, 300));
 const [s1, s2b] = await mcp('session', { setup: [['session', 'start', '--budget', '10', '--per-payment', '5', '--merchant', 'pay.stub', '--hours', '2']], calls: [pay(POISON, '2000000'), pay(NEW, '2000000')] });
 check('MCP x402_pay: a budget session for the merchant does not cover a $2 payment to a look-alike pay-to (parked)', parked(s1) && lookalikeReason(s1.result), JSON.stringify(s1.result).slice(0, 400));
 check('MCP x402_pay: control: the session covers a $2 payment to an unrelated pay-to', s2b.paid.length === 1 && /^session:/.test(s2b.result.approved_by ?? ''), JSON.stringify(s2b.result).slice(0, 300));

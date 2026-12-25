@@ -120,6 +120,9 @@ export const ENV_ONLY = {
   // x402 and MPP merchants on this machine (outbound.js): letting the agent's x402_quote / x402_pay reach loopback widens
   // the request guard, so a writable file never turns it on (local testing sets it in the environment)
   LEEWAY_X402_ALLOW_LOOPBACK: 'allowing x402 and MPP merchants on this machine widens the request guard: set it in the environment (local testing only)',
+  // x402 / MPP pay-to look-alikes and seller pay-to changes (policy.js payToCheckOf): `off` drops a hold, so a writable
+  // file never sets it, either way (the owner picks approve, deny or off in the MCP client config env)
+  LEEWAY_X402_PAYTO_CHECK: 'the x402 pay-to check (look-alike pay-to, seller changed pay-to) is env-only: set it in the MCP client config env',
   LEEWAY_VERIFIED_ISSUER_KEY_FILE: 'the Leeway Verified issuer key file is env-only: set it in the MCP client config env',
   // team approvals (team.js): who may approve is a trust anchor, like the agent registry
   LEEWAY_APPROVERS: 'the approver registry is env-only: a config file cannot add approvers',
@@ -314,6 +317,8 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_LOOKALIKE_PREFIX', 'LEEWAY_LOOKALIKE_SUFFIX',
   // look-alikes of the agent wallet's on-chain counterparties (counterparties.js): on-only in a config file
   'LEEWAY_CHAIN_COUNTERPARTIES',
+  // x402 / MPP pay-to look-alikes and seller pay-to changes (policy.js payToCheckOf): env-only (ENV_ONLY)
+  'LEEWAY_X402_PAYTO_CHECK',
   // OpenTelemetry export (otel.js): env-only (ENV_ONLY), trusted file or not
   'LEEWAY_OTEL_ENDPOINT', 'LEEWAY_OTEL_HEADERS', 'LEEWAY_OTEL_INCLUDE_MEMO', 'LEEWAY_OTEL_SERVICE_NAME', 'LEEWAY_OTEL_TIMEOUT_MS',
   // unattended mode (execute.js): on-only in a config file

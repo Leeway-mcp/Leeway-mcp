@@ -128,6 +128,42 @@ on-chain look-alike: 0x1a2b…cccccc…9f0e sent this wallet only dust or unveri
   older than the window or past the caps, a Safe's own history in safe-allowance mode (the delegate's is read), and the
   read-only `simulate_tx` tool. The RPC sees which wallet is read, as it already sees every simulation.
 
+### x402 pay-to (`LEEWAY_X402_PAYTO_CHECK`)
+
+_New in 1.10, on by default (`approve`)._ An x402 (or MPP) merchant names the pay-to in its 402 answer, so whoever
+controls that answer (a hacked seller, a proxy on the path, a look-alike host) decides where the money goes. Before
+such a payment is signed, its pay-to is compared with every address this ledger paid (an x402 / MPP pay-to or an
+on-chain counterparty), the pay-tos the same host was paid at, the addresses known to you (above) and your allowlist
+and counterparty budgets. The rule is the look-alike rule above, per address family: EVM addresses in any case (an
+EIP-55 checksum variant is the same address), Solana and Stellar ids exactly as written (their case is part of the id).
+
+```
+x402 pay-to look-alike: api.shop.example asks to be paid at 0x5eed…999999…c0de, which looks like 0x5eed…111111…c0de, another address this ledger paid or the owner knows (same first 4 and last 4 hex characters): possible address poisoning, so the owner must compare the full address (no micro-allowance, grant, session or mandate covers it)
+x402 seller changed pay-to: api.shop.example was paid at 0x5eed…111111…c0de before and now asks for 0x0a0b…222222…0c0d (a new pay-to for this seller, not a look-alike): the owner confirms it (no micro-allowance, grant, session or mandate covers it)
+```
+
+- **A look-alike pay-to** is held for you (`approve`, the default). With `deny` it is refused when it looks like an
+  address from your configuration or one you approved or paid on two days, or a pay-to the same host was paid at; a
+  look-alike of an address only paid once elsewhere is still held, since either of the two may be the poisoner's. Your
+  approval channels and `leeway-mcp approvals` show both full addresses and where the known one is from; the agent
+  sees both shortened.
+- **A seller that changes its pay-to** (a host this ledger paid at other pay-tos names a new one that imitates
+  nothing) is held for you. Approve it once and that host is known at the new pay-to. An exact address from your
+  allowlist or counterparty budgets is never a change.
+- No micro-allowance, grant, budget session or intent mandate covers either, and the approval offers no grant or
+  session. `x402_quote` shows `pay_to_check` for the option `x402_pay` would settle; the refusal or approval request
+  in the ledger records its reason code (`x402_payto_lookalike`, `x402_payto_changed`), which `leeway-mcp ledger
+  export` lists first in the rules column; `doctor` shows the mode.
+- **Settings:** `LEEWAY_X402_PAYTO_CHECK=approve` (default), `deny` (refuse look-alikes as above; a changed pay-to still
+  waits for you) or `off` (neither; the look-alike rule above still holds look-alikes of addresses known to you). Set it in
+  the MCP client config env only: a config file cannot change it. Use `off` for a seller that hands out a new pay-to
+  for every payment.
+- A paid MCP payment (`x402_mcp_pay`) is compared for look-alikes too; a switch of its server's pay-to is the paid MCP
+  pins' rule (held for you there).
+- **Not covered:** the first payment to a host (nothing to compare with), x402 / MPP payments recorded before 1.1.0
+  (no pay-to in the ledger), and payments that failed at the merchant, $0 actions and pending-journal lines, which
+  never make an address paid.
+
 ## New recipients (first payments)
 
 _New in 1.3.0, preview, off by default._ `LEEWAY_NEW_RECIPIENT=approve` parks, and `LEEWAY_NEW_RECIPIENT=deny` refuses, a

@@ -1304,6 +1304,9 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const plainTransfer = !pre.length && data === '0x';
   const declaredWei = all.reduce((s, x) => s + BigInt(x.value), 0n);
   const fundOverride = fundSender ? { [from]: { balance: '0x' + (valueWei + 10n ** 20n).toString(16) } } : undefined;
+  // Host option (the MCP server's LEEWAY_CHAIN_COUNTERPARTIES, counterparties.js): the sender's recent on-chain
+  // counterparties, read while the simulation runs; recipients that imitate one are held below. A failed read holds nothing.
+  const counterparties = typeof ctx.counterpartyCheck === 'function' ? Promise.resolve().then(() => ctx.counterpartyCheck(chain, from, ctx.rpc)).catch(() => null) : null;
 
   // Which accounts to measure: the sender, every account of the wrapper chain, module avatars, the host's account targets
   const walks = all.map((x) => accountWalk(x.to, x.data, { assumeAccount: false, collect: true }));
@@ -1855,6 +1858,13 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   if (unattributed.length) park(`a measured balance dropped by more than the traced transfers explain (${unattributed.map(([o, t]) => `${symOf(t)} of ${o === from ? 'the sender' : o}`).join(', ')}): no recipient can be attributed, so a human decides`);
   if (untracedValue) park('the call sends native value but the node did not trace it (no traceTransfers log): the simulation is untraced, so a human decides');
   if (coreActions.length) park(`HyperCore ${coreActions.join(', ')} through CoreWriter: it can move the account's HyperCore balances, which Leeway cannot measure, so a human decides whatever its USD value (an allowlist entry for CoreWriter does not cover it)`);
+  // look-alikes of the sender's on-chain counterparties (host option above): the counterparty and every look-alike
+  // candidate, held for a human whatever the amount; only ever a hold, never a release
+  const judge = counterparties ? await counterparties : null;
+  const cp = typeof judge === 'function' ? (() => { try { return judge([payee || to, ...lookalikeCandidates]); } catch { return null; } })() : null;
+  const cpHolds = policy.decision === 'deny' || !Array.isArray(cp?.holds) ? [] : cp.holds.filter((h) => h && typeof h.reason === 'string');
+  for (const h of cpHolds) park(h.reason);
+  if (cpHolds.length) policy = { ...policy, chainLookalike: cpHolds.map((h) => h.finding) };
   // missing reputation data is never read as "not flagged": a human decides (also when ctx.evaluate ignores it)
   if (reputationUnavailable && policy.decision === 'allow') park('counterparty reputation unavailable (reputation service down or rate-limited): the micro-allowance and grants do not apply only because reputation is unknown; retry in a minute');
   if (approving && policy.decision !== 'deny') {
@@ -1874,7 +1884,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // that only the simulation can know. Every park() above that is not a policy rule has its kind here.
   const simulationHolds = [
     dirty.length && 'dirty_address_args', untracedAccount && 'untraced_account', unmeasuredBlocks && 'unmeasured_balances',
-    unattributed.length && 'unattributed_balance_drop', untracedValue && 'untraced_value', coreActions.length && 'hypercore_action', unpriced && 'unpriced', reputationUnavailable && 'reputation_unavailable',
+    unattributed.length && 'unattributed_balance_drop', untracedValue && 'untraced_value', coreActions.length && 'hypercore_action', cpHolds.length && 'counterparty_lookalike', unpriced && 'unpriced', reputationUnavailable && 'reputation_unavailable',
   ].filter(Boolean);
   if (simulationHolds.length && policy.decision !== 'deny') policy = { ...policy, simulationHolds };
 
@@ -1895,7 +1905,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     // the unrounded outgoing value the policy evaluated: executors reserve and record this one (value_out_usd is for display)
     value_out_usd_exact: outUsd,
     gas: { used: Number(gasUsed), cost_usd: gasUsd },
-    warnings, policy, reputation: reputationUnavailable ? 'unavailable' : 'checked', traced: method === 'eth_simulateV1' && !untracedValue && !unmeasuredBlocks,
+    warnings, policy, ...(cp?.coverage && { counterparties: cp.coverage }), reputation: reputationUnavailable ? 'unavailable' : 'checked', traced: method === 'eth_simulateV1' && !untracedValue && !unmeasuredBlocks,
     balances: unmeasured.length ? { measured: false, why: unmeasured } : { measured: true, accounts: [...measured] },
     simulated_with: fundSender ? `${method}, sender balance overridden (hypothetical funds)` : `${method} on live state`,
     note: 'Simulation only. Nothing was signed or broadcast.',
