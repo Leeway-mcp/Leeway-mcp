@@ -1,0 +1,3 @@
+# Recorded HTTP answers: kept byte for byte (no end-of-line conversion on checkout)
+* -text
+.gitattributes text eol=lf

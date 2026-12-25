@@ -105,6 +105,7 @@ export const PRIVACY_LINES = Object.freeze([
   'To read balances and watch wallets, our server queries the Robinhood Chain and Base RPCs with the wallet addresses, asks GoPlus about new approval spenders and transfer counterparties, and prices tokens with DefiLlama and CoinGecko. None of them gets your Telegram id.',
   `Agent alerts: a random feed id and salt (the webhook secret is never stored), and the alert text your own server sends, deleted as soon as it reaches you and kept at most ${RETENTION.alertDays} days; hashes of received bodies (no text) for ${RETENTION.alertDays} days, to refuse replays. Never your server address, keys or ledger. Without Crew Pass, a burn payment record (transaction, amount, payer address, your Telegram id, period) is kept as the record of the payment.`,
   'Agent profiles are public by design: the name, the display name and the statement you submit (only the fields you chose to disclose when you issued it). Your Telegram id is never on the page. Submission times are kept 24 hours against a one-way hash of your Telegram id, to limit spam. Deleted profiles go offline within minutes.',
+  'x402 Market (in the Leeway app): when you watch a merchant, your Telegram id and the hosts you watch are kept in their own file (x402-radar-watches.json), only while you watch something. "Stop watching everything" in the app, or /delete, removes them.',
   '/delete removes your member record, linked wallets, watches with their alerts, what Wallet Watch kept about them, your alert feed with any queued alert text, your agent profiles, your join links and the audit entries about you, immediately. The burn payment record, if any, stays as the record of the payment.',
 ]);
 /**
@@ -134,6 +135,8 @@ export function privacyLines(lang = 'en') {
  *                                keyboard, /burns /bounty /release /guard /faq and their buttons; null = /start shows /help.
  *                                With it, groups get the bot-only service's behaviour (probot/bot.mjs: commands and mentions
  *                                only, never personal data), so taking the token over from leeway-probot changes nothing there
+ * @param {Function} [o.forgetElsewhere] (telegramId) -> true when it held data: /delete also clears what other modules keep
+ *                                outside crew.db (the x402 Radar watch list, lib/miniapp/radar.mjs forgetUser)
  * @param {boolean} [o.setMenu] set the command menu at start (crewMenus; default true)
  * @param {Function} [o.launched] -> true once Crew Pass is launched (default: front.crewLaunched(), which re-reads
  *                                community/crew/config.json "launched", else cfg.launched). While false, the Crew Pass
@@ -505,7 +508,9 @@ export function createCrewBot(o) {
         for (const d of gone.moved || []) { await notifyMember(d.to, (lang) => moveMessage('done-to', { address: d.address, lang })); evaluateMember({ store, holding, cfg, exclusions, memberId: d.to, reason: 'link', now, log }).catch(() => {}); }
         if (gone.scrub && gone.scrub.vacuum !== true) { log(`delete: database rewrite ${gone.scrub.vacuum}`); notifyOwner(`Leeway Crew: after a /delete the database could not be rewritten (VACUUM ${gone.scrub.vacuum}). Deleted rows are zeroed (secure_delete), but run the VACUUM by hand: docs/OPS-DEPLOY.md, "Crew alarms".`); }
       }
-      return gone ? t('cw.delete.done') : t('cw.delete.nothing');
+      let elsewhere = false;
+      try { elsewhere = o.forgetElsewhere?.(key) === true; } catch (e) { log(`delete elsewhere failed: ${String(e.message).slice(0, 120)}`); }
+      return gone || elsewhere ? t('cw.delete.done') : t('cw.delete.nothing');
     }
     confirmDelete.set(key, now() + BOT_LIMITS.deleteConfirmMs);
     return [

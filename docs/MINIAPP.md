@@ -43,13 +43,19 @@ use `startapp=<id>__<sub>` (screens/home/deeplink.js checks them; anything else 
 `<tag>.<payload>` segment (`ctx.route.tail`, e.g. `#/policy/p1.<token>`); the address bar keeps only the path.
 
 The bottom bar has five tabs: **Home, Console, Check, Crew, More**. Home is the first screen. More holds the rest:
-Tools (Insights, Allowances, Policy Builder, Merchants, Verify, Setup, Health), Play (Daily Break, Break the Limit), then Burns,
+Tools (Insights, Allowances, Policy Builder, x402 Market, Verify, Setup, Health), Play (Daily Break, Break the Limit), then Burns,
 Receipts and About. Check has two segments: Payment (the check before you pay) and Approvals (Allowance Guard,
 screens/allowances: who can still spend your tokens, and the revoke handed to your own wallet; also `#/guard`). Screens
 other than Home's first paint load on first open (`lazyScreen` in screens/index.js). Home's hero is the island
 (screens/island, `mountHero`): six lighthouses with live windows, read from Home's own feed (no request of its own but
 the crew routes when a feed section fails); the 2D sea draws first and three.js loads only on capable devices.
 `#/island/<lighthouse>` (`startapp=island__<lighthouse>`) opens one window, as a screen under Home.
+x402 Market (`#/merchants`, `#/merchants/<host>`; the code and the env say radar: screens/merchants/radar-*.js,
+community/crew/lib/miniapp/radar*.mjs, `CREW_X402_RADAR`, `CREW_X402_RADAR_ALERTS`, both off by default) shows the live,
+unpaid probes of the x402 index endpoints: cost now, a 7-day sparkline, changes, and "Watch this merchant" alerts in
+the bot. Sorts are labelled "not ranked" / "not a rating". With the service off, or outside Telegram, it falls back to
+the published index. Watching stores the Telegram id and the watched hosts (`x402-radar-watches.json`); `/delete`
+clears them (privacy.html#crew and the bot's /privacy say so).
 Setup (`#/setup`, `#/setup/<step>`) walks the five steps of `npx leeway-mcp setup` (client, profile, limits, install,
 verify) and builds the command and the config it writes; step 3 offers the 1.10 agent templates only once the
 homepage names 1.10.0 or later as the latest release. Health (`#/health`) scores a pasted `doctor` output and the

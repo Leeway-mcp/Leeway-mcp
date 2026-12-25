@@ -158,6 +158,82 @@
 .scr-merchants .xp-payto { display: flex; flex-direction: column; gap: 14px; }
 .scr-merchants .xp-payto > li + li { border-top: 1px solid var(--xp-line); padding-top: 12px; }
 
+/* ==== x402 Radar (radar-view.js) ==== */
+.scr-merchants .xp-small { font-size: 11.5px; }
+.scr-merchants .xp-tone--mute { color: var(--xp-mute); }
+.scr-merchants .xp-radar-off { color: var(--xp-fg-2); }
+/* live pill */
+.scr-merchants .xp-live { display: inline-flex; align-items: center; gap: 7px; min-height: 26px; padding: 3px 11px 3px 9px; border-radius: 99px; font-family: var(--xp-mono-f); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--xp-ok); border: 1px solid rgba(61, 220, 151, .32); background: rgba(61, 220, 151, .07); }
+.scr-merchants .xp-live.is-off { color: var(--xp-hold); border-color: rgba(245, 165, 36, .32); background: rgba(245, 165, 36, .07); }
+.scr-merchants .xp-live__dot { position: relative; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.scr-merchants .xp-live__dot::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid currentColor; opacity: 0; animation: xp-ping 2.4s var(--xp-out) infinite; }
+.scr-merchants .xp-live.is-off .xp-live__dot::after { animation: none; }
+@keyframes xp-ping { 0% { opacity: .7; transform: scale(.5); } 80%, 100% { opacity: 0; transform: scale(1.6); } }
+.scr-merchants .xp-livecard__top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+/* status dots */
+.scr-merchants .xp-dot { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--xp-mute-2); box-shadow: 0 0 0 2px rgba(7, 7, 11, .9); }
+.scr-merchants .xp-dot--ok { background: var(--xp-ok); }
+.scr-merchants .xp-dot--hold { background: var(--xp-hold); }
+.scr-merchants .xp-dot--no { background: var(--xp-no); }
+.scr-merchants .xp-dot--mute { background: var(--xp-mute-2); }
+.scr-merchants .xp-avatar--dot { position: relative; }
+.scr-merchants .xp-avatar--dot > .xp-dot { position: absolute; right: -2px; bottom: -2px; }
+.scr-merchants .xp-avatar--l > .xp-dot { width: 12px; height: 12px; }
+/* rows with a sparkline */
+.scr-merchants .xp-rrow__aside { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: none; }
+.scr-merchants .xp-spark { display: flex; flex-direction: column; gap: 3px; width: 84px; }
+.scr-merchants .xp-spark__svg { width: 84px; height: 26px; overflow: visible; }
+.scr-merchants .xp-spark__line { fill: none; stroke: var(--xp-gold); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.scr-merchants .xp-spark__none { fill: none; stroke: var(--xp-mute-2); stroke-width: 1; stroke-dasharray: 2 3; }
+.scr-merchants .xp-spark__chg { fill: var(--xp-gold-hi); }
+.scr-merchants .xp-spark__now { fill: var(--xp-gold-hi); stroke: rgba(231, 185, 79, .35); stroke-width: 3; }
+.scr-merchants .xp-spark__rib { width: 84px; height: 3px; }
+.scr-merchants .xp-rib--none { fill: rgba(255, 255, 255, .08); }
+.scr-merchants .xp-rib--ok { fill: rgba(61, 220, 151, .75); }
+.scr-merchants .xp-rib--mix { fill: rgba(245, 165, 36, .8); }
+.scr-merchants .xp-rib--no { fill: rgba(255, 93, 93, .8); }
+/* sort row */
+.scr-merchants .xp-sorts { align-items: center; }
+.scr-merchants .xp-sorts__k { display: inline-grid; place-items: center; flex: none; width: 28px; color: var(--xp-mute); }
+/* change events */
+.scr-merchants .xp-events { display: flex; flex-direction: column; gap: 12px; }
+.scr-merchants .xp-event { display: flex; gap: 10px; align-items: stretch; }
+.scr-merchants .xp-event__mark { flex: none; width: 3px; border-radius: 3px; }
+.scr-merchants .xp-event__main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.scr-merchants .xp-event__top { font-size: 13.5px; }
+.scr-merchants .xp-event__top .xp-mono { font-size: 11.5px; }
+.scr-merchants .xp-event__host { align-self: flex-start; padding: 0; font-size: 12px; color: var(--xp-gold-hi); text-decoration: underline; text-decoration-color: var(--xp-line-gold); text-underline-offset: 3px; }
+.scr-merchants .xp-event__line { font-size: 12.5px; color: var(--xp-fg-2); overflow-wrap: anywhere; }
+/* watch */
+.scr-merchants .xp-watch__top { display: flex; gap: 12px; align-items: flex-start; }
+.scr-merchants .xp-watch__ico { display: inline-grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 12px; color: var(--xp-gold-hi); background: rgba(231, 185, 79, .1); box-shadow: inset 0 0 0 1px var(--xp-line-gold); }
+.scr-merchants .xp-watch__ico .xp-ico { width: 18px; height: 18px; }
+.scr-merchants .xp-watchcard .xp-note { font-size: 12.5px; }
+/* the cost chart */
+.scr-merchants .xp-chart__plot { display: flex; flex-direction: column; gap: 6px; }
+.scr-merchants .xp-chart__svg { width: 100%; height: auto; overflow: visible; }
+.scr-merchants .xp-chart__grid { fill: none; stroke: rgba(255, 255, 255, .06); stroke-width: 1; }
+.scr-merchants .xp-chart__line { fill: none; stroke: var(--xp-gold); stroke-width: 2; stroke-linejoin: round; }
+.scr-merchants .xp-chart__chg { fill: var(--xp-ink); stroke: var(--xp-gold-hi); stroke-width: 2; }
+.scr-merchants .xp-chart__fail { fill: rgba(255, 93, 93, .85); }
+.scr-merchants .xp-chart__axis { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--xp-mute); letter-spacing: .04em; }
+.scr-merchants .xp-chart__axis span:nth-child(2) { color: var(--xp-gold-hi); }
+/* endpoint cards */
+.scr-merchants .xp-ep__name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.scr-merchants .xp-strip { width: 100%; height: 14px; }
+.scr-merchants .xp-strip--ok { fill: rgba(61, 220, 151, .7); }
+.scr-merchants .xp-strip--hold { fill: rgba(245, 165, 36, .75); }
+.scr-merchants .xp-strip--no { fill: rgba(255, 93, 93, .8); }
+.scr-merchants .xp-strip--mute { fill: rgba(255, 255, 255, .14); }
+@media (prefers-reduced-motion: reduce) { .scr-merchants .xp-live__dot::after { animation: none; } }
+.scr-merchants .xp-livecard { display: flex; flex-direction: column; gap: 8px; }
+.scr-merchants .xp-rrow { align-items: center; }
+.scr-merchants .xp-rib { shape-rendering: crispEdges; }
+.scr-merchants .xp-chart { display: flex; flex-direction: column; gap: 10px; }
+.scr-merchants .xp-tone-bg--ok { background: var(--xp-ok); }
+.scr-merchants .xp-tone-bg--hold { background: var(--xp-hold); }
+.scr-merchants .xp-tone-bg--no { background: var(--xp-no); }
+.scr-merchants .xp-rrow .xp-row__sub { white-space: normal; }
 /* ==== design pass (DIRECTION.md): the same block is appended to merchants.css and verify.css, scope swapped ====
    labels in sentence case; chips and segments neutral (the chosen one is lit ink); figures ink, not gold; the stamp
    keeps its capitals; the title's serif phrase is pale ink. */
@@ -193,3 +269,17 @@
 .scr-merchants .xp-search:focus-within { border-color: var(--lw-line-3); box-shadow: none; }
 .scr-merchants .xp-spin { border-color: var(--lw-line-2); border-top-color: var(--xp-fg-2); }
 .scr-merchants .xp-card { background: var(--lw-surface-1); box-shadow: none; }
+/* x402 Market on the design pass (MIGRATION.md, integrated): the live pill is a tinted label without the idle ping;
+   sparklines and the cost chart are ink lines, the present moment and a terms change are the only marks; the watch
+   tile is neutral. The status colours (probe ribbon, strips, failed ticks) keep their meaning. */
+.scr-merchants .xp-live { border-radius: var(--lw-r-xs); font: 600 12px/1 var(--lw-sans); letter-spacing: .005em; text-transform: none; }
+.scr-merchants .xp-live__dot::after { animation: none; display: none; }
+.scr-merchants .xp-dot { box-shadow: 0 0 0 2px var(--lw-ink); }
+.scr-merchants .xp-spark__line, .scr-merchants .xp-chart__line { stroke: var(--lw-fg-2); }
+.scr-merchants .xp-spark__chg { fill: var(--lw-fg); }
+.scr-merchants .xp-spark__now { fill: var(--lw-fg); stroke: none; }
+.scr-merchants .xp-chart__chg { stroke: var(--lw-fg); }
+.scr-merchants .xp-chart__axis { font-size: 12px; letter-spacing: .005em; }
+.scr-merchants .xp-chart__axis span:nth-child(2) { color: var(--lw-fg-2); }
+.scr-merchants .xp-event__host { color: var(--lw-fg); text-decoration-color: var(--lw-line-3); }
+.scr-merchants .xp-watch__ico { border-radius: var(--lw-r-s); color: var(--lw-fg-2); background: var(--lw-surface-2); box-shadow: none; }

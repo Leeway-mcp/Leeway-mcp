@@ -1,12 +1,15 @@
-// Merchant Explorer (#/merchants, #/merchants/<host>): the paid x402 APIs Leeway's open index knows, grouped by host,
-// and what leeway-mcp would do with each. Data: the index the site publishes (site/x402-index/index.json, same
-// origin). "Would Leeway pay this" is leeway-mcp's own policy engine (site/app/engine, built from server/src) on this
+// x402 Market (the UI name; the code says radar) (#/merchants, #/merchants/<host>; formerly Merchant Explorer): the paid x402 APIs Leeway's open index
+// knows, grouped by host, and what leeway-mcp would do with each. Live: the crew service probes every listed endpoint
+// without paying every 30 minutes (/app-api/radar/*, community/crew/lib/miniapp/radar.mjs; the views are radar-view.js).
+// When the live Radar cannot be reached (signed out, off on the server), the screen falls back to the index the site
+// publishes (site/x402-index/index.json, same origin) and says so. "Would Leeway pay this" is leeway-mcp's own policy engine (site/app/engine, built from server/src) on this
 // phone with default settings; the pinned-asset table is the server's (data.js X402_USDC, x402-networks.js). Facts,
 // not ratings: the list is alphabetical, nothing is scored, and listings' own descriptions are not shown.
 import { h, clear, icon, pill, stamp, rise, copyBtn, fmtTime, fmtDay, ICONS } from './dom.js';
 import * as M from './model.js';
+import { createRadarView } from './radar-view.js';
 
-export const meta = Object.freeze({ id: 'merchants', title: 'Merchants', icon: 'store', iconPaths: Object.freeze([...ICONS.store]), order: 30, needs: Object.freeze([]), parent: 'more', kicker: 'x402 index' });
+export const meta = Object.freeze({ id: 'merchants', title: 'x402 Market', icon: 'store', iconPaths: Object.freeze([...ICONS.store]), order: 30, needs: Object.freeze([]), parent: 'more', kicker: 'Live x402 merchants' });
 
 const PRICE_STEPS = [{ id: 'any', label: 'Any cost', max: null }, { id: 'c1', label: '≤ $0.01', max: 0.01 }, { id: 'c10', label: '≤ $0.10', max: 0.1 }, { id: 'd1', label: '≤ $1', max: 1 }];
 const slugOf = (host) => host.replace(/\./g, '_').slice(0, 64);
@@ -21,7 +24,10 @@ export function mount(root, ctx = {}) {
   const haptic = (k) => { try { tg.haptic?.(k); } catch { /* not in Telegram */ } };
   const ac = typeof AbortController === 'function' ? new AbortController() : null;
   let alive = true, index = null, list = [], tables = null, createEngine = null, sub = ctx.route?.sub?.[0] ?? null, scrollY = 0;
+  let radar = null, radarWhy = null, ticker = null, toolsFailed = false;
+  const toolWaiters = [];
   const state = { q: '', network: '', cost: 'any', payable: false, listed: false, ...readState() };
+  const rstate = { seg: 'all', sort: 'az', q: '', valid: false, payable: false, changed: false, ...readState('radar') };
 
   root.classList.add('scr-merchants');
   clear(root);
@@ -31,26 +37,53 @@ export function mount(root, ctx = {}) {
 
   const loadIndex = ctx.loadIndex || (() => M.loadIndex(globalThis.fetch, { signal: ac?.signal }));
   const loadTools = ctx.loadTools || (() => Promise.all([import('../verify/ledger-tools.js'), import('../../engine/leeway-engine.js')]).then(([t, e]) => ({ createLedgerTools: t.createLedgerTools, createEngine: e.createEngine })));
-  loadIndex().then((j) => {
+  // the live Radar (signed in through the shell's session) and the published index, side by side
+  const radarReady = typeof ctx.api === 'function'
+    ? ctx.api('radar/summary').then((r) => { if (r && r.ok && Array.isArray(r.merchants)) radar = r; else radarWhy = 'an unexpected answer'; }).catch((e) => { radarWhy = e?.code === 'radar_off' ? 'off on this server' : ['auth_off', 'no_session', 'no_telegram', 'auth_failed', 'bad_session'].includes(e?.code) ? 'open the app inside Telegram to see it' : String(e?.message || 'not reachable').slice(0, 80); })
+    : Promise.resolve().then(() => { radarWhy = 'not available in this preview'; });
+  const indexReady = loadIndex().then((j) => { index = j; list = M.merchantsOf(j); });
+  indexReady.catch(() => {}); // awaited below, after the Radar answer
+  radarReady.then(() => indexReady.catch((e) => { if (!radar) throw e; })).then(() => {
     if (!alive) return;
-    index = j; list = M.merchantsOf(j);
+    if (radar) startRadar();
     render();
     return loadTools().then((t) => {
       if (!alive) return;
       const T = t.createLedgerTools({});
       tables = { pins: T.mod('data.js').X402_USDC, networks: T.mod('x402-networks.js').X402_NETWORKS, limits: T.policy.policy };
       createEngine = t.createEngine;
-      render();
+      if (radar) toolWaiters.splice(0).forEach((fn) => { try { fn(); } catch { /* view gone */ } });
+      else render();
+    }, (e) => {
+      if (!radar) throw e;
+      toolsFailed = true; // the live view stays; "Would Leeway pay this?" says the engine did not load
+      toolWaiters.splice(0).forEach((fn) => { try { fn(); } catch { /* view gone */ } });
     });
   }).catch((e) => {
     if (!alive) return;
     clear(view).append(h('div.xp-card.xp-error', {}, [h('p.xp-h3', { text: 'The index did not load.' }), h('p.xp-mute', { text: String(e?.message || e).slice(0, 160) }), h('button.xp-btn', { attrs: { type: 'button' }, text: 'Try again', on: { click: () => location.reload() } })]));
   });
 
-  function readState() { try { const v = ctx.store?.get?.('filters', null); const o = typeof v === 'string' ? JSON.parse(v) : v; return o && typeof o === 'object' ? o : {}; } catch { return {}; } }
-  const saveState = () => { try { ctx.store?.set?.('filters', JSON.stringify(state)); } catch { /* storage off */ } };
+  function startRadar() {
+    radar = createRadarView({
+      ctx, view, summary: radar, state: rstate, save: () => saveState('radar'), go, now, haptic, scroller,
+      tools: () => (tables && createEngine ? { tables, createEngine } : null), toolsFailed: () => toolsFailed,
+      onTools: (fn) => toolWaiters.push(fn),
+    });
+    // live: a new refresh on the server shows up within a minute while the screen is open
+    ticker = setInterval(() => { if (alive && document.visibilityState !== 'hidden') radar.tick().catch?.(() => {}); }, 60_000);
+  }
+
+  function readState(key = 'filters') { try { const v = ctx.store?.get?.(key, null); const o = typeof v === 'string' ? JSON.parse(v) : v; return o && typeof o === 'object' ? o : {}; } catch { return {}; } }
+  function saveState(key = 'filters') { try { ctx.store?.set?.(key, JSON.stringify(key === 'radar' ? rstate : state)); } catch { /* storage off */ } }
 
   function render() {
+    if (radar) {
+      const host = sub ? radar.hostOf(sub) : null;
+      if (host) radar.renderDetail(host); else radar.renderList();
+      try { tg.backButton?.(host ? () => go(null) : null); } catch { /* shell without backButton */ }
+      return;
+    }
     if (!index) return;
     const m = sub ? list.find((x) => slugOf(x.host) === sub) : null;
     if (m) renderDetail(m); else renderList();
@@ -83,6 +116,7 @@ export function mount(root, ctx = {}) {
       ]),
       h('p.xp-index__meta', {}, [icon('clock'), h('span', { text: `Built ${fmtDay(f.at)}${f.days != null ? ` · ${f.days === 0 ? 'today' : `${f.days} day${f.days === 1 ? '' : 's'} ago`}` : ''} · method ${String(index.method_version ?? '?').slice(0, 12)}` })]),
       f.stale ? h('p.xp-note.xp-note--hold', {}, [icon('alert'), h('span', { text: `Older than ${M.STALE_DAYS} days: Leeway's x402_index policy rules would treat this copy as unknown. The facts below are as of the build.` })]) : null,
+      radarWhy ? h('p.xp-note.xp-radar-off', {}, [icon('radar'), h('span', { text: `Live x402 Market: ${radarWhy}. This is the published index as built, not a live check.` })]) : null,
     ]);
     const search = h('input.xp-search__in', { attrs: { type: 'search', placeholder: 'Search a host or a path', 'aria-label': 'Search merchants', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', maxlength: 120, value: state.q } });
     search.value = state.q;
@@ -270,7 +304,7 @@ export function mount(root, ctx = {}) {
 
   return {
     onRoute(route) { const s = route?.sub?.[0] ?? null; if (s !== sub) { sub = s; render(); } },
-    unmount() { alive = false; try { ac?.abort(); } catch { /* ignore */ } try { tg.backButton?.(null); } catch { /* ignore */ } clear(root); root.classList.remove('scr-merchants'); },
+    unmount() { alive = false; clearInterval(ticker); try { ac?.abort(); } catch { /* ignore */ } try { tg.backButton?.(null); } catch { /* ignore */ } clear(root); root.classList.remove('scr-merchants'); },
   };
 }
 

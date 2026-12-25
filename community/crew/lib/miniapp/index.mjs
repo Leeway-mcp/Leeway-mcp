@@ -7,6 +7,7 @@
 //   *    /app-api/<module>/...  every other route needs the session (auth.requireSession). Modules register below:
 //          crew  lib/miniapp/crew.mjs
 //          home  lib/miniapp/home.mjs (the home feed; passed in o.modules, reads crew and daily through attach)
+//          radar lib/miniapp/radar.mjs (x402 Radar; passed in o.modules by server.mjs)
 //        another screen's backend passes its module in o.modules (one line in server.mjs)
 // Errors: { error: <machine code>, message: <for people> }; 429 adds Retry-After.
 // Off (503 auth_off) until both CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET are set.

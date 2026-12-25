@@ -7,7 +7,7 @@ import { muteButton, settingsPanel } from '../../core/sound/ui.js';
 
 export const meta = { id: 'more', title: 'More', icon: 'more', order: 50, needs: [], tab: true };
 
-const SUB = { allowances: 'Who can still spend your tokens, and the revoke for your wallet', insights: 'What your agents spent, and what Leeway held or refused', daily: 'One scenario a day: try to get money past the rules', play: 'Throw agent moves at the limits, see what holds', merchants: 'The x402 index, and what Leeway would do', verify: 'Check a ledger, an export or a receipt on this phone', policy: 'Build a setup, try it on a sample day, export it', burns: 'Every $LEEWAY burn, read from the chain', receipts: 'The decisions Leeway made for your agents', about: 'How Leeway sits between agent and wallet' };
+const SUB = { allowances: 'Who can still spend your tokens, and the revoke for your wallet', insights: 'What your agents spent, and what Leeway held or refused', daily: 'One scenario a day: try to get money past the rules', play: 'Throw agent moves at the limits, see what holds', merchants: 'Live x402 merchants, their cost and what Leeway would do', verify: 'Check a ledger, an export or a receipt on this phone', policy: 'Build a setup, try it on a sample day, export it', burns: 'Every $LEEWAY burn, read from the chain', receipts: 'The decisions Leeway made for your agents', about: 'How Leeway sits between agent and wallet' };
 
 export function mount(root, ctx) {
   const burnsVal = h('span.lw-mono.scr-more__v');
@@ -15,7 +15,7 @@ export function mount(root, ctx) {
     row({ icon: 'chart', title: 'Insights', sub: SUB.insights, nav: '#/insights' }),
     row({ icon: 'shield', title: 'Allowances', sub: SUB.allowances, nav: '#/guard' }),
     row({ icon: 'file', title: 'Policy Builder', sub: SUB.policy, nav: '#/policy' }),
-    row({ icon: 'store', title: 'Merchants', sub: SUB.merchants, nav: '#/merchants' }),
+    row({ icon: 'store', title: 'x402 Market', sub: SUB.merchants, nav: '#/merchants' }),
     row({ icon: 'seal', title: 'Verify', sub: SUB.verify, nav: '#/verify' }),
     row({ icon: 'spark', title: 'Setup', sub: 'Protect your agent in 2 minutes', nav: '#/setup' }),
     row({ icon: 'ok', title: 'Health', sub: 'Your doctor output, scored, with the fixes', nav: '#/health' }),

@@ -29,6 +29,9 @@
 // (https://leeway.icu: the webhook URL shown to members). Agent profiles (M5): CREW_PROFILES_DIR (the directory served
 // as leeway.icu/agent/ for <slug>.json and badge/<slug>.svg; default <CREW_DATA_DIR>/public/agent), CREW_OWNER_ID
 // (moderation: /queue /approve /reject /takedown).
+// x402 Radar (lib/miniapp/radar.mjs, /app-api/radar/*): CREW_X402_RADAR=1 (default off), CREW_X402_RADAR_ALERTS=1,
+// CREW_X402_RADAR_EVERY_MIN (30), CREW_X402_RADAR_MAX (200), CREW_X402_RADAR_PER_HOST (5), CREW_X402_RADAR_INDEX; the
+// file <CREW_DATA_DIR>/x402-radar.pause stops probing without a restart.
 // The $LEEWAY buy feed of the bot-only service (createCrewBuyFeed, probot/buys.mjs): PROBOT_BUY_CHATS (off when empty),
 // PROBOT_BUY_MIN_ETH, PROBOT_BUY_SELLS, PROBOT_BUY_TEAM, PROBOT_BUY_GIF, PROBOT_BUY_BACKFILL_MINUTES and the other
 // PROBOT_BUY_* lines, read under the same names as leeway-probot; its state in CREW_DATA_DIR/buys.json and buys-media.json.
@@ -60,6 +63,7 @@ import { createAllowancesModule } from './lib/miniapp/allowances.mjs';
 import { makeNotifier } from './lib/watch/notifier.mjs';
 import { tr } from '../probot/i18n.mjs';
 import { RELAY_PREFIX as CONSOLE_PREFIX, createConsoleRelay } from './lib/miniapp/console-relay.mjs';
+import { createRadarFromEnv } from './lib/miniapp/radar.mjs';
 
 /**
  * Owner Console relay first (lib/miniapp/console-relay.mjs), then `next`. The relay is not a lib/miniapp module: its
@@ -389,6 +393,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (linksWarning) console.warn(`[crew] ${linksWarning}`);
   else if (appLinks.enabled) log(`Mini App links on (${appLinks.mode}): "Open in app" under alerts and notices`);
   const relayOn = process.env.CREW_CONSOLE_RELAY === '1';
+  // x402 Radar (lib/miniapp/radar.mjs): off unless CREW_X402_RADAR=1; unpaid probes of the x402 index endpoints every
+  // 30 minutes; Telegram alerts on terms changes with CREW_X402_RADAR_ALERTS=1 (its own notifier on this bot's token)
+  let radarNotifier = null;
+  try { radarNotifier = env.botToken ? makeNotifier({ token: env.botToken, log: (m) => log(`x402 radar: ${m}`) }) : null; } catch { radarNotifier = null; }
+  const radar = createRadarFromEnv({ dataDir: env.dataDir, notifier: radarNotifier, botUsername: cfg.botUsername, log: (m) => log(`x402 radar: ${m}`) });
   if (env.botToken) {
     const { createCrewBot } = await import('./bot.mjs');
     const chains = env.watchChains.length ? env.watchChains : cfg.launchChains;
@@ -435,7 +444,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     } catch (e) { log(`public commands not loaded (${String(e.message).slice(0, 120)}): /start shows /help`); }
     // the hand-over from leeway-probot: its state.json copied to <CREW_DATA_DIR>/probot-state.json (OPS-DEPLOY 2a.7)
     const initialOffset = handoverOffset(path.join(env.dataDir, 'probot-state.json'));
-    bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, alertChatId: env.opsChatId || env.ownerId, log, watch, alerts, billing: alerts ? billing : null, profiles, front, launched, initialOffset });
+    bot = createCrewBot({ token: env.botToken, store, cfg, linker, holding, exclusions, ownerId: env.ownerId, alertChatId: env.opsChatId || env.ownerId, log, watch, alerts, billing: alerts ? billing : null, profiles, front, launched, initialOffset, forgetElsewhere: (id) => radar.forgetUser(id) });
     if (env.ownerId || env.opsChatId) { ownerAlert = (text) => { log(`alarm: ${text}`); bot.notifyOwner(text); }; for (const t of earlyAlarms.splice(0)) bot.notifyOwner(t); }
   } else log('CREW_BOT_TOKEN not set: API only (no bot, no Telegram notices, no Wallet Watch, no agent alerts, no profiles)');
   const { passNotify: notify, profileNotify } = wireAppLinks({ links: appLinks, store, notify: bot ? bot.notify : null });
@@ -459,6 +468,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       home: createHomeModule({ store, sessionSecret: process.env.CREW_MINIAPP_SESSION_SECRET || '', console: () => consoleRelay, log: (m) => log(`app-api: ${m}`) }),
       // Allowance Guard (lib/miniapp/allowances.mjs): approvals scan of a pasted or linked wallet, revoke calls built and checked
       allowances: createAllowancesModule({ store, cfg, log: (m) => log(`allowances: ${m}`) }),
+      // x402 Market (the UI name; code and env say radar: lib/miniapp/radar.mjs, CREW_X402_RADAR*)
+      radar,
     } });
   if (!miniapp.auth.enabled) log('Mini App API off: needs CREW_BOT_TOKEN and CREW_MINIAPP_SESSION_SECRET (32+ characters)');
   // Owner Console relay: CREW_CONSOLE_RELAY=1. Devices sign in with the Mini App session (the same auth as /app-api/*:
@@ -529,10 +540,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const ac = new AbortController();
   if (bot) bot.run({ signal: ac.signal }).catch((e) => console.error(`[crew] bot stopped: ${e.message}`));
   if (bot && buys) buys.run({ signal: ac.signal }).catch((e) => console.error(`[crew] buy feed stopped: ${e.message}`));
+  if (radar.start()) log(`x402 Radar on: every ${Math.round(radar.cadenceMs / 60_000)} min, ${radar.targets.length} endpoints${radar.alertsOn ? ', Telegram alerts on' : ''}`);
+  else log('x402 Radar off (CREW_X402_RADAR=1 turns it on)');
   if (watch) {
     watch.start();
     log(`Wallet Watch started: ${Object.values(watch.chains).map((c) => { const v = watch.coverage(c.key); return `${c.key} (${v.scope} scope${v.customRpc ? ', custom RPC' : ''})`; }).join(', ')}`);
   }
-  const stop = () => { ac.abort(); watch?.stop(); clearTimeout(recheckTimer); server.close(() => { api.close(); miniapp.close(); try { daily.flush(); } catch { /* best effort */ } consoleRelay?.close(); store.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
+  const stop = () => { ac.abort(); watch?.stop(); radar.stop(); clearTimeout(recheckTimer); server.close(() => { api.close(); miniapp.close(); try { daily.flush(); } catch { /* best effort */ } consoleRelay?.close(); store.close(); process.exit(0); }); setTimeout(() => process.exit(0), 3000).unref(); };
   process.on('SIGTERM', stop); process.on('SIGINT', stop);
 }
