@@ -58,6 +58,7 @@ Not on npm yet. New settings are off by default, except the x402 pay-to check (`
 
 **Changed**
 - Spend radar's `x402_price_change` keeps a GET and a POST on one URL as two price series.
+- **`x402_quote` is not read-only while it can POST** (hands-on review 1.10, Q3): with the preview on (and `x402_pay` visible), its annotation is `readOnlyHint: false`, since a quote sends the unpaid POST, so a client that runs read-only tools without asking does not run it as one. Preview off, or no `x402_pay`: `readOnlyHint: true` as before, and the tool list is unchanged (36 / 32 / 26 tools; default, payments and readonly byte-identical). Test: `test/x402-post-rt.js`
 
 **Security**
 - **With the preview off, a POST is refused, not sent as a GET** (hands-on review 1.10, Q4): the MCP SDK drops arguments a tool does not declare, so an agent's `method: "POST"` (with or without a body) reached `x402_quote` and `x402_pay` as a plain GET to the same URL. Leeway now reads the POST arguments from the call before the SDK drops them and refuses it (`x402 POST is disabled on this server (LEEWAY_X402_POST is not set to preview) ... Nothing was requested`); `x402_quote` on a server without `x402_pay` (readonly profile) refuses the same way, naming `x402_pay`. `method: "GET"` alone runs as before. The tool list with the preview off is unchanged, byte for byte. Test: `test/x402-post-rt.js`

@@ -122,9 +122,10 @@ condition, which is the contract method of a contract call.
 - Scoped to x402 v2 `exact` routes whose body fits 64 KiB: JSON image-generation routes, and transcription that takes an
   audio URL. A base64 audio body larger than 64 KiB does not fit. Routes that need an authorization valid for hours
   (Leeway signs at most 300 seconds) or a merchant-specific quote token in the body are out of scope for this preview.
-- `x402_quote` keeps its read-only annotation (`readOnlyHint`) when it takes a POST: it never pays, but it sends the
-  POST. An MCP client that runs read-only tools without asking may send a quote POST without asking you; only listed
-  hosts receive one.
+- With the preview on, `x402_quote` is not annotated read-only (`readOnlyHint: false`) where it takes a POST: it never
+  pays, but it sends the unpaid POST, which may have effects at the merchant, so an MCP client that runs read-only tools
+  without asking does not treat it as one. With the preview off, and on a server without `x402_pay`, it keeps
+  `readOnlyHint: true` (a GET only), as in 1.9.0.
 - The owner reads at most 4,096 characters of the body on the card (fewer in some channels, each says how much it
   hides). A body that differs only past that point looks the same on the card; the full digest is shown, and
   `leeway-mcp approvals <id>` shows the rest.

@@ -135,10 +135,13 @@ async function mcp(opts = {}) {
   check('F2/Q4: readonly profile: a quote with method POST is refused, nothing is requested (no POST, no GET)', hits('/hook') === n0 && out.status === 'blocked' && out.reason === TOOLS.POST_NO_PAY_REFUSAL, JSON.stringify({ out: out.status, reason: out.reason }));
   const g = await ro.call('x402_quote', { url: `${base}/hook`, method: 'GET' });
   check('Q4: readonly profile: method "GET" alone is what the quote does anyway: it runs', hits('/hook') === n0 + 1 && seen.at(-1).method === 'GET' && g.status !== 'blocked', JSON.stringify({ out: g.status, m: seen.at(-1)?.method }));
+  check('Q3: readonly profile: x402_quote stays read-only (it cannot POST)', q.annotations?.readOnlyHint === true, JSON.stringify(q.annotations));
   await ro.close();
   const pays = await mcp({ tools: [...READ_TOOLS, 'x402_pay'] });
   const pq = Object.keys(pays.tools.find((t) => t.name === 'x402_quote')?.inputSchema?.properties ?? {}).sort().join(',');
   check('F2: with x402_pay visible, x402_quote keeps the POST arguments (quote before paying)', pq === 'body,content_type,method,url', pq);
+  const pqa = pays.tools.find((t) => t.name === 'x402_quote')?.annotations;
+  check('Q3: with the POST preview on and x402_pay visible, x402_quote is not read-only (a quote can send an unpaid POST)', pqa?.readOnlyHint === false && pqa?.openWorldHint === true, JSON.stringify(pqa));
   await pays.close();
 }
 
@@ -283,7 +286,7 @@ async function mcp(opts = {}) {
     check(`Q4: flag off through MCP: ${name} with ${what} is refused, nothing requested`, o.status === 'blocked' && o.reason === TOOLS.POST_OFF_REFUSAL && seen.length === k, why(o));
   }
   const offq = off.tools.find((t) => t.name === 'x402_quote');
-  check('Q4: flag off: x402_quote is unchanged (url only, read-only)', Object.keys(offq?.inputSchema?.properties ?? {}).join(',') === 'url' && offq?.annotations?.readOnlyHint === true, JSON.stringify(offq?.annotations));
+  check('Q3/Q4: flag off: x402_quote is unchanged (url only, read-only)', Object.keys(offq?.inputSchema?.properties ?? {}).join(',') === 'url' && offq?.annotations?.readOnlyHint === true, JSON.stringify(offq?.annotations));
   const k1 = seen.length;
   const plain = await off.call('x402_quote', { url: `${base}/gen?price=900`, method: 'GET' });
   check('Q4: flag off: method "GET" alone still runs as before (a GET)', plain.status !== 'blocked' && seen.length === k1 + 1 && seen.at(-1).method === 'GET', why(plain));

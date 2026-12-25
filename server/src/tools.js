@@ -87,6 +87,8 @@ const Address = z.string().regex(/^0x[a-fA-F0-9]{40}$/, 'must be a 0x-prefixed 2
 const HexData = (message) => z.string().max(MAX_HEX_DATA, { message, abort: true }).regex(/^0x[0-9a-fA-F]*$/, { message, abort: true }).refine((s) => s.length % 2 === 0, { message });
 const Chain = z.enum(data.CHAIN_NAMES).default('ethereum');
 const READ = { readOnlyHint: true, openWorldHint: true };
+// x402_quote with the POST preview on (Q3 in createServer): it may send an unpaid POST
+const QUOTE_POST = { readOnlyHint: false, openWorldHint: true };
 
 const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancecoin', usdc: 'usd-coin', usdt: 'tether', tao: 'bittensor', fet: 'fetch-ai', render: 'render-token', near: 'near', virtual: 'virtual-protocol', avax: 'avalanche-2', pol: 'polygon-ecosystem-token', arb: 'arbitrum', op: 'optimism', link: 'chainlink', doge: 'dogecoin' };
 
@@ -370,7 +372,9 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
       ? 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header, or MPP WWW-Authenticate: Payment challenges), returns each payment option with its protocol (x402: scheme, price, asset, network, pay-to; mpp: method, intent, challenge id, price, asset, network, recipient), whether x402_pay can settle it and why not, plus the policy decision for the option x402_pay would settle (x402 first, then MPP). With LEEWAY_X402_INDEX set it also shows x402_index: facts about the endpoint and its pay-to from the open x402 Endpoint Facts index (recent uptime, price changes, metadata flags, pay-to age and payers; facts from public data, not ratings), which policy-file rules can test. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.'
       : 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (scheme, price, asset, network, pay-to address, whether x402_pay can settle it and why not) plus the policy decision for the option x402_pay would settle. With LEEWAY_X402_INDEX set it also shows x402_index: facts about the endpoint and its pay-to from the open x402 Endpoint Facts index (recent uptime, price changes, metadata flags, pay-to age and payers; facts from public data, not ratings), which policy-file rules can test. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.') + (quotePost && x402PostOn() ? POST_SENTENCE : ''),
     inputSchema: { url: z.string().url().max(2048), ...(quotePost && postArgs()) },
-    annotations: READ,
+    // hands-on review 1.10, Q3: with the POST preview on, a quote can send an unpaid POST, which has effects at the
+    // merchant, so the tool is not read-only then. Off (the default) it stays READ, byte-identical to 1.9.0
+    annotations: quotePost && x402PostOn() ? QUOTE_POST : READ,
   }, safe((args) => { const no = postRefusal(args, quotePost); return no ? { url: args.url, status: 'blocked', paywalled: false, reason: no, error: no } : quoteX402(ctx, { url: args.url, ...(quotePost && postOf(args)) }); }));
 
   server.registerTool('spending_report', {
