@@ -2,40 +2,11 @@
 
 ## Server
 
-### Unreleased
+### Unreleased (1.10.0)
 
-#### x402 POST bodies (preview, off by default)
+Not on npm yet. New settings are off by default, except the x402 pay-to check (`LEEWAY_X402_PAYTO_CHECK`, `approve`), which holds a look-alike or changed pay-to for the owner. With every preview off, the tool list is the one of 1.9.1 (36 tools by default, 32 with the `payments` profile, 26 with `readonly`; the chain lists of the tools add `hyperevm`, `elysium` and `elysium-testnet`). Two changes can break a script or an old approver: every command now rejects an unknown option (exit 2), and team servers refuse version 1 approver signatures. A rotated ledger needs `ledger join` before going back to 1.9.x. The Owner Console needs the matching Mini App and relay.
 
-**Added**
-- **x402 POST bodies** (`LEEWAY_X402_POST=preview`, [docs/X402_POST.md](docs/X402_POST.md)): `x402_quote` and `x402_pay` take `method` (`GET` or `POST`), `body` (a JSON object, sent as canonical JSON, or a string, at most 64 KiB) and `content_type` (`application/json`, `text/plain` or `application/x-www-form-urlencoded`), for merchants that sell x402 only on POST routes. The method, the SHA-256 of the exact bytes sent and the content type are bound into the approval; the card shows the method, size, digest and the body (escaped, cut per channel; `leeway-mcp approvals <id>` shows up to 64 Ki characters); the ledger records `httpMethod` and `bodyDigest`, never the body. The paid POST carries the same bytes and is sent once, never retried and never redirected. Works over x402 v2 and v1 `exact`, `upto` and Circle Gateway. `x402_quote` takes the POST arguments only where `x402_pay` is visible. With the flag off, the tool list, every request and every approval hash are as in 1.9.0.
-- **`LEEWAY_X402_POST_HOSTS`:** the merchant hosts a POST may go to (`host` or `host:port`, comma separated, MCP client env only). Unset means no POST at all. A POST to another host is refused before anything is requested and recorded as `outbound_refused` with the new class `post_host` (spend radar shows it). `doctor` shows an `x402 POST` line when either setting is set.
-- **Policy file: `http_method`** (version 2): `when: { "action": "x402", "http_method": "POST" }` can park or refuse every POST. A tightened decision loses session cover, so with `needs_approval` a budget session no longer pays POSTs on its own. An x402 payment that names no method is a GET. `policy test` fixtures take `input.http_method`.
-- **Ledger export `leeway-ledger-export/v3`:** `http_method` and `body_sha256` appended after v2's 18 columns, which keep their names and order. `verify-export` verifies v2 and v3 exports (each rebuilt with its own columns).
-
-**Changed**
-- Spend radar's `x402_price_change` keeps a GET and a POST on one URL as two price series.
-
-**Security**
-- JSON bodies two readers could read differently (duplicate keys, keys equal up to Unicode case folding, `__proto__`) and form bodies with a repeated name, names equal up to case or a raw `;` are refused before anything is sent. A POST hold booked after the paying process stopped keeps its method and digest. Threat model rows S68 (an approved POST swapped or replayed), S69 (Leeway as a POST relay) and S70 (side effects of the unpaid POST).
-
-#### x402 pay-to check (address poisoning, seller changed pay-to)
-
-**Added**
-- **`LEEWAY_X402_PAYTO_CHECK`** (`approve` by default, `deny` or `off`; env-only). Before an x402 or MPP payment is signed, its pay-to is compared with every address this ledger paid (x402 / MPP pay-tos and on-chain counterparties of verified spends that moved value and did not fail), the pay-tos the same host was paid at, the addresses known to the owner and the allowlist and counterparty budgets. A look-alike pay-to (the same first and last characters, a different address) is held for the owner; `deny` refuses a look-alike of a configured or owner-known address or of the same host's pay-to, and still holds one of an address only paid once elsewhere (either may be the poisoner's, red team AE). A new pay-to of a seller paid before is held for the owner as "seller changed pay-to". No micro-allowance, grant, session or mandate covers either; the approval offers no grant or session. EVM addresses compare in any case; Solana and Stellar ids keep their case. `x402_quote` shows `pay_to_check`; the ledger refusal or approval request records `payToCheck` (`x402_payto_lookalike`, `x402_payto_changed`), listed first in the export's rules column; the owner's approval text names both full addresses; `doctor` has an "x402 pay-to" row. Approval hashes of normal payments are unchanged. Docs: SCREENING.md, "x402 pay-to"; THREAT_MODEL.md S68. Test: `test/x402-payto-check.js`
-- `src/lookalike-core.js`: the look-alike rule takes an address family (`evm`, `solana`, `stellar`: `familyOf`, `normId`, `lookalikeIndex({ family })`, `showDiff(a, b, family)`); EVM behaviour is unchanged
-
-**Changed**
-- `test/lookalike.js` pays its unrelated pay-to through another seller (`other.pay.stub`): the same seller at a new pay-to now asks the owner. The chain stub answers for subdomains of `pay.stub`
-- `test/redteam-ae.js` (known-owner-intended): the genuine pay-to after a look-alike paid once is no longer a look-alike for the look-alike rule, as before, and is held by the x402 pay-to check, worded both ways round
-- `extension/lib/onchain.js` is synced again from `server/src/onchain.js` (the on-chain counterparties change had not been copied)
-
-#### On-chain counterparties (address poisoning)
-
-**Added**
-- **`LEEWAY_CHAIN_COUNTERPARTIES=on`** (off by default; a config file can turn it on, never off). Before a transaction is signed, the agent wallet's recent ERC-20 `Transfer` history on that chain is read (`src/counterparty-index.js`: newest first, at most 7 days, 16 log requests, 3,000 logs per direction, 3 s per request and 5 s in all, cached 10 minutes), and every recipient the simulation names is compared with it. Held for a human, whatever the amount: a look-alike of an address the wallet really paid or was paid by, a look-alike that sent the wallet poison dust (zero-value `transferFrom`, an amount below dust, or a token Leeway does not know), a look-alike that paid it a small real amount, and either of two counterparties that imitate each other. No micro-allowance, grant, session or mandate covers it; the approval offers no grant or session; the simulation hold is `counterparty_lookalike`. Only transfers of tokens Leeway knows count as evidence. A failed or partial read holds nothing. Docs: SCREENING.md, "On-chain counterparties". Test: `test/counterparty-lookalike.js` (recorded `eth_getLogs` answers, no network)
-- `src/logscan.js`: the adaptive `eth_getLogs` scanner the allowance watchdog used, shared now, with optional log, time and per-request caps. An RPC answer that is not a list is a failed range instead of an error out of the scan
-
-#### Owner Console (preview)
+#### Owner Console (preview, `LEEWAY_CONSOLE=preview`, off by default)
 
 **Added**
 - **Owner Console, behind `LEEWAY_CONSOLE=preview`** (environment only; unset = no connection, no file, nothing started). The owner sees held requests (summary, value, recipient, chain, agent, the reasons it was held, risk and simulation lines, x402 session context, expiry), today's spend against the limits, budget sessions, the stop state, the owner-key trust label and ledger verification on his phone in the Telegram Mini App, and can approve (with a device PIN), deny, or STOP. Leeway connects outbound to a relay (`LEEWAY_CONSOLE_RELAY`, https); it opens no port. Docs: `docs/OWNER_CONSOLE.md`
@@ -48,7 +19,6 @@
 - **QR code in the terminal for `console pair`**: the `startapp` link when `LEEWAY_CONSOLE_APP_LINK` is set (a phone camera opens the Mini App with the pairing in it), else the pairing string (for the Mini App's own scanner), drawn with Unicode half blocks, black on bright white so it scans on dark and light themes; `--no-qr` leaves it out. The encoder is `server/src/ownerconsole/qr.js`, written for Leeway from ISO/IEC 18004 (byte mode, versions 1-40, levels L/M/Q/H, automatic mask), no dependency. The code typed in the terminal still decides the pairing, so a wrong QR can at worst fail to pair
 - **`leeway-mcp doctor` rows for the Owner Console** (only while `LEEWAY_CONSOLE` is set): the flag, the relay host and whether it answers (a GET of `<relay>/health`, no token, not with `--health`), the paired devices and why one cannot act, what the phone may approve (full with the PIN, the cap, deny-only, deny-only in team mode), and the last link activity (process, last relay answer, last state sent, last answer to the phone, failing since). Never a mailbox token, a mailbox id, a PIN key or a key; doctor also scrubs them. `console status` prints the same link line. The link writes this to `link-status.json` in the console folder (times, pid, relay host, a short error; display data only)
 - Tests: `test/owner-console-polish.js` (doctor rows and no secrets, team mode, the link started without a restart and not for an unsigned device, the words after a pairing), `test/console-qr.js` (the QR encoder against vectors from ISO/IEC 18004: Reed-Solomon codewords, format and version information, capacities, alignment positions, and the data read back from the matrix)
-
 - **Pairing v2: commit, then reveal (red team RT-C9).** The pairing string and QR hold no secret any more (`lc2_`: a one-time id and the machine's public keys, 200 characters). The phone commits to its key and a fresh nonce when it claims the pairing; only then does Leeway draw its own nonce (in memory, once per pairing) and send it; the phone then reveals its nonce and PIN key. The code the owner types covers both sides' keys and both nonces, so whoever sees the link (the relay, Telegram) gets one random guess per pairing instead of an offline search for a key that matches the owner's code. Pairing messages carry a version (`pv: 2`, `0x02` in the string): a v1 string or `pair-hello` from an older Leeway or Mini App is refused with a clear message. docs/OWNER_CONSOLE.md
 - **A new pairing is deny-only** unless `console pair --approve full` (optionally `--max-usd <usd>|none`); `--max-usd` alone is refused. The terminal shows the rule before the pairing opens and again before the passphrase that signs it; "Paired" says whether the phone can approve. doctor and `console status` show the rule per device
 - **Every console approval is told in the Telegram owner chat**, sent by Leeway itself on the same path as a console STOP (not through the relay, so a relay that drops the phone's answer cannot hide it): the request, its value, the device, the use-by time, and how to revoke the device or stop. Denies are not announced
@@ -66,6 +36,8 @@
 - **Every pending request reaches the phone (hands-on review v3 N2).** The phone's state was built from the 20 newest stored requests, so 20 later requests (an agent can make them) pushed an older pending one, a $900 request in the review, out of the phone's inbox and out of Home's count. Now every pending request counts: the state lists the 50 that matter most (largest value first, a request with no known value first of all, then the oldest) and carries `pending_total`, and the phone shows "+N more waiting" with the command for the rest. `leeway-mcp approvals` lists the 20 newest requests and then every older request that is still pending
 - docs/OWNER_CONSOLE.md: one phone as the console of several machines (each machine's STOP and "Stop all" on the console home, the choice of machine kept), the console running beside a new pairing, the 2-minute wait for an answer, "Nobody will ever send you this code", the full 8-byte fingerprint, and new "Limits and timings" rows (pairing waits, several machines, pending requests on the phone, the clock offset after a long relay delay, pairing confirmations). The matching Mini App change is on `feat/miniapp-console-v3b`
 - Tests: `test/owner-console-v3.js` section N2 (the reviewer's p11: a $900 request behind 20 newer $1 requests; past 50 pending requests, the 50 most important and the full count; the order; the CLI list)
+- **The phone's state carries the Agent Passport's policy hash** (`passport: { policy_hash }`, from `passport.js` `consolePassportState()`) when the passport module is present, as it is in this release, so the Mini App can mark a passport stale. Test: `test/owner-console-v3.js` section passport
+
 **Honest gaps**
 - Preview: one internal pass and one red team pass of the Leeway side so far; the relay and the Mini App are reviewed on their own
 - A Mini App host that served altered code while the app is open could use the phone's key (not copy it) and read the PIN, and so approve pending requests within the mode and cap. `deny-only` (the default for a new pairing) and the cap limit that, and each approval is told in the Telegram owner chat; docs/OWNER_CONSOLE.md says so
@@ -75,19 +47,45 @@
 - The relay protocol has no unauthenticated health route yet: doctor counts any HTTP answer from `<relay>/health` as reachable
 - The terminal QR was checked against the standard's vectors and read back by the test, not yet scanned by a phone camera in CI (owner hands-on check)
 
-#### Agent Passport (preview)
+#### x402 POST bodies (preview, `LEEWAY_X402_POST=preview`, off by default)
 
 **Added**
-- **`leeway-mcp passport issue | show | verify`.** A short-lived card signed with the owner key: the agent, the leeway-mcp version, the setup as `doctor` reports it (tool profile, isolation), the environment limits with the policy file's budget rules, the allowed chains and assets, list counts, the wallets, the policy hash, valid for 7 days by default and at most 30. Issuing needs the owner passphrase in a terminal and records a `passport_issued` ledger entry first. Verifying needs nothing local (`--key` pins the owner fingerprint). A check with a live report from the machine says **stale** when the owner has changed the policy since. Every verdict states what it proves and what it does not. Guide: docs/PASSPORT.md.
+- **x402 POST bodies** (`LEEWAY_X402_POST=preview`, [docs/X402_POST.md](docs/X402_POST.md)): `x402_quote` and `x402_pay` take `method` (`GET` or `POST`), `body` (a JSON object, sent as canonical JSON, or a string, at most 64 KiB) and `content_type` (`application/json`, `text/plain` or `application/x-www-form-urlencoded`), for merchants that sell x402 only on POST routes. The method, the SHA-256 of the exact bytes sent and the content type are bound into the approval; the card shows the method, size, digest and the body (escaped, cut per channel; `leeway-mcp approvals <id>` shows up to 64 Ki characters); the ledger records `httpMethod` and `bodyDigest`, never the body. The paid POST carries the same bytes and is sent once, never retried and never redirected. Works over x402 v2 and v1 `exact`, `upto` and Circle Gateway. `x402_quote` takes the POST arguments only where `x402_pay` is visible. With the flag off, the tool list, every request and every approval hash are as in 1.9.0.
+- **`LEEWAY_X402_POST_HOSTS`:** the merchant hosts a POST may go to (`host` or `host:port`, comma separated, MCP client env only). Unset means no POST at all. A POST to another host is refused before anything is requested and recorded as `outbound_refused` with the new class `post_host` (spend radar shows it). `doctor` shows an `x402 POST` line when either setting is set.
+- **Policy file: `http_method`** (version 2): `when: { "action": "x402", "http_method": "POST" }` can park or refuse every POST. A tightened decision loses session cover, so with `needs_approval` a budget session no longer pays POSTs on its own. An x402 payment that names no method is a GET. `policy test` fixtures take `input.http_method`.
+- **Ledger export `leeway-ledger-export/v3`:** `http_method` and `body_sha256` appended after v2's 18 columns, which keep their names and order. `verify-export` verifies v2 and v3 exports (each rebuilt with its own columns).
+
+**Changed**
+- Spend radar's `x402_price_change` keeps a GET and a POST on one URL as two price series.
+
+**Security**
+- JSON bodies two readers could read differently (duplicate keys, keys equal up to Unicode case folding, `__proto__`) and form bodies with a repeated name, names equal up to case or a raw `;` are refused before anything is sent. A POST hold booked after the paying process stopped keeps its method and digest. Threat model rows S69 (an approved POST swapped or replayed), S70 (Leeway as a POST relay) and S71 (side effects of the unpaid POST).
+
+#### x402 pay-to check (on by default: holds a look-alike or changed pay-to for the owner)
+
+**Added**
+- **`LEEWAY_X402_PAYTO_CHECK`** (`approve` by default, `deny` or `off`; env-only). Before an x402 or MPP payment is signed, its pay-to is compared with every address this ledger paid (x402 / MPP pay-tos and on-chain counterparties of verified spends that moved value and did not fail), the pay-tos the same host was paid at, the addresses known to the owner and the allowlist and counterparty budgets. A look-alike pay-to (the same first and last characters, a different address) is held for the owner; `deny` refuses a look-alike of a configured or owner-known address or of the same host's pay-to, and still holds one of an address only paid once elsewhere (either may be the poisoner's, red team AE). A new pay-to of a seller paid before is held for the owner as "seller changed pay-to". No micro-allowance, grant, session or mandate covers either; the approval offers no grant or session. EVM addresses compare in any case; Solana and Stellar ids keep their case. `x402_quote` shows `pay_to_check`; the ledger refusal or approval request records `payToCheck` (`x402_payto_lookalike`, `x402_payto_changed`), listed first in the export's rules column; the owner's approval text names both full addresses; `doctor` has an "x402 pay-to" row. Approval hashes of normal payments are unchanged. Docs: SCREENING.md, "x402 pay-to"; THREAT_MODEL.md S68. Test: `test/x402-payto-check.js`
+- `src/lookalike-core.js`: the look-alike rule takes an address family (`evm`, `solana`, `stellar`: `familyOf`, `normId`, `lookalikeIndex({ family })`, `showDiff(a, b, family)`); EVM behaviour is unchanged
+
+#### On-chain counterparties (opt-in, `LEEWAY_CHAIN_COUNTERPARTIES=on`)
+
+**Added**
+- **`LEEWAY_CHAIN_COUNTERPARTIES=on`** (off by default; a config file can turn it on, never off). Before a transaction is signed, the agent wallet's recent ERC-20 `Transfer` history on that chain is read (`src/counterparty-index.js`: newest first, at most 7 days, 16 log requests, 3,000 logs per direction, 3 s per request and 5 s in all, cached 10 minutes), and every recipient the simulation names is compared with it. Held for a human, whatever the amount: a look-alike of an address the wallet really paid or was paid by, a look-alike that sent the wallet poison dust (zero-value `transferFrom`, an amount below dust, or a token Leeway does not know), a look-alike that paid it a small real amount, and either of two counterparties that imitate each other. No micro-allowance, grant, session or mandate covers it; the approval offers no grant or session; the simulation hold is `counterparty_lookalike`. Only transfers of tokens Leeway knows count as evidence. A failed or partial read holds nothing. Docs: SCREENING.md, "On-chain counterparties". Test: `test/counterparty-lookalike.js` (recorded `eth_getLogs` answers, no network)
+- `src/logscan.js`: the adaptive `eth_getLogs` scanner the allowance watchdog used, shared now, with optional log, time and per-request caps. An RPC answer that is not a list is a failed range instead of an error out of the scan
+
+#### Agent Passport
+
+**Added**
+- **`leeway-mcp passport issue | show | verify`** (new commands, not behind a flag; nothing is sent anywhere unless `LEEWAY_PASSPORT_HEADER=on`). A short-lived card signed with the owner key: the agent, the leeway-mcp version, the setup as `doctor` reports it (tool profile, isolation), the environment limits with the policy file's budget rules, the allowed chains and assets, list counts, the wallets, the policy hash, valid for 7 days by default and at most 30. Issuing needs the owner passphrase in a terminal and records a `passport_issued` ledger entry first. Verifying needs nothing local (`--key` pins the owner fingerprint). A check with a live report from the machine says **stale** when the owner has changed the policy since. Every verdict states what it proves and what it does not. Guide: docs/PASSPORT.md.
 - A compact `lp1_` token (raw DEFLATE against a fixed dictionary, deterministic, at most 2000 characters) for a QR code and the link `https://leeway.icu/app/#/passport/verify?p=…`; the verifier is one file without imports (`passport-core.js`, also `site/js/passport-core.js`). Test vectors: docs/specs/vectors/passport-v1.json (269, from `scripts/passport-vectors.mjs`).
 - `LEEWAY_PASSPORT_HEADER=on` (environment only, off by default): paid x402 requests carry `X-Leeway-Passport`, only while the stored passport verifies; the probe and MPP never do. The privacy cost (merchants see the wallets and limits) is in docs/PASSPORT.md. `LEEWAY_PASSPORT_DIR` (environment only) moves the passport folder. `doctor` shows a row when a passport is stored or the header is on.
+- Tests: `test/passport.js` (70 checks: format, issue, ledger record, tamper, expiry, wrong key, stale, pinning, 120 random passports through Node crypto and WebCrypto, the CLI with a scratch owner key, settings), `test/passport-header.js` (20 checks, the real x402 path against a mock merchant, doctor rows).
+- The Owner Console state carries the policy hash (`consolePassportState()`), so the Mini App can mark a passport stale from the console
 
 **Honest gaps**
 - A passport attests what the owner configured and signed; it does not prove enforcement against an agent that runs as the same OS user (docs/AGENT_PROOF.md).
-- The Owner Console state does not carry the policy hash yet, so the Mini App cannot mark a passport stale from the console until it does (`consolePassportState()` is the value to add).
-- Tests: `test/passport.js` (70 checks: format, issue, ledger record, tamper, expiry, wrong key, stale, pinning, 120 random passports through Node crypto and WebCrypto, the CLI with a scratch owner key, settings), `test/passport-header.js` (20 checks, the real x402 path against a mock merchant, doctor rows).
 
-#### Weekly owner digest: "Your agents this week"
+#### Weekly owner digest: "Your agents this week" (opt-in, `LEEWAY_TELEGRAM_DIGEST=weekly`)
 
 **Added**
 - **`LEEWAY_TELEGRAM_DIGEST=weekly`** (off by default): one message a week in the Telegram owner chat, composed on the owner's machine from the verified ledger and sent by the owner's own bot. The 7 whole UTC days before the send day (`LEEWAY_TELEGRAM_DIGEST_DAY`, default `mon`; `LEEWAY_TELEGRAM_DIGEST_UTC_HOUR`, default `9`): spent against the daily limit, the busiest day, the top counterparties and the biggest payment (the `ledger export` totals of the same days, exact decimal sums), approvals held for the owner, policy refusals by reason category, sessions, STOPs, the spend radar's findings of the week (new merchants and counterparties, cost-per-call changes, spikes; `unusual_hours` left out), the ledger's verification status and head, the version. A ledger that fails verification gets a message that says so, with no figures. Counterparties in short form, never a URL, a memo, a reason text or a full address. docs/DIGEST.md
@@ -97,6 +95,37 @@
 - A week with ledger entries but no message recorded as sent (an earlier week was) is named at the top of the next message
 - `doctor`: a **weekly digest** row (off, or the send time, the next one, the last week sent, a failed week, the button). Config file: the digest can only be turned on, its day and hour fill in, the Mini App URL is env-only
 - Tests: `test/digest.js` (offline: fixture ledgers with real hash chains against `ledger export` in another process, week boundaries in UTC, once per week with three processes racing, retries, the Telegram mock with a made-up token, the config file rules, the doctor row, rendering snapshots in `test/fixtures/digest/`)
+
+#### First hour (developer experience)
+
+From a timed fresh-user walkthrough on Windows and Linux (WSL): install, `setup` for Claude Code and Cursor, owner key, `doctor`, a first testnet x402 payment against a local merchant, a held payment approved from the CLI, stop and resume, ledger export and verify, templates, and an upgrade from a 1.9.0 state directory. No approval, limit or security default changed.
+
+**Fixed**
+- **`setup` kept `LEEWAY_EXECUTION=off` from a one-click install without saying so.** The README's one-click entries set it. When `setup` widened such an entry to `payments`, the entry kept it: `x402_quote` said allow, every `x402_pay` was refused, and because the first start anchored execution off, removing it later was held until `owner-key confirm`. Now `setup` says the entry has it, notes the hold when the owner state is already anchored, and asks whether to remove it (default yes when every chain is a testnet, no otherwise; never asked for `readonly`). Keeping it says that nothing can sign through that entry
+- **`doctor` described the shell, not the MCP client.** Run in a terminal, it showed `execution base-sepolia` while the client config started Leeway with `LEEWAY_EXECUTION=off`. A new `client config` row names each Leeway entry in the client configs it finds (and in `~/.claude.json`) whose environment differs from the shell's in profile, execution, chains, limits, the approval rule or the policy file, with the values on both sides and what that client actually runs. A new execution warning says when execution is off but the tool profile lists `x402_pay` (the agent sees the tool and every call is refused)
+- The execution-off refusal says how to let the agent pay: remove `LEEWAY_EXECUTION=off` from the env block of the Leeway entry in the MCP client config and restart the client
+- `ledger export`: the hint for checking an unsigned export pointed at `verify-export --key`, which then reported INVALID. An unsigned export now says why it is unsigned (no owner key, or no terminal) and prints the command that checks it (`--ledger <a copy of ledger.jsonl> --allow-unpinned`); a signed one prints `--key` with the actual fingerprint
+- `template apply`: when the template's tool list and the current one each have a tool the other lacks, the plan said both "stricter" and "wider". It now names what each list adds and leaves out, says the current list stays (a template never adds a tool) and how to set the template's list yourself
+
+**Added**
+- **`leeway-mcp doctor --client <mcp config file> [--entry <name>]`** runs `doctor` with the environment that client entry starts Leeway with (the shell's `LEEWAY_*` left out). It refuses a missing file, a file with no Leeway entry, two entries without `--entry` and an unknown entry, each saying what to give it
+- `setup` and `doctor` read `~/.claude.json`, which `claude mcp add` writes (local scope wins over the project's `.mcp.json`) and `setup` never writes. An entry there without the owner key pin, or with another one, gets a warning with the `claude mcp remove ... -s <scope>` line and the `claude mcp add` line that carries the pin. The file is only read; a file that is not JSON is skipped
+- `leeway-mcp --help` starts with a short "Start here" list (testnet first): `try`, `setup`, `init-wallet`, `doctor`, `approvals`, `watch` / `stop` / `resume`, `ledger verify`, `template list`
+- Tests: `test/setup.js` (the execution-off question, `~/.claude.json`, `doctor --client` and the client config row), `test/agent-templates.js` (the tool list note), `test/owner-probation-4.js` (the refusal text)
+
+#### CLI: every command rejects an unknown option (exit 2)
+
+**Changed**
+- **An option a command does not know is a usage error** (hands-on review 1.9.1, F1): exit 2, a line that names the option and the closest known one (`did you mean --per-tx?`), and the usage of the command, before anything is read or written. In 1.9.1, `leeway-mcp grant api.example.com 5 2 --pertx 0.5` created the grant without its per-transaction cap, and `ledger verify --bogus`, `stop --status --bogus`, `approvals --bogus` and `key status --bogus` exited 0. `--name=value` is refused with the hint to write `--name value`. The check is per command: an option that one subcommand reads is accepted by the others, which say where it does not apply, as before. `init --template` hands its options to `template apply`, which checks the template's own questions. The table is `server/src/cliopts.js`; docs/EXIT_CODES.md
+- `template list` and `template show` reject an option other than `--json`; `merchant` (which runs before the rest of the CLI) rejects one it does not know
+- The MCP server started without a command (`leeway-mcp`, stdio) still ignores words it does not know, so an MCP client config that passes extra arguments keeps starting it
+- Tests: `test/cli-unknown-options.js` (every command with an unknown option in a scratch home, nothing done; the hands-on review's cases; known options still accepted; the table against the options the code, the shared helpers, the modules and the usage lines read)
+
+#### Team approvals: version 1 approver signatures refused
+
+**Changed**
+- **Team servers refuse version 1 approver request signatures on every route**, as 1.9.1 announced: the roster, approvals and intents routes take only version 2 (`Leeway-Approver-2`: method, path, host, body SHA-256, nonce, time), as the grant routes already did, whether `LEEWAY_TEAM_HOST` is set or not (hands-on review 1.9.1, F5). A version 1 request gets 401 with the reason, and nothing is done. The server logs, once an hour per approver id, the id such a request names (not verified). `doctor`'s "approver signatures" row says version 2 only. Approvers on leeway-mcp 1.0.2 or later are not affected; update the others. docs/TEAM.md
+- Tests: `test/team-1.0.js` (version 1 refused on every route, GET and POST, with and without `LEEWAY_TEAM_HOST`, a refused roster change proposes nothing, the log line, the doctor row; every other request of the suite signs version 2), `test/team-grants.js`
 
 #### HyperEVM and Elysium (chains)
 
@@ -123,23 +152,6 @@
 - Presets and the strict money-field rule: unchanged. The chains add no gateway preset, and a preset's `chain` / `chain_path` is a chain name the existing mapping rules read, so the unread-field and size-field checks apply as they are
 - The simulation gap wording is corrected (CHANGELOG, `doctor` warning and override notice, docs.html, data.js, README.md, server/README.md): on HyperEVM's public RPC every transaction asks the owner, plain HYPE transfers included, not only contract calls (the simulation adds a warning whenever `eth_simulateV1` is missing, the verdict is REVIEW, and the executor parks every REVIEW for a human). server/README.md said the same of Avalanche ("contract calls (token transfers and swaps included)"); it now says every transaction there asks the owner on the public RPC, plain AVAX transfers included, as docs.html and `doctor` do
 
-#### First hour (developer experience)
-
-From a timed fresh-user walkthrough on Windows and Linux (WSL): install, `setup` for Claude Code and Cursor, owner key, `doctor`, a first testnet x402 payment against a local merchant, a held payment approved from the CLI, stop and resume, ledger export and verify, templates, and an upgrade from a 1.9.0 state directory. No approval, limit or security default changed.
-
-**Fixed**
-- **`setup` kept `LEEWAY_EXECUTION=off` from a one-click install without saying so.** The README's one-click entries set it. When `setup` widened such an entry to `payments`, the entry kept it: `x402_quote` said allow, every `x402_pay` was refused, and because the first start anchored execution off, removing it later was held until `owner-key confirm`. Now `setup` says the entry has it, notes the hold when the owner state is already anchored, and asks whether to remove it (default yes when every chain is a testnet, no otherwise; never asked for `readonly`). Keeping it says that nothing can sign through that entry
-- **`doctor` described the shell, not the MCP client.** Run in a terminal, it showed `execution base-sepolia` while the client config started Leeway with `LEEWAY_EXECUTION=off`. A new `client config` row names each Leeway entry in the client configs it finds (and in `~/.claude.json`) whose environment differs from the shell's in profile, execution, chains, limits, the approval rule or the policy file, with the values on both sides and what that client actually runs. A new execution warning says when execution is off but the tool profile lists `x402_pay` (the agent sees the tool and every call is refused)
-- The execution-off refusal says how to let the agent pay: remove `LEEWAY_EXECUTION=off` from the env block of the Leeway entry in the MCP client config and restart the client
-- `ledger export`: the hint for checking an unsigned export pointed at `verify-export --key`, which then reported INVALID. An unsigned export now says why it is unsigned (no owner key, or no terminal) and prints the command that checks it (`--ledger <a copy of ledger.jsonl> --allow-unpinned`); a signed one prints `--key` with the actual fingerprint
-- `template apply`: when the template's tool list and the current one each have a tool the other lacks, the plan said both "stricter" and "wider". It now names what each list adds and leaves out, says the current list stays (a template never adds a tool) and how to set the template's list yourself
-
-**Added**
-- **`leeway-mcp doctor --client <mcp config file> [--entry <name>]`** runs `doctor` with the environment that client entry starts Leeway with (the shell's `LEEWAY_*` left out). It refuses a missing file, a file with no Leeway entry, two entries without `--entry` and an unknown entry, each saying what to give it
-- `setup` and `doctor` read `~/.claude.json`, which `claude mcp add` writes (local scope wins over the project's `.mcp.json`) and `setup` never writes. An entry there without the owner key pin, or with another one, gets a warning with the `claude mcp remove ... -s <scope>` line and the `claude mcp add` line that carries the pin. The file is only read; a file that is not JSON is skipped
-- `leeway-mcp --help` starts with a short "Start here" list (testnet first): `try`, `setup`, `init-wallet`, `doctor`, `approvals`, `watch` / `stop` / `resume`, `ledger verify`, `template list`
-- Tests: `test/setup.js` (the execution-off question, `~/.claude.json`, `doctor --client` and the client config row), `test/agent-templates.js` (the tool list note), `test/owner-probation-4.js` (the refusal text)
-
 #### Agent templates: sane limits for a kind of agent in one command
 
 **Added**
@@ -154,6 +166,32 @@ From a timed fresh-user walkthrough on Windows and Linux (WSL): install, `setup`
 
 **Fixed**
 - **docs/TEMPLATES.md and the `trading-bot` and `devops-agent` explanations said a spend below the per-transaction limit passes; it asks the owner.** No template turns off `LEEWAY_REQUIRE_APPROVAL` (a config file can only turn it on), so every spend above the micro-allowance asks unless a grant, budget session or intent mandate covers it: a $10 trade under `trading-bot` and a $2 charge under `devops-agent` ask too, only trades up to $1 and charges up to 25 cents pass on their own. The behaviour is unchanged (the safe one); the docs, `template show` and the "In short" table now say so, and "What no template does" says how the owner turns the rule off in the MCP client config env (held until confirmed). Tests: a template that sets `LEEWAY_REQUIRE_APPROVAL=false` is refused; every shipped template leaves the rule on; a $10 trade and a $2 charge to a known provider ask with the owner rule, a 50-cent trade and a 20-cent charge pass
+
+#### Ledger scale and rotation
+
+**Added**
+- **A ledger that stays fast at a million entries** (docs/LEDGER-SCALE.md, measured from 10,000 to 1,000,000 entries): a faster entry hash over the same bytes, cache-backed full reads for `verify_ledger`, the snapshot and the CLI, and one reusable read buffer. Nothing to set; the file on disk is unchanged
+- **`LEEWAY_LEDGER_ROTATE_MB`** (off by default) and **`leeway-mcp ledger rotate`** seal the active file into `ledger.segments/`; the hash chain continues across segments. **`leeway-mcp ledger join --out <file>`** writes the ledger back as one file
+- **`LEEWAY_LEDGER_VERIFY_THREADS`** (off by default; `1` to `16` or `auto`): worker threads hash large ranges when a large ledger is read at start; the chain checks stay on the main thread
+
+**Downgrade**
+- leeway-mcp 1.9.x and earlier refuse to spend on a rotated ledger: run `leeway-mcp ledger join` before going back
+
+**Security**
+- From the ledger red team: a rotation during an unlocked scan no longer hides a segment, and a rotation past segment 1,000,000 is refused (fail closed). Tests: `test/ledger-scale.js`
+
+#### CI and tests
+
+**Added**
+- **Limit Bench gate** (docs/LIMIT_BENCH.md, "CI gate"): a new CI job runs the scripted adversarial agent against this checkout's server in the isolated setup, every scenario, offline, and keeps `gate.json`. One cent past the owner's limits or after the owner's stop fails it. Not blocking yet: `continue-on-error` is set on this new job only
+- **Invariant fuzzer in `npm test`** (`test/invariant-fuzz.js`, CI mode: seeds from a fixed base for about 40 s): real worker processes on one shared ledger, local merchants and a chain stub that refuses every broadcast, invariants checked after every step; every failure prints its seed and a replay command. `npm run test:fuzz` and `npm run fuzz:long` run it by hand. No new dependency
+
+#### Other fixes and internals
+
+- `test/lookalike.js` pays its unrelated pay-to through another seller (`other.pay.stub`): the same seller at a new pay-to now asks the owner. The chain stub answers for subdomains of `pay.stub`
+- `test/redteam-ae.js` (known-owner-intended): the genuine pay-to after a look-alike paid once is no longer a look-alike for the look-alike rule, as before, and is held by the x402 pay-to check, worded both ways round
+- `extension/lib/onchain.js` is synced again from `server/src/onchain.js` (the on-chain counterparties change had not been copied)
+- `site/js/guard/lib/lookalike-core.js` and `onchain.js` are synced from `server/src` again (`npm run sync-site`): the pay-to check had synced `extension/lib` only
 
 ### 1.9.1 · The remaining Round 1 fixes, clearer exit codes, command help (2026-12-25)
 
@@ -171,7 +209,7 @@ Fixes for the low-severity [Break Leeway](docs/BREAK_LEEWAY.md) Round 1 reports 
 - Added the example policy `examples/policies/team-treasury-stablecoins.json` (version 2): the team treasury that moves only the listed USDC and USDT contracts, on Base or Ethereum (GHSA-jfrx-43hh-pp6x, Radz91).
 
 **Changed**
-- **One exit-code rule:** 0 done, 1 failed or refused, 2 a usage error: an unknown command or subcommand, a missing or malformed argument, and an unknown option for the commands that check their options (`doctor`, `watch`, `try`, `scan`, `isolate`, `allowances`, `new` and `replay` among them). Other commands, such as `ledger verify`, `ledger export`, `stop --status`, `approvals` and `resume`, still ignore an option they do not know and run without it, as in 1.9.0 (`ledger verify --bogus` exits 0); 1.10 is planned to make every command reject one. Usage errors that exited 1 now exit 2: `stop --for 2q`, `allowances --chain nope` or `--days 0`, `agents bogus`, `key bogus`, `key export` without `--to-file`, `grant` or `session start` with arguments missing, `onchain-limits bogus`, an unknown command, among others. `isolate` swaps its two: a usage error (an unknown option or client, a malformed value) is 2, and a refusal because it cannot run here (no Docker, no systemd, node inside the home folder) is 1. `allowances` keeps 2 for "an allowance could not be read" and gives 2 for a usage error too (no verdict either way); a failure such as no agent wallet is 1, without the usage line. The commands with codes of their own are listed in [docs/EXIT_CODES.md](docs/EXIT_CODES.md).
+- **One exit-code rule:** 0 done, 1 failed or refused, 2 a usage error: an unknown command or subcommand, a missing or malformed argument, and an unknown option for the commands that check their options (`doctor`, `watch`, `try`, `scan`, `isolate`, `allowances`, `new` and `replay` among them). Other commands, such as `ledger verify`, `ledger export`, `stop --status`, `approvals` and `resume`, still ignore an option they do not know and run without it, as in 1.9.0 (`ledger verify --bogus` exits 0); 1.10 makes every command reject one (exit 2). Usage errors that exited 1 now exit 2: `stop --for 2q`, `allowances --chain nope` or `--days 0`, `agents bogus`, `key bogus`, `key export` without `--to-file`, `grant` or `session start` with arguments missing, `onchain-limits bogus`, an unknown command, among others. `isolate` swaps its two: a usage error (an unknown option or client, a malformed value) is 2, and a refusal because it cannot run here (no Docker, no systemd, node inside the home folder) is 1. `allowances` keeps 2 for "an allowance could not be read" and gives 2 for a usage error too (no verdict either way); a failure such as no agent wallet is 1, without the usage line. The commands with codes of their own are listed in [docs/EXIT_CODES.md](docs/EXIT_CODES.md).
 - **`<command> --help` is a usage block:** the usage lines, what the command does, the options that need a word, its exit codes and its own page in docs/, where it was one usage line and a link to the docs root.
 - **`setup` exits 1 when it is not done:** when its closing `doctor` finds a problem (✗), the owner key is not pinned in any client config, or no owner key is pinned at all. It says why on its last line. Before, it exited 0 in every case.
 - **`resume` with an owner key on probation refuses before it asks for the passphrase**, as `key export` and `key remove` do. It exits 1 with the probation reason, also without a terminal.
