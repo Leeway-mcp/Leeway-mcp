@@ -119,7 +119,7 @@ export function mount(root, ctx) {
     // hero: one verdict for the wallet
     const hero = card({ tone: s.tone === 'ok' ? 'gold' : '', attrs: { class: `scr-allowances__hero is-${s.headline}` } },
       h('div.scr-allowances__herotop', null,
-        h('span.lw-mono.scr-allowances__case', { text: st.target.owner ? short(st.target.owner) : st.target.label || '' }),
+        h('span.lw-data.scr-allowances__case', { text: st.target.owner ? short(st.target.owner) : st.target.label || '' }),
         badge(`${s.chainsDone}/${s.chainsTotal} chains`, s.loading ? 'gold' : s.failed.length ? 'hold' : 'mute')),
       h('p.scr-allowances__verdict', { text: s.title }),
       s.lede ? h('p.scr-allowances__lede', { text: s.lede }) : null,
@@ -209,7 +209,7 @@ export function mount(root, ctx) {
     const body = h('div.scr-allowances__sheet', null,
       h('div.scr-allowances__sheethead', null, badge(v.label, v.tone), h('span.lw-mono', { text: `${r.chainName} · ${rowLines(r).kind}` })),
       h('ul.scr-allowances__reasons', null, ...r.reasons.map((x) => h(`li.is-${x.severity}`, null, ico(x.severity === 'critical' || x.severity === 'high' ? 'warn' : 'dot'), h('span', { text: x.text })))),
-      h('dl.scr-allowances__facts', null, ...facts.flatMap(([k, val, addr]) => [h('dt', { text: k }), h('dd', null, h('span', { text: val }), addr ? h('span.lw-mono.scr-allowances__addr', { text: addr }) : null)])),
+      h('dl.scr-allowances__facts', null, ...facts.flatMap(([k, val, addr]) => [h('dt', { text: k }), h('dd', null, h('span', { text: val }), addr ? h('span.lw-data.scr-allowances__addr', { text: addr }) : null)])),
       revokeBlock(r),
       explorer ? button({ text: 'Spender on the explorer', kind: 'ghost', size: 'm', icon: 'ext', block: true, onClick: () => ctx.tg.openLink(`${explorer}/address/${r.spender.address}`) }) : null);
     ctx.ui.sheet({ title: r.kind === 'nft' ? r.token.symbol : `${r.token.symbol} approval`, body });
@@ -224,7 +224,7 @@ export function mount(root, ctx) {
       h('p.lw-mono.scr-allowances__lbl', { text: 'The revoke transaction' }),
       h('p.scr-allowances__call', { text: describe(r.verify.decoded) }),
       h('p.scr-allowances__checked', null, ico('ok'), h('span', { text: 'Read back in your browser: this call only removes the approval. It moves no tokens and grants nothing.' })),
-      h('dl.scr-allowances__tx', null, h('dt', { text: 'To' }), h('dd.lw-mono', { text: tx.to }), h('dt', { text: 'Data' }), h('dd.lw-mono.scr-allowances__data', { text: tx.data }), h('dt', { text: 'Value' }), h('dd.lw-mono', { text: '0' }), h('dt', { text: 'Chain id' }), h('dd.lw-mono', { text: String(tx.chainId) })),
+      h('dl.scr-allowances__tx', null, h('dt', { text: 'To' }), h('dd.lw-data', { text: tx.to }), h('dt', { text: 'Data' }), h('dd.lw-data.scr-allowances__data', { text: tx.data }), h('dt', { text: 'Value' }), h('dd.lw-data', { text: '0' }), h('dt', { text: 'Chain id' }), h('dd.lw-data', { text: String(tx.chainId) })),
       h('div.scr-allowances__acts', null,
         owner ? button({ text: 'Revoke in my wallet', kind: 'primary', icon: 'send', block: true, onClick: () => openWallet(owner, [tx], `${r.token.symbol} on ${r.chainName}`) }) : null,
         button({ text: 'Copy transaction', kind: 'secondary', size: 'm', icon: 'copy', block: true, onClick: () => copy(JSON.stringify({ chainId: tx.chainId, to: tx.to, data: tx.data, value: '0x0' }), 'Transaction copied') }),
@@ -272,7 +272,7 @@ export function mount(root, ctx) {
         for (let i = 0; i < g.txs.length; i += MAX_BATCH) parts.push(g.txs.slice(i, i + MAX_BATCH));
         return card({},
           h('div.scr-allowances__sheethead', null, h('b', { text: g.chainName }), h('span.lw-mono', { text: `${g.rows.length} approval${g.rows.length === 1 ? '' : 's'} · ${g.txs.length} transaction${g.txs.length === 1 ? '' : 's'}` })),
-          h('ul.scr-allowances__batch', null, ...g.txs.map((t) => h('li', null, h('span.lw-mono.scr-allowances__case', { text: describe(t.decoded) }), h('span', { text: ` on ${short(t.to)}` })))),
+          h('ul.scr-allowances__batch', null, ...g.txs.map((t) => h('li', null, h('span.lw-data.scr-allowances__case', { text: describe(t.decoded) }), h('span', { text: ` on ${short(t.to)}` })))),
           ...parts.map((p, i) => button({ text: parts.length > 1 ? `Revoke part ${i + 1} of ${parts.length} in my wallet` : `Revoke on ${g.chainName} in my wallet`, kind: 'danger', block: true, icon: 'send', onClick: () => openWallet(owner, p, `${g.rows.length} on ${g.chainName}`) })));
       }));
     ctx.ui.sheet({ title: `Revoke ${m.danger.length} dangerous`, body });

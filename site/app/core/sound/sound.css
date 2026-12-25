@@ -117,3 +117,14 @@ body[data-screen="play"] .lw-sound-fab { opacity: .7; }
   .lw-sound-sheet__panel, .lw-sound-sheet__scrim, .lw-sound-switch__knob { transition-duration: 1ms; }
   .lw-sound-mood.is-playing .lw-sound-mood__eq { animation: none; }
 }
+
+/* ── design pass (MIGRATION.md, integrated) ── the group heads in the label voice; switches and the chosen mood flat;
+   the mute button square-ish like the other icon buttons. */
+.lw-sound-grp__h { font: 500 12px/1.2 var(--lw-sans); letter-spacing: .005em; text-transform: none; color: var(--lw-mute); }
+.lw-sound-mute { border-radius: var(--lw-r-m); }
+.lw-sound-fab .lw-sound-mute { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lw-surface-2); }
+.lw-sound-mood.is-on { background: var(--lw-surface-3); border-color: var(--lw-line-3); }
+.lw-sound-range::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--lw-fg-2) 0 var(--v), var(--lw-surface-3) var(--v) 100%); }
+.lw-sound-range::-moz-range-progress { background: var(--lw-fg-2); }
+.lw-sound-range::-webkit-slider-thumb { background: var(--lw-fg); box-shadow: none; }
+.lw-sound-range::-moz-range-thumb { background: var(--lw-fg); box-shadow: none; }

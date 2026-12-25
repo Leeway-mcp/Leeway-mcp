@@ -1,2 +1,3 @@
 /* More hub */
-.scr-more .scr-more__v { color: var(--lw-ember); font-size: 10.5px; white-space: nowrap; }
+.scr-more .scr-more__v { color: var(--lw-ember); font-size: 13px; white-space: nowrap; }
+.scr-more .lw-row__ico .lw-sail { width: 18px; height: 18px; }

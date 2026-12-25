@@ -1,5 +1,5 @@
 // Check before you pay: the share card, drawn on a canvas (1080 x 1350) from the verdict the API gave. -> PNG Blob or null.
-const COLORS = { ok: '#4fe0a0', careful: '#f2c14e', stop: '#ff6b4a' };
+const COLORS = { ok: '#3ddc97', careful: '#f5a524', stop: '#ff5d5d' };
 
 export async function drawShareCard(r, s, w) {
   if (typeof document === 'undefined') return null;

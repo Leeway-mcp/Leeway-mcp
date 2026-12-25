@@ -3,7 +3,7 @@
   --isl-gold-hi: var(--lw-gold-hi, #fff2c4); --isl-gold: var(--lw-gold, #e7b94f); --isl-gold-lo: var(--lw-gold-lo, #8a5a17);
   --isl-grad: linear-gradient(135deg, var(--isl-gold-hi), var(--isl-gold) 45%, var(--isl-gold-lo));
   --isl-fg: var(--lw-fg, #f4f1ea); --isl-fg2: var(--lw-fg-2, rgba(244, 241, 234, .78)); --isl-mute: var(--lw-mute, rgba(244, 241, 234, .55));
-  --isl-ok: var(--lw-ok, #4fe0a0); --isl-hold: var(--lw-hold, #f2c14e); --isl-no: var(--lw-no, #ff6b4a); --isl-fire: var(--lw-ember, #ff8a3d);
+  --isl-ok: var(--lw-ok, #3ddc97); --isl-hold: var(--lw-hold, #f5a524); --isl-no: var(--lw-no, #ff5d5d); --isl-fire: var(--lw-ember, #ff8a3d);
   --isl-line: var(--lw-line, rgba(255, 255, 255, .08)); --isl-line-gold: var(--lw-line-gold, rgba(231, 185, 79, .32));
   --isl-sans: var(--lw-sans, "Instrument Sans", system-ui, sans-serif); --isl-serif: var(--lw-serif, "Instrument Serif", Georgia, serif); --isl-mono: var(--lw-mono, "JetBrains Mono", ui-monospace, monospace);
   --isl-pad: var(--lw-pad, 20px);
@@ -60,9 +60,9 @@
 .scr-island .isl-pin::before { content: ""; position: absolute; inset: -8px -6px; } /* a 44 px tap target round a small label */
 .scr-island .isl-pin__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--isl-gold); box-shadow: 0 0 8px var(--isl-gold); }
 .scr-island .isl-pin__b { font: 600 10px/1 var(--isl-mono); padding: 3px 5px; border-radius: 6px; background: rgba(231, 185, 79, .16); color: var(--isl-gold-hi); }
-.scr-island .isl-pin__b.is-hold { background: rgba(242, 193, 78, .2); color: var(--isl-hold); }
-.scr-island .isl-pin__b.is-ok { background: rgba(79, 224, 160, .15); color: var(--isl-ok); }
-.scr-island .isl-pin__b.is-no { background: rgba(255, 107, 74, .18); color: var(--isl-no); }
+.scr-island .isl-pin__b.is-hold { background: rgba(245, 165, 36, .2); color: var(--isl-hold); }
+.scr-island .isl-pin__b.is-ok { background: rgba(61, 220, 151, .15); color: var(--isl-ok); }
+.scr-island .isl-pin__b.is-no { background: rgba(255, 93, 93, .18); color: var(--isl-no); }
 .scr-island .isl-pin.is-gate .isl-pin__dot { background: var(--isl-mute); box-shadow: none; }
 .scr-island .isl-pin.is-on { background: rgba(40, 30, 12, .8); border-color: var(--isl-gold); box-shadow: 0 0 0 3px rgba(231, 185, 79, .18), 0 8px 24px rgba(0, 0, 0, .45); }
 .scr-island .isl-pin.is-hidden { opacity: 0; pointer-events: none; }
@@ -163,3 +163,17 @@
 /* as Home's hero (mountHero): a shorter sea, Home's header and cards follow */
 .scr-island.is-hero { background: transparent; }
 .scr-island.is-hero .isl-hero { height: clamp(360px, 54svh, 520px); min-height: 360px; }
+
+/* ── design pass (MIGRATION.md, integrated) ── the sea and the light stay the illustration; what sits on it follows
+   the system: chips and kickers in the label voice, square-ish chips, no glowing dots, the windows flat surface-1
+   panels without blur, the gold button flat. */
+.scr-island .isl-chip { border-radius: var(--lw-r-s); font: 500 12px/1 var(--lw-sans); letter-spacing: .005em; text-transform: none; -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(10, 12, 22, .78); }
+.scr-island .isl-chip i { box-shadow: none; animation: none; }
+.scr-island .isl-kicker, .scr-island .isl-win__k { font: 500 12px/1.2 var(--lw-sans); letter-spacing: .005em; text-transform: none; color: var(--lw-mute); }
+.scr-island .isl-h1 em, .scr-island .isl-h2 em, .scr-island .isl-win__h em { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: var(--lw-fg-2); }
+.scr-island .isl-pin { border-radius: var(--lw-r-s); -webkit-backdrop-filter: none; backdrop-filter: none; background: rgba(12, 12, 20, .82); }
+.scr-island .isl-pin__dot { box-shadow: none; }
+.scr-island .isl-pin.is-on { box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }
+.scr-island .isl-pin:active { transform: scale(.97); transition: transform 120ms var(--lw-ease-out); }
+.scr-island .isl-win { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--lw-surface-1); border-radius: var(--lw-r-l) var(--lw-r-l) 0 0; }
+.scr-island .isl-btn--gold { background: var(--lw-gold-btn); box-shadow: none; }

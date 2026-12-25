@@ -3,38 +3,33 @@
 :root { --ink: var(--lw-ink); --tabs-h: var(--lw-tabs-h); }
 html, body { background: var(--lw-ink); }
 
-/* a screen sliding over another (push / pop): the ambient backdrop painted into both, a shadow on the top one */
-.screen.is-moving { background:
-  radial-gradient(520px 420px at 78% -6%, rgba(231, 185, 79, .14), transparent 70%),
-  radial-gradient(560px 520px at -10% 40%, rgba(40, 46, 110, .32), transparent 70%), var(--lw-ink); }
-.screen.is-moving.is-top { box-shadow: -24px 0 48px -12px rgba(0, 0, 0, .75); }
+/* a screen sliding over another (push / pop): the page ink painted into both, a shadow on the top one */
+.screen.is-moving { background: var(--lw-ink); }
+.screen.is-moving.is-top { box-shadow: -16px 0 40px -12px rgba(0, 0, 0, .8); }
 .screen:focus { outline: none; }
 
-/* ── tab bar ── */
-.lw-tabs { position: absolute; left: 0; right: 0; bottom: 0; z-index: 20; padding: 0 calc(12px + var(--lw-sar)) calc(var(--lw-sab) + 10px) calc(12px + var(--lw-sal)); pointer-events: none; }
-.lw-tabs::before { content: ""; position: absolute; inset: -34px 0 0; background: linear-gradient(180deg, transparent, rgba(7, 7, 11, .94) 55%); pointer-events: none; }
-.lw-tabs__rail { position: relative; display: grid; grid-template-columns: repeat(var(--n, 5), 1fr); height: var(--lw-tabs-h); padding: 6px; border-radius: 24px; pointer-events: auto;
-  background: var(--lw-glass-solid); border: 1px solid var(--lw-line-2); box-shadow: var(--lw-shadow-1), var(--lw-glass-edge);
-  -webkit-backdrop-filter: var(--lw-glass-blur); backdrop-filter: var(--lw-glass-blur); }
-.lw-tabs__ind { position: absolute; top: 6px; left: 6px; bottom: 6px; width: calc((100% - 12px) / var(--n, 5)); border-radius: 18px;
-  background: linear-gradient(180deg, rgba(231, 185, 79, .17), rgba(231, 185, 79, .05)); border: 1px solid rgba(231, 185, 79, .3);
-  box-shadow: 0 0 24px -6px rgba(231, 185, 79, .38); transform-origin: 50% 50%; will-change: transform; transition: background .4s, border-color .4s, box-shadow .4s; }
-.lw-tab { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; border-radius: 18px; color: var(--lw-mute); transition: color .3s var(--lw-ease-out); }
-.lw-tab .lw-ico { width: 22px; height: 22px; transition: transform .45s var(--lw-ease-spring); }
-.lw-tab__t { font-size: 10.5px; font-weight: 600; letter-spacing: .01em; white-space: nowrap; }
-.lw-tab[aria-selected="true"] { color: var(--lw-gold-hi); }
-.lw-tab[aria-selected="true"] .lw-ico { transform: translateY(-1px) scale(1.06); }
-.lw-tab:active .lw-ico { transform: scale(.86); }
-.lw-tab__badge { position: absolute; top: 4px; left: calc(50% + 6px); min-width: 17px; height: 17px; padding: 0 5px; border-radius: 9px; background: var(--lw-no); color: #fff; font: 700 10px/17px var(--lw-sans); text-align: center; box-shadow: 0 0 0 2px var(--lw-ink-3); }
+/* ── tab bar: docked glass, a hairline on top; the lit tab gets the limit line (a 2px gold rule) above its icon ── */
+.lw-tabs { position: absolute; left: 0; right: 0; bottom: 0; z-index: 20; padding: 0 var(--lw-sar) var(--lw-sab) var(--lw-sal); pointer-events: none;
+  background: var(--lw-glass-solid); -webkit-backdrop-filter: var(--lw-glass-blur); backdrop-filter: var(--lw-glass-blur); box-shadow: inset 0 1px 0 var(--lw-line); }
+.lw-tabs__rail { position: relative; display: grid; grid-template-columns: repeat(var(--n, 5), 1fr); height: var(--lw-tabs-h); padding: 0 6px; pointer-events: auto; }
+.lw-tabs__ind { position: absolute; top: 0; left: 6px; width: calc((100% - 12px) / var(--n, 5)); height: 2px; pointer-events: none; will-change: transform; }
+.lw-tabs__ind::before { content: ""; position: absolute; top: 0; left: 50%; width: 24px; margin-left: -12px; height: 2px; border-radius: 0 0 2px 2px; background: var(--lw-gold); }
+.lw-tab { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 0; color: var(--lw-mute-2); transition: color var(--lw-t-fast) ease; }
+.lw-tab .lw-ico { width: 22px; height: 22px; stroke-width: 1.6; }
+.lw-tab__t { font-size: 11px; font-weight: 600; letter-spacing: .005em; white-space: nowrap; }
+.lw-tab[aria-selected="true"] { color: var(--lw-fg); }
+.lw-tab[aria-selected="true"] .lw-ico { color: var(--lw-gold); }
+.lw-tab:active .lw-ico { transform: scale(.92); }
+.lw-tab__badge { position: absolute; top: 6px; left: calc(50% + 5px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--lw-no); color: #fff; font: 700 10px/16px var(--lw-sans); text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--lw-ink); }
 /* burns keep their ember even inside the shell */
-body[data-screen="burns"] .lw-tabs__ind { background: linear-gradient(180deg, rgba(255, 140, 60, .2), rgba(255, 120, 40, .06)); border-color: rgba(255, 150, 70, .35); box-shadow: 0 0 24px -6px rgba(255, 120, 40, .5); }
+body[data-screen="burns"] .lw-tabs__ind::before { background: var(--lw-ember); }
 body[data-screen="burns"] .ambient__glow { opacity: .55; transition: opacity .6s; }
 
 /* ── main button stand-in (outside Telegram; inside, Telegram draws its own) ── */
-.lw-mainbtn-host { position: absolute; left: 0; right: 0; bottom: calc(var(--lw-sab) + var(--lw-tabs-h) + 18px); z-index: 19; padding: 0 calc(16px + var(--lw-sar)) 0 calc(16px + var(--lw-sal)); pointer-events: none; }
-.lw-mainbtn { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 54px; border-radius: 16px; pointer-events: auto;
-  background: var(--lw-gold-grad); color: var(--lw-gold-ink); font-weight: 700; font-size: 16px; letter-spacing: -.01em; box-shadow: var(--lw-glow-gold), inset 0 1px 0 rgba(255, 255, 255, .45);
-  transition: transform var(--lw-t-fast) var(--lw-ease-out); }
+.lw-mainbtn-host { position: absolute; left: 0; right: 0; bottom: calc(var(--lw-sab) + var(--lw-tabs-h) + 12px); z-index: 19; padding: 0 calc(16px + var(--lw-sar)) 0 calc(16px + var(--lw-sal)); pointer-events: none; }
+.lw-mainbtn { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 52px; border-radius: var(--lw-r-m); pointer-events: auto;
+  background: var(--lw-gold-btn); color: var(--lw-gold-ink); font-weight: 600; font-size: 16px; letter-spacing: -.01em; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 10px 24px -12px rgba(0, 0, 0, .9);
+  transition: transform var(--lw-t-press) var(--lw-ease-out); }
 .lw-mainbtn:active { transform: scale(.97); }
 body.has-mainbtn .screen { padding-bottom: calc(var(--lw-sab) + var(--lw-tabs-h) + 100px); }
 
@@ -55,9 +50,10 @@ body.has-mainbtn .lw-toasts { bottom: calc(var(--lw-sab) + var(--lw-tabs-h) + 92
 .has-native-back .lw-head__back { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .lw-tab .lw-ico, .lw-mainbtn, .lw-tabs__ind { transition: none; }
+  .lw-tab, .lw-mainbtn, .lw-tabs__ind { transition: none; }
 }
 
-/* the local demo's tag (shell/demo.js, ?demo=1 on loopback only) */
-.lw-demo-tag { position: fixed; z-index: 90; left: 50%; top: calc(var(--lw-sat, 0px) + 4px); transform: translateX(-50%); margin: 0; padding: 4px 10px; border-radius: 99px;
-  font: 600 9.5px/1 ui-monospace, Menlo, monospace; letter-spacing: .12em; text-transform: uppercase; color: #1a1205; background: #e7b94f; opacity: .9; pointer-events: none; white-space: nowrap; }
+/* the local demo's tag (shell/demo.js, ?demo=1 on loopback only): a thin ribbon docked on the tab bar, part of the
+   chrome, so it never sits on a header or a card */
+.lw-demo-tag { position: fixed; z-index: 21; left: 50%; width: 100%; max-width: 460px; bottom: calc(var(--lw-sab, 0px) + var(--lw-tabs-h)); transform: translateX(-50%); margin: 0; padding: 4px 0;
+  font: 600 11px/1 var(--lw-sans); text-align: center; color: var(--lw-hold); background: rgba(20, 16, 8, .92); box-shadow: inset 0 1px 0 rgba(245, 165, 36, .25); pointer-events: none; white-space: nowrap; }

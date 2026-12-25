@@ -3,7 +3,7 @@
 // only when the owner saves or shares it.
 import { usdText, durationText } from './model.js';
 
-const C = { ink: '#07070b', ink3: '#13131c', fg: '#f4f3f7', fg2: '#cbcad4', mute: '#9b9aa8', line: '#ffffff1a', gold: '#e7b94f', goldHi: '#fff2c4', goldLo: '#8a5a17', ok: '#4fe0a0', hold: '#f2c14e', no: '#ff6b4a' };
+const C = { ink: '#07070b', ink3: '#13131c', fg: '#f4f3f7', fg2: '#cbcad4', mute: '#9b9aa8', line: '#ffffff1a', gold: '#e7b94f', goldHi: '#fff2c4', goldLo: '#8a5a17', ok: '#3ddc97', hold: '#f5a524', no: '#ff5d5d' };
 const SANS = '"Instrument Sans", system-ui, sans-serif', SERIF = '"Instrument Serif", Georgia, serif', MONO = '"JetBrains Mono", ui-monospace, monospace';
 
 /** Draws the card on a new canvas (1080 x 1350). `doc`: the document (tests pass a stub). */

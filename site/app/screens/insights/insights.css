@@ -114,3 +114,11 @@
 @media (prefers-reduced-motion: reduce) { .scr-insights .ins-bar { transition: none; } }
 @media (forced-colors: active) { .scr-insights .ins-bar, .scr-insights .ins-rank__fill, .scr-insights .ins-split__seg, .scr-insights .ins-budget__fill { forced-color-adjust: none; } }
 .scr-insights .ins-splitwrap + .ins-note { margin-top: var(--lw-s3); }
+
+/* ── design pass (MIGRATION.md, integrated) ── labels in the label voice; the KPI figures in Instrument Sans ink;
+   the reason tags tinted, sentence case. */
+.scr-insights .ins-table th, .scr-insights .ins-sub { font: 500 12px/1.2 var(--lw-sans); letter-spacing: .005em; text-transform: none; color: var(--lw-mute); }
+.scr-insights .ins-reasons__as { font: 600 12px/1 var(--lw-sans); letter-spacing: .005em; text-transform: none; border: 0; border-radius: var(--lw-r-xs); padding: 4px 7px; background: var(--lw-surface-2); }
+.scr-insights .ins-kpi__v { font-family: var(--lw-sans); font-style: normal; font-weight: 600; letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--lw-fg); font-size: var(--lw-fig-l); }
+.scr-insights .ins-bar.is-on { fill: var(--lw-fg); }
+.scr-insights .ins-foot .lw-serif { color: var(--lw-fg-2); }

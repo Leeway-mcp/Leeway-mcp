@@ -29,7 +29,7 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
     showMain({ text, onClick, busy }) {
       mainBtn.querySelector('.lw-mainbtn__t').textContent = text; mainClick = onClick;
       mainBtn.classList.toggle('is-busy', busy); mainBtn.disabled = busy;
-      if (mainHost.hidden) { mainHost.hidden = false; document.body.classList.add('has-mainbtn'); anim(mainBtn, [{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: EASE.spring }); }
+      if (mainHost.hidden) { mainHost.hidden = false; document.body.classList.add('has-mainbtn'); anim(mainBtn, [{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: EASE.out }); }
     },
     hideMain() { mainClick = null; if (!mainHost.hidden) { mainHost.hidden = true; document.body.classList.remove('has-mainbtn'); } },
   };
@@ -87,8 +87,9 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
     const w = rail.querySelector('.lw-tab').offsetWidth, x = i * w;
     ind.getAnimations().forEach((a) => a.cancel());
     if (indX == null || instant || reduced.matches || !w) { ind.style.transform = `translateX(${x}px)`; indX = x; return; }
-    const from = indX, stretch = 1 + Math.min(0.45, (Math.abs(x - from) / w) * 0.2);
-    ind.animate([{ transform: `translateX(${from}px) scaleX(1)` }, { transform: `translateX(${(from + x) / 2}px) scaleX(${stretch})`, offset: 0.45 }, { transform: `translateX(${x}px) scaleX(1)` }], { duration: 480, easing: EASE.out });
+    const from = indX;
+    // the limit line slides to the new tab: no stretch, no bounce (tabs are switched tens of times a day)
+    ind.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${x}px)` }], { duration: 220, easing: EASE.out });
     ind.style.transform = `translateX(${x}px)`; indX = x;
   }
   addEventListener('resize', () => { indX = null; if (current) lightTab(registry.tabOf(current.id), true); });
@@ -281,7 +282,7 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
   const clearT = (el) => { el.style.opacity = ''; el.style.transform = ''; el.style.zIndex = ''; };
 
   function transition(k, inEl, outEl, from, to) {
-    if (!outEl) return anim(inEl, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 360 });
+    if (!outEl) return anim(inEl, [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220 });
     if (k === 'push' || k === 'pop') {
       const push = k === 'push';
       inEl.style.zIndex = push ? '2' : '1'; outEl.style.zIndex = push ? '1' : '2';
@@ -290,15 +291,15 @@ export function createShell({ registry, tg, session, aliases = new Map(), defaul
       (push ? inEl : outEl).classList.add('is-top');
       const done = () => { for (const e of [inEl, outEl]) e.classList.remove('is-moving', 'is-top'); };
       return Promise.all([
-        anim(inEl, push ? [{ transform: 'translateX(100%)', opacity: 1 }, { transform: 'none', opacity: 1 }] : [{ transform: 'translateX(-24%)', opacity: 0.5 }, { transform: 'none', opacity: 1 }], { duration: 440, easing: 'cubic-bezier(.2,.9,.25,1)' }),
-        anim(outEl, push ? [{ transform: 'none', opacity: 1 }, { transform: 'translateX(-24%)', opacity: 0.5 }] : [{ transform: 'none', opacity: 1 }, { transform: 'translateX(100%)', opacity: 1 }], { duration: push ? 440 : 360, easing: push ? 'cubic-bezier(.2,.9,.25,1)' : EASE.in }),
+        anim(inEl, push ? [{ transform: 'translateX(100%)', opacity: 1 }, { transform: 'none', opacity: 1 }] : [{ transform: 'translateX(-20%)', opacity: 0.6 }, { transform: 'none', opacity: 1 }], { duration: 320, easing: 'cubic-bezier(.32,.72,0,1)' }),
+        anim(outEl, push ? [{ transform: 'none', opacity: 1 }, { transform: 'translateX(-20%)', opacity: 0.6 }] : [{ transform: 'none', opacity: 1 }, { transform: 'translateX(100%)', opacity: 1 }], { duration: push ? 320 : 260, easing: push ? 'cubic-bezier(.32,.72,0,1)' : EASE.in }),
       ]).then(done, done);
     }
     const order = (id) => tabs.findIndex((s) => s.meta.id === registry.tabOf(id));
     const dir = from && order(to.id) < order(from.id) ? -1 : 1;
     return Promise.all([
-      anim(outEl, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${-dir * 18}px) scale(.99)` }], { duration: 190, easing: EASE.in }),
-      anim(inEl, [{ opacity: 0, transform: `translateX(${dir * 28}px)` }, { opacity: 1, transform: 'none' }], { duration: 380, delay: 60 }),
+      anim(outEl, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${-dir * 8}px)` }], { duration: 120, easing: EASE.in }),
+      anim(inEl, [{ opacity: 0, transform: `translateX(${dir * 12}px)` }, { opacity: 1, transform: 'none' }], { duration: 200, delay: 40 }),
     ]);
   }
 

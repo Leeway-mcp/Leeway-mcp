@@ -398,7 +398,10 @@ export function mount(root, ctx = {}, opts = {}) {
   hero.addEventListener('wheel', (e) => { if (!e.ctrlKey || !scene) return; e.preventDefault(); scene.zoom(Math.exp(e.deltaY * 0.004)); }, { passive: false, signal: ac.signal });
 
   /* ---------------- life cycle ---------------- */
-  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => size()) : null;
+  // sized on the next frame: resizing the canvas inside the observer's callback can re-trigger it in the same frame
+  // ("ResizeObserver loop completed with undelivered notifications")
+  let sizeRaf = 0;
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (!sizeRaf) sizeRaf = requestAnimationFrame(() => { sizeRaf = 0; if (alive) size(); }); }) : null;
   ro?.observe(hero);
   if (!ro) addEventListener('resize', size, sig);
   const io = typeof IntersectionObserver === 'function' ? new IntersectionObserver((es) => { heroSeen = es.some((x) => x.isIntersecting); kick(); }, { threshold: 0.05 }) : null;
