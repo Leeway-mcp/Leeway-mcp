@@ -53,7 +53,7 @@ check('default (off): x402 $20 to an off-list host is refused', off.x402OtherHos
 
 const on = run('on', { LEEWAY_ALLOWLIST_PARTIES: 'on' });
 for (const k of Object.keys(CASES)) check(`LEEWAY_ALLOWLIST_PARTIES=on: ${k} is refused`, on[k].d === 'deny', on[k]);
-check('on: the off-list party is named as a party of the spend', ['behindListed', 'x402ListedHost'].every((k) => on[k].why.some((r) => r.startsWith(`${B} is not on the allowlist (a party of this spend; LEEWAY_ALLOWLIST_PARTIES=on)`))), on);
+check('on: the off-list party is named as a party of the spend', ['behindListed', 'x402ListedHost'].every((k) => on[k].why.some((r) => r.startsWith(`${B} is not on the allowlist (a party of this spend: it receives value or a right in it; LEEWAY_ALLOWLIST_PARTIES=on); to allow it, add it to LEEWAY_ALLOWLIST`))), on);
 
 const rule = JSON.stringify({ version: 2, rules: [{ name: 'only-listed-payees', effect: 'deny', when: { counterparty: { not_in: [A, 'api.example.com'] } } }] });
 const pf = run('policy-file', { POLICY: rule });

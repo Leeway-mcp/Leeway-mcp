@@ -46,7 +46,7 @@ import { smtpSecurity } from './smtp.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { ownerConsoleChecks, consoleSecrets } from './ownerconsole/doctor.js';
 import { listIntents } from './intents.js';
-import { ADOPTED_WARNING_RE, evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
+import { ADOPTED_WARNING_RE, flagOn, olderUnenforcedText, evaluateOwnerState, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
 import { ownerTrust, probationEffective, PROBATION_EXECUTION_OFF, trustView } from './ownertrust.js';
 import { setOwnerTrust, onProbation } from './probation.js';
 import { unreadableAnchors } from './anchorstore.js';
@@ -477,9 +477,18 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   if (ignored > 0) warn('counterparty budgets', `${ignored} malformed entr${ignored > 1 ? 'ies' : 'y'} ignored`, 'use name=usd pairs: LEEWAY_COUNTERPARTY_LIMITS="api.example.com=5,0xabc…=20"');
   ok('counterparty budgets', budgets.length ? budgets.map(([k, v]) => `${k} ${usd(v)}`).join(' · ') : 'none (LEEWAY_COUNTERPARTY_LIMITS)');
   ok('allow / deny lists', `${p.allowlist.length} allowed · ${p.denylist.length} denied`);
-  // what the allowlist checks (LEEWAY_ALLOWLIST_PARTIES, 1.11, opt-in): shown when an allowlist is set or the switch is on
-  if (p.allowlistParties) ok('allowlist parties', `LEEWAY_ALLOWLIST_PARTIES=on: the allowlist (and an agent's own) binds every party of a spend, not only its counterparty: the x402 / MPP pay-to, the recipients and granted spenders a simulation traces, every spender of a signed permit, an MCP gateway payee; a swap on Leeway's own route counts as its aggregator. An off-list party is refused when value moves, parked when nothing moves${p.allowlist.length ? '' : ' · LEEWAY_ALLOWLIST is empty: it binds nothing until a list is set (or an agent has its own)'}`);
-  else if (p.allowlist.length) ok('allowlist parties', 'off (LEEWAY_ALLOWLIST_PARTIES): the allowlist checks the counterparty only (the merchant host, the called contract, the payee of a plain transfer of a curated token; a swap as its aggregator). Other parties (an x402 pay-to, a recipient behind a contract, a spender) are checked by the denylist, screening and the counterparty budgets; to bind them too, set LEEWAY_ALLOWLIST_PARTIES=on or add a policy-file rule counterparty not_in [...] (docs/POLICY.md)');
+  // what the allowlist checks (LEEWAY_ALLOWLIST_PARTIES, 1.11, opt-in), in force: the anchored owner state (as a server
+  // started now applies it), not this shell's environment; shown when an allowlist is set or the switch is on anywhere
+  {
+    const ap = allowlistPartiesInForce();
+    const envOn = Boolean(p.allowlistParties);
+    const empty = p.allowlist.length ? '' : ' · LEEWAY_ALLOWLIST is empty: it binds nothing until a list is set (or an agent has its own)';
+    const where = ap.anchored ? 'anchored in the owner state' : ap.unreadable ? 'the owner state could not be read: this shell\'s setting' : 'not anchored yet: this shell\'s setting';
+    if (ap.on) ok('allowlist parties', `in force: on (${where}${ap.anchored && !envOn ? '; this shell does not set LEEWAY_ALLOWLIST_PARTIES, and turning it off needs an owner confirmation' : ''}). ${ALLOWLIST_PARTIES_COVERS}${empty}`);
+    else if (envOn) warn('allowlist parties', `this shell sets LEEWAY_ALLOWLIST_PARTIES=on, but the owner state in force has it off: it applies once a server starts with it (a tightening, applied at once); a server your MCP client starts without it checks the counterparty only${empty}`, 'set LEEWAY_ALLOWLIST_PARTIES=on in the MCP client config env (and leeway.env / firewall.env) and restart them');
+    else if (p.allowlist.length) ok('allowlist parties', `in force: off (LEEWAY_ALLOWLIST_PARTIES): the allowlist checks the counterparty only (the merchant host, the called contract, the payee of a plain transfer of a curated token; a swap on Leeway's own route as kyberswap). The other addresses a spend pays (an x402 pay-to, value a called contract passes on, a spender) are checked by the denylist, screening and the counterparty budgets, not by the allowlist; to bind them too, set LEEWAY_ALLOWLIST_PARTIES=on or add a policy-file rule counterparty not_in [...] (docs/POLICY.md)`);
+    if (ap.olderAt) warn('allowlist parties', olderUnenforcedText(ap.olderAt), 'start this version with LEEWAY_ALLOWLIST_PARTIES=on (it records the state again), and keep older versions off this state folder');
+  }
   // recipient screening (sanctions.js): each list's date, and a warning once ANY list is older than 30 days (a fresh
   // custom list never hides a stale OFAC list)
   const sx = sanctionsStatus();
@@ -1222,6 +1231,28 @@ const csp = (nonce) => `default-src 'self'; script-src 'nonce-${nonce}'; style-s
 let smartAddr = null;
 const scrubText = (s) => redactUrls(scrubRpcUrls(String(s)));
 const scrubOnchain = (o) => (o && typeof o === 'object' ? { ...o, ...(Array.isArray(o.warnings) && { warnings: o.warnings.map(scrubText) }), ...(Array.isArray(o.lines) && { lines: o.lines.map(scrubText) }), ...(typeof o.reason === 'string' && { reason: scrubText(o.reason) }), ...(typeof o.error === 'string' && { error: scrubText(o.error) }) } : o);
+// What LEEWAY_ALLOWLIST_PARTIES binds when on (doctor), as the code does it (policy.js allowlistPartiesOf, onchain.js bind)
+const ALLOWLIST_PARTIES_COVERS = 'The allowlist (and an agent\'s own) binds every address a spend pays or grants a right to, not only its counterparty: an x402 / MPP pay-to; in a simulated transaction every address traced receiving value (value a listed contract passes on included, so list the pools, strategies or receipt tokens a protocol routes through) and every spender granted a right; the recipient of a known bridge call; every spender of a permit the firewall decodes; an MCP gateway payee and the addresses beside it. A swap on Leeway\'s own route binds what leaves the wallet directly while the simulation shows the bought token reaching the wallet at the quoted minimum, else everything traced. An off-list address is refused when value moves, parked when nothing moves; a priced payment within the micro-allowance is exempt';
+// LEEWAY_ALLOWLIST_PARTIES in force: the owner state as a server started now applies it (on probation, bounded), not this
+// shell's environment (doctor and `leeway-mcp dashboard` apply the owner part only). Read at most every 30 s (the dashboard polls)
+let apMemo = null;
+function allowlistPartiesInForce(now = Date.now()) {
+  if (apMemo && now - apMemo.t < 30_000) return apMemo.v;
+  let v;
+  try {
+    const ev = evaluateOwnerState();
+    if (ev.anchoredNow) v = { on: Boolean(policy.allowlistParties), anchored: false };
+    else {
+      const t = ownerTrust({ records: ev.records });
+      const recorded = ev.recorded?.accepted ?? ev.accepted;
+      const enforced = t?.probation && t.shadow ? probationEffective(t, { ...ev, effective: recorded }) : recorded;
+      v = { on: flagOn(enforced?.limits, 'allowlistParties'), anchored: true, ...(ev.olderUnenforced && { olderAt: ev.olderUnenforced }) };
+    }
+  } catch { v = { on: Boolean(policy.allowlistParties), anchored: false, unreadable: true }; }
+  apMemo = { t: now, v };
+  return v;
+}
+
 async function dashboardData(version) {
   const r = report({ days: 30 });
   const v = verifyLedger();
@@ -1246,7 +1277,7 @@ async function dashboardData(version) {
       mode: accountMode, address: account ? (accountMode === 'smart' ? smartAddr : account.address) : null, owner: account && accountMode === 'smart' ? account.address : null,
       execution: execution.enabled, chains: execution.chains.map((c) => ({ name: c, testnet: Boolean(CHAINS[c].testnet) })),
     },
-    policy: { requireApproval: p.requireApproval, allowlist: p.allowlist.length, denylist: p.denylist.length, ...(p.allowlistParties && { allowlistParties: true }) },
+    policy: { requireApproval: p.requireApproval, allowlist: p.allowlist.length, denylist: p.denylist.length, ...(allowlistPartiesInForce().on && { allowlistParties: true }) },
     grants: typeof ledger.listGrants === 'function' ? await ledger.listGrants() : null,
     // x402 budget sessions: active ones plus those that ended, expired or ran out in the last 24 h
     // multi-agent mode: per-agent spend today and over 7 days, and each agent's last actions
@@ -1376,7 +1407,7 @@ h.forEach(function(d,i){var v=num(d.spentUsd),bh=v>0?Math.max(2,v/max*(H-4)):2;s
 if(limit>0){var y=(H-limit/max*(H-4)).toFixed(2);s+='<line class="lim" x1="0" x2="'+W+'" y1="'+y+'" y2="'+y+'"><title>daily limit '+esc(usd(limit))+'</title></line>'}
 return s+'</svg><div class="axis"><span>'+esc(h[0]&&h[0].day)+'</span><span>max '+esc(usd(max))+'</span><span>'+esc(h[n-1]&&h[n-1].day)+'</span></div>'}
 function render(d){var T=d.today,V=d.velocity,L=d.ledger,W=d.wallet,out='';
-out+=card('Today · '+T.day,'<div class="big">'+usd(T.spentUsd)+' <small>of '+usd(T.limitUsd)+'</small></div>'+bar(T.spentUsd,T.limitUsd)+'<div class="kv"><span>remaining</span><span>'+usd(T.remainingUsd)+'</span><span>spends today</span><span>'+T.transactions+'</span><span>per-tx limit</span><span>'+usd(T.perTxLimitUsd)+'</span><span>hard cap</span><span>'+usd(T.hardCapUsd)+'</span><span>micro allowance</span><span>'+usd(T.microAllowanceUsd)+'</span><span>approval rule</span><span>'+(d.policy.requireApproval?'every non-micro spend':'off')+'</span>'+(d.policy.allowlistParties?'<span>allowlist</span><span>every party of a spend</span>':'')+'</div>');
+out+=card('Today · '+T.day,'<div class="big">'+usd(T.spentUsd)+' <small>of '+usd(T.limitUsd)+'</small></div>'+bar(T.spentUsd,T.limitUsd)+'<div class="kv"><span>remaining</span><span>'+usd(T.remainingUsd)+'</span><span>spends today</span><span>'+T.transactions+'</span><span>per-tx limit</span><span>'+usd(T.perTxLimitUsd)+'</span><span>hard cap</span><span>'+usd(T.hardCapUsd)+'</span><span>micro allowance</span><span>'+usd(T.microAllowanceUsd)+'</span><span>approval rule</span><span>'+(d.policy.requireApproval?'every non-micro spend':'off')+'</span>'+(d.policy.allowlistParties?'<span>allowlist parties</span><span>on: every address a spend pays</span>':'')+'</div>');
 out+=card('Velocity · last hour',meter('spends',V.transactions,V.maxTransactions)+meter('micro-payments',V.microPayments,V.maxMicroPayments));
 out+=card('Ledger integrity','<div class="big '+(L.ok?'ok':'bad')+'">'+(L.ok?'intact':'broken')+'</div><div class="kv"><span>entries</span><span>'+L.entries+'</span><span>head</span><span>'+esc(L.head)+'…</span>'+(L.ok?'':'<span>first bad seq</span><span class="bad">'+esc(L.firstBadSeq)+'</span><span>why</span><span class="bad">'+esc(L.error)+'</span>')+'</div><div class="mono dim gap">'+esc(L.file)+'</div>');
 out+=card('Wallet',(W.address?'<div class="mono">'+esc(W.address)+'</div>':'<div class="empty">'+(W.owner?'smart account address unresolved':'no wallet: read-only mode')+'</div>')+'<div class="kv"><span>mode</span><span>'+esc(W.mode)+'</span>'+(W.owner?'<span>owner</span><span>'+esc(short(W.owner))+'</span>':'')+'<span>execution</span><span>'+(W.execution?'on':'off')+'</span></div><p>'+(W.chains.length?W.chains.map(function(c){return '<span class="pill '+(c.testnet?'':'red')+'">'+esc(c.name)+(c.testnet?'':' · mainnet')+'</span>'}).join(' '):'<span class="empty">no chains</span>')+'</p>');

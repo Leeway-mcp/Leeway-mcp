@@ -71,6 +71,14 @@ const corpus = {};
   const f5 = O.fold([a, t5]);
   check('fold: a 1.5.x record (no `knows`) is taken and the switch stays on', f5.ignored.length === 0 && ap(f5) && f5.accepted.limits.dailyLimitUsd === 40);
   corpus['on, then a 1.10 tightening without the field'] = [a, t10];
+  // an older version started while the switch was on (its record keeps it only as this version reads it): said once
+  check('older start: the head an older version recorded while the switch was on is reported (olderUnenforcedAt)', O.olderUnenforcedAt(f10) === t10.at && /does not enforce it/.test(O.olderUnenforcedText(t10.at)), O.olderUnenforcedAt(f10));
+  const again = rec('tightened', f10.acceptedHash, st(40, true), O.KNOWS, { at: '2026-12-25T00:05:00Z' });
+  const fa = O.fold([a, t10, again]);
+  check('older start: once this version records the state again (switch on), it is not reported again', fa.ignored.length === 0 && ap(fa) && O.olderUnenforcedAt(fa) === null, { ignored: fa.ignored.map((x) => x.why), at: O.olderUnenforcedAt(fa) });
+  const aOff = anchorOf(OFF), tOff = rec('tightened', O.fold([aOff]).acceptedHash, st(40, false), LEGACY);
+  check('older start: an older record while the switch was off is not reported (nothing was kept)', O.olderUnenforcedAt(O.fold([aOff, tOff])) === null);
+  check('describe: the "in force" line names the switch when on, and only then', /allowlist parties on/.test(O.describe(ON)) && !/allowlist parties/.test(O.describe(OFF)), [O.describe(ON), O.describe(OFF)]);
   corpus['on, then a 1.5.x tightening without the field'] = [a, t5];
 }
 {

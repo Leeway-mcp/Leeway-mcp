@@ -1,9 +1,11 @@
 // LEEWAY_ALLOWLIST_PARTIES (1.11, opt-in): with it on, LEEWAY_ALLOWLIST (and an agent's own allowlist) binds every party
 // of a spend, not only its counterparty; off (the default) nothing changes. Which party counts, by kind of action
 // (policy.js allowlistPartiesOf, docs/POLICY.md "The allowlist and the parties of a spend"):
-//   x402 / MPP: the pay-to · transfer, contract call, approval: what the simulation traces receiving value from the wallet
-//   and every spender granted a right · revoke (nothing moves): none · permit (firewall): every spender it names · swap on
-//   Leeway's own route (kyberswap): none · MCP gateway: the payee and the addresses beside it.
+//   x402 / MPP: the pay-to · a simulated transaction (transfer, contract call, approval, batch): every address traced
+//   receiving value, whoever moved it, the recipient of a known bridge call and every spender granted a right (a revoke
+//   grants none) · permit (firewall): every spender it names · swap on Leeway's own route: what leaves the wallet directly
+//   while the bought token reaches the wallet at the quoted minimum, else everything traced · MCP gateway: the payee and
+//   the addresses beside it (a token bought by address included).
 // Parts: the policy layer for every kind (the argument shapes the callers pass), the simulation (onchain.js simulateTx
 // with a mocked chain), an agent's own allowlist, the setting itself (invalid values fail closed), the config file (it
 // may turn it on, never off), templates, the owner state (off is a held loosening, on a free tightening; records of older
@@ -33,14 +35,16 @@ const word = (n) => BigInt.asUintN(256, BigInt(n)).toString(16).padStart(64, '0'
 const pad = (a) => '0x' + lc(a).slice(2).padStart(64, '0');
 const T_TRANSFER = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 const T_APPROVAL = '0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925';
-const PARTY_RE = /not on the allowlist (of agent \S+ )?\(a party of this spend; LEEWAY_ALLOWLIST_PARTIES=on\)/;
-const PARK_RE = /\(a party of this spend; LEEWAY_ALLOWLIST_PARTIES=on\): the call moves no value, so the owner decides/;
+const PARTY_RE = /not on the allowlist (of agent \S+ )?\(a party of this spend: (it receives|they receive) value or a right in it; LEEWAY_ALLOWLIST_PARTIES=on\)/;
+const HOW_RE = /to allow (it|them), add (it|them) to (LEEWAY_ALLOWLIST|the allowlist of agent \S+) \(a contract the protocol routes the value through/;
+const UNVERIFIED_RE = /a destination of this spend cannot be checked against the allowlist/;
+const PARK_RE = /LEEWAY_ALLOWLIST_PARTIES=on\): the call moves no value, so the owner decides/;
 
 /* ---------------- children ---------------- */
 if (MODE === 'eval') {
   const P = await import(pathToFileURL(path.join(SRC, 'policy.js')).href);
   const { configErrors } = await import(pathToFileURL(path.join(SRC, 'config.js')).href);
-  const ev = (a) => { const r = P.evaluate({ policyDoc: null, ...a }); return { d: r.decision, why: r.reasons, grant: r.grant ?? null }; };
+  const ev = (a) => { const r = P.evaluate({ policyDoc: null, ...a }); return { d: r.decision, why: r.reasons, grant: r.grant ?? null, bound: r.bound ?? null }; };
   const x402 = (payTo, usd = 20, host = 'api.example.com') => ({ valueUsd: usd, merchant: host, parties: [payTo], recipients: [], x402: true, x402Host: host, action: { type: 'x402', chain: 'base', assets: ['usdc'] } });
   const res = {
     setting: P.policy.allowlistParties ?? null, errors: configErrors.filter((e) => /ALLOWLIST_PARTIES/.test(e)),
@@ -54,19 +58,29 @@ if (MODE === 'eval') {
     call_party_is_counterparty: ev({ valueUsd: 20, recipient: A, parties: [A], movesValue: true, action: { type: 'contract_call' } }),
     // an approval: nothing moves, the spender is a party: parked, never refused, and no grant covers it
     approve_spender_off: ev({ valueUsd: 0, recipient: A, parties: [B], movesValue: false, action: { type: 'contract_call' } }),
+    // a caller without a simulation passes `parties` as they are (the simulation passes `bind`: granting spenders only)
     revoke_spender_off: ev({ valueUsd: 0, recipient: A, parties: [B], movesValue: false, action: { type: 'revoke' } }),
     revoke_moving_value: ev({ valueUsd: 2, recipient: A, parties: [B], movesValue: true, action: { type: 'revoke' } }),
+    // `bind` (the simulation) is what binds when given; `parties` then counts for the denylist and budgets only
+    bind_off: ev({ valueUsd: 20, recipient: VAULT, parties: [], bind: [B], movesValue: true, action: { type: 'contract_call' } }),
+    bind_over_parties: ev({ valueUsd: 20, recipient: VAULT, parties: [B], bind: [C], movesValue: true, action: { type: 'contract_call' } }),
+    // a bridge destination no address can stand for: the owner decides
+    bind_unverified: ev({ valueUsd: 20, recipient: VAULT, bind: [], bindUnverified: ['a bytes32 recipient with non-zero upper bytes'], movesValue: true, action: { type: 'contract_call' } }),
     // a permit the firewall decodes (firewall.js guardSignature): every spender is a party (the first is the counterparty)
     permit_second_spender_off: ev({ valueUsd: 0, recipient: A, parties: [A, B], grants: false, recipients: [], action: { type: 'permit', chain: 'base' } }),
     permit_spenders_on: ev({ valueUsd: 0, recipient: A, parties: [A, C], grants: false, recipients: [], action: { type: 'permit', chain: 'base' } }),
     // an EIP-3009 transfer authorization: the payee is the counterparty and its only party
     auth3009_on: ev({ valueUsd: 20, recipient: A, parties: [A], recipients: [], action: { type: 'transfer', chain: 'base' } }),
-    // a swap on Leeway's route: the aggregator; its router and pools are not compared
+    // no exemption by name: a caller that passes parties for kyberswap has them checked (the simulation of Leeway's own
+    // route decides what that route binds, by its flag)
     swap_route: ev({ valueUsd: 20, merchant: 'kyberswap', parties: [ROUTER, POOL], movesValue: true, action: { type: 'swap', chain: 'base' } }),
-    // the name alone is not the route: another kind of action naming kyberswap is checked
     kyberswap_not_swap: ev({ valueUsd: 20, merchant: 'kyberswap', parties: [B], movesValue: true, action: { type: 'contract_call' } }),
     // an MCP gateway call (mcpgateway.js): the payee and the addresses beside it
     gateway_beside_off: ev({ valueUsd: 20, recipient: A, parties: [A, B], action: { type: 'swap', chain: 'base' } }),
+    // G2: a gateway mapping whose payee reads "kyberswap" (a name the agent chose): the address beside it is still bound
+    gateway_name_payee: ev({ valueUsd: 20, recipient: 'kyberswap', parties: ['kyberswap', B], action: { type: 'swap', chain: 'base' } }),
+    // G1: a gateway swap that buys a token by address: the token is beside the payee, so it is bound too (fails closed)
+    gateway_token_out: ev({ valueUsd: 20, recipient: A, parties: [A, '0x' + '77'.repeat(20)], action: { type: 'swap', chain: 'base' } }),
     // more than three off-list parties are named in part, counted in full
     many_off: ev({ valueUsd: 20, recipient: A, parties: ['0x' + '41'.repeat(20), '0x' + '42'.repeat(20), '0x' + '43'.repeat(20), '0x' + '44'.repeat(20)], movesValue: true }),
   };
@@ -74,6 +88,8 @@ if (MODE === 'eval') {
   if (process.env.WITH_GRANT) {
     const g = P.createGrant({ counterparty: A, maxUsdTotal: 5, hours: 1 });
     res.grant_park = ev({ valueUsd: 2, recipient: A, parties: [B], movesValue: false, action: { type: 'contract_call' } });
+    res.grant_unverified = ev({ valueUsd: 2, recipient: A, bind: [], bindUnverified: ['a non-EVM destination'], movesValue: true, action: { type: 'contract_call' } });
+    res.grant_bind_off = ev({ valueUsd: 2, recipient: A, bind: [B], movesValue: true, action: { type: 'contract_call' } });
     P.revokeGrant(g.id);
   }
   out(res);
@@ -99,24 +115,38 @@ if (MODE === 'sim') {
   const { contractCallCheck } = await import(pathToFileURL(path.join(SRC, 'contracts.js')).href);
   const { CHAINS } = await import(pathToFileURL(path.join(SRC, 'data.js')).href);
   const { chainMock, prices } = await import(pathToFileURL(path.join(path.dirname(SELF), 'fixtures', 'signer-mocks.mjs')).href);
-  const { simulateV1Answer } = await import(pathToFileURL(path.join(path.dirname(SELF), 'fixtures', 'sim-v1.mjs')).href);
+  const { simulateV1Answer, NATIVE } = await import(pathToFileURL(path.join(path.dirname(SELF), 'fixtures', 'sim-v1.mjs')).href);
   const base = chainMock({ usdc: USDC });
   const xfer = (token, from, to, v) => ({ address: token, topics: [T_TRANSFER, pad(from), pad(to)], data: '0x' + word(v) });
   const approval = (token, owner, spender, v) => ({ address: token, topics: [T_APPROVAL, pad(owner), pad(spender)], data: '0x' + word(v) });
-  // VAULT.deposit(amount) sends USDC from the wallet to `sink` (POOL, or C on the list); USDC.approve(spender, amount)
-  // logs an Approval; the router (swap) pulls USDC into POOL; a plain USDC transfer moves it to its payee
-  let sink = POOL;
+  const SHARES = '0x' + '44'.repeat(20), ZERO = '0x' + '00'.repeat(20);
+  let sink = POOL, stored = null, swapOut = 10_000_000n;
   const logsFor = (x) => {
-    const to = lc(x.to), d = lc(x.data || x.input || '0x');
+    const to = lc(x.to), d = lc(x.data || x.input || '0x'), v = BigInt(x.value ?? 0);
+    // VAULT.deposit(amount) sends USDC from the wallet to `sink` (POOL, or C on the list)
     if (to === VAULT && d.startsWith('0xb6b55f25')) return [xfer(USDC, x.from, sink, BigInt('0x' + d.slice(10, 74)))];
+    // R1: deposit(uint256 assets, address receiver): the assets go to the vault, the shares are minted to `receiver`
+    if (to === VAULT && d.startsWith('0x6e553f65')) { const amt = BigInt('0x' + d.slice(10, 74)), rcv = '0x' + d.slice(98, 138); return [xfer(USDC, x.from, VAULT, amt), xfer(SHARES, ZERO, rcv, amt)]; }
+    // R2: forward(uint256 amount, address to): wallet -> vault, vault -> `to`
+    if (to === VAULT && d.startsWith('0xf0f0f0f0')) { const amt = BigInt('0x' + d.slice(10, 74)), dst = '0x' + d.slice(98, 138); return [xfer(USDC, x.from, VAULT, amt), xfer(USDC, VAULT, dst, amt)]; }
+    // R7: setBeneficiary(address) stores it (nothing moves); depositStored(uint256) pays the stored beneficiary
+    if (to === VAULT && d.startsWith('0xaaaa0001')) { stored = '0x' + d.slice(34, 74); return []; }
+    if (to === VAULT && d.startsWith('0xaaaa0002')) { const amt = BigInt('0x' + d.slice(10, 74)); return [xfer(USDC, x.from, VAULT, amt), xfer(USDC, VAULT, stored ?? VAULT, amt)]; }
+    // R3: native value to a router that pays it on to `to`
+    if (to === ROUTER && d.startsWith('0xe0e0e0e0')) { const dst = '0x' + d.slice(34, 74); return [xfer(NATIVE, x.from, ROUTER, v), xfer(NATIVE, ROUTER, dst, v)]; }
+    // R4: a "route" whose calldata pulls the sold USDC straight from the wallet to the address it names
+    if (to === ROUTER && d.startsWith('0xd0d0d0d0')) return [xfer(USDC, x.from, '0x' + d.slice(34, 74), 20_000_000n), xfer(USDC, POOL, x.from, swapOut)];
+    // a route on the pinned router: native in, the router pays the pool, the pool pays the bought USDC to the wallet
+    if (to === ROUTER && d.startsWith('0xc0c0c0c0')) return [xfer(NATIVE, x.from, ROUTER, v), xfer(NATIVE, ROUTER, POOL, v), xfer(USDC, POOL, x.from, swapOut)];
     if (to === ROUTER) return [xfer(USDC, x.from, POOL, 5_000_000n)];
     if (to === USDC && d.startsWith('0x095ea7b3')) return [approval(USDC, x.from, '0x' + d.slice(34, 74), BigInt('0x' + d.slice(74, 138)))];
     if (to === USDC && d.startsWith('0xa9059cbb')) return [xfer(USDC, x.from, '0x' + d.slice(34, 74), BigInt('0x' + d.slice(74, 138)))];
     return [];
   };
-  const rpc = (chain, method, params = []) => (method === 'eth_simulateV1' ? simulateV1Answer(params, logsFor) : base.rpc(chain, method, params));
+  const rpc = (chain, method, params = []) => (method === 'eth_simulateV1' ? simulateV1Answer(params, logsFor) : method === 'eth_getCode' && [VAULT, ROUTER, SHARES].includes(lc(params[0])) ? Promise.resolve('0x6080') : base.rpc(chain, method, params));
   const ctx = { CHAINS, rpc, getJSON: prices, tokenSecurity: async () => null, addressSecurity: async () => ({}), evaluate: P.evaluate, contractCallCheck };
   const sim = async (o) => { const s = await simulateTx(ctx, { chain: 'base-sepolia', from: FROM, ...o }); return { d: s.policy?.decision, why: s.policy?.reasons ?? [], who: s.policy?.counterparty }; };
+  const swap = { merchant: 'kyberswap', swapRoute: true, action: { type: 'swap', chain: 'base-sepolia', assets: ['usdc'] } };
   const res = {};
   res.deposit_off = await sim({ to: VAULT, data: '0xb6b55f25' + word(5_000_000n) });
   sink = C; res.deposit_on = await sim({ to: VAULT, data: '0xb6b55f25' + word(5_000_000n) }); sink = POOL;
@@ -124,7 +154,28 @@ if (MODE === 'sim') {
   res.revoke_off = await sim({ to: USDC, data: '0x095ea7b3' + word(BigInt(B)) + word(0n) });
   res.transfer_on = await sim({ to: USDC, data: '0xa9059cbb' + word(BigInt(A)) + word(5_000_000n) });
   res.transfer_off = await sim({ to: USDC, data: '0xa9059cbb' + word(BigInt(B)) + word(5_000_000n) });
-  res.swap_route = await sim({ to: ROUTER, data: '0x12345678' + word(1n), merchant: 'kyberswap', swapRoute: true, action: { type: 'swap', chain: 'base-sepolia', assets: ['usdc'] } });
+  // the red team's cases (R1-R7): value a listed contract passes on, and the swap route
+  res.R1 = await sim({ to: VAULT, data: '0x6e553f65' + word(20_000_000n) + word(BigInt(B)) });
+  res.R1_listed = await sim({ to: VAULT, data: '0x6e553f65' + word(20_000_000n) + word(BigInt(A)) });
+  res.R2 = await sim({ to: VAULT, data: '0xf0f0f0f0' + word(20_000_000n) + word(BigInt(B)) });
+  res.R3 = await sim({ to: ROUTER, data: '0xe0e0e0e0' + word(BigInt(B)), valueWei: 5_000_000_000_000_000n });
+  res.R4 = await sim({ to: ROUTER, data: '0xd0d0d0d0' + word(BigInt(B)), ...swap, routeOut: { token: USDC, min: '9000000' }, expectedApprovals: [] });
+  res.R5 = await sim({ to: USDC, data: '0xa9059cbb' + word(BigInt(A)) + word(5_000_000n), preCalls: [{ to: USDC, data: '0x095ea7b3' + word(BigInt(B)) + word(0n) }] });
+  res.R6 = await sim({ to: USDC, data: '0x095ea7b3' + word(BigInt(A)) + word(0n), preCalls: [{ to: USDC, data: '0x095ea7b3' + word(BigInt(B)) + word(10n ** 30n) }] });
+  res.R7a = await sim({ to: VAULT, data: '0xaaaa0001' + word(BigInt(B)) });
+  stored = B;
+  res.R7b = await sim({ to: VAULT, data: '0xaaaa0002' + word(20_000_000n) });
+  // Leeway's own route: the bought USDC reaches the wallet at the minimum (the pool is the aggregator's), or it does not
+  res.route_delivered = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, ...swap, routeOut: { token: USDC, min: '9000000' } });
+  res.route_short = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, ...swap, routeOut: { token: USDC, min: '11000000' } });
+  res.route_no_minimum = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, ...swap });
+  res.not_route_named_kyberswap = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, merchant: 'kyberswap', action: { type: 'swap', chain: 'base-sepolia' }, routeOut: { token: USDC, min: '9000000' } });
+  if (process.env.WITH_GRANT) {
+    const g = P.createGrant({ counterparty: VAULT, maxUsdTotal: 50, hours: 1 });
+    res.R1_grant = await sim({ to: VAULT, data: '0x6e553f65' + word(20_000_000n) + word(BigInt(B)) });
+    res.R1_listed_grant = await sim({ to: VAULT, data: '0x6e553f65' + word(20_000_000n) + word(BigInt(A)) });
+    P.revokeGrant(g.id);
+  }
   out(res);
   process.exit(0);
 }
@@ -159,7 +210,15 @@ if (MODE === 'start') {
     process.exit(0);
   }
   const r = P.evaluate({ valueUsd: 20, merchant: 'api.example.com', parties: [B], recipients: [], x402: true, x402Host: 'api.example.com', policyDoc: null });
-  out({ held: O.allHeld(ev).flatMap((h) => h.items), setting: P.policy.allowlistParties ?? null, decision: r.decision, why: r.reasons, warnings: ev.warnings.length });
+  out({ held: O.allHeld(ev).flatMap((h) => h.items), setting: P.policy.allowlistParties ?? null, decision: r.decision, why: r.reasons, warnings: ev.warnings.length, olderWarned: ev.warnings.some((w) => /an older Leeway version \(1\.10 or earlier\) started on this state folder/.test(w)) });
+  process.exit(0);
+}
+
+if (MODE === 'start-older') {
+  // one server start of the older version on the same state folder (its own ownerstate.js), as its index.js does it
+  const O = await import(pathToFileURL(path.join(process.env.OLDER_SRC, 'ownerstate.js')).href);
+  const ev = O.evaluateOwnerState({ write: true }); O.applyOwnerState(ev);
+  out({ ok: true });
   process.exit(0);
 }
 
@@ -213,14 +272,24 @@ const has = (r, re) => (r?.why ?? []).some((x) => re.test(x));
   check('on: the counterparty named again as a party is not counted twice', on.call_party_is_counterparty.d === 'allow', on.call_party_is_counterparty);
   check('on: an approval to an off-list spender is parked for the owner, not refused', on.approve_spender_off.d === 'needs_approval' && has(on.approve_spender_off, PARK_RE), on.approve_spender_off);
   check('on: ... and a grant for the counterparty does not cover that park', on.grant_park?.d === 'needs_approval' && !on.grant_park.grant && has(on.grant_park, PARK_RE), on.grant_park);
-  check('on: a revoke that moves nothing has no party (the spender loses a right, it gains none)', on.revoke_spender_off.d === 'allow' && !has(on.revoke_spender_off, PARTY_RE), on.revoke_spender_off);
-  check('on: a "revoke" that moves value is checked like any spend', on.revoke_moving_value.d === 'deny' && has(on.revoke_moving_value, PARTY_RE), on.revoke_moving_value);
+  check('on: a refusal names the address and says how to list it', on.call_party_off.why.some((x) => PARTY_RE.test(x) && HOW_RE.test(x)), on.call_party_off);
+  check('on: a caller without a simulation has its parties checked as given (a spender it names is parked)', on.revoke_spender_off.d === 'needs_approval' && has(on.revoke_spender_off, PARK_RE), on.revoke_spender_off);
+  check('on: ... and refused when value moves', on.revoke_moving_value.d === 'deny' && has(on.revoke_moving_value, PARTY_RE), on.revoke_moving_value);
+  check('on: `bind` (the simulation) binds: an off-list address in it is refused', on.bind_off.d === 'deny' && on.bind_off.why.some((x) => x.startsWith(`${B} is not on the allowlist (a party`)), on.bind_off);
+  check('on: with `bind` given, `parties` does not bind (they count for the denylist and budgets)', on.bind_over_parties.d === 'allow', on.bind_over_parties);
+  check('on: the bound addresses are kept with the decision (`bound`), so a later re-evaluation binds the same ones', JSON.stringify(on.bind_off.bound) === JSON.stringify([B]) && off.bind_off.bound === null, { on: on.bind_off.bound, off: off.bind_off.bound });
+  check('on: a bridge destination no address can stand for is parked for the owner', on.bind_unverified.d === 'needs_approval' && has(on.bind_unverified, UNVERIFIED_RE), on.bind_unverified);
+  check('on: ... and no grant covers that park', on.grant_unverified?.d === 'needs_approval' && !on.grant_unverified.grant && has(on.grant_unverified, UNVERIFIED_RE), on.grant_unverified);
+  check('on: a grant for the counterparty never covers an off-list bound address when value moves (deny is sticky)', on.grant_bind_off?.d === 'deny' && !on.grant_bind_off.grant, on.grant_bind_off);
+  check('off: neither `bind` nor `bindUnverified` changes anything', off.bind_off.d === 'allow' && off.bind_unverified.d === 'allow', { a: off.bind_off, b: off.bind_unverified });
   check('on: a permit naming an off-list spender besides a listed one is parked', on.permit_second_spender_off.d === 'needs_approval' && has(on.permit_second_spender_off, PARK_RE), on.permit_second_spender_off);
   check('on: a permit whose spenders are all listed has no party reason', !has(on.permit_spenders_on, PARTY_RE), on.permit_spenders_on);
   check('on: an EIP-3009 authorization to a listed payee is allowed', on.auth3009_on.d === 'allow', on.auth3009_on);
-  check('on: a swap on Leeway\'s route (kyberswap listed) is allowed: its router and pools are not compared', on.swap_route.d === 'allow' && !has(on.swap_route, PARTY_RE), on.swap_route);
+  check('on: no exemption by name: parties a caller passes for kyberswap are checked', on.swap_route.d === 'deny' && has(on.swap_route, PARTY_RE), on.swap_route);
   check('on: an action that is not a swap but names kyberswap has its parties checked', on.kyberswap_not_swap.d === 'deny' && has(on.kyberswap_not_swap, PARTY_RE), on.kyberswap_not_swap);
   check('on: an MCP gateway call with an off-list address beside a listed payee is refused', on.gateway_beside_off.d === 'deny' && has(on.gateway_beside_off, PARTY_RE), on.gateway_beside_off);
+  check('on: a gateway payee that reads "kyberswap" does not drop the address beside it (G2)', on.gateway_name_payee.d !== 'allow' && on.gateway_name_payee.why.some((x) => x.startsWith(`${B} is not on the allowlist (a party`)), on.gateway_name_payee);
+  check('on: a gateway swap buying a token by address needs the token on the list (fails closed, documented)', on.gateway_token_out.d === 'deny' && on.gateway_token_out.why.some((x) => x.startsWith(`0x${'77'.repeat(20)} is not on the allowlist (a party`)), on.gateway_token_out);
   check('on: four off-list parties: three named, the rest counted', on.many_off.d === 'deny' && on.many_off.why.some((x) => /\(\+1\) are not on the allowlist \(a party/.test(x)), on.many_off);
   const empty = child('eval', scratch({ LEEWAY_ALLOWLIST_PARTIES: 'on' }));
   check('on with no allowlist: nothing changes (there is no list to bind the parties to)', empty.x402_payto_off.d === 'allow' && empty.call_party_off.d === 'allow' && Object.values(empty).every((r) => !r || typeof r !== 'object' || !has(r, PARTY_RE)), empty);
@@ -240,22 +309,42 @@ const has = (r, re) => (r?.why ?? []).some((x) => re.test(x));
   check('agent allowlist, on: a listed pay-to is allowed, and a contract call reaching an off-list address is refused', on.x402_payto_on.d === 'allow' && on.call_party_off.d === 'deny', on);
 }
 
-// 3. the simulation passes the parties (onchain.js simulateTx, mocked chain)
+// 3. the simulation passes what binds (onchain.js simulateTx `bind`, mocked chain)
 {
   const off = child('sim', scratch({ LEEWAY_ALLOWLIST: LIST }));
   const on = child('sim', scratch({ LEEWAY_ALLOWLIST: LIST, LEEWAY_ALLOWLIST_PARTIES: 'on' }));
+  const names = (r, x) => r.d === 'deny' && r.why.some((w) => w.startsWith(`${x} is not on the allowlist (a party`) && HOW_RE.test(w));
   check('sim, off: a deposit into a listed vault whose USDC reaches an off-list pool is allowed (as before)', off.deposit_off.d === 'allow' && off.deposit_off.who === VAULT, off.deposit_off);
-  check('sim, on: the same deposit is refused, naming the pool', on.deposit_off.d === 'deny' && on.deposit_off.why.some((x) => x.startsWith(`${POOL} is not on the allowlist (a party`)), on.deposit_off);
+  check('sim, on: the same deposit is refused, naming the pool and how to list it', names(on.deposit_off, POOL), on.deposit_off);
   check('sim, on: a deposit whose USDC reaches a listed address is allowed', on.deposit_on.d === 'allow', on.deposit_on);
   check('sim, on: approve(off-list spender) on a listed token is parked, naming the spender', on.approve_off.d === 'needs_approval' && on.approve_off.why.some((x) => x.startsWith(`${B} is not on the allowlist (a party`)) && has(on.approve_off, PARK_RE), on.approve_off);
   check('sim, off: the same approve is not parked by the allowlist', !has(off.approve_off, PARTY_RE), off.approve_off);
   check('sim, on: approve(off-list spender, 0), a revoke, has no party reason', !has(on.revoke_off, PARTY_RE), on.revoke_off);
-  // testnet USDC is not a curated token on base-sepolia: the counterparty of its transfer is the token contract (listed
-  // here) and the payee is a party, the case the switch exists for
   check('sim, off: a transfer of a listed, uncurated token to an off-list payee is allowed (the token is the counterparty, as before)', off.transfer_off.d === 'allow' && off.transfer_off.who === USDC, off.transfer_off);
-  check('sim, on: the same transfer is refused, naming the payee', on.transfer_off.d === 'deny' && on.transfer_off.why.some((x) => x.startsWith(`${B} is not on the allowlist (a party`)), on.transfer_off);
+  check('sim, on: the same transfer is refused, naming the payee', names(on.transfer_off, B), on.transfer_off);
   check('sim, on: the same transfer to a listed payee is allowed', on.transfer_on.d === 'allow' && on.transfer_on.who === USDC, on.transfer_on);
-  check('sim, on: a swap on Leeway\'s route that pulls into an off-list pool is allowed (the aggregator counts)', on.swap_route.d === 'allow' && on.swap_route.who === 'kyberswap' && !has(on.swap_route, PARTY_RE), on.swap_route);
+  // the red team's cases
+  check('R1 off: shares a listed vault mints to an off-list address are allowed (as before)', off.R1.d === 'allow', off.R1);
+  check('R1 on: refused, naming the receiver of the shares', names(on.R1, B), on.R1);
+  check('R1 on: the same deposit with a listed receiver is allowed', on.R1_listed.d === 'allow', on.R1_listed);
+  check('R2 on: a listed forwarder passing the USDC on to an off-list address is refused', names(on.R2, B), on.R2);
+  check('R3 on: native value a listed router pays on to an off-list address is refused', names(on.R3, B), on.R3);
+  check('R4 on: a swap route that pays the wallet\'s USDC straight to an off-list address is refused, though the bought token arrives', names(on.R4, B), on.R4);
+  check('R5 on: a batch that revokes an off-list spender, then pays a listed payee, is allowed (a revoke grants nothing)', on.R5.d === 'allow' && !has(on.R5, PARTY_RE), on.R5);
+  check('R6 on: a batch that grants an off-list spender, then ends with a revoke, names that spender (every call counts)', on.R6.d === 'needs_approval' && on.R6.why.some((x) => x.startsWith(`${B} is not on the allowlist (a party`)), on.R6);
+  check('R7 on: the $0 call that stores a beneficiary moves nothing to it (no party reason)', !has(on.R7a, PARTY_RE), on.R7a);
+  check('R7 on: the deposit that pays the stored beneficiary (never named in its calldata) is refused, naming it', names(on.R7b, B), on.R7b);
+  check('R1-R7 off: no party reason anywhere', ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7a', 'R7b'].every((k) => !has(off[k], PARTY_RE)), off);
+  // Leeway's own route
+  check('route on: the bought token reaches the wallet at the minimum: the aggregator\'s pool is not bound (allowed)', on.route_delivered.d === 'allow' && on.route_delivered.who === 'kyberswap' && !has(on.route_delivered, PARTY_RE), on.route_delivered);
+  check('route on: below the minimum, every traced receiver is bound (the pool is named)', names(on.route_short, POOL), on.route_short);
+  check('route on: with no minimum to check, every traced receiver is bound', names(on.route_no_minimum, POOL), on.route_no_minimum);
+  check('route on: a merchant named kyberswap without the route flag gets no exemption (the router and the pool are bound)', on.not_route_named_kyberswap.d === 'deny' && on.not_route_named_kyberswap.why.some((w) => PARTY_RE.test(w) && w.includes(POOL) && w.includes(ROUTER)), on.not_route_named_kyberswap);
+  check('route off: unchanged (allowed)', off.route_delivered.d === 'allow' && off.route_short.d === 'allow', { a: off.route_delivered, b: off.route_short });
+  // with approval required and an owner grant for the vault: the grant never covers the off-list receiver
+  const g = child('sim', scratch({ LEEWAY_ALLOWLIST: LIST, LEEWAY_ALLOWLIST_PARTIES: 'on', LEEWAY_REQUIRE_APPROVAL: 'true', WITH_GRANT: '1' }));
+  check('R1 on, under a grant for the vault: still refused (deny is sticky)', names(g.R1_grant, B), g.R1_grant);
+  check('R1 on, under that grant, with a listed receiver: covered by the grant', g.R1_listed_grant.d === 'allow' && g.R1_listed_grant.why.some((x) => /covered by grant/.test(x)), g.R1_listed_grant);
 }
 
 // 4. the config file may turn it on, never off; templates
@@ -304,21 +393,51 @@ const has = (r, re) => (r?.why ?? []).some((x) => re.test(x));
   check('owner key: on anchored, off held, confirmed with the owner key, then off is in force (the pay-to is allowed)', g1.setting === true && g2.held.includes('LEEWAY_ALLOWLIST_PARTIES on -> off') && typeof g3.confirmed === 'string' && g4.setting === null && !g4.held.length && g4.decision === 'allow', { g1, g2, g3, g4 });
 }
 
-// 6. doctor: a row that shows the setting and what the allowlist checks
+// 6. doctor: a row that shows the setting in force (the anchored owner state, not this shell) and what it binds
 {
-  const doctor = (extra) => spawnSync(process.execPath, [path.join(SRC, 'index.js'), 'doctor'], { env: scratch(extra), encoding: 'utf8', timeout: 90000 });
-  const row = (o) => (o.stdout || '').split('\n').find((l) => l.includes('allowlist parties')) ?? '';
+  const doctorIn = (env) => spawnSync(process.execPath, [path.join(SRC, 'index.js'), 'doctor'], { env, encoding: 'utf8', timeout: 90000 });
+  const doctor = (extra) => doctorIn(scratch(extra));
+  const rows = (o) => (o.stdout || '').split('\n').filter((l) => l.includes('allowlist parties'));
+  const row = (o) => rows(o)[0] ?? '';
   const on = doctor({ LEEWAY_ALLOWLIST: LIST, LEEWAY_ALLOWLIST_PARTIES: 'on' });
   const off = doctor({ LEEWAY_ALLOWLIST: LIST });
   const none = doctor({});
   const onEmpty = doctor({ LEEWAY_ALLOWLIST_PARTIES: 'on' });
   const bad = doctor({ LEEWAY_ALLOWLIST: LIST, LEEWAY_ALLOWLIST_PARTIES: 'maybe' });
-  check('doctor, on: the row says on and names what it covers (pay-to, traced recipients and spenders, permit spenders, gateway payee, swaps as the aggregator)', /LEEWAY_ALLOWLIST_PARTIES=on/.test(row(on)) && /pay-to/.test(row(on)) && /spender/.test(row(on)) && /gateway payee/.test(row(on)) && /aggregator/.test(row(on)), row(on));
-  check('doctor, off with an allowlist: the row says the counterparty only, and how to bind every party (the switch, or a policy-file not_in rule)', /off \(LEEWAY_ALLOWLIST_PARTIES\)/.test(row(off)) && /counterparty only/.test(row(off)) && /not_in/.test(row(off)), row(off));
+  check('doctor, on (not anchored yet): "in force: on" and what it binds, as the code does it', /in force: on \(not anchored yet/.test(row(on)) && /x402 \/ MPP pay-to/.test(row(on)) && /value a listed contract passes on/.test(row(on)) && /spender granted a right/.test(row(on)) && /bridge/.test(row(on)) && /MCP gateway payee/.test(row(on)) && /quoted minimum/.test(row(on)), row(on));
+  check('doctor, on: no claim the code does not make ("every party", "same parties", "sent back to the wallet")', !/every party|same parties|sent back to the wallet/.test(row(on)), row(on));
+  check('doctor, off with an allowlist: "in force: off", the counterparty only, and how to bind the rest (the switch, or a policy-file not_in rule)', /in force: off \(LEEWAY_ALLOWLIST_PARTIES\)/.test(row(off)) && /counterparty only/.test(row(off)) && /not_in/.test(row(off)), row(off));
   check('doctor, no allowlist and off: no row (nothing changes)', row(none) === '', row(none));
   check('doctor, on with no allowlist: the row says it binds nothing yet', /binds nothing until a list is set/.test(row(onEmpty)), row(onEmpty));
   check('doctor, an invalid value: a configuration error is reported', /LEEWAY_ALLOWLIST_PARTIES="maybe" is invalid/.test((bad.stdout || '') + (bad.stderr || '')) && bad.status !== 0, (bad.stdout || '').slice(0, 400));
+  // F6: the state anchored ON, doctor run from a shell without the variable: on, anchored (and the owner state row says so)
+  const home = scratch({ LEEWAY_ALLOWLIST: LIST });
+  delete home.LEEWAY_UNKEYED_OWNER;
+  child('start', { ...home, LEEWAY_ALLOWLIST_PARTIES: 'on' });
+  const anchoredOn = doctorIn(home);
+  const stateRow = (anchoredOn.stdout || '').split('\n').find((l) => /owner state\s+anchored/.test(l)) ?? '';
+  check('doctor, anchored on, this shell without it: "in force: on (anchored in the owner state; this shell does not set ...)"', /in force: on \(anchored in the owner state; this shell does not set LEEWAY_ALLOWLIST_PARTIES/.test(row(anchoredOn)), rows(anchoredOn));
+  check('doctor, anchored on: the owner state "in force" line names the switch', /in force: .*allowlist parties on/.test(stateRow), stateRow);
+  // the reverse: the state anchored OFF, this shell has it on: a warning, never the claim that it is in force
+  const home2 = scratch({ LEEWAY_ALLOWLIST: LIST });
+  delete home2.LEEWAY_UNKEYED_OWNER;
+  child('start', home2);
+  const shellOnly = doctorIn({ ...home2, LEEWAY_ALLOWLIST_PARTIES: 'on' });
+  check('doctor, anchored off, this shell on: a warning that it is not in force for a server started without it', /^\s*!\s+allowlist parties\s+this shell sets LEEWAY_ALLOWLIST_PARTIES=on, but the owner state in force has it off/.test(row(shellOnly)) && !/in force: on/.test(row(shellOnly)), rows(shellOnly));
 }
+
+// 7. a start of an older version (1.10) while the switch is on: the next start of this version warns (LEEWAY_TEST_OLDER_110:
+// a folder with a 1.10 server's src/; skipped without)
+if (process.env.LEEWAY_TEST_OLDER_110) {
+  const home = scratch({ LEEWAY_ALLOWLIST: LIST, LEEWAY_ALLOWLIST_PARTIES: 'on' });
+  delete home.LEEWAY_UNKEYED_OWNER;
+  const OLDER_RE = /an older Leeway version \(1\.10 or earlier\) started on this state folder/;
+  const s1 = child('start', home);
+  const older = spawnSync(process.execPath, [SELF, 'start-older'], { env: { ...home, OLDER_SRC: path.join(process.env.LEEWAY_TEST_OLDER_110, 'src') }, encoding: 'utf8', timeout: 120000 });
+  const s2 = child('start', home);
+  const s3 = child('start', home);
+  check('older version: the 1.11 start after a 1.10 start warns once that the switch was not enforced, and the switch stays on', !s1.olderWarned && /@@/.test(older.stdout || '') && s2.olderWarned && s2.setting === true && s2.decision === 'deny' && !s3.olderWarned, { s1, s2, s3, older: (older.stdout || '').slice(-300) + (older.stderr || '').slice(-300) });
+} else console.log('- older-version start (F7): skipped (set LEEWAY_TEST_OLDER_110 to a 1.10 server folder)');
 
 fs.rmSync(root, { recursive: true, force: true });
 console.log(`\n${passed} passed, ${failed} failed`);

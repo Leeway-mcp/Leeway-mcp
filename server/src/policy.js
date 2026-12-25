@@ -3839,31 +3839,21 @@ export const UNPRICED_REASON = 'outgoing value could not be priced: a human deci
 // could not be priced (valueUsd holds the priced part only). `movesValue` (simulateTx): whether anything leaves at all,
 // from raw amounts (gas left out); undefined for callers without a simulation.
 /**
- * LEEWAY_ALLOWLIST_PARTIES=on (1.11, opt-in): the parties of one spend that the allowlist binds besides its counterparty
- * `who` (canonical, each once, `who` left out). Off (the default) the allowlist checks the counterparty only. Which party
- * counts, by kind of action (docs/POLICY.md, "The allowlist and the parties of a spend"):
- *   - x402 / MPP: the pay-to the merchant names (the MPP recipient);
- *   - a transfer, a contract call, an approval: every address the simulation traces receiving value from the wallet, and
- *     every spender it is granted a right to (approve, setApprovalForAll, Permit2); a plain transfer of a curated token
- *     already has its payee as the counterparty;
- *   - a revoke that moves no value: none (it takes a right away and grants nothing);
- *   - a signed permit (the firewall): every spender it names; an EIP-3009 transfer authorization or a delegation: its
- *     payee or delegate, the counterparty itself;
- *   - a swap on Leeway's own route (counterparty `kyberswap`): none. Leeway builds that route, pins the aggregator's
- *     router and has the bought tokens sent back to the wallet; the pools the route passes through are the aggregator's;
- *   - an MCP gateway call: the payee the owner's mapping reads and the addresses beside it (where a swap delivers).
- * The callers pass these as `parties` (the same list the denylist, screening and the counterparty budgets see).
+ * LEEWAY_ALLOWLIST_PARTIES=on (1.11, opt-in): the addresses of one spend that the allowlist binds besides its counterparty
+ * `who` (canonical, each once, `who` left out). Off (the default) the allowlist checks the counterparty only. `bind` (the
+ * simulation, onchain.js simulateTx) is what a transaction binds: every address the simulation traces receiving value,
+ * whoever moved it (value a listed contract passes on included), the destination-chain recipient of a known bridge call
+ * and every spender granted a right (a revoke grants none); a swap on Leeway's own route binds what leaves the wallet
+ * directly, and everything traced when the bought token does not reach the wallet at the quote's minimum. Callers without
+ * a simulation pass `parties`: the x402 / MPP pay-to, every spender of a permit the firewall decodes, the payee and the
+ * addresses beside it of an MCP gateway call (docs/POLICY.md, "The allowlist and the parties of a spend").
  */
-export function allowlistPartiesOf({ who = '', parties = [], action = null, valueMoves = false } = {}) {
-  const type = String(action?.type ?? '').toLowerCase();
-  if (who === SWAP_ROUTE_COUNTERPARTY && type === 'swap') return [];
-  if (type === 'revoke' && !valueMoves) return [];
-  return [...new Set((Array.isArray(parties) ? parties : []).filter((x) => typeof x === 'string' && x).map(normCounterparty))].filter((p) => p && p !== who);
+export function allowlistPartiesOf({ who = '', parties = [], bind = null } = {}) {
+  const list = Array.isArray(bind) ? bind : Array.isArray(parties) ? parties : [];
+  return [...new Set(list.filter((x) => typeof x === 'string' && x).map(normCounterparty))].filter((p) => p && p !== who);
 }
-// the counterparty of a swap on Leeway's own route (onchain.js swapQuote): the aggregator, by name
-const SWAP_ROUTE_COUNTERPARTY = 'kyberswap';
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], receivers = null, screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, movesValue, recipientsIncomplete = false }) {
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], receivers = null, bind = null, bindUnverified = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, movesValue, recipientsIncomplete = false }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateSeen(c, now, claims);
@@ -3920,21 +3910,24 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   const valueMoves = typeof movesValue === 'boolean' ? movesValue : (valueUsd > 0 || unpriced === true);
   const offList = policy.allowlist.length && who && !policy.allowlist.includes(who) ? `${who} is not on the allowlist`
     : A?.allowlist && who && !A.allowlist.includes(who) ? `${who} is not on the allowlist of agent ${agentId}` : null;
-  // LEEWAY_ALLOWLIST_PARTIES=on (1.11, opt-in): every party of the spend must be on the list too (allowlistPartiesOf), by
-  // the same rule as the counterparty: value moves, refused; nothing moves, parked; a priced payment within the
-  // micro-allowance exempt. Off (the default), nothing below runs.
-  const apParties = policy.allowlistParties && who && (policy.allowlist.length || A?.allowlist) ? allowlistPartiesOf({ who, parties, action, valueMoves }) : [];
+  // LEEWAY_ALLOWLIST_PARTIES=on (1.11, opt-in): every address the spend binds must be on the list too (allowlistPartiesOf),
+  // by the same rule as the counterparty: value moves, refused; nothing moves, parked; a priced payment within the
+  // micro-allowance exempt. A bridge destination no address can stand for is parked. Off (the default), nothing below runs.
+  const apOn = Boolean(policy.allowlistParties && who && (policy.allowlist.length || A?.allowlist));
+  const apBound = policy.allowlistParties && Array.isArray(bind) ? allowlistPartiesOf({ bind }) : null;
+  const apParties = apOn ? allowlistPartiesOf({ who, parties, bind }) : [];
   const offG = policy.allowlist.length ? apParties.filter((p) => !policy.allowlist.includes(p)) : [];
   const offA = A?.allowlist ? apParties.filter((p) => !A.allowlist.includes(p) && !offG.includes(p)) : [];
   const names = (xs) => `${xs.slice(0, 3).map(shownParty).join(', ')}${xs.length > 3 ? ` (+${xs.length - 3})` : ''}`;
-  const partyOff = offG.length ? `${names(offG)} ${offG.length > 1 ? 'are' : 'is'} not on the allowlist (a party of this spend; LEEWAY_ALLOWLIST_PARTIES=on)`
-    : offA.length ? `${names(offA)} ${offA.length > 1 ? 'are' : 'is'} not on the allowlist of agent ${agentId} (a party of this spend; LEEWAY_ALLOWLIST_PARTIES=on)` : null;
-  const allowlistPark = Boolean(offList || partyOff) && !microExempt && !valueMoves;
-  for (const why of [offList, partyOff].filter(Boolean)) {
-    if (microExempt) continue;
-    if (valueMoves) deny(why);
-    else ask(`${why}: the call moves no value, so the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'allowlist');
-  }
+  const partyWhy = (xs, list) => `${names(xs)} ${xs.length > 1 ? 'are' : 'is'} not on the allowlist${list ? ` of agent ${agentId}` : ''} (a party of this spend: ${xs.length > 1 ? 'they receive' : 'it receives'} value or a right in it; LEEWAY_ALLOWLIST_PARTIES=on)`;
+  const partyHow = (xs, list) => `to allow ${xs.length > 1 ? 'them' : 'it'}, add ${xs.length > 1 ? 'them' : 'it'} to ${list ? `the allowlist of agent ${agentId}` : 'LEEWAY_ALLOWLIST'} (a contract the protocol routes the value through, such as a pool, a strategy or a receipt token, counts too)`;
+  const partyOff = offG.length ? [partyWhy(offG, false), partyHow(offG, false)] : offA.length ? [partyWhy(offA, true), partyHow(offA, true)] : null;
+  const unverifiedDest = apOn && !microExempt && Array.isArray(bindUnverified) ? bindUnverified.filter((x) => typeof x === 'string' && x) : [];
+  const allowlistPark = (Boolean(offList || partyOff) && !microExempt && !valueMoves) || unverifiedDest.length > 0;
+  const PARK = 'the call moves no value, so the owner decides (no micro-allowance, grant, session or mandate covers it)';
+  if (offList && !microExempt) { if (valueMoves) deny(offList); else ask(`${offList}: ${PARK}`, 'allowlist'); }
+  if (partyOff && !microExempt) { if (valueMoves) deny(`${partyOff[0]}; ${partyOff[1]}`); else ask(`${partyOff[0]}: ${PARK}; ${partyOff[1]}`, 'allowlist'); }
+  if (unverifiedDest.length) ask(`a destination of this spend cannot be checked against the allowlist (${unverifiedDest.slice(0, 3).join('; ')}; LEEWAY_ALLOWLIST_PARTIES=on): the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'allowlist');
   // a spend that names no counterparty cannot be checked against a configured allowlist or denylist: a human decides
   // (never allowed, micro-payments included; grants and sessions need a counterparty, and mandates never waive this)
   if (decision !== 'deny' && !who && (valueUsd > 0 || unpriced) && (policy.allowlist.length || policy.denylist.length || A?.allowlist)) {
@@ -4062,7 +4055,7 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   const probationFull = onProbation() && valueUsd > 0 && !(fitsBudget(l.spentUsd, valueUsd, policy.dailyLimitUsd) && (!A || fitsBudget(la.spentUsd, valueUsd, A.dailyLimitUsd)));
   const probationOk = (x) => !probationFull || !probationBinds({ via: x.signed_via });
   const exactWho = cpExact(merchant || recipient);
-  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, ...(exactWho && { counterpartyExact: exactWho }), lastHour: l.lastHour, ...(screened.sanctioned.length && { sanctioned: screened.sanctioned }), ...(lookalikes.length && { lookalike: lookalikes.map((l) => ({ address: l.target, looks_like: showDiff(l.address, l.target) })) }), ...(scanIncomplete && { lookalikeIncomplete: true }), ...(ptc && { payToCheck: payToView(ptc) }), ...(checked && { recipients: checked.filter((x) => x !== who), ...(Array.isArray(called) && called.length && { called: [...called] }), ...(tooMany && { recipientsIncomplete: true }), recipientStatus: newRecipients.length || tooMany ? 'new' : 'known' }), ...(newRecipients.length && { newRecipients }), ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }), ...(x402Via === 'mcp' && { x402Via: 'mcp' }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
+  const base = { remainingTodayUsd: Number(remaining.toFixed(2)), counterparty: who, ...(exactWho && { counterpartyExact: exactWho }), lastHour: l.lastHour, ...(screened.sanctioned.length && { sanctioned: screened.sanctioned }), ...(lookalikes.length && { lookalike: lookalikes.map((l) => ({ address: l.target, looks_like: showDiff(l.address, l.target) })) }), ...(scanIncomplete && { lookalikeIncomplete: true }), ...(ptc && { payToCheck: payToView(ptc) }), ...(checked && { recipients: checked.filter((x) => x !== who), ...(Array.isArray(called) && called.length && { called: [...called] }), ...(tooMany && { recipientsIncomplete: true }), recipientStatus: newRecipients.length || tooMany ? 'new' : 'known' }), ...(newRecipients.length && { newRecipients }), ...(apBound && { bound: apBound }), ...(scope && { grantScope: scope }), ...(isX402 && { x402: true, ...(host && { x402Host: host }), ...(x402Via === 'mcp' && { x402Via: 'mcp' }) }), ...(agentId && { agent: agentId, ...(A && { agentLastHour: la.lastHour, agentRemainingTodayUsd: Number(agentRemaining.toFixed(2)) }) }) };
   // Only a payment that would otherwise need a human: micro-payments the policy already allows are not charged
   // to a session. A ledger that fails its chain or went backwards stops every session. A session covers only the
   // agent it was started for (agentId), never another one.
@@ -4991,7 +4984,7 @@ function reserveLocked(prior, valueUsd, now, { reservation = null } = {}, entere
     // multi-agent mode: re-evaluated for the same agent (its own budget, velocity and grants), never without one
     // the parties of the original decision (x402 pay-to, token recipients), for the policy file's party budgets; screening
     // stays as it was here (screen: the counterparty only: the original decision screened the parties it had to)
-    const args = { valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', agent: prior?.agent ?? null, parties: prior?.action?.parties ?? prior?.policy_file?.parties ?? [], screen: [], ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true, called: prior.called ?? [], recipientsIncomplete: prior.recipientsIncomplete === true }), now: t };
+    const args = { valueUsd, merchant: prior?.counterparty || '', grants: Boolean(prior?.grant), grantScope: prior?.grantScope || '', agent: prior?.agent ?? null, parties: prior?.action?.parties ?? prior?.policy_file?.parties ?? [], ...(Array.isArray(prior?.bound) && { bind: prior.bound }), screen: [], ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true, called: prior.called ?? [], recipientsIncomplete: prior.recipientsIncomplete === true }), now: t };
     // a session is used only if `prior` was covered by one, and only while the ledger's chain holds and it did
     // not go backwards (checked incrementally in evaluate, see sessionLedgerOk): editing or deleting session
     // spends or a session_ended entry stops every session instead of freeing budget
@@ -6105,7 +6098,7 @@ export function claimMandate({ prior, valueUsd, allowanceUsd = 0, pick, now = Da
     // a recipient no mandate names (LEEWAY_NEW_RECIPIENT; a counterparty an approved mandate names is known already)
     if (policy.newRecipient !== 'off' && Array.isArray(prior?.newRecipients) && prior.newRecipients.length) return { refused: [{ why: `a mandate never covers a first payment to a recipient the owner does not know (${prior.newRecipients.join(', ')})` }], policy: prior };
     const kinds = [];
-    const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', x402Via: prior?.x402Via || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.action?.parties ?? prior?.policy_file?.parties ?? [], ...(prior?.agent && { agent: prior.agent }), ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true, called: prior.called ?? [], recipientsIncomplete: prior.recipientsIncomplete === true }), now };
+    const args = { valueUsd, merchant: prior?.counterparty || '', grants: false, sessions: false, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', x402Via: prior?.x402Via || '', grantScope: prior?.grantScope || '', ...(prior?.action && { action: prior.action }), parties: prior?.action?.parties ?? prior?.policy_file?.parties ?? [], ...(Array.isArray(prior?.bound) && { bind: prior.bound }), ...(prior?.agent && { agent: prior.agent }), ...(Array.isArray(prior?.recipients) && { recipients: prior.recipients, recipientStatus: true, called: prior.called ?? [], recipientsIncomplete: prior.recipientsIncomplete === true }), now };
     const p = evaluateEnv({ ...args, kindsOut: kinds, ledgerLocked: true });
     if (p.decision === 'deny') return { refused: [{ why: `policy denies it (${p.reasons.join('; ')}): a mandate never overrides a deny` }], policy: p };
     const hard = kinds.filter((k) => !MANDATE_WAIVABLE.has(k.kind));
