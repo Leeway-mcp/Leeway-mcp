@@ -982,6 +982,20 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else if (ir) warn('isolation', ir.detail, ir.fix);
     else warn('isolation', `no container or separate-user signal${iso.uid != null ? ` (uid ${iso.uid})` : ''}: doctor cannot tell whether the agent runs as this user`, `if an agent with a shell runs as this user, run the server in Docker or as its own OS user (\`leeway-mcp isolate\` does it in one command); ${guide}`);
   }
+  // Agent Passport (passport.js, docs/PASSPORT.md): a row only when one is stored or the header is on
+  try {
+    const PP = await import('./passport.js');
+    const hdr = String(env.LEEWAY_PASSPORT_HEADER ?? '').trim().toLowerCase() === 'on';
+    const s = PP.loadPassport(PP.statementAgentId());
+    if (s || hdr) {
+      const r = s ? await PP.showPassport({}) : null;
+      const until = r?.payload ? `, valid until ${r.payload.expires_at}` : '';
+      const header = hdr ? ' · X-Leeway-Passport header ON: merchants you pay see the wallet and limits on it' : '';
+      if (!r) warn('agent passport', `none stored${header}, so no header is sent`, 'issue one with `leeway-mcp passport issue` (owner passphrase), or set LEEWAY_PASSPORT_HEADER=off');
+      else if (r.verdict === 'valid') ok('agent passport', `${r.payload.id}${until} · owner key ${r.fingerprint.slice(0, 11)}…${header}`);
+      else warn('agent passport', `${r.payload?.id ?? s.file}: ${r.verdict}${r.verdict === 'stale' ? ' (the owner has changed the policy since it was issued)' : ''}${until}${hdr ? ' · no header is sent until it is valid' : ''}`, 'issue a new one with `leeway-mcp passport issue` (owner passphrase)');
+    }
+  } catch (e) { warn('agent passport', `cannot be read: ${e.message}`, 'issue a new one with `leeway-mcp passport issue`'); }
   const writable = [approvalsFile, ledger.stateFiles.grantsFile, ledger.stateFiles.sessionsFile, ledger.stateFiles.intentsFile, ledger.stateFiles.ledgerLog, ledger.stateFiles.pendingJournal, idempotencyDir, env.LEEWAY_AGENT_KEY ? null : keyStore.mode === 'os' ? keystoreMetaFile : keyFile, cf?.exists ? cf.file : null].filter(Boolean).filter((f) => {
     try { fs.accessSync(fs.existsSync(f) ? f : (f.replace(/[\\/][^\\/]*$/, '') || '.'), fs.constants.W_OK); return true; } catch { return false; }
   });

@@ -627,6 +627,20 @@ npx leeway-mcp verified verify attestation.json --keys https://you.example/.well
 - **Keys:** the owner key signs statements and the key document (`/.well-known/leeway-verified.json` on your site: every key with its validity window, plus revocations); the issuer key, held by the server, signs attestations. A rotated-out key's documents verify until they expire; a revoked key's never do.
 - **In the browser:** `site/verify.html` verifies a pasted statement, attestation or key document client-side (WebCrypto Ed25519, the same code as the CLI); its only optional network call besides the on-chain check is one https fetch of the key document, without redirects.
 
+## Agent Passport (preview)
+
+**A short-lived card you sign with your owner key: this agent runs under Leeway, with these limits, until this date.** Anyone can check it offline, in a browser or with the CLI, without trusting a Leeway server. Guide: [docs/PASSPORT.md](docs/PASSPORT.md) · test vectors: [docs/specs/vectors/passport-v1.json](docs/specs/vectors/passport-v1.json)
+
+```bash
+leeway-mcp passport issue --days 7 --label "Research bot"     # owner only: owner key, passphrase from a terminal; recorded in the ledger
+leeway-mcp passport show                                      # valid, or stale when the policy changed since
+npx leeway-mcp passport verify <card.json | link> --key <owner fingerprint>
+```
+
+- **Proves:** that this owner key signed these limits and this setup, and when it is valid. **Does not prove** that the limits are enforced against an agent running as your OS user, or who the owner is (compare the fingerprint).
+- **Stale:** a check with a live report from the machine (`passport show`, the Mini App with the Owner Console) says when the owner has changed the policy since.
+- **Header (off by default):** `LEEWAY_PASSPORT_HEADER=on` sends it with paid x402 requests; merchants then see your wallets and limits.
+
 ## Ledger export (1.0)
 
 **A statement your accountant or auditor can read, from a ledger that verifies.** `leeway-mcp ledger export` writes the hash-chained ledger as CSV, JSON or a PDF report, for a range and optionally one agent. It refuses a ledger whose hash chain fails, and every export names the ledger head (entry and hash) and says how to re-verify it.
@@ -822,6 +836,8 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) and the [threat model](doc
 | `LEEWAY_SP_ALLOW_EOA` | (empty) | On-chain limits need `LEEWAY_ACCOUNT=smart` (atomic pull + payment); `1` allows EOA mode (two transactions, not atomic) |
 | `LEEWAY_VERIFIED_DIR` | `~/.leeway-mcp/verified` | Leeway Verified: where issued statements and the key document are kept, one statement file per agent (environment only) |
 | `LEEWAY_VERIFIED_ISSUER_KEY_FILE` | `<LEEWAY_VERIFIED_DIR>/issuer-key.json` | Leeway Verified: the issuer key that signs attestations (created by `verified issuer init`; environment only) |
+| `LEEWAY_PASSPORT_DIR` | `~/.leeway-mcp/passport` | Agent Passport: where issued passports are kept, one file per agent (environment only) |
+| `LEEWAY_PASSPORT_HEADER` | `off` | `on` adds `X-Leeway-Passport` (the stored passport) to paid x402 requests, only while it verifies; merchants then see the wallets and limits on it ([docs/PASSPORT.md](docs/PASSPORT.md); environment only) |
 | `LEEWAY_PROXY_UPSTREAM` / `LEEWAY_PROXY_PORT` / `LEEWAY_PROXY_HOST` / `LEEWAY_PROXY_CHAIN` | (none) / `8545` / `127.0.0.1` / from the upstream | Leeway Firewall (`leeway-mcp proxy`): the real RPC URL (environment only), listen port, bind address (non-loopback needs a token), expected chain (`--upstream` / `--port` / `--host` / `--chain` override) |
 | `LEEWAY_PROXY_TOKEN` / `LEEWAY_PROXY_CLIENT_TOKENS` / `LEEWAY_PROXY_ALLOWED_ORIGINS` | (empty) | Firewall client tokens: shared, and per client as `name=token,…` (16+ chars each, environment only); browser origins allowed to call it |
 | `LEEWAY_PROXY_PERSONAL_SIGN` / `LEEWAY_PROXY_TYPED_DATA` | `approve` / `approve` | Firewall: `personal_sign`, and typed data it cannot decode, need a human (`approve`) or are refused (`refuse`); a config file can only move them to `refuse` |

@@ -72,6 +72,18 @@
 - The relay protocol has no unauthenticated health route yet: doctor counts any HTTP answer from `<relay>/health` as reachable
 - The terminal QR was checked against the standard's vectors and read back by the test, not yet scanned by a phone camera in CI (owner hands-on check)
 
+#### Agent Passport (preview)
+
+**Added**
+- **`leeway-mcp passport issue | show | verify`.** A short-lived card signed with the owner key: the agent, the leeway-mcp version, the setup as `doctor` reports it (tool profile, isolation), the environment limits with the policy file's budget rules, the allowed chains and assets, list counts, the wallets, the policy hash, valid for 7 days by default and at most 30. Issuing needs the owner passphrase in a terminal and records a `passport_issued` ledger entry first. Verifying needs nothing local (`--key` pins the owner fingerprint). A check with a live report from the machine says **stale** when the owner has changed the policy since. Every verdict states what it proves and what it does not. Guide: docs/PASSPORT.md.
+- A compact `lp1_` token (raw DEFLATE against a fixed dictionary, deterministic, at most 2000 characters) for a QR code and the link `https://leeway.icu/app/#/passport/verify?p=…`; the verifier is one file without imports (`passport-core.js`, also `site/js/passport-core.js`). Test vectors: docs/specs/vectors/passport-v1.json (269, from `scripts/passport-vectors.mjs`).
+- `LEEWAY_PASSPORT_HEADER=on` (environment only, off by default): paid x402 requests carry `X-Leeway-Passport`, only while the stored passport verifies; the probe and MPP never do. The privacy cost (merchants see the wallets and limits) is in docs/PASSPORT.md. `LEEWAY_PASSPORT_DIR` (environment only) moves the passport folder. `doctor` shows a row when a passport is stored or the header is on.
+
+**Honest gaps**
+- A passport attests what the owner configured and signed; it does not prove enforcement against an agent that runs as the same OS user (docs/AGENT_PROOF.md).
+- The Owner Console state does not carry the policy hash yet, so the Mini App cannot mark a passport stale from the console until it does (`consolePassportState()` is the value to add).
+- Tests: `test/passport.js` (70 checks: format, issue, ledger record, tamper, expiry, wrong key, stale, pinning, 120 random passports through Node crypto and WebCrypto, the CLI with a scratch owner key, settings), `test/passport-header.js` (20 checks, the real x402 path against a mock merchant, doctor rows).
+
 #### HyperEVM and Elysium (chains)
 
 **Added**

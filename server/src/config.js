@@ -21,6 +21,19 @@ export function mcpAppsSetting(env = process.env) {
 }
 
 /**
+ * LEEWAY_PASSPORT_HEADER (passport.js, environment only): `on` adds the stored Agent Passport to every paid x402 request
+ * (X-Leeway-Passport), so a merchant can see the agent is spend-limited; it shows the merchant the wallet addresses and
+ * the limits. Unset or `off`: no header (the default). Anything else is a configuration error and reads as off.
+ */
+export function passportHeaderSetting(env = process.env) {
+  const v = String(env.LEEWAY_PASSPORT_HEADER ?? '').trim().toLowerCase();
+  if (v === 'on') return { mode: 'on', error: null };
+  if (v === '' || v === 'off') return { mode: 'off', error: null };
+  return { mode: 'off', error: `LEEWAY_PASSPORT_HEADER="${String(env.LEEWAY_PASSPORT_HEADER).slice(0, 40)}" is invalid: expected on or off (on shows the merchants you pay the wallet addresses and limits on your Agent Passport)` };
+}
+{ const s = passportHeaderSetting(); if (s.error) configErrors.push(s.error); }
+
+/**
  * LEEWAY_ELICIT (elicit.js, preview): `preview` turns on approvals opened from the chat client (MCP URL-mode
  * elicitation); unset or `off` keeps it off (the default). Anything else is a configuration error (the server refuses to
  * start) and reads as off. Deliberately not `on`: the feature is a preview (one internal red team so far).

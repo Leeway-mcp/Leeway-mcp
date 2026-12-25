@@ -109,6 +109,11 @@ export const ENV_ONLY = {
   // Leeway Verified (verified.js): where issued statements are kept. A writable file pointing it at another folder could
   // make the agent present an older (looser) statement the owner signed earlier
   LEEWAY_VERIFIED_DIR: 'the Leeway Verified statement folder is env-only: set it in the MCP client config env',
+  // Agent Passport (passport.js): where issued passports are kept (a writable file pointing elsewhere could make the
+  // header carry an older passport the owner signed), and whether paid x402 requests carry one (it discloses the wallet
+  // and the limits to merchants: the owner's call)
+  LEEWAY_PASSPORT_DIR: 'the Agent Passport folder is env-only: set it in the MCP client config env',
+  LEEWAY_PASSPORT_HEADER: 'sending the Agent Passport to merchants (X-Leeway-Passport) is turned on in the MCP client config env only',
   // portable mandates (mandates.js): where the owner-signed documents are cached. Editing the cache can only remove a
   // mandate, but which folder the server reads is the owner's call
   LEEWAY_MANDATES_FILE: 'the mandate store path is env-only: set it in the MCP client config env',
@@ -338,6 +343,8 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_UNATTENDED',
   // the agent's own stop tool (selfstop.js): env-only (ENV_ONLY)
   'LEEWAY_AGENT_SELF_STOP',
+  // Agent Passport (passport.js): env-only (ENV_ONLY)
+  'LEEWAY_PASSPORT_DIR', 'LEEWAY_PASSPORT_HEADER',
   // first payments to new recipients (policy.js): tighten-only in a config file; allowance pins (approvalpins.js): an
   // untrusted file can only narrow the environment's pins
   'LEEWAY_NEW_RECIPIENT', 'LEEWAY_APPROVE_ALLOW',
