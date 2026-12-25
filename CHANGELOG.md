@@ -219,6 +219,7 @@ From a timed fresh-user walkthrough on Windows and Linux (WSL): install, `setup`
 
 #### Other fixes and internals
 
+- The denylist checks more of a transaction's receivers: every address the simulation traces receiving value, and the recipient of a known bridge call. Test: `test/denylist-receivers.js`
 - `test/lookalike.js` pays its unrelated pay-to through another seller (`other.pay.stub`): the same seller at a new pay-to now asks the owner. The chain stub answers for subdomains of `pay.stub`
 - `test/redteam-ae.js` (known-owner-intended): the genuine pay-to after a look-alike paid once is no longer a look-alike for the look-alike rule, as before, and is held by the x402 pay-to check, worded both ways round
 - `extension/lib/onchain.js` is synced again from `server/src/onchain.js` (the on-chain counterparties change had not been copied)
