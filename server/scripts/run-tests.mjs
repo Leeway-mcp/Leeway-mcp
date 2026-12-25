@@ -175,6 +175,7 @@ export const STEPS = [
   "node test/mandates-core.js",
   "node test/mandates.js",
   "node test/anchor.js",
+  "node test/anchor-owner-state.js",
   "node test/round1-intents-lock.js",
   "node test/multi-agent.js",
   "node test/multi-agent-09.js",

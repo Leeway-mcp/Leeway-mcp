@@ -200,7 +200,8 @@ transaction, so that a later rewrite of the ledger before that entry is detectab
   never signed by the agent), and this specification does not weaken that rule.
 - `leeway-mcp ledger anchor` is a **dry run** by default: it prints the head, the calldata and the transaction it would
   send, and writes nothing. `--record` writes a `ledger_anchor` entry without sending (mode `recorded`). `--send` sends
-  through the normal policy and approval path (the same gate as `send_transaction`); a mainnet chain needs `--mainnet`
+  through the normal policy and approval path (the same gate as `send_transaction`, with the owner state in force as a
+  server applies it; nothing is sent when the owner state cannot be verified); a mainnet chain needs `--mainnet`
   as well. `--tx <hash>` records a transaction the owner sent themselves with the printed calldata (mode `external`).
   Neither `--record` nor `--tx` proves anything by itself: a `recorded` anchor is a note inside the ledger it anchors,
   so it protects nothing against a rewrite of that ledger, and an `external` hash is stored as given, without looking it
