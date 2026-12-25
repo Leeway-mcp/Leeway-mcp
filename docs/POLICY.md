@@ -282,12 +282,13 @@ To let value reach only listed addresses, there are two ways:
   refusal names each one. The wallet's own accounts and burn addresses never count.
 
   Any value other than `on` or `off` stops the server (and reads as `on`). A config file can turn it on, never off.
-  Turning it off after the first start is held until you confirm it with the owner key or the Telegram owner chat
-  ([AGENT_PROOF.md](AGENT_PROOF.md)); turning it on applies at once. The switch is confirmed like a limit: with an owner
-  key, the Telegram owner chat can confirm turning it off too. The circuit breaker is different: with an owner key only
-  the owner key loosens it, and the Telegram owner chat never does ([BREAKER.md](BREAKER.md#owner-protected-1110)).
-  Without an owner key the Telegram owner chat confirms both, and so can anything that reads its bot token (the MCP
-  client config), so set an owner key. Confirm with this version's CLI (the advice names it,
+  Turning it off after the first start is held until you confirm it ([AGENT_PROOF.md](AGENT_PROOF.md)); turning it on
+  applies at once. With an owner key anchored, only the owner key confirms turning it off
+  (`leeway-mcp owner-key confirm <id>` in your own terminal), as for the circuit breaker
+  ([BREAKER.md](BREAKER.md#owner-protected-1110)): the Telegram owner chat gets the held change with a Keep button and
+  no Confirm button, since the bot token sits in the MCP client config, which the agent may read. Without an owner key
+  the Telegram owner chat confirms it (and the breaker), and so can anything that reads its bot token, so set an owner
+  key. Confirm with this version's CLI (the advice names it,
   `npx -y leeway-mcp@<version> owner-key confirm <id>`): an older CLI cannot show the switch, so a held change it
   confirms never turns the switch off, and the switch stays on. `leeway-mcp doctor` shows an `allowlist parties`
   row whenever an allowlist is set or the switch is on: the setting in force (the anchored owner state, not the

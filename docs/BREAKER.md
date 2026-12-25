@@ -138,9 +138,8 @@ they are part of the owner state ([AGENT_PROOF.md](AGENT_PROOF.md)), like the sp
   held change with a Keep button and no Confirm button, as it cannot lift a stop either: the bot token sits in the MCP
   client config, which the agent may read. Without an owner key the Telegram owner chat confirms it (it is the owner
   channel there, as for `/resume`); without either, nothing can confirm it until you run `leeway-mcp owner-key init`.
-  This differs from the spending limits and `LEEWAY_ALLOWLIST_PARTIES`, which the Telegram owner chat can confirm with
-  an owner key too ([POLICY.md](POLICY.md)): with an owner key, the Telegram owner chat can confirm turning that switch
-  off, but never a breaker loosening.
+  `LEEWAY_ALLOWLIST_PARTIES` is treated the same way: with an owner key only the owner key turns it off
+  ([POLICY.md](POLICY.md)). The spending limits stay confirmable in the Telegram owner chat.
   To undo a change you made by mistake, set the old value back and restart: that withdraws it.
 - **An owner-state reset keeps it.** After `leeway-mcp owner-state reset` (or an owner state anchored on a ledger that
   already had entries) the state anchored next is on probation, and its bound keeps the strictest breaker the ledger
@@ -158,9 +157,12 @@ they are part of the owner state ([AGENT_PROOF.md](AGENT_PROOF.md)), like the sp
   none.
 
 How it is stored: the owner state holds the breaker as `limits.breaker` while it is on, with every threshold and the
-signals (off is the default and holds nothing, so an owner state anchored by 1.10 or earlier reads as off). A record
-Leeway never writes (a threshold out of the breaker's range or of the wrong type, a malformed signal or field name) is
-set aside like any other invalid record; an anchored value that is not valid puts the breaker on at Leeway's defaults
+signals (off is the default and holds nothing, so an owner state anchored by 1.10 or earlier reads as off). An anchor
+with a breaker value Leeway never writes (a threshold out of the breaker's range or of the wrong type or missing, a
+malformed signal or field name, `null`, `false`, `{"on": false}`) is set aside like any other invalid record. A later
+record with one (an agent can append it as a tightening, which needs no proof) is taken, as 1.10 and earlier take it, on
+the same owner state head, and that field is read as the breaker in force: such a value never changes the breaker, and
+a held change that carries one says so in its list before you confirm. An anchored value that is not valid puts the breaker on at Leeway's defaults
 (or stricter settings), never at thresholds only the running process chose. A confirmation counts for the breaker only
 with its own signature (`proof.sigBreaker`, which binds the held change and says the writer showed the breaker), and
 with an owner key anchored only when the owner key made it.
@@ -247,7 +249,7 @@ large ones, thresholds above 2,000, per-agent counting in multi-agent mode, "unc
 stop that must not forget the outflow before it.
 
 `server/test/breaker-owner-guard.js` (1.11.0, offline; Telegram is a mock with a made-up token): the owner state folds
-(off, a raised count, a shorter window, a dropped signal are held, tightening is taken, invalid values are set aside,
+(off, a raised count, a shorter window, a dropped signal are held, tightening is taken, an invalid value is set aside in an anchor and read as the breaker in force in a later record,
 records of older versions keep the breaker, a confirmation loosens it only with the breaker signature and, with an owner
 key, only by the owner key); with `LEEWAY_TEST_OLDER_110` (an extracted 1.10 `server/` folder) the 1.10 fold reads every
 record to the same head; end to end on a default state folder: the breaker deleted from `config.env` stays on and trips,
