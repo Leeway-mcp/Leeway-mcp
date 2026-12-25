@@ -49,7 +49,7 @@ export const POST_CONTENT_TYPES = Object.freeze(['application/json', 'text/plain
 /** How much of the body the approval card shows (characters; every channel cuts it further and says how much it hides). */
 export const BODY_SHOWN_MAX = 4096;
 const MAX_DEPTH = 32;
-export const POST_DISABLED = 'method, body and content_type are not available: x402 POST payments are disabled on this server (see the docs). Nothing was requested';
+export const POST_DISABLED = 'method, body and content_type are not available: x402 POST is disabled on this server (LEEWAY_X402_POST is not set to preview), and a POST is never sent as a GET. Nothing was requested';
 
 /** The SHA-256 of the bytes x402_pay sends (hex). */
 export const bodyDigest = (bytes) => createHash('sha256').update(bytes ?? Buffer.alloc(0)).digest('hex');

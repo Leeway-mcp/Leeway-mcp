@@ -60,6 +60,7 @@ Not on npm yet. New settings are off by default, except the x402 pay-to check (`
 - Spend radar's `x402_price_change` keeps a GET and a POST on one URL as two price series.
 
 **Security**
+- **With the preview off, a POST is refused, not sent as a GET** (hands-on review 1.10, Q4): the MCP SDK drops arguments a tool does not declare, so an agent's `method: "POST"` (with or without a body) reached `x402_quote` and `x402_pay` as a plain GET to the same URL. Leeway now reads the POST arguments from the call before the SDK drops them and refuses it (`x402 POST is disabled on this server (LEEWAY_X402_POST is not set to preview) ... Nothing was requested`); `x402_quote` on a server without `x402_pay` (readonly profile) refuses the same way, naming `x402_pay`. `method: "GET"` alone runs as before. The tool list with the preview off is unchanged, byte for byte. Test: `test/x402-post-rt.js`
 - JSON bodies two readers could read differently (duplicate keys, keys equal up to Unicode case folding, `__proto__`) and form bodies with a repeated name, names equal up to case or a raw `;` are refused before anything is sent. A POST hold booked after the paying process stopped keeps its method and digest. Threat model rows S69 (an approved POST swapped or replayed), S70 (Leeway as a POST relay) and S71 (side effects of the unpaid POST).
 
 #### x402 pay-to check (on by default: holds a look-alike or changed pay-to for the owner)

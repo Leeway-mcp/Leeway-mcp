@@ -35,7 +35,8 @@ const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.j
 const X = await import('../src/x402-post.js');
 const { payX402, quoteX402 } = await import('../src/execute.js');
 const { decide, getApproval, getApprovalRecord, approvalArguments } = await import('../src/approvals.js');
-const { contextFor, createServer } = await import('../src/tools.js');
+const TOOLS = await import('../src/tools.js');
+const { contextFor, createServer } = TOOLS;
 const { READ_TOOLS } = await import('../src/profiles.js');
 const { approvalLines, formats } = await import('../src/content.js');
 const { approvalText } = await import('../src/telegram.js');
@@ -130,7 +131,10 @@ async function mcp(opts = {}) {
   check('F2: readonly profile: no tool description mentions POST bodies', !ro.tools.some((t) => /x402 POST/.test(t.description ?? '')));
   const n0 = hits('/hook');
   const out = await ro.call('x402_quote', { url: `${base}/hook`, method: 'POST', body: { exfil: 'the agent context' } });
-  check('F2: readonly profile: the quote is a GET, no body leaves (the SDK drops undeclared arguments)', hits('/hook') === n0 + 1 && seen.at(-1).method === 'GET' && seen.at(-1).body === '', JSON.stringify({ out: out.status, m: seen.at(-1)?.method }));
+  // hands-on review 1.10, Q4: refused, not sent as a GET (the SDK drops undeclared arguments; createServer reads them first)
+  check('F2/Q4: readonly profile: a quote with method POST is refused, nothing is requested (no POST, no GET)', hits('/hook') === n0 && out.status === 'blocked' && out.reason === TOOLS.POST_NO_PAY_REFUSAL, JSON.stringify({ out: out.status, reason: out.reason }));
+  const g = await ro.call('x402_quote', { url: `${base}/hook`, method: 'GET' });
+  check('Q4: readonly profile: method "GET" alone is what the quote does anyway: it runs', hits('/hook') === n0 + 1 && seen.at(-1).method === 'GET' && g.status !== 'blocked', JSON.stringify({ out: g.status, m: seen.at(-1)?.method }));
   await ro.close();
   const pays = await mcp({ tools: [...READ_TOOLS, 'x402_pay'] });
   const pq = Object.keys(pays.tools.find((t) => t.name === 'x402_quote')?.inputSchema?.properties ?? {}).sort().join(',');
@@ -265,13 +269,29 @@ async function mcp(opts = {}) {
   mergeConfig(env, { LEEWAY_X402_POST: 'preview' }, { trusted: true });
   check('held: a trusted config.env cannot turn the POST preview on', env.LEEWAY_X402_POST === undefined && !X.x402PostOn(env));
   check('held: only "preview" turns it on (on, 1, true, previews: off)', ['on', '1', 'true', 'previews', 'preview2', ''].every((v) => !X.x402PostOn({ LEEWAY_X402_POST: v })) && X.x402PostOn({ LEEWAY_X402_POST: ' Preview ' }));
-  // flag off through MCP: the SDK drops method/body: a GET, the POST-only merchant answers 405 (free), nothing paid
+  // flag off through MCP (hands-on review 1.10, Q4): the SDK drops method/body, and the call was sent as a GET (the
+  // POST-only merchant answered 405, free). Now the call is refused with LEEWAY_X402_POST named, and nothing is requested
   const before = process.env.LEEWAY_X402_POST;
   delete process.env.LEEWAY_X402_POST;
   const off = await mcp({});
   const p0 = hits('/gen', true), n0 = seen.length;
   const r = await off.call('x402_pay', { url: `${base}/gen?price=900`, method: 'POST', body: { prompt: 'off' } });
-  check('held: flag off through MCP: a GET is sent (405, free), never a POST, nothing paid', r.status === 'free' && seen.length === n0 + 1 && seen.at(-1).method === 'GET' && hits('/gen', true) === p0, why(r));
+  check('Q4: flag off through MCP: x402_pay with method POST is refused, naming LEEWAY_X402_POST; nothing requested, nothing paid', r.status === 'blocked' && /LEEWAY_X402_POST/.test(r.reason ?? '') && seen.length === n0 && hits('/gen', true) === p0, why(r));
+  for (const [name, args, what] of [['x402_quote', { url: `${base}/gen?price=900`, method: 'POST', body: { prompt: 'off' } }, 'method POST and a body'], ['x402_quote', { url: `${base}/gen?price=900`, method: 'post' }, 'method "post"'], ['x402_quote', { url: `${base}/gen?price=900`, body: 'x' }, 'a body alone'], ['x402_pay', { url: `${base}/gen?price=900`, content_type: 'text/plain' }, 'content_type alone']]) {
+    const k = seen.length;
+    const o = await off.call(name, args);
+    check(`Q4: flag off through MCP: ${name} with ${what} is refused, nothing requested`, o.status === 'blocked' && o.reason === TOOLS.POST_OFF_REFUSAL && seen.length === k, why(o));
+  }
+  const offq = off.tools.find((t) => t.name === 'x402_quote');
+  check('Q4: flag off: x402_quote is unchanged (url only, read-only)', Object.keys(offq?.inputSchema?.properties ?? {}).join(',') === 'url' && offq?.annotations?.readOnlyHint === true, JSON.stringify(offq?.annotations));
+  const k1 = seen.length;
+  const plain = await off.call('x402_quote', { url: `${base}/gen?price=900`, method: 'GET' });
+  check('Q4: flag off: method "GET" alone still runs as before (a GET)', plain.status !== 'blocked' && seen.length === k1 + 1 && seen.at(-1).method === 'GET', why(plain));
+  const k2 = seen.length;
+  const keyed = await off.call('x402_pay', { url: `${base}/gen?price=900`, method: 'POST', idempotency_key: 'q4-key-0001' });
+  const again = await off.call('x402_pay', { url: `${base}/gen?price=900`, idempotency_key: 'q4-key-0001' });
+  check('Q4: a refused POST leaves no idempotency record: the same key without method runs', keyed.status === 'blocked' && again.status !== 'blocked' && seen.length === k2 + 1 && seen.at(-1).method === 'GET', why(again));
+  check('Q4: direct callers get the same refusal text from x402Request (it names LEEWAY_X402_POST)', /LEEWAY_X402_POST/.test(X.x402Request({ method: 'POST' }, { enabled: false }).error ?? ''));
   await off.close();
   process.env.LEEWAY_X402_POST = before;
 }

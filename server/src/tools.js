@@ -46,6 +46,16 @@ const postArgs = () => (x402PostOn() ? {
   content_type: z.enum(POST_CONTENT_TYPES).optional().describe('POST only: the body\'s content type (default application/json)'),
 } : {});
 const postOf = (a) => (x402PostOn() ? { ...(a.method !== undefined && { method: a.method }), ...(a.body !== undefined && { body: a.body }), ...(a.content_type !== undefined && { contentType: a.content_type }) } : {});
+// hands-on review 1.10, Q4: the MCP SDK drops the arguments a tool does not declare, so with the preview off (or on a
+// server without x402_pay) `method: "POST"` reached x402_quote / x402_pay as a plain GET. createServer notes the POST
+// arguments a call gave that its schema does not take (postGiven), and the tool refuses the call: a POST is never sent
+// as a GET. `method: "GET"` alone is what the tool does anyway and passes
+const POST_KEYS = ['method', 'body', 'content_type'];
+const postGiven = (raw) => POST_KEYS.filter((k) => Object.hasOwn(raw, k) && !(k === 'method' && typeof raw.method === 'string' && raw.method.trim().toUpperCase() === 'GET'));
+export const POST_OFF_REFUSAL = 'x402 POST is disabled on this server (LEEWAY_X402_POST is not set to preview): method "POST", body and content_type are not taken, and a POST is never sent as a GET. Nothing was requested';
+export const POST_NO_PAY_REFUSAL = 'x402_quote takes method "POST", body and content_type only where x402_pay is available too, and this server\'s tools have no x402_pay: a POST is never sent as a GET. Nothing was requested';
+const undeclaredPost = new WeakMap();
+const postRefusal = (args, payAvailable) => (undeclaredPost.has(args) ? (x402PostOn() && !payAvailable ? POST_NO_PAY_REFUSAL : POST_OFF_REFUSAL) : null);
 
 // contractCallCheck: strict contract calls (contracts.js), so simulate_tx previews what send_transaction will decide;
 // accountTargets / knownTokens: the account-like addresses and known tokens whose balances the simulation measures
@@ -92,6 +102,18 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
   const server = new McpServer({ name: 'leeway-mcp', version: '1.9.1' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
+  // the POST arguments an x402 call gave that its schema does not take (Q4 above), read from the raw call before the
+  // SDK strips them (undeclaredPost, keyed by the parsed arguments object the tool receives)
+  const validate = server.validateToolInput;
+  if (typeof validate !== 'function') throw new Error('MCP SDK: McpServer.validateToolInput is missing (x402 POST arguments could not be checked)');
+  server.validateToolInput = async function (tool, raw, name) {
+    const parsed = await validate.call(this, tool, raw, name);
+    if ((name === 'x402_quote' || name === 'x402_pay') && raw && typeof raw === 'object' && parsed && typeof parsed === 'object') {
+      const extra = postGiven(raw).filter((k) => !Object.hasOwn(parsed, k));
+      if (extra.length) undeclaredPost.set(parsed, extra);
+    }
+    return parsed;
+  };
   const ctx = contextFor(agent);
   const bind = agent?.bindId ?? null;
   // portable mandates (preview): publish the policy this server runs, so the owner's terminal can compare a mandate
@@ -349,7 +371,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
       : 'Requests a URL and, if it answers HTTP 402 Payment Required (x402 v1 JSON body or v2 PAYMENT-REQUIRED header), returns each payment option (scheme, price, asset, network, pay-to address, whether x402_pay can settle it and why not) plus the policy decision for the option x402_pay would settle. With LEEWAY_X402_INDEX set it also shows x402_index: facts about the endpoint and its pay-to from the open x402 Endpoint Facts index (recent uptime, price changes, metadata flags, pay-to age and payers; facts from public data, not ratings), which policy-file rules can test. For scheme "upto" the price is the authorised maximum, and that maximum is what limits, sessions and grants are charged. Does not pay.') + (quotePost && x402PostOn() ? POST_SENTENCE : ''),
     inputSchema: { url: z.string().url().max(2048), ...(quotePost && postArgs()) },
     annotations: READ,
-  }, safe((args) => quoteX402(ctx, { url: args.url, ...(quotePost && postOf(args)) })));
+  }, safe((args) => { const no = postRefusal(args, quotePost); return no ? { url: args.url, status: 'blocked', paywalled: false, reason: no, error: no } : quoteX402(ctx, { url: args.url, ...(quotePost && postOf(args)) }); }));
 
   server.registerTool('spending_report', {
     title: 'Agent spending report',
@@ -664,7 +686,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
     },
     annotations: WRITE,
     // the idempotency key binds every argument (method, body and content_type included): the same key with another body is refused
-  }, safe((args) => idempotent(mine, 'x402_pay', args, () => payX402(ctx, { url: args.url, maxUsd: args.max_usd, approvalId: args.approval_id, ...(mpp && args.protocol && { protocol: args.protocol }), ...postOf(args) }))));
+  }, safe((args) => postRefusal(args, true) ? { status: 'blocked', reason: postRefusal(args, true) } : idempotent(mine, 'x402_pay', args, () => payX402(ctx, { url: args.url, maxUsd: args.max_usd, approvalId: args.approval_id, ...(mpp && args.protocol && { protocol: args.protocol }), ...postOf(args) }))));
 
   // LEEWAY_PAID_MCP=preview (paidmcp.js, docs/design/paid-mcp-tools.md): registered only with the flag on; off, the tool
   // list is unchanged

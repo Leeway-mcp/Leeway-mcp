@@ -18,6 +18,11 @@ preview on or widen the host list (it can only set `LEEWAY_X402_POST=off`).
 | `LEEWAY_X402_POST` | `preview` turns it on. Anything else is off |
 | `LEEWAY_X402_POST_HOSTS` | The merchant hosts a POST may go to, comma separated: `host` or `host:port` exactly as the URL names it (case and spaces ignored, no scheme, path or wildcard; `https://api.example:443/` is `api.example`). **Unset or empty: no POST is sent at all**, to any host |
 
+With the preview off, a call that gives `method: "POST"`, a `body` or a `content_type` is refused with a message that
+names `LEEWAY_X402_POST`, and nothing is requested: a POST is never sent as a GET. (The MCP SDK drops arguments a tool
+does not declare; Leeway reads them from the call first.) The same refusal, naming `x402_pay`, comes from `x402_quote`
+on a server whose tools have no `x402_pay`. `method: "GET"` alone is what the tools do anyway and runs.
+
 `leeway-mcp doctor` shows an `x402 POST` line when either is set: the hosts listed, a preview that is on with no host
 (nothing can be sent), a list with the preview off (not used), and any entry that is not `host[:port]` (it never
 matches).
