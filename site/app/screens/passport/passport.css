@@ -1,0 +1,148 @@
+/* Agent Passport screen: every rule scoped under .scr-passport. Dark base, gold foil, smoked glass; motion is transform
+   and opacity only, and none under prefers-reduced-motion. */
+.scr-passport .pp { display: flex; flex-direction: column; gap: var(--lw-s4); padding-bottom: var(--lw-s8); }
+.scr-passport .pp-lede { margin: 0; color: var(--lw-fg-2); font-size: var(--lw-fs-body); line-height: 1.5; }
+.scr-passport .pp-note { margin: 0; color: var(--lw-mute); font-size: var(--lw-fs-small); line-height: 1.5; }
+.scr-passport .pp-loading { color: var(--lw-mute); font-family: var(--lw-mono); font-size: var(--lw-fs-small); padding: var(--lw-s6) 0; text-align: center; }
+
+/* ── the card ─────────────────────────────────────────────────────────────────────────────────────────────────── */
+.scr-passport .pp-card {
+  position: relative; isolation: isolate; overflow: hidden;
+  border-radius: var(--lw-r-xl); padding: 20px 20px 16px;
+  min-height: 236px; display: flex; flex-direction: column; gap: 10px;
+  background:
+    radial-gradient(120% 90% at 0% 0%, rgba(255, 242, 196, .14), transparent 55%),
+    radial-gradient(90% 80% at 100% 100%, rgba(138, 90, 23, .34), transparent 60%),
+    linear-gradient(155deg, #17141d 0%, #0c0b11 55%, #140f08 100%);
+  border: 1px solid var(--lw-line-gold);
+  box-shadow: var(--lw-shadow-2), 0 0 0 1px rgba(0, 0, 0, .6) inset, var(--lw-glass-edge);
+  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 600ms var(--lw-ease-out);
+  touch-action: pan-y;
+}
+.scr-passport .pp-card.is-lit { transition-duration: 90ms; }
+.scr-passport .pp-card::before { /* the gold edge */
+  content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; z-index: 3;
+  background: linear-gradient(135deg, rgba(255, 242, 196, .9), rgba(231, 185, 79, .25) 30%, rgba(138, 90, 23, .1) 60%, rgba(255, 242, 196, .55));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+}
+.scr-passport .pp-card__foil { /* holographic sheen: a soft conic band that follows the finger and drifts slowly */
+  position: absolute; inset: -60%; z-index: 0; pointer-events: none; opacity: .5; mix-blend-mode: screen;
+  background: conic-gradient(from 0deg at var(--px, 35%) var(--py, 25%),
+    rgba(255, 242, 196, 0) 0deg, rgba(255, 242, 196, .22) 30deg, rgba(150, 196, 255, .12) 70deg, rgba(231, 185, 79, .2) 120deg,
+    rgba(255, 170, 210, .08) 170deg, rgba(255, 242, 196, 0) 230deg, rgba(255, 242, 196, 0) 360deg);
+  filter: blur(14px);
+  animation: pp-drift 18s linear infinite;
+}
+.scr-passport .pp-card.is-lit .pp-card__foil { opacity: .8; }
+.scr-passport .pp-card__grain { /* fine security print */
+  position: absolute; inset: 0; z-index: 0; pointer-events: none; opacity: .5;
+  background: repeating-linear-gradient(115deg, rgba(255, 242, 196, .035) 0 1px, transparent 1px 7px), repeating-linear-gradient(25deg, rgba(255, 242, 196, .025) 0 1px, transparent 1px 9px);
+}
+.scr-passport .pp-card__seal { position: absolute; right: -26px; top: 34px; width: 168px; height: 168px; color: rgba(231, 185, 79, .2); z-index: 0; pointer-events: none; animation: pp-turn 90s linear infinite; }
+.scr-passport .pp-card > :not(i):not(svg) { position: relative; z-index: 2; }
+.scr-passport .pp-card__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.scr-passport .pp-card__brand { display: inline-flex; align-items: center; gap: 8px; font-family: var(--lw-mono); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--lw-gold-hi); }
+.scr-passport .pp-card__brand .lw-ico-wrap { width: 18px; height: 18px; color: var(--lw-gold); }
+.scr-passport .pp-card__brand .lw-ico-wrap svg { width: 18px; height: 18px; }
+.scr-passport .pp-chip { font-family: var(--lw-mono); font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; padding: 4px 9px; border-radius: var(--lw-r-pill); border: 1px solid currentColor; background: rgba(7, 7, 11, .55); }
+.scr-passport .pp-chip.is-ok { color: var(--lw-ok); }
+.scr-passport .pp-chip.is-hold { color: var(--lw-hold); }
+.scr-passport .pp-chip.is-no { color: var(--lw-no); }
+.scr-passport .pp-card__name {
+  margin: 6px 0 0; font-family: var(--lw-serif); font-style: italic; font-weight: 400; font-size: 34px; line-height: 1.02; letter-spacing: -.01em;
+  background: var(--lw-gold-grad); -webkit-background-clip: text; background-clip: text; color: transparent;
+  overflow-wrap: anywhere;
+}
+.scr-passport .pp-card__sub { margin: 0; font-family: var(--lw-mono); font-size: 11px; color: var(--lw-mute); overflow-wrap: anywhere; }
+.scr-passport .pp-card__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; margin: 6px 0 0; }
+.scr-passport .pp-card__grid div { min-width: 0; }
+.scr-passport .pp-card__grid dt { font-family: var(--lw-mono); font-size: 9.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--lw-mute); }
+.scr-passport .pp-card__grid dd { margin: 2px 0 0; font-size: 19px; font-weight: 600; color: var(--lw-fg); font-variant-numeric: tabular-nums; }
+.scr-passport .pp-card__mrz { display: flex; flex-direction: column; gap: 1px; margin-top: 4px; font-family: var(--lw-mono); font-size: 9.5px; letter-spacing: .09em; color: rgba(255, 242, 196, .42); white-space: nowrap; overflow: hidden; }
+.scr-passport .pp-card__foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; margin-top: 2px; }
+.scr-passport .pp-card__fp { display: flex; flex-direction: column; gap: 2px; font-family: var(--lw-mono); font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--lw-mute); }
+.scr-passport .pp-card__fp b { font-size: 12px; letter-spacing: .04em; color: var(--lw-gold-hi); font-weight: 500; text-transform: none; }
+.scr-passport .pp-card.is-hold { border-color: rgba(242, 193, 78, .4); }
+.scr-passport .pp-card.is-no { border-color: rgba(255, 107, 74, .45); }
+
+.scr-passport .pp-left { display: grid; grid-template-columns: auto auto; align-items: baseline; gap: 2px 8px; min-width: 120px; justify-items: end; }
+.scr-passport .pp-left__k { font-family: var(--lw-mono); font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--lw-mute); }
+.scr-passport .pp-left__v { font-family: var(--lw-mono); font-size: 13px; color: var(--lw-fg); font-weight: 600; }
+.scr-passport .pp-left__track { grid-column: 1 / -1; width: 100%; height: 3px; border-radius: 3px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.scr-passport .pp-left__fill { display: block; height: 100%; background: var(--lw-gold-grad); transform-origin: 0 50%; transition: transform 900ms linear; }
+.scr-passport .pp-left.is-done .pp-left__v { color: var(--lw-hold); }
+
+/* ── verdicts ─────────────────────────────────────────────────────────────────────────────────────────────────── */
+.scr-passport .pp-verdict { display: flex; gap: 8px; align-items: baseline; margin: 0; font-size: var(--lw-fs-small); color: var(--lw-fg-2); line-height: 1.45; }
+.scr-passport .pp-verdict b { font-family: var(--lw-mono); text-transform: uppercase; letter-spacing: .1em; font-size: 11px; }
+.scr-passport .pp-verdict.is-ok b { color: var(--lw-ok); }
+.scr-passport .pp-verdict.is-hold b { color: var(--lw-hold); }
+.scr-passport .pp-verdict.is-no b { color: var(--lw-no); }
+.scr-passport .pp-hero { border-radius: var(--lw-r-l); padding: 18px 18px 16px; background: var(--lw-glass); border: 1px solid var(--lw-line-2); box-shadow: var(--lw-glass-edge), var(--lw-shadow-1); }
+.scr-passport .pp-hero__k { margin: 0; font-family: var(--lw-mono); font-size: var(--lw-fs-label); letter-spacing: .14em; text-transform: uppercase; color: var(--lw-mute); }
+.scr-passport .pp-hero__w { margin: 4px 0 6px; font-family: var(--lw-serif); font-style: italic; font-weight: 400; font-size: 44px; line-height: 1; }
+.scr-passport .pp-hero.is-ok .pp-hero__w { color: var(--lw-ok); }
+.scr-passport .pp-hero.is-hold .pp-hero__w { color: var(--lw-hold); }
+.scr-passport .pp-hero.is-no .pp-hero__w { color: var(--lw-no); }
+.scr-passport .pp-hero.is-ok { border-color: rgba(79, 224, 160, .28); }
+.scr-passport .pp-hero.is-hold { border-color: rgba(242, 193, 78, .3); }
+.scr-passport .pp-hero.is-no { border-color: rgba(255, 107, 74, .34); }
+.scr-passport .pp-hero__l { margin: 0; color: var(--lw-fg-2); font-size: var(--lw-fs-small); line-height: 1.5; overflow-wrap: anywhere; }
+.scr-passport .pp-hero__via { margin: 8px 0 0; font-family: var(--lw-mono); font-size: 10.5px; color: var(--lw-mute-2); }
+
+/* ── share ────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.scr-passport .pp-share { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--lw-s4); justify-items: center; padding: 18px 16px 16px; border-radius: var(--lw-r-l); background: var(--lw-glass); border: 1px solid var(--lw-line); box-shadow: var(--lw-glass-edge); }
+.scr-passport .pp-qr { margin: 0; display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.scr-passport .pp-qr__svg { width: 224px; height: 224px; border-radius: 14px; display: block; box-shadow: 0 0 0 1px rgba(231, 185, 79, .35), var(--lw-glow-gold); }
+.scr-passport .pp-qr__bg { fill: #fff8e2; }
+.scr-passport .pp-qr__fg { fill: #07070b; }
+.scr-passport .pp-qr figcaption { font-family: var(--lw-mono); font-size: 9.5px; color: var(--lw-mute); text-align: center; letter-spacing: .04em; }
+.scr-passport .pp-actions { display: flex; gap: var(--lw-s2); flex-wrap: wrap; }
+.scr-passport .pp-actions.is-col { flex-direction: column; width: 100%; min-width: 0; }
+.scr-passport .pp-actions .lw-btn { min-width: 0; max-width: 100%; box-sizing: border-box; }
+
+/* ── owner key ────────────────────────────────────────────────────────────────────────────────────────────────── */
+.scr-passport .pp-owner { display: flex; flex-direction: column; gap: var(--lw-s3); padding: 14px; border-radius: var(--lw-r-l); background: var(--lw-glass); border: 1px solid var(--lw-line); }
+.scr-passport .pp-owner__state { display: flex; flex-direction: column; gap: 6px; margin: 0; font-size: var(--lw-fs-small); color: var(--lw-fg-2); line-height: 1.45; align-items: flex-start; }
+.scr-passport .pp-owner__fp { display: flex; flex-direction: column; gap: 2px; font-family: var(--lw-mono); font-size: 11.5px; color: var(--lw-gold-hi); letter-spacing: .02em; overflow-wrap: anywhere; }
+
+/* ── what it proves ───────────────────────────────────────────────────────────────────────────────────────────── */
+.scr-passport .pp-proves { display: grid; gap: var(--lw-s3); }
+.scr-passport .pp-proves__col { padding: 14px 16px; border-radius: var(--lw-r-l); border: 1px solid var(--lw-line); background: rgba(255, 255, 255, .02); }
+.scr-passport .pp-proves__col.is-yes { border-color: rgba(79, 224, 160, .22); }
+.scr-passport .pp-proves__col.is-no { border-color: rgba(242, 193, 78, .24); }
+.scr-passport .pp-proves h3 { margin: 0 0 8px; font-family: var(--lw-mono); font-size: var(--lw-fs-label); letter-spacing: .14em; text-transform: uppercase; color: var(--lw-mute); font-weight: 500; }
+.scr-passport .pp-proves ul { margin: 0; padding: 0 0 0 16px; display: flex; flex-direction: column; gap: 6px; color: var(--lw-fg-2); font-size: var(--lw-fs-small); line-height: 1.5; }
+.scr-passport .pp-proves .is-yes li::marker { color: var(--lw-ok); }
+.scr-passport .pp-proves .is-no li::marker { color: var(--lw-hold); }
+
+/* the checks: every word of a detail is shown (no clamp) */
+.scr-passport .pp-checks .lw-row__s { display: block; -webkit-line-clamp: unset; line-clamp: unset; overflow: visible; white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+.scr-passport .pp-checks .lw-row { align-items: flex-start; }
+
+/* ── key / value tables ───────────────────────────────────────────────────────────────────────────────────────── */
+.scr-passport .pp-kv { margin: 0; border-radius: var(--lw-r-l); border: 1px solid var(--lw-line); background: var(--lw-glass); overflow: hidden; }
+.scr-passport .pp-kv div { display: grid; grid-template-columns: 120px 1fr; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--lw-line); }
+.scr-passport .pp-kv div:first-child { border-top: 0; }
+.scr-passport .pp-kv dt { font-family: var(--lw-mono); font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--lw-mute); padding-top: 2px; }
+.scr-passport .pp-kv dd { margin: 0; color: var(--lw-fg); font-size: var(--lw-fs-small); line-height: 1.45; overflow-wrap: anywhere; }
+
+/* ── paste ────────────────────────────────────────────────────────────────────────────────────────────────────── */
+.scr-passport .pp-pastebox { display: flex; flex-direction: column; gap: var(--lw-s3); }
+.scr-passport .pp-paste { width: 100%; box-sizing: border-box; resize: vertical; min-height: 96px; padding: 12px 14px; border-radius: var(--lw-r-m); border: 1px solid var(--lw-line-2); background: rgba(7, 7, 11, .6); color: var(--lw-fg); font-family: var(--lw-mono); font-size: 12px; line-height: 1.5; }
+.scr-passport .pp-paste:focus { outline: none; border-color: var(--lw-line-gold); box-shadow: 0 0 0 3px rgba(231, 185, 79, .12); }
+.scr-passport .pp-x { border: 1px solid var(--lw-line-2); background: transparent; color: var(--lw-mute); border-radius: var(--lw-r-pill); padding: 6px 10px; font-family: var(--lw-mono); font-size: 10.5px; min-height: 32px; }
+.scr-passport .pp-foot { margin: 0; text-align: center; color: var(--lw-mute-2); font-size: 10px; overflow-wrap: anywhere; }
+
+@keyframes pp-drift { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes pp-turn { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .scr-passport .pp-card { transition: none; transform: none; }
+  .scr-passport .pp-card__foil, .scr-passport .pp-card__seal { animation: none; }
+  .scr-passport .pp-left__fill { transition: none; }
+}
+@media (max-width: 360px) {
+  .scr-passport .pp-qr__svg { width: 196px; height: 196px; }
+  .scr-passport .pp-card__name { font-size: 28px; }
+}

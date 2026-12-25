@@ -129,9 +129,23 @@ export function releaseCard(s) {
   return { id: 'release', icon: 'box', kicker: 'leeway-mcp', title: 'latest release', value: `v${s.version}`, sub: 'On npm. Spend limits and owner approvals for AI agents, outside the model.', tone: 'gold', rows: [], cta: { text: 'On npm', href: s.url } };
 }
 
+/** The Agent Passport kept on this device, when there is one (no card otherwise). */
+export function passportCard(s, now) {
+  const fp = s.fingerprint.match(/../g);
+  const short = `${fp.slice(0, 4).join(':')}\u2026${fp.slice(-2).join(':')}`;
+  const left = s.expiresAt - now;
+  return {
+    id: 'passport', icon: 'passport', kicker: 'Agent Passport', title: s.label || s.agent, value: null,
+    badge: left > 0 ? { text: 'Kept here', tone: 'gold' } : { text: 'Expired', tone: 'hold' },
+    sub: left > 0 ? `Owner key ${short}. Open it to check the signature and share it.` : `Owner key ${short}. Expired: the owner issues a new one in a terminal.`,
+    tone: left > 0 ? 'gold' : 'hold', rows: [], countdown: left > 0 ? { until: s.expiresAt, label: 'left' } : null, cta: { text: 'Your passport', route: s.link.route },
+  };
+}
+
 /** The cards in screen order (the island hero uses the same ids). */
 export function cardsOf(f, now) {
-  return [consoleCard(f.console, now), alertsCard(f.alerts, now), crewCard(f.crew, f.at), dailyCard(f.daily, now), checkCard(f.check, now), burnsCard(f.burns, now), releaseCard(f.release)];
+  const passport = f.passport?.state === 'ok' ? [passportCard(f.passport, now)] : [];
+  return [consoleCard(f.console, now), ...passport, alertsCard(f.alerts, now), crewCard(f.crew, f.at), dailyCard(f.daily, now), checkCard(f.check, now), burnsCard(f.burns, now), releaseCard(f.release)];
 }
 
 /** The focus card on top: what needs the user now (feed.attention), else a calm line. */

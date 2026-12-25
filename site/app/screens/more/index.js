@@ -1,4 +1,4 @@
-// More: everything that is not a tab. Tools (Policy Builder, Merchants, Verify), Play (Daily Break, Break the Limit),
+// More: everything that is not a tab. Tools (Policy Builder, Merchants, Verify, Agent Passport), Play (Daily Break, Break the Limit),
 // then Burns, Receipts and About; the burn count is read live.
 import { getBurns } from '../../core/data.js';
 import { h, header, section, list, row, badge } from '../../ds/ui.js';
@@ -7,7 +7,7 @@ import { BOT_URL } from '../../shell/copy.js';
 
 export const meta = { id: 'more', title: 'More', icon: 'more', order: 50, needs: [], tab: true };
 
-const SUB = { daily: 'One scenario a day: try to get money past the rules', play: 'Throw agent moves at the limits, see what holds', merchants: 'The x402 index, and what Leeway would do', verify: 'Check a ledger, an export or a receipt on this phone', policy: 'Build a setup, try it on a sample day, export it', burns: 'Every $LEEWAY burn, read from the chain', receipts: 'The decisions Leeway made for your agents', about: 'How Leeway sits between agent and wallet' };
+const SUB = { daily: 'One scenario a day: try to get money past the rules', play: 'Throw agent moves at the limits, see what holds', merchants: 'The x402 index, and what Leeway would do', verify: 'Check a ledger, an export or a receipt on this phone', passport: 'The card your owner key signs: limits, wallet, expiry', policy: 'Build a setup, try it on a sample day, export it', burns: 'Every $LEEWAY burn, read from the chain', receipts: 'The decisions Leeway made for your agents', about: 'How Leeway sits between agent and wallet' };
 
 export function mount(root, ctx) {
   const burnsVal = h('span.lw-mono.scr-more__v');
@@ -15,6 +15,7 @@ export function mount(root, ctx) {
     row({ icon: 'shield', title: 'Policy Builder', sub: SUB.policy, nav: '#/policy' }),
     row({ icon: 'spark', title: 'Merchants', sub: SUB.merchants, nav: '#/merchants' }),
     row({ icon: 'check', title: 'Verify', sub: SUB.verify, nav: '#/verify' }),
+    row({ icon: 'lock', title: 'Agent Passport', sub: SUB.passport, nav: '#/passport' }),
   ];
   const games = [
     row({ icon: 'bolt', title: 'Daily Break', sub: SUB.daily, nav: '#/daily' }),

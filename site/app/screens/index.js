@@ -84,6 +84,7 @@ const child = (opts) => (m) => asChild(m, opts);
 //  daily  feat/miniapp-daily, under More (Play); its model pulls in the 1.5 MB engine bundle (site/app/engine/leeway-engine.js)
 //  policy  feat/miniapp-policy, under More; its share links are #/policy/p1.<token>
 //  merchants, verify  feat/miniapp-explore, under More, already shell screens; Verify's bundle is large (ledger-tools.js)
+//  passport  feat/miniapp-passport, under More (Tools) and a Home card once one is kept; #/passport/verify?p=lp1_… opens outside Telegram too
 export const LAZY = Object.freeze([
   { meta: freeze({ id: 'home', title: 'Home', icon: 'sail', iconPaths: HOME_ICONS.lighthouse, order: 0, needs: [], tab: true, kicker: 'Your harbour' }), load: () => import('./home/index.js'), adapt: null },
   { meta: freeze({ id: 'console', title: 'Console', icon: 'console', order: 10, needs: [], tab: true, kicker: 'Owner console' }), load: () => import('./console/index.js'), adapt: null },
@@ -93,13 +94,14 @@ export const LAZY = Object.freeze([
   { meta: freeze({ id: 'policy', title: 'Policy Builder', icon: 'logo', iconPaths: POLICY_ICONS.logo, order: 15, needs: [], parent: 'more', tail: true }), load: () => import('./policy/index.js'), adapt: child({ parent: 'more', tail: true, routeAsHash: true }) },
   { meta: Object.freeze({ id: 'merchants', title: 'Merchants', icon: 'store', iconPaths: Object.freeze([...EXPLORE_ICONS.store]), order: 30, needs: Object.freeze([]), parent: 'more', kicker: 'x402 index' }), load: () => import('./merchants/index.js'), adapt: null },
   { meta: Object.freeze({ id: 'verify', title: 'Verify', icon: 'seal', iconPaths: Object.freeze([...EXPLORE_ICONS.seal]), order: 40, needs: Object.freeze([]), parent: 'more', kicker: 'Ledger and receipts' }), load: () => import('./verify/index.js'), adapt: null },
+  { meta: Object.freeze({ id: 'passport', title: 'Agent Passport', icon: 'lock', order: 45, needs: Object.freeze([]), parent: 'more', kicker: 'Signed by the owner' }), load: () => import('./passport/index.js'), adapt: null },
 ].map((e) => Object.freeze(e)));
 const lazy = Object.fromEntries(LAZY.map((e) => [e.meta.id, lazyScreen(e.meta, e.load, e.adapt)]));
 
 // Break the Limit (the game, ui/play.js) moves from the bar to More > Play; its module keeps its own meta otherwise
 const playChild = Object.freeze({ meta: Object.freeze({ ...playScreen.meta, tab: false, parent: 'more', order: 61, title: 'Break the Limit' }), mount: playScreen.mount });
 
-export const SCREENS = [lazy.home, lazy.console, lazy.check, lazy.crew, moreScreen, lazy.policy, lazy.merchants, lazy.verify, lazy.daily, playChild, burnsScreen, receiptsScreen, aboutScreen];
+export const SCREENS = [lazy.home, lazy.console, lazy.check, lazy.crew, moreScreen, lazy.policy, lazy.merchants, lazy.verify, lazy.passport, lazy.daily, playChild, burnsScreen, receiptsScreen, aboutScreen];
 
 // The first screen when a link names none, and old ids that still open something.
 export const DEFAULT_SCREEN = 'home';
