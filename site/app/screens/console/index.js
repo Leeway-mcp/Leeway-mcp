@@ -1124,9 +1124,9 @@ export function mount(root, ctx) {
   }
   /**
    * "Try it now": inside Telegram, a real Leeway for 20 minutes (the live demo) first and the sample (the offline preview)
-   * second, while the live demo is on (demoOn); with it off, the sample alone. Outside Telegram the live demo cannot
-   * sign in, so its button opens it in Telegram (a t.me link to #/console/live-demo, which opens the sample when the
-   * live demo is off) instead of ending on an error.
+   * second, while the live demo is on (demoOn); with it off, the sample opens at once (no sheet). Outside Telegram the
+   * live demo cannot sign in, so its button opens it in Telegram (a t.me link to #/console/live-demo, which opens the
+   * sample when the live demo is off) instead of ending on an error.
    */
   // pairing needs a sign-in: Telegram's, or the dev page's test relay (?api=1)
   function canPair() { return Boolean(tg.inTelegram) || ctx?.signedIn === true; }
@@ -1140,19 +1140,12 @@ export function mount(root, ctx) {
   async function tryChoice() {
     if (S.live?.busy || trying) return;
     const inTg = Boolean(tg.inTelegram);
-    // inside Telegram with the live demo off: the sample leads and the live demo is not listed
+    // inside Telegram with the live demo off: the sample opens straight away, as Home's "Try it now" does (no sheet)
     trying = true;
     const liveOn = inTg ? await demoOn() : false;
     trying = false;
     if (!alive) return;
-    if (inTg && !liveOn) {
-      const btn = h('button.cn-btn.cn-btn--gold', { type: 'button', on: { click: () => { s.close(); startDemo(); } } }, icon('bolt'), h('span', { text: 'Look at a sample' }));
-      const s = openSheet(h('div.cn-confirm.cn-trysheet', null,
-        h('h3', { text: 'Try it on a sample' }),
-        h('p', { text: 'A sample Leeway runs in this page. Its agent asks to pay: approve with a PIN, deny, or STOP it. No real money moves.' }),
-        btn), { label: 'Try it now' });
-      return;
-    }
+    if (inTg && !liveOn) { haptic('select'); startDemo(); return; }
     const openTg = () => openOut(LIVE_DEMO_LINK);
     const live = inTg
       ? h('button.cn-btn.cn-btn--gold', { type: 'button', on: { click: () => { s.close(); beginLiveDemo(); } } }, icon('agent'), h('span', { text: 'Run a real Leeway for 20 min' }))

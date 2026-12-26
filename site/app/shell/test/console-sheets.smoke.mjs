@@ -5,7 +5,8 @@
 // Once a sheet closes the tab bar is back and works. Run twice: a plain browser, and a fake Telegram with a 34px bottom
 // safe area (the tab bar and the sheets add it). v3b's machine STOP ("Stop <machine>?") and "Stop all N machines?" sheets are opened with the
 // console's own sheet builder and checked the same way. Inside Telegram "Try it now" asks /app-api/demo/health first:
-// with the live demo off the sheet offers the sample alone; with it on, the live demo first and the sample second.
+// with the live demo off the sample opens at once (no sheet, as Home does); with it on, the sheet offers the live demo
+// first and the sample second.
 // Run: LEEWAY_CHROME=<chrome> node site/app/shell/test/console-sheets.smoke.mjs [--shots <dir>] [--dist <dir>]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -66,13 +67,16 @@ async function run(label, { tg }) {
   check(`${label}: the welcome has one way in to try it ("Try it now") and no opt-in footnote`, await p.until('[...document.querySelectorAll(".scr-console .cn-welcome button")].filter((b) => /Try it now|Offline preview|demo agent/.test(b.textContent)).length === 1 && !document.querySelector(".scr-console").textContent.includes("unless you turn it on")', 8000));
   await p.ev('[...document.querySelectorAll(".scr-console button")].find((x) => /Try it now/.test(x.textContent)).click()');
   if (tg) {
-    check(`${label}: live demo off: Try it now offers the sample alone ("Look at a sample", gold), no live demo`, await p.until('(() => { const b = [...document.querySelectorAll(".cn-trysheet button")]; return b.length === 1 && b[0].textContent.includes("Look at a sample") && b[0].classList.contains("cn-btn--gold") && !document.querySelector(".cn-trysheet").textContent.includes("20 min"); })()', 3000));
+    // live demo off: no sheet, the offline preview opens at once
+    check(`${label}: live demo off: Try it now opens the sample at once, no sheet and no live demo`, await p.until('document.querySelectorAll(".scr-console .cn-appr").length >= 1', 10000) && !(await p.ev('!!document.querySelector(".cn-trysheet")')) && !(await p.ev('document.querySelector(".scr-console").textContent.includes("switched off")')));
+    await sleep(400);
+    await p.shot(`console-in-shell-${label}-try`);
   } else {
     check(`${label}: Try it now offers "Open in Telegram" first and the sample second`, await p.until('(() => { const b = [...document.querySelectorAll(".cn-trysheet button")]; return b.length === 2 && b[0].textContent.includes("Open in Telegram") && b[1].textContent.includes("look at a sample"); })()', 3000));
+    await sleep(400);
+    await p.shot(`console-in-shell-${label}-try`);
+    await p.ev('[...document.querySelectorAll(".cn-trysheet button")].find((x) => /look at a sample/.test(x.textContent)).click()');
   }
-  await sleep(400);
-  await p.shot(`console-in-shell-${label}-try`);
-  await p.ev('[...document.querySelectorAll(".cn-trysheet button")].find((x) => /look at a sample/i.test(x.textContent)).click()');
   check(`${label}: the offline preview fills the inbox`, await p.until('document.querySelectorAll(".cn-appr").length >= 2', 10000));
   // the Console is a kept tab: the preview is still there after a trip to another tab
   await p.ev('document.querySelector("#tabs .lw-tab[data-tab=home]").click()');
