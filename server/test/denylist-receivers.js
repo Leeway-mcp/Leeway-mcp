@@ -54,7 +54,16 @@ if (MODE === 'sim') {
     if (to === VAULT && d.startsWith('0xbbbb0001')) { const amt = BigInt('0x' + d.slice(10, 74)); return [xfer(USDC, x.from, VAULT, amt), xfer(USDC, VAULT, ZERO, amt)]; }
     // a known bridge deposit (Across v2 deposit(recipient, ...)): the bridge takes the USDC, the recipient is on another chain
     if (to === BRIDGE && d.startsWith('0x1186ec33')) return [xfer(USDC, x.from, BRIDGE, 20_000_000n)];
+    // N3 (1.12): an escrow that credits the address it is given in its own storage: depositFor(address,uint256) 0x2f4f21e2
+    // and credit(address,uint256) 0xc1edc1ed (a selector Leeway does not know) take the USDC, no Transfer names the address
+    if (to === VAULT && (d.startsWith('0x2f4f21e2') || d.startsWith('0xc1edc1ed'))) return [xfer(USDC, x.from, VAULT, BigInt('0x' + d.slice(74, 138)))];
+    // packed calldata (an address 20 bytes long, at an odd byte offset, as in a swap path): takes 20 USDC
+    if (to === VAULT && d.startsWith('0x9a9a9a9a')) return [xfer(USDC, x.from, VAULT, 20_000_000n)];
+    // an approve-shaped call on the escrow that takes 20 USDC (and credits the address it names)
+    if (to === VAULT && d.startsWith('0x095ea7b3')) return [xfer(USDC, x.from, VAULT, 20_000_000n)];
     if (to === USDC && d.startsWith('0x095ea7b3')) return [approval(USDC, x.from, '0x' + d.slice(34, 74), BigInt('0x' + d.slice(74, 138)))];
+    // the token's own multicall of approve calls: one Approval event each (a revoke's amount 0 included)
+    if (to === USDC && d.startsWith('0xac9650d8')) return [...d.matchAll(/095ea7b3([0-9a-f]{64})([0-9a-f]{64})/g)].map((m) => approval(USDC, x.from, '0x' + m[1].slice(24), BigInt('0x' + m[2])));
     if (to === USDC && d.startsWith('0xa9059cbb')) return [xfer(USDC, x.from, '0x' + d.slice(34, 74), BigInt('0x' + d.slice(74, 138)))];
     return [];
   };
@@ -75,7 +84,53 @@ if (MODE === 'sim') {
   // approve(spender, 0) revokes an allowance (it grants nothing); approve(spender, 1) grants one
   res.revoke = await sim({ to: USDC, data: '0x095ea7b3' + word(BigInt(B)) + word(0n) });
   res.grant = await sim({ to: USDC, data: '0x095ea7b3' + word(BigInt(B)) + word(1n) });
+  // N3 (1.12): addresses the calldata names, with nothing moving to them
+  const multicall = (calls) => '0xac9650d8' + word(32n) + word(BigInt(calls.length)) + (() => {
+    const bodies = calls.map((c) => { const h = c.slice(2), len = h.length / 2; return word(BigInt(len)) + h.padEnd(Math.ceil(len / 32) * 64, '0'); });
+    let off = 32n * BigInt(calls.length); const heads = [];
+    for (const b of bodies) { heads.push(word(off)); off += BigInt(b.length / 2); }
+    return heads.join('') + bodies.join('');
+  })();
+  const depositFor = (who, amt = 20_000_000n) => '0x2f4f21e2' + word(BigInt(who)) + word(amt);
+  res.S4 = await sim({ to: VAULT, data: depositFor(B) });
+  res.S4_other = await sim({ to: VAULT, data: depositFor(A) });
+  res.S4_unknown_selector = await sim({ to: VAULT, data: '0xc1edc1ed' + word(BigInt(B)) + word(20_000_000n) });
+  res.S4_packed = await sim({ to: VAULT, data: '0x9a9a9a9a' + 'ff' + lc(B).slice(2) + '000bb8' + lc(USDC).slice(2) });
+  res.S4_dirty_word = await sim({ to: VAULT, data: '0x2f4f21e2' + 'ff'.repeat(12) + lc(B).slice(2) + word(20_000_000n) });
+  res.S4_in_multicall = await sim({ to: VAULT, data: multicall([depositFor(B)]) });
+  // a revoke beside it does not clear the address: only the revoke-only call is left out
+  res.S4_after_revoke = await sim({ to: VAULT, data: depositFor(B), preCalls: [{ to: USDC, data: '0x095ea7b3' + word(BigInt(B)) + word(0n) }] });
+  res.S4_multicall_revoke_and_credit = await sim({ to: VAULT, data: multicall(['0x095ea7b3' + word(BigInt(B)) + word(0n), depositFor(B)]) });
+  res.revoke_in_multicall = await sim({ to: USDC, data: multicall(['0x095ea7b3' + word(BigInt(B)) + word(0n)]) });
+  // a revoke-shaped call on a contract that is not a known token and shows no revoke (no Approval event): not left out
+  res.revoke_shaped_credit = await sim({ to: VAULT, data: '0x095ea7b3' + word(BigInt(B)) + word(0n) });
+  // a revoke that cannot be confirmed (a contract that is not a known token, no Approval(0) event) while nothing moves:
+  // parked for the owner, never refused (removing an allowance is the owner's safety action); the same inside a multicall
+  res.revoke_unverified = await sim({ to: ROUTER, data: '0x095ea7b3' + word(BigInt(B)) + word(0n) });
+  res.revoke_unverified_in_multicall = await sim({ to: ROUTER, data: multicall(['0x095ea7b3' + word(BigInt(B)) + word(0n)]) });
+  // a revoke sent with native value is not a plain revoke
+  res.revoke_with_value = await sim({ to: USDC, data: '0x095ea7b3' + word(BigInt(B)) + word(0n), valueWei: 1n });
+  // a batch whose earlier call goes to a listed contract: refused for that target
+  res.batch_target = await sim({ to: USDC, data: '0xa9059cbb' + word(BigInt(A)) + word(1_000_000n), preCalls: [{ to: B, data: '0x12345678' }] });
+  // the sender's own address and a burn address named in the calldata (both on the list in one run): not refused for them
+  res.own_and_burn = await sim({ to: VAULT, data: '0x6e553f65' + word(20_000_000n) + word(BigInt(FROM)) + word(0n) + pad('0x000000000000000000000000000000000000dEaD').slice(2) });
   console.log('@@' + JSON.stringify(res));
+  process.exit(0);
+}
+
+if (MODE === 'perf') {
+  // the denylist read of 256 KiB of calldata against 1,000 listed addresses (onchain.js namedHex, policy.js deniedNamedIn)
+  const { randomBytes } = await import('node:crypto');
+  const P = await import(pathToFileURL(path.join(SRC, 'policy.js')).href);
+  const { namedHex, namedArgs } = await import(pathToFileURL(path.join(SRC, 'onchain.js')).href);
+  const list = Array.from({ length: 1000 }, () => '0x' + randomBytes(20).toString('hex'));
+  const huge = '0x12345678' + Array.from({ length: 8192 }, (_, i) => (i % 3 === 0 ? '0'.repeat(24) + randomBytes(20).toString('hex') : randomBytes(32).toString('hex'))).join('') + '0'.repeat(24) + list[500].slice(2);
+  const zeros = '0x12345678' + '0'.repeat(2 * 256 * 1024);
+  const t0 = performance.now(); const hit = P.deniedNamedIn(namedHex(huge), [], list); const t1 = performance.now();
+  const none = P.deniedNamedIn(namedHex(zeros), [], list); const t2 = performance.now();
+  // LEEWAY_ALLOWLIST_PARTIES reads the address arguments of the same calldata (namedArgs, whole words)
+  const args = namedArgs(huge); const t3 = performance.now(); namedArgs(zeros); const t4 = performance.now();
+  console.log('@@' + JSON.stringify({ hugeMs: t1 - t0, zeroMs: t2 - t1, hit, none, argsMs: t3 - t2, argsZeroMs: t4 - t3, args: args.loose.length + args.typed.length }));
   process.exit(0);
 }
 
@@ -114,11 +169,40 @@ const named = (r) => r.d === 'deny' && r.why.some((x) => x.includes(B) && /denyl
   check('denylist: value a called contract forwards to a listed address is refused', named(deny.forwarder), deny.forwarder);
   check('denylist: native value a router pays on to a listed address is refused', named(deny.native_router), deny.native_router);
   check('denylist: a payout to a beneficiary stored earlier (its calldata never names it) is refused', named(deny.stored_pay), deny.stored_pay);
-  check('denylist: the $0 call that only stores the beneficiary moves nothing to it and is not refused for it', !named(deny.stored_set), deny.stored_set);
+  // N3 (1.12): before 1.12 this $0 call was not refused (nothing moves to the beneficiary); its calldata names it
+  check('N3: the $0 call that stores a listed beneficiary is refused: its calldata names it', named(deny.stored_set) && deny.stored_set.why.some((x) => x.includes('the calldata of this spend names it')), deny.stored_set);
   check('denylist: the destination-chain recipient of a known bridge call is refused', named(deny.bridge), deny.bridge);
   check('denylist: a burn (to the zero address) is not a receiver', deny.burn.d === 'allow', deny.burn);
   check('denylist: revoking an allowance a listed spender holds (approve(spender, 0)) is not refused for it', !named(deny.revoke) && deny.revoke.d !== 'deny', deny.revoke);
   check('denylist: granting a listed spender an allowance (approve(spender, 1)) is refused, naming it', named(deny.grant), deny.grant);
+  // N3 (1.12): value credited inside a contract (S4, red team round 2 of 1.11)
+  const calldataNamed = (r) => named(r) && r.why.some((x) => x === `${B} is on the denylist (the calldata of this spend names it)`);
+  check('N3 control: with no denylist, the escrow deposits are allowed', ['S4', 'S4_unknown_selector', 'S4_packed', 'S4_in_multicall', 'batch_target'].every((k) => none[k].d === 'allow'), none);
+  check('N3 S4: depositFor(listed address, amount) on an escrow (no transfer names the address) is refused, naming it', calldataNamed(deny.S4), deny.S4);
+  check('N3 S4: the same deposit for an address not on the list is allowed', deny.S4_other.d === 'allow', deny.S4_other);
+  check('N3: the same credit under a selector Leeway does not know is refused', calldataNamed(deny.S4_unknown_selector), deny.S4_unknown_selector);
+  check('N3: a listed address packed at an odd byte offset (a path) is refused', calldataNamed(deny.S4_packed), deny.S4_packed);
+  check('N3: a listed address in a word with dirty upper bytes is refused', calldataNamed(deny.S4_dirty_word), deny.S4_dirty_word);
+  check('N3: inside a multicall, it is refused', calldataNamed(deny.S4_in_multicall), deny.S4_in_multicall);
+  check('N3: a revoke of the listed address earlier in the batch does not clear it', calldataNamed(deny.S4_after_revoke), deny.S4_after_revoke);
+  check('N3: a multicall that revokes it and credits it is refused (only the revoke is left out)', calldataNamed(deny.S4_multicall_revoke_and_credit), deny.S4_multicall_revoke_and_credit);
+  check('N3: a revoke inside a multicall is not refused for its spender (N5 holds inside containers)', !named(deny.revoke_in_multicall) && deny.revoke_in_multicall.d !== 'deny', deny.revoke_in_multicall);
+  check('N3: a batch whose earlier call goes to a listed address is refused for it', calldataNamed(deny.batch_target), deny.batch_target);
+  check('N3: approve(listed address, 0) on a contract that is not a known token and shows no revoke (it takes 20 USDC) is refused', calldataNamed(deny.revoke_shaped_credit), deny.revoke_shaped_credit);
+  check('N3: approve(listed address, 0) sent with native value is not a plain revoke (refused)', calldataNamed(deny.revoke_with_value), deny.revoke_with_value);
+  const UNVERIFIED_REVOKE = `${B} is on the denylist, and this spend is an unverified revoke of its allowance`;
+  check('N3: an unverified revoke of a listed spender (not a known token, no Approval(0) event, nothing moves) is parked for the owner, naming it, not refused', deny.revoke_unverified.d === 'needs_approval' && deny.revoke_unverified.why.some((x) => x.startsWith(UNVERIFIED_REVOKE)), deny.revoke_unverified);
+  check('N3: ... and the same inside a multicall', deny.revoke_unverified_in_multicall.d === 'needs_approval' && deny.revoke_unverified_in_multicall.why.some((x) => x.startsWith(UNVERIFIED_REVOKE)), deny.revoke_unverified_in_multicall);
+  check('N3: ... while an unverified revoke that moves value (it takes 20 USDC) stays refused', calldataNamed(deny.revoke_shaped_credit), deny.revoke_shaped_credit);
+  check('N3 control: with no denylist, the unverified revokes are allowed', none.revoke_unverified.d === 'allow' && none.revoke_unverified_in_multicall.d === 'allow', { a: none.revoke_unverified, b: none.revoke_unverified_in_multicall });
+  check('N3 control: the ERC-4626 deposit to the wallet itself is allowed with B on the list', deny.own_and_burn.d === 'allow', deny.own_and_burn);
+}
+{
+  const own = child('sim', scratch({ LEEWAY_DENYLIST: `${FROM},0x000000000000000000000000000000000000dEaD,${ZERO}` }));
+  check('N3: the sender\'s own address and burn addresses on the denylist are never read in the calldata (a deposit to the wallet stays allowed)', own.own_and_burn.d === 'allow' && own.vault_receiver_other.d === 'allow', { a: own.own_and_burn, b: own.vault_receiver_other });
+  const perf = child('perf', scratch({}));
+  check(`N3 perf: the denylist read of 256 KiB of calldata against 1,000 listed addresses: ${perf.hugeMs.toFixed(1)} ms; 256 KiB of zeros: ${perf.zeroMs.toFixed(1)} ms (budget 250 ms each)`, perf.hugeMs < 250 && perf.zeroMs < 250 && perf.hit.length === 1 && perf.none.length === 0, perf);
+  check(`N3 perf: the address arguments of the same 256 KiB (${perf.args} address words): ${perf.argsMs.toFixed(1)} ms; of the zeros: ${perf.argsZeroMs.toFixed(1)} ms (budget 250 ms each)`, perf.argsMs < 250 && perf.argsZeroMs < 250 && perf.args > 2000 && perf.args <= 4096, perf);
 }
 
 fs.rmSync(root, { recursive: true, force: true });

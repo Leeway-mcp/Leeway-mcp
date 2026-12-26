@@ -74,6 +74,18 @@ export function argumentsLine(a, f = formats.plain) {
 const cut = (v, n) => { const t = String(v ?? '').replace(/[\r\n\t]+/g, ' '); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 // `total`: the full count when the stored list was already cut (approvals.js boundedDetails *_total)
 const cutList = (xs, each, k = 10, total = null) => { const n = Math.max(total ?? 0, xs?.length ?? 0); return (xs ?? []).slice(0, k).map((x) => cut(x, each)).join('; ') + (n > Math.min(k, xs?.length ?? 0) ? `; +${n - Math.min(k, xs?.length ?? 0)} more` : ''); };
+// A reason longer than `n` keeps its "to allow …" hint (what the owner can do so the spend is not asked about again):
+// the text before the hint is cut instead. reasonList: the reasons of a request as every channel shows them, each at
+// most 300 characters, at most 10 (telegram.js approvalText uses the same, so every channel shows the same text)
+const HINT_RE = /; to allow (?:it|them)\b[^;:(]*/;
+export const reasonCut = (v, n) => {
+  const t = String(v ?? '').replace(/[\r\n\t]+/g, ' ');
+  const m = t.length > n ? HINT_RE.exec(t) : null;
+  const hint = m ? m[0].trimEnd() : '';
+  if (!m || m.index + hint.length <= n - 1 || hint.length * 2 > n) return cut(t, n);
+  return `${t.slice(0, n - 1 - hint.length)}…${hint}`;
+};
+export const reasonList = (xs) => (xs ?? []).slice(0, 10).map((x) => reasonCut(x, 300)).join('; ') + ((xs?.length ?? 0) > 10 ? `; +${xs.length - 10} more` : '');
 const usd = (v) => (v == null ? '?' : `$${Number(v).toFixed(2)}`);
 /**
  * Request-carried text the owner decides on (the summary, the counterparty, the reasons and warnings: a payee name, a
@@ -110,7 +122,7 @@ export function approvalLines(a, f = formats.plain) {
     argumentsLine(a, f),
     d.risk ? `Risk: ${f.esc(cut(shownText(d.risk), 250))}${d.warnings?.length ? ` · ${f.esc(cut(cutList(d.warnings.map(shownText), 160, 3, d.warnings_total), 250))}` : ''}`
       : d.warnings?.length ? `Warnings: ${f.esc(cut(cutList(d.warnings.map(shownText), 160, 3, d.warnings_total), 250))}` : null,
-    a.reasons?.length ? `Why: ${f.esc(cut(cutList(a.reasons.map(shownText), 300), 800))}` : null,
+    a.reasons?.length ? `Why: ${f.esc(cut(reasonList(a.reasons.map(shownText)), 800))}` : null,
     sessionsLine(a, f),
     recapLine(a, f),
     quorumLine(a, f),

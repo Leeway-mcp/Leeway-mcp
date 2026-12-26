@@ -729,6 +729,277 @@ export function argAddresses(data, depth = 0) {
   walk(data, depth);
   return [...out];
 }
+
+// N3 (1.12): the addresses a call names. A plain revoke names the spender it takes a right from: not counted, top-level or
+// inside a container (red team N5: a revoke stays possible). `plain(to, data, top)` says whether a call is one: 'plain',
+// 'unverified' (revoke-shaped, but not confirmed: the denylist parks what only such a call names, policy.js
+// `namedRevoke`, and never refuses it) or false. simulateTx passes a stricter test (the revoke is confirmed: see
+// revokeKind there); the default reads the calldata only.
+// Revoke-shaped calls (revokeShape): an approval-type call that grants nothing (APPROVAL_CALLS: approve(spender, 0),
+// setApprovalForAll(operator, false), Permit2 approve(token, spender, 0, 0), ...), the revokes of REVOKE_CALLS (ERC-777
+// revokeOperator, DAI-style nope, decreaseAllowance; exact static arguments, as isRevokeCall reads them), Permit2's
+// lockdown((token, spender)[]), and the authority revokes that take a ward, role, owner or module away (DAI-style
+// deny, AccessControl revokeRole, revokeRoles, Safe removeOwner and disableModule, MultiSigWallet removeOwner: always
+// 'unverified', they stay authority changes a human decides). Each names [{ spender, token? }]: whom the right is taken
+// from, and for Permit2 the token of the allowance (the token word is the asset, never a spender)
+const PERMIT2_APPROVE = '0x87517c45', PERMIT2_LOCKDOWN = '0xcc53287f';
+// selector -> [static argument words, index of the address that loses the right]
+const AUTHORITY_REVOKES = {
+  '0x9c52a7f1': [1, 0], // deny(address) · DAI-style ward
+  '0xd547741f': [2, 1], // revokeRole(bytes32,address) · AccessControl
+  '0x4a4ee7b1': [2, 0], // revokeRoles(address,uint256)
+  '0xf8dc5dd9': [3, 1], // removeOwner(address,address,uint256) · Safe
+  '0xe009cfde': [2, 1], // disableModule(address,address) · Safe
+  '0x173825d9': [1, 0], // removeOwner(address) · MultiSigWallet
+};
+const realAddrWord = (w) => w.length === 64 && w.startsWith(ZERO12) && w !== ZERO_WORD;
+export function revokeShape(data) {
+  const d = lc(data || '0x');
+  if (!hexBytes(d) || d.length < 10) return null;
+  const sel = d.slice(0, 10), a = d.slice(10);
+  const addr = (i) => '0x' + word(a, i).slice(24);
+  if (APPROVAL_CALLS[sel]) {
+    if (!approvalCalls(d).every((g) => !g.grant)) return null;
+    if (sel === PERMIT2_APPROVE) return { kind: 'permit2', names: [{ spender: addr(1), token: addr(0) }] };
+    return { kind: 'approval', names: APPROVAL_CALLS[sel][2].map((i) => ({ spender: addr(i) })) };
+  }
+  if (sel in REVOKE_CALLS) return isRevokeCall(d) ? { kind: 'revoke', names: [{ spender: addr(0) }] } : null;
+  const auth = AUTHORITY_REVOKES[sel];
+  if (auth) return a.length === auth[0] * 64 && realAddrWord(word(a, auth[1])) ? { kind: 'authority', names: [{ spender: addr(auth[1]) }] } : null;
+  if (sel === PERMIT2_LOCKDOWN) {
+    // lockdown(TokenSpenderPair[]): one offset (0x20), the count, then (token, spender) pairs; nothing else
+    const n = smallAt(a, 32);
+    if (smallAt(a, 0) !== 32 || n < 1 || n > 256 || a.length !== (2 + 2 * n) * 64) return null;
+    const names = [];
+    for (let i = 0; i < n; i++) {
+      const t = word(a, 2 + 2 * i), s = word(a, 3 + 2 * i);
+      if (!realAddrWord(t) || !realAddrWord(s)) return null;
+      names.push({ spender: '0x' + s.slice(24), token: '0x' + t.slice(24) });
+    }
+    return { kind: 'lockdown', names };
+  }
+  return null;
+}
+const calldataRevoke = (to, data) => { const s = revokeShape(data); return !s ? false : s.kind === 'authority' ? 'unverified' : 'plain'; };
+// type(uint160).max: a Permit2 amount or expiration-free allowance, never an account; and every other all-ones uintN
+// pattern that fills the address part of a word (type(uint128).max, the amount0Max / amount1Max of a Uniswap V3 fee
+// collection, reads as 0x00000000ffff…ffff): a sentinel number, never an account
+const allOnes = (a) => /^0x0*f+$/.test(a);
+/**
+ * The calldata a call names addresses in (N3, 1.12), as hex strings without 0x: the call's data, less every plain revoke
+ * it runs inside a container (a multicall, a Safe, a smart account), and nothing for a plain revoke itself (`plain`).
+ * A revoke that is not confirmed as plain ('unverified') is cut out the same way, and its hex is returned apart, as
+ * `revokes` (namedRevokes). A container whose inner calls cannot be placed in its data is kept whole (stricter).
+ * policy.js reads every 20-byte window at a byte boundary of each part against the denylist.
+ */
+export function namedHex(data, { to = null, plain = calldataRevoke, depth = 0 } = {}) {
+  return namedParts(data, lc(to ?? ''), plain, depth, true).parts;
+}
+/** namedHex's parts and the hex of the unverified revokes it cut out: { parts, revokes }. */
+export function namedRevokes(data, { to = null, plain = calldataRevoke, depth = 0 } = {}) {
+  const r = namedParts(data, lc(to ?? ''), plain, depth, true);
+  return { parts: r.parts, revokes: r.revokes };
+}
+function namedParts(data, to, plain, depth, top) {
+  const d = lc(data || '0x');
+  if (!hexBytes(d)) return { parts: [], revokes: [], cut: true };
+  const kind = d.length >= 10 ? plain(to, d, top) : false;
+  if (kind === 'plain') return { parts: [], revokes: [], cut: true };
+  if (kind === 'unverified') return { parts: [], revokes: [d.slice(2)], cut: true };
+  const h = d.slice(2);
+  const inner = d.length >= 10 ? innerCallsOf(d.slice(0, 10), d.slice(10), depth) : undefined;
+  if (!Array.isArray(inner)) return { parts: h.length >= 40 ? [h] : [], revokes: [], cut: false };
+  const cuts = [], more = [], revokes = [];
+  for (const c of inner) {
+    // a delegatecall runs the target's code in the account: whatever its selector, it is not a revoke
+    if (c.op === 1) continue;
+    const sub = namedParts(c.data, c.to === SELF ? to : lc(c.to), plain, depth + 1, false);
+    if (!sub.cut) continue; // nothing left out inside it: the container's own data covers it
+    const ih = lc(c.data || '0x').slice(2);
+    if (!ih.length) continue;
+    let i = h.indexOf(ih);
+    while (i !== -1 && (i % 2 || cuts.some(([s, e]) => i < e && s < i + ih.length))) i = h.indexOf(ih, i + 1);
+    if (i === -1) continue; // not found at a byte boundary: the container is read whole (a revoke inside it counts)
+    cuts.push([i, i + ih.length]);
+    more.push(...sub.parts);
+    revokes.push(...sub.revokes);
+  }
+  if (!cuts.length) return { parts: h.length >= 40 ? [h] : [], revokes: [], cut: false };
+  cuts.sort((x, y) => x[0] - y[0]);
+  const parts = [];
+  let at = 0;
+  for (const [s, e] of cuts) { if (s > at) parts.push(h.slice(at, s)); at = e; }
+  if (at < h.length) parts.push(h.slice(at));
+  return { parts: [...parts.filter((p) => p.length >= 40), ...more], revokes, cut: true };
+}
+// Uniswap Universal Router execute(bytes commands, bytes[] inputs[, uint256 deadline]) (N3): the address words of each
+// command's input (Commands.sol: the command type is the low 6 bits). Any other command's input is read as address-shaped
+// words (an input has no selector: whole words from its start). Inputs that do not match the commands: read whole.
+const UR_EXECUTE = new Set(['0x3593564c', '0x24856bc3']);
+const UR_ADDRESS_WORDS = {
+  0x00: [0], 0x01: [0], // V3_SWAP_EXACT_IN / OUT (recipient, ...)
+  0x02: [1], 0x04: [1], 0x05: [1], 0x06: [1], // PERMIT2_TRANSFER_FROM, SWEEP, TRANSFER, PAY_PORTION (token, recipient, ...)
+  0x08: [0], 0x09: [0], // V2_SWAP_EXACT_IN / OUT (recipient, ..., address[] path, ...)
+  0x0a: [4], // PERMIT2_PERMIT (PermitSingle(details(token, amount, expiration, nonce), spender, sigDeadline), signature)
+  0x0b: [0], 0x0c: [0], // WRAP_ETH, UNWRAP_WETH (recipient, amountMin)
+  0x0e: [0], // BALANCE_CHECK_ERC20 (owner, token, minBalance)
+  0x13: [], // V4_INITIALIZE_POOL (PoolKey(currency0, currency1, fee, tickSpacing, hooks), sqrtPriceX96): the pool, no party
+}; // the token of a command is the asset, not a party: not read
+// UR commands whose input is calldata for a position manager: V3_POSITION_MANAGER_PERMIT, V3_POSITION_MANAGER_CALL,
+// V4_POSITION_MANAGER_CALL (read as a call); V4_SWAP (V4 router actions) and EXECUTE_SUB_PLAN (a nested plan)
+const UR_CALLDATA = new Set([0x11, 0x12, 0x14]), UR_V4_SWAP = 0x10, UR_SUB_PLAN = 0x21;
+// Uniswap v4 actions (v4-periphery Actions.sol), as the V4 router (UR V4_SWAP) and the position manager
+// (modifyLiquidities) run them: abi.encode(bytes actions, bytes[] params), one action byte per params entry.
+// Static params: [words, address slots that can receive value]; the currency (token) of an action is the asset
+const V4_STATIC = {
+  0x0b: [3, []], 0x0c: [2, []], 0x0d: [2, []], // SETTLE (currency, amount, payerIsUser), SETTLE_ALL, SETTLE_PAIR
+  0x0e: [3, [1]], 0x0f: [2, []], 0x10: [3, [1]], 0x11: [3, [2]], // TAKE (currency, recipient, amount), TAKE_ALL, TAKE_PORTION, TAKE_PAIR
+  0x12: [1, []], 0x13: [2, []], 0x14: [2, [1]], // CLOSE_CURRENCY, CLEAR_OR_TAKE, SWEEP (currency, to)
+  0x15: [1, []], 0x16: [1, []], // WRAP, UNWRAP (amount)
+};
+// Position manager actions, flat abi.encode(...) with a bytes hookData: [hookData argument index, address slots]. The
+// PoolKey (currencies, fee, tick spacing, hooks) is the pool, not a party; the amounts are uint128
+const V4_HOOKED = {
+  0x00: [4, []], 0x01: [4, []], // INCREASE_LIQUIDITY / DECREASE_LIQUIDITY (tokenId, liquidity, amount0, amount1, hookData)
+  0x02: [11, [10]], // MINT_POSITION (PoolKey, tickLower, tickUpper, liquidity, amount0Max, amount1Max, owner, hookData)
+  0x03: [3, []], 0x04: [3, []], // BURN_POSITION (tokenId, amount0Min, amount1Min, hookData), INCREASE_LIQUIDITY_FROM_DELTAS
+  0x05: [10, [9]], // MINT_POSITION_FROM_DELTAS (PoolKey, tickLower, tickUpper, amount0Max, amount1Max, owner, hookData)
+};
+// Calls whose address arguments namedArgs reads by position (N3): [address slots that can receive value, bytes arguments
+// read as address-shaped words (opaque data: an executor's calldata, a permit)]. The tokens and amounts are not read
+const NAMED_CALL_SLOTS = {
+  // Uniswap SwapRouter02 / V3 periphery payments: sweepToken, unwrapWETH9 and their fee variants
+  '0xdf2ab5bb': [[2]], '0xe90a182f': [[]], '0x49404b7c': [[1]], '0x49616997': [[]], '0xe0e189a0': [[2, 4]], '0x9b2c0a37': [[1, 3]], '0x3068c554': [[3]], '0xd4ef38de': [[2]],
+  // Uniswap V2 router liquidity: addLiquidity, addLiquidityETH, removeLiquidity, removeLiquidityETH (the `to`)
+  '0xe8e33700': [[6]], '0xf305d719': [[4]], '0xbaa2abde': [[5]], '0x02751cec': [[4]],
+  // 1inch v5 / v6 swap(executor, SwapDescription(srcToken, dstToken, srcReceiver, dstReceiver, amount, minReturn, flags), [permit,] data)
+  '0x12aa3caf': [[0, 3, 4], [8, 9]], '0x07ed2379': [[0, 3, 4], [8]],
+  // CoW Protocol EthFlow createOrder((buyToken, receiver, sellAmount, buyAmount, appData, feeAmount, validTo, partiallyFillable, quoteId))
+  '0x322bba21': [[1]],
+  // Uniswap V3 NonfungiblePositionManager: collect((tokenId, recipient, amount0Max, amount1Max)), decreaseLiquidity,
+  // increaseLiquidity, mint((token0, token1, fee, tickLower, tickUpper, amounts..., recipient, deadline))
+  '0xfc6f7865': [[1]], '0x0c49ccbe': [[]], '0x219f5d17': [[]], '0x88316456': [[9]],
+};
+// Uniswap v4 PositionManager modifyLiquidities(bytes unlockData, uint256 deadline) and modifyLiquiditiesWithoutUnlock(bytes actions, bytes[] params)
+const V4_MODIFY = '0xdd46508f', V4_MODIFY_NO_UNLOCK = '0x4afe393c';
+/**
+ * The address arguments of a call (N3, 1.12): { typed, targets, loose, revokes, truncated }. `typed`: what argAddresses
+ * reads for a known signature, the address words of an approval-type call (APPROVAL_CALLS), the recipient words of the
+ * Universal Router commands and Uniswap v4 actions it decodes (UR_ADDRESS_WORDS, V4_STATIC, V4_HOOKED), the recipients
+ * of the calls NAMED_CALL_SLOTS lists and a container's payee slots. `targets`: the targets of the calls a container runs.
+ * `loose`: for calldata no known signature decodes (and the opaque bytes of the calls above: hookData, an executor's
+ * data), the address-shaped words at whole-word offsets (12 zero bytes, then 20 bytes not starting with
+ * LOOKALIKE_NUMBER_ZEROS), as argAddresses reads them. Not every byte offset, as calldataAddresses (the look-alike scan)
+ * reads: a window across a number and the next word reads as an address-shaped word with no code, which binding would
+ * hold. `revokes`: whom the revokes that are not confirmed as plain take a right from ('unverified': never typed, a
+ * revoke grants nothing; the caller parks them). Plain revokes (`plain`) are skipped, top-level or inside a container; a
+ * known bridge's recipients are read by bridgeRecipients. Lower case, unique, burn addresses and all-ones numbers
+ * (type(uint160).max, type(uint128).max ...) left out; at most CALLDATA_ADDRESSES_MAX in all, else `truncated`.
+ */
+export function namedArgs(data, { to = null, plain = calldataRevoke, depth = 0 } = {}) {
+  const typed = new Set(), targets = new Set(), loose = new Set(), revokes = new Set();
+  let truncated = false;
+  const add = (set, x) => {
+    if (!x || NOT_A_PAYEE(x) || allOnes(x) || set.has(x)) return;
+    if (typed.size + targets.size + loose.size + revokes.size >= CALLDATA_ADDRESSES_MAX) { truncated = true; return; }
+    set.add(x);
+  };
+  const slot = (a, i) => { const w = word(a, i); if (w.length === 64) add(typed, '0x' + w.slice(24)); };
+  const words = (a) => {
+    for (let i = 0; i + 64 <= a.length && !truncated; i += 64) {
+      const w = a.slice(i, i + 64);
+      if (w.startsWith(ZERO12) && !w.slice(24).startsWith(LOOKALIKE_NUMBER_ZEROS)) add(loose, '0x' + w.slice(24));
+    }
+  };
+  // bytes argument `i` of `a`, read as address-shaped words; false when it cannot be decoded
+  const bytesWords = (a, i) => { const b = decodeBytes(a, i); if (b == null) return false; words(b.slice(2)); return true; };
+  // a dynamic tuple encoded alone (abi.encode(struct)): its body after the leading offset, or null
+  const tupleBody = (p) => (smallAt(p, 0) === 32 ? p.slice(64) : null);
+  // one Uniswap v4 action's params (hex, no 0x): true when decoded
+  const v4Action = (act, p) => {
+    const st = V4_STATIC[act];
+    if (st) { if (p.length !== st[0] * 64) return false; for (const i of st[1]) slot(p, i); return true; }
+    const hk = V4_HOOKED[act];
+    if (hk) {
+      if (p.length < (hk[0] + 1) * 64) return false;
+      for (const i of hk[1]) slot(p, i);
+      return bytesWords(p, hk[0]);
+    }
+    // SWAP_EXACT_IN_SINGLE / SWAP_EXACT_OUT_SINGLE: abi.encode((PoolKey, zeroForOne, amountIn, amountOut, hookData, ...)):
+    // no party (the pool, the amounts); the hookData is read
+    if (act === 0x06 || act === 0x08) { const s = tupleBody(p); return s != null && s.length >= 9 * 64 && bytesWords(s, 8); }
+    // SWAP_EXACT_IN / SWAP_EXACT_OUT: abi.encode((currency, PathKey[] path, amountIn, amountOut, ...)), each PathKey
+    // (intermediateCurrency, fee, tickSpacing, hooks, hookData): the hookData of every hop is read
+    if (act === 0x07 || act === 0x09) {
+      const s = tupleBody(p);
+      if (s == null || s.length < 4 * 64) return false;
+      const size = s.length / 2, at = smallAt(s, 32), n = at < 0 ? -1 : smallAt(s, at);
+      if (at < 0 || at % 32 || n < 0 || n > 16 || at + 32 + n * 32 > size) return false;
+      for (let i = 0; i < n; i++) {
+        const off = smallAt(s, at + 32 + i * 32), t = at + 32 + off;
+        if (off < 0 || off % 32 || t + 5 * 32 > size || !bytesWords(s.slice(t * 2), 4)) return false;
+      }
+      return true;
+    }
+    return false;
+  };
+  // abi.encode(bytes actions, bytes[] params) at arguments `ai`, `pi` of `h`: false when it cannot be decoded
+  const v4Plan = (h, ai, pi) => {
+    const acts = decodeBytes(h, ai), params = decodeBytesArray(h, pi);
+    if (!acts || !params || acts.length - 2 !== params.length * 2) return false;
+    params.forEach((p, k) => { if (!v4Action(parseInt(acts.slice(2 + 2 * k, 4 + 2 * k), 16), p.slice(2))) words(p.slice(2)); });
+    return true;
+  };
+  // a Universal Router plan (bytes commands, bytes[] inputs) at arguments `ci`, `ii` of `a`: false when it cannot be decoded
+  const urPlan = (a, ci, ii, dp) => {
+    const cmds = decodeBytes(a, ci), inputs = decodeBytesArray(a, ii);
+    if (!cmds || !inputs || cmds.length - 2 !== inputs.length * 2) return false;
+    inputs.forEach((x, k) => {
+      const cmd = parseInt(cmds.slice(2 + 2 * k, 4 + 2 * k), 16) & 0x3f, h = x.slice(2), at = UR_ADDRESS_WORDS[cmd];
+      if (at) for (const i of at) slot(h, i);
+      else if (cmd === UR_V4_SWAP) { if (!v4Plan(h, 0, 1)) words(h); }
+      else if (UR_CALLDATA.has(cmd)) walk(x, dp + 1, false, '');
+      else if (cmd === UR_SUB_PLAN && dp + 1 < MAX_MULTICALL_DEPTH) { if (!urPlan(h, 0, 1, dp + 1)) words(h); }
+      else words(h);
+    });
+    return true;
+  };
+  const walk = (dt, dp, delegated, at, top = false) => {
+    const d = lc(dt || '0x');
+    if (!hexBytes(d) || d.length < 10) return;
+    const kind = delegated ? false : plain(at, d, top);
+    if (kind === 'plain') return;
+    // a revoke Leeway could not confirm: whom it takes a right from (never a party it credits)
+    if (kind === 'unverified') { for (const n of revokeShape(d)?.names ?? []) add(revokes, n.spender); return; }
+    const sel = d.slice(0, 10), a = d.slice(10);
+    if (sel in BRIDGE_CALLS) return;
+    const inner = innerCallsOf(sel, a, dp);
+    if (Array.isArray(inner)) {
+      for (const i of CONTAINER_PAYEE_SLOTS[sel] ?? []) add(typed, cleanAddr(word(a, i)));
+      for (const c of inner) {
+        const target = c.to === SELF ? at : lc(c.to);
+        if (c.op !== 1 && plain(target, lc(c.data || '0x'), false) === 'plain') continue;
+        if (c.to !== SELF) add(targets, target);
+        walk(c.data, dp + 1, c.op === 1, target);
+      }
+      return;
+    }
+    if (UR_EXECUTE.has(sel) && urPlan(a, 0, 1, dp)) return;
+    if (sel === V4_MODIFY) { const u = decodeBytes(a, 0); if (u != null && v4Plan(u.slice(2), 0, 1)) return; }
+    if (sel === V4_MODIFY_NO_UNLOCK && v4Plan(a, 0, 1)) return;
+    const ns = NAMED_CALL_SLOTS[sel];
+    if (ns && a.length >= (Math.max(-1, ...ns[0], ...(ns[1] ?? [])) + 1) * 64) {
+      if ((ns[1] ?? []).every((i) => bytesWords(a, i))) for (const i of ns[0]) slot(a, i);
+      else words(a); // a bytes argument that cannot be decoded: the whole calldata is read as words
+      return;
+    }
+    const spec = typedAddressSlots(sel, a) ?? (APPROVAL_CALLS[sel] ? { slots: APPROVAL_CALLS[sel][2] } : null);
+    if (spec) { for (const i of spec.slots) slot(a, i); return; }
+    words(a);
+  };
+  walk(data, depth, false, lc(to ?? ''), true);
+  return { typed: [...typed], targets: [...targets].filter((x) => !typed.has(x)), loose: [...loose].filter((x) => !typed.has(x) && !targets.has(x)), revokes: [...revokes].filter((x) => !typed.has(x) && !targets.has(x) && !loose.has(x)), truncated };
+}
 /** Why this calldata has an address argument with dirty upper bytes (a known signature, a known bridge's address recipient, inside containers too), or null. */
 export function dirtyAddressArgs(data, depth = 0) {
   const d = lc(data || '0x');
@@ -1512,6 +1783,11 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // router, disperse or bridge contract passes on in the same transaction included)
   const tracedTo = new Set();
   const to_ = (t) => { if (typeof t === 'string' && t.length === 66) tracedTo.add(topicAddr(t)); };
+  // N3 (1.12): the amounts of the token transfers into or out of a measured account, as the address part of a word
+  // (below 2^160): a word of undecoded calldata equal to one is that amount (a swap's minimum out, a sweep), never read
+  // as an address (namedArgs `loose`)
+  const tracedAmounts = new Set();
+  const amountWord = (v) => { if (v > 0n && v < 1n << 160n) tracedAmounts.add('0x' + v.toString(16).padStart(40, '0')); };
   for (const l of logs) {
     const t0 = l.topics?.[0];
     const token = lc(l.address);
@@ -1523,6 +1799,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     else if (t0 === T_PERMIT2_LOCKDOWN && l.topics.length === 2 && ownerOf(l.topics[1]) && /^0x[0-9a-f]{128}$/i.test(String(l.data))) revoked.push({ token: '0x' + lc(l.data).slice(26, 66), spender: '0x' + lc(l.data).slice(90, 130), via: 'permit2', permit2: token, owner: ownerOf(l.topics[1]) });
     if (t0 === T_TRANSFER && l.topics.length === 3) {
       const a = topicAddr(l.topics[1]), b = topicAddr(l.topics[2]), amt = firstWord(l.data);
+      if (a !== b && (measured.has(a) || measured.has(b))) amountWord(amt);
       if (a !== b && measured.has(a)) { bump(logOut, `${a} ${token}`, amt); if (b !== from) rcv(b, a === from && token === soldToken); }
       if (a !== b && measured.has(b) && !isFundingIn(a, b, token)) bump(logIn, `${b} ${token}`, amt);
     } else if (t0 === T_TRANSFER && l.topics.length === 4 && ownerOf(l.topics[1])) {
@@ -1873,7 +2150,88 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // call that moves nothing is parked). The new-recipient rule and the ledger check apply to every such spend, however
   // small its USD estimate (red team AM-3).
   const movesValue = outs.length > 0 || nfts.length > 0 || agentCalls.some((x) => BigInt(x.value || 0) > 0n);
-  let policy = ctx.evaluate({ valueUsd: outUsd, unpriced, movesValue, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.filter(granting).map((x) => x.spender)], receivers, bind, ...(bindExchange && { bindExchange }), ...(bindUnverified.length && { bindUnverified }), screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates, called: calledContracts, ...(recipientsIncomplete && { recipientsIncomplete: true }) }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) });
+  // N3 (1.12): the addresses the agent's calldata names. The denylist reads every 20-byte window of it (`named`, as
+  // recipient screening reads calldata) and the targets of its calls, whatever moves: an escrow's depositFor(0xB…, amount)
+  // moves the value to the escrow only and credits 0xB… in its storage. Never what a revoke names (namedHex), the
+  // sender or its measured accounts (`namedSkip`); policy.js leaves out burn addresses. Not the planner's funding pull
+  // A revoke is left out only when it is plain: no value sent with it, and the contract is a known token (Leeway's list or
+  // the host's), or the call is setApprovalForAll(operator, false), or the simulation saw the allowance of every address
+  // it names go to zero on that contract (an Approval event with amount 0, Permit2's events), as recipient screening
+  // confirms a revoke. A revoke-shaped call sent with no value that cannot be confirmed (a contract that is not a known
+  // token, no such event) is 'unverified': a listed address only it names is parked for the owner when nothing moves
+  // (removing an allowance is the owner's safety action), refused when value moves (`namedRevoke`, policy.js).
+  // Every revoke shape counts (revokeShape): approval-type calls that grant nothing, REVOKE_CALLS (decreaseAllowance,
+  // revokeOperator, nope), Permit2 lockdown, and the authority revokes (deny, revokeRole ...: always 'unverified'). Only
+  // the spender is matched against the events: for Permit2 approve(token, spender, 0, 0) and lockdown, an event from that
+  // Permit2 (Approval with amount 0, Lockdown) for the same token and spender; the token word is never a spender
+  const knownTokenSet = new Set([...Object.values(TOKENS[chain] || {}).map(([a]) => lc(a)), ...hostTokens.map(lc)]);
+  const revokeKind = (t, d, value = 0n) => {
+    const s = BigInt(value || 0) === 0n ? revokeShape(d) : null;
+    if (!s) return false;
+    if (s.kind === 'authority') return 'unverified';
+    if ((s.kind === 'approval' || s.kind === 'revoke') && knownTokenSet.has(t)) return 'plain';
+    if (lc(d).startsWith('0xa22cb465')) return 'plain';
+    const names = s.names.filter((n) => !measured.has(n.spender));
+    const seen = (n) => revoked.some((r) => r.spender === n.spender && (n.token ? r.via === 'permit2' && r.permit2 === t && r.token === n.token : r.via === 'permit2' ? r.permit2 === t : r.token === t));
+    return names.every(seen) ? 'plain' : 'unverified';
+  };
+  // a call is classified with its own value; inside it, an inner call's value is not read (native value an inner call
+  // sends is traced like any other)
+  const plainAt = (value) => (t, d, top) => revokeKind(t, d, top ? value : 0n);
+  const namedCalls = agentCalls.filter((x) => revokeKind(x.to, x.data, x.value) !== 'plain');
+  const namedSplit = namedCalls.map((x) => namedRevokes(x.data, { to: x.to, plain: plainAt(x.value) }));
+  const namedData = namedSplit.flatMap((r) => r.parts);
+  const namedRevoke = namedSplit.flatMap((r) => r.revokes);
+  const named = [...namedData, ...[...new Set(namedCalls.map((x) => lc(x.to)))].map((a) => a.slice(2))];
+  // the value the parties of the spend receive, the network fee the client set left out (`maxFee`): the micro-allowance
+  // exemption of the allowlist rules (policy.js) is judged on it, so a request decides the same with fee fields as
+  // without; the limits still count the fee (`valueUsd`)
+  const partyArgs = maxFee ? { partyValueUsd: outs.reduce((a, [, t, v]) => a + (exactUsd(t, v) ?? 0), 0), partyUnpriced: changes.some((x) => x.direction === 'out' && x.value_usd == null) || nfts.length > 0 } : {};
+  const evalArgs = { valueUsd: outUsd, unpriced, ...partyArgs, movesValue, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.filter(granting).map((x) => x.spender)], receivers, bind, ...(bindExchange && { bindExchange }), ...(bindUnverified.length && { bindUnverified }), screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates, called: calledContracts, ...(recipientsIncomplete && { recipientsIncomplete: true }) }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) };
+  const namedArgsIn = { named, ...(namedRevoke.length && { namedRevoke }), namedSkip: [...measured] };
+  let policy = ctx.evaluate({ ...evalArgs, ...namedArgsIn });
+  // N3 (1.12), LEEWAY_ALLOWLIST_PARTIES=on (a decision carries `bound` only then): the addresses the agent's calldata
+  // names are parties too, so value credited to one inside the called contract (an escrow's depositFor(0xB…, amount)) is
+  // bound like value that moves to it (namedArgs):
+  //   - a typed address argument (a known signature, an approval-type call, a Universal Router recipient, a container's
+  //     payee slot) with no contract code (an EIP-7702 delegation counts as none) binds like a receiver (`bindNamed`:
+  //     refused when value moves, parked when nothing does); one with code is parked for the owner (`bindNamedContract`:
+  //     a contract the attacker controls can be credited too, and so can a protocol's own contract the owner lists);
+  //   - the target of a call a container runs, with no code, binds the same way (one with code is a called contract);
+  //   - an address-shaped word of calldata no known signature decodes, with no code, is parked (`bindNamedLoose`: a large
+  //     number can look like an address; a word equal to an amount the simulation traced is that amount, not read);
+  //   - whom a revoke Leeway could not confirm takes a right from, off the list, is parked (`bindNamedRevoke`: a revoke
+  //     grants nothing, so it is never refused for it).
+  // Left out: the sender, its measured accounts, the called contracts, known tokens and the tokens the transaction moves,
+  // burn addresses, all-ones numbers (type(uint160).max, type(uint128).max ...), what is bound already and what a plain
+  // revoke names. Not on Leeway's own swap
+  // route: the aggregator's calldata is bound by the exchange rule above. Past RECIPIENT_CODE_READS addresses to read, or a
+  // scan that reached its cap, the owner decides (`bindNamedUnread`); a failed read counts as no code
+  if (!swapRoute && Array.isArray(policy.bound) && policy.decision !== 'deny') {
+    const bound = new Set(bind);
+    const fresh = (a) => payable_(a) && !allOnes(a) && !tokenSet.has(a) && !calledTo.has(a) && !bound.has(a);
+    const args = namedCalls.map((x) => namedArgs(x.data, { to: x.to, plain: plainAt(x.value) }));
+    const seen = new Set();
+    const pick = (k, keep = () => true) => [...new Set(args.flatMap((r) => r[k]))].filter((a) => fresh(a) && keep(a) && !seen.has(a) && seen.add(a));
+    // a loose word equal to an amount the simulation traced into or out of a measured account is that amount
+    const typedNamed = pick('typed'), targetNamed = pick('targets'), looseNamed = pick('loose', (a) => !tracedAmounts.has(a));
+    // whom an unverified revoke takes a right from: parked when off the list, never bound as a receiver (no code read)
+    const bindNamedRevoke = pick('revokes');
+    const cands = [...typedNamed, ...targetNamed, ...looseNamed];
+    const knownCode = recipientRule && !tooManyToRead ? codeOf : new Map();
+    const unread = cands.filter((a) => !knownCode.has(a));
+    const capped = args.some((r) => r.truncated);
+    const overCap = capped || unread.length > RECIPIENT_CODE_READS;
+    const got = overCap ? [] : await mapLimit(unread, RECIPIENT_CODE_CONCURRENCY, (a) => Promise.resolve().then(() => ctx.rpc(chain, 'eth_getCode', [a, 'latest'])).catch(() => null));
+    const codes = new Map([...unread.map((a, i) => [a, got[i]]), ...[...knownCode].filter(([a]) => cands.includes(a))]);
+    const codeless = (a) => isNoCode(codes.get(a));
+    const bindNamed = overCap ? [] : [...typedNamed, ...targetNamed].filter(codeless);
+    const bindNamedContract = overCap ? [] : typedNamed.filter((a) => !codeless(a));
+    const bindNamedLoose = overCap ? [] : looseNamed.filter(codeless);
+    if (bindNamed.length || bindNamedContract.length || bindNamedLoose.length || bindNamedRevoke.length || overCap) {
+      policy = ctx.evaluate({ ...evalArgs, ...namedArgsIn, ...(bindNamed.length && { bindNamed }), ...(bindNamedContract.length && { bindNamedContract }), ...(bindNamedLoose.length && { bindNamedLoose }), ...(bindNamedRevoke.length && { bindNamedRevoke }), ...(overCap && { bindNamedUnread: cands.length, ...(capped && { bindNamedCapped: true }) }) });
+    }
+  }
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
   const parkReasons = (p) => (p.decision === 'allow' ? [] : (p.coveredReasons ?? p.reasons));
   const park = (reason) => {

@@ -324,9 +324,9 @@ What the switch binds, besides the counterparty:
 | x402 / MPP payment | The merchant host | The pay-to the merchant names (the MPP recipient) |
 | Transfer (native, or a plain `transfer` of a curated token) | The payee | Anything else the simulation traces receiving value |
 | Transfer of any other token | The token contract | The payee, and every address the simulation traces receiving value |
-| Contract call (a batch too) | The called contract | Every address the simulation traces receiving value, whoever moved it (shares minted to someone, value the contract forwards, a payout to a beneficiary stored earlier), the recipient of a known bridge call (one no address can stand for is parked), and every spender granted a right (`approve`, `setApprovalForAll`, Permit2, operators) |
+| Contract call (a batch too) | The called contract | Every address the simulation traces receiving value, whoever moved it (shares minted to someone, value the contract forwards, a payout to a beneficiary stored earlier), the recipient of a known bridge call (one no address can stand for is parked), every spender granted a right (`approve`, `setApprovalForAll`, Permit2, operators), and, from 1.12, the addresses the calldata names ("Addresses the calldata names" below) |
 | Approval (`approve(spender, amount)`, `setApprovalForAll`) | The token contract | The spender (parked: nothing moves) |
-| Revoke (`approve(spender, 0)`) | The token contract | None for the revoked spender: a revoke grants nothing, wherever it is in a batch |
+| Revoke (`approve(spender, 0)`) | The token contract | None for the revoked spender: a revoke grants nothing, wherever it is in a batch. From 1.12, a revoke Leeway cannot confirm ("Addresses the calldata names" below) is parked when its spender is not on the list |
 | Permit signed through the firewall (EIP-2612, DAI, Permit2) | The first spender | Every spender the permit names (parked: nothing moves) |
 | EIP-3009 transfer authorization, delegation (firewall) | The payee, the delegate | None besides it |
 | Marketplace order signed through the firewall (Seaport) | The verifying contract | None: an order is always an owner decision, whatever the lists say |
@@ -335,12 +335,67 @@ What the switch binds, besides the counterparty:
 
 `check_policy` (the policy preview) of a swap binds the `parties` it is given: it has no simulation to apply the swap-route rule with, so a preview can be stricter than the real swap.
 
-**A limit: value credited inside a contract.** The switch and the denylist see value that moves: every transfer the
-simulation traces, the recipient of a known bridge call, every spender granted a right. A contract that credits an
-address in its own storage moves the value to the contract only: `depositFor(0xB…, amount)` on an escrow or a staking
-contract that books the deposit to `0xB…` shows no transfer to `0xB…`, so neither the denylist nor the switch checks
-it. The counterparty (the called contract) is checked as always. List only contracts you trust to credit the addresses
-you expect, or have such calls parked for you with a policy-file rule on the contract (`"effect": "needs_approval"`).
+**Addresses the calldata names (1.12).** A contract can credit an address in its own storage and move the value to
+itself only: `depositFor(0xB…, amount)` on an escrow or a staking contract books the deposit to `0xB…`, and no transfer
+names `0xB…`. Since 1.12 both lists read the calldata of every simulated transaction (the agent's calls, also inside a
+multicall, a Safe or a smart account; never the planner's funding pull):
+
+- **The denylist**, whatever the switch: a listed address the calldata names anywhere (an argument, a packed path, a
+  word with dirty upper bytes, nested calldata; every 20 bytes at a byte boundary, as recipient screening reads
+  calldata), or the target of any of the calls, is refused, though nothing moves to it. A revoke of a listed spender is
+  never refused for it, so revoking a drainer's rights stays possible. Every revoke shape counts, sent with no value:
+  `approve(spender, 0)` and the other approval-type calls that grant nothing (`setApprovalForAll(operator, false)`,
+  Permit2 `approve(token, spender, 0, 0)`, Compound III `allow(spender, false)`, Morpho `setAuthorization(spender,
+  false)`, credit delegation set to 0 ...), `decreaseAllowance`, ERC-777 `revokeOperator`, DAI-style `nope`, Permit2
+  `lockdown`, and the authority revokes (DAI-style `deny`, `revokeRole`, Safe `removeOwner` and `disableModule`).
+  - A plain revoke goes through: on a token of Leeway's or the host's token list, `setApprovalForAll(operator,
+    false)`, or a revoke the simulation confirms with the contract's own event for that spender (an `Approval` with
+    amount 0; for Permit2, its `Approval` with amount 0 or its `Lockdown`, for the same token and spender).
+  - A revoke Leeway cannot confirm that way (a contract that is not a known token, no such event), and every authority
+    revoke, is parked for you when nothing moves, never refused: the reason names it as an unverified revoke of a
+    denylisted spender. An authority revoke stays an authority change a human decides in any case.
+  - A call of a revoke's shape that moves value (native value sent with it, or a contract that takes tokens) is no
+    revoke: refused.
+  - The sender, its own accounts and burn addresses are never read.
+- **`LEEWAY_ALLOWLIST_PARTIES=on`**: an address argument the calldata names is a party too.
+  - An address argument of a call Leeway decodes with no contract code (an EIP-7702 delegation counts as none) binds
+    like a receiver: off the list, refused when value moves, parked when nothing does. Decoded: a known signature such
+    as `depositFor(address,uint256)`, `deposit(uint256,address)` or a router's `to`; an approval-type call; the
+    recipients of the Universal Router commands (V2 and V3 swaps, Permit2, sweep, transfer, wrap and unwrap, the v4
+    actions of `V4_SWAP`, position-manager calls, sub-plans); the Uniswap v4 PositionManager's `modifyLiquidities`
+    (a position's owner); SwapRouter02 `sweepToken` and `unwrapWETH9` (and their fee variants); Uniswap V2
+    `addLiquidity` / `removeLiquidity` (and their ETH variants); the Uniswap V3 position manager's `mint`, `collect`,
+    `increaseLiquidity` and `decreaseLiquidity`; the 1inch v5 and v6 `swap` (the executor and the receivers); CoW
+    Protocol EthFlow `createOrder` (the receiver); the target of a call a smart account or Safe runs. The tokens,
+    pools, hooks and amounts of these calls are not read as parties; their opaque bytes (a v4 hook's data, an
+    executor's calldata) are read as below.
+  - The same argument with contract code (a contract the agent picked, a protocol's own contract) is parked for you
+    when it is not on the list.
+  - An address-shaped word of calldata Leeway does not decode (12 zero bytes, then an address part), with no contract
+    code, is parked for you when it is not on the list. A large number looks like one: an amount above 2^80 base units
+    (about 1.2 million tokens of an 18-decimal token) in calldata Leeway does not decode is parked too, unless it
+    equals an amount the simulation traces into or out of the wallet. When the word reads as a number (6 or more
+    leading zero bytes), the reason shows it as one and does not suggest listing it.
+  - Whom a revoke Leeway cannot confirm takes a right from, off the list, is parked for you (a revoke grants nothing:
+    never refused for it).
+  - Left out: the sender and its accounts, the called contracts, known tokens and the tokens the transaction moves, burn
+    addresses, all-ones numbers (`type(uint160).max`, a Permit2 amount; `type(uint128).max`, what a Uniswap V3 fee
+    collection asks for), and what a plain revoke names. More than 256 addresses to read the code of: the owner decides.
+    A priced payment within the micro-allowance stays exempt, as for every party; the network fee the client sets with
+    a firewall request is not part of that payment.
+  - Leeway's own swap route (`execute_swap`) is left out: the swap-route rule in the table binds it. The same router
+    calldata sent raw (through the firewall or `send_transaction`) is read as above.
+
+**A limit.** An address the calldata carries in another shape is not seen by the switch: inside calldata Leeway does
+not decode, an address that is packed, sits in a word with dirty upper bytes or in nested calldata at another offset,
+a contract (an address with code), an index or a hash that stands for it, an address a contract stored in an earlier
+transaction, or a word equal to an amount a token reports moving to or from the wallet in the same transaction (it is
+left out as an amount). A contract Leeway does not know can emit a revoke event itself: a $0 revoke-shaped call to it
+is not refused for the address it names (one that moves value still is). The other way round, calldata Leeway does not decode can park a legitimate call: a router, aggregator or
+protocol call outside the list above that carries an amount above 2^80 base units the simulation does not trace
+exactly (a minimum output, for example) reads as an address-shaped word and is parked for you. The denylist still sees every listed address that appears as 20 bytes. List only contracts you trust to
+credit the addresses you expect, or have calls to such a contract parked for you with a policy-file rule on the contract
+(`"effect": "needs_approval"`).
 
 A policy-file `not_in` rule and the switch differ in two ways:
 
