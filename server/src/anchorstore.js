@@ -36,11 +36,13 @@ function readOne(f) {
  * What the anchor copies of `ledgerFile` say, merged: `hwm` the highest {seq, hash, at} any copy holds (null when none),
  * `owner` the owner state copy of the copy with the most records (null when none), `owners` every copy's owner state (the
  * caller tries each: one copy padded with junk must not hide a good one, hands-on re-review P3-1), `resetSeen` the lowest
- * owner-reset ledger seq the copies say was accepted (0 when a copy has none), `lwSince` the lowest seq any copy records as
- * the last entry before the ledger marker's era (policy.js LEDGER_MARK, 1.12; null when none), `files` the copies found.
+ * owner-reset ledger seq the copies say was accepted (0 when a copy has none), `eras` each copy's record of the ledger
+ * marker's era ({lwSince: the last entry before it, entry1: the hash of ledger entry 1 it was written for}; policy.js
+ * LEDGER_MARK, 1.12; the caller uses only those of its own ledger), `files` the copies found.
  */
 export function readAnchors(ledgerFile) {
-  let hwm = null, owner = null, resetSeen = null, lwSince = null;
+  let hwm = null, owner = null, resetSeen = null;
+  const eras = [];
   const files = [], owners = [];
   for (const f of anchorFiles(ledgerFile)) {
     const d = readOne(f);
@@ -56,9 +58,9 @@ export function readAnchors(ledgerFile) {
     }
     const seen = Number.isSafeInteger(d.resetSeen) && d.resetSeen > 0 ? d.resetSeen : 0;
     resetSeen = resetSeen == null ? seen : Math.min(resetSeen, seen);
-    if (Number.isSafeInteger(d.lwSince) && d.lwSince >= 0 && (lwSince == null || d.lwSince < lwSince)) lwSince = d.lwSince;
+    if (Number.isSafeInteger(d.lwSince) && d.lwSince >= 0) eras.push({ lwSince: d.lwSince, entry1: typeof d.lwEntry1 === 'string' ? d.lwEntry1 : null });
   }
-  return { hwm, owner, owners, resetSeen: resetSeen ?? 0, lwSince, files };
+  return { hwm, owner, owners, resetSeen: resetSeen ?? 0, eras, files };
 }
 // one copy, replaced in one step (temp file + rename); best effort
 function writeOne(f, update) {
@@ -89,13 +91,14 @@ export function writeHwm(ledgerFile, { seq, hash, at }, { force = false } = {}) 
 }
 /**
  * Records the ledger marker's era (`lwSince`: the seq of the last entry before it, policy.js LEDGER_MARK) in every copy
- * that has none or a later one. Older versions keep the field (they rewrite a copy with its other fields). Best effort.
+ * that has none for this ledger (`entry1`: the hash of its entry 1, review V1 F8) or a later one. Older versions keep
+ * the fields when they rewrite a copy with its other fields (their owner-state reset drops them). Best effort.
  */
-export function writeEraCopies(ledgerFile, since) {
+export function writeEraCopies(ledgerFile, since, entry1) {
   let n = 0;
   for (const f of anchorFiles(ledgerFile)) {
     try {
-      writeOne(f, (cur) => (Number.isSafeInteger(cur.lwSince) && cur.lwSince >= 0 && cur.lwSince <= since ? null : { ...cur, v: 1, ledger: ledgerFile, lwSince: since }));
+      writeOne(f, (cur) => (cur.lwEntry1 === entry1 && Number.isSafeInteger(cur.lwSince) && cur.lwSince >= 0 && cur.lwSince <= since ? null : { ...cur, v: 1, ledger: ledgerFile, lwSince: since, lwEntry1: entry1 }));
       n++;
     } catch { /* best effort */ }
   }
@@ -126,7 +129,7 @@ export function acceptResetCopies(ledgerFile, seq) {
 export function resetAnchorCopies(ledgerFile, hwm) {
   const out = [];
   for (const f of anchorFiles(ledgerFile)) {
-    try { writeOne(f, (cur) => ({ v: 1, ledger: ledgerFile, hwm, ...(Number.isSafeInteger(cur.lwSince) && cur.lwSince >= 0 && { lwSince: cur.lwSince }) })); out.push(f); } catch { /* best effort */ }
+    try { writeOne(f, (cur) => ({ v: 1, ledger: ledgerFile, hwm, ...(Number.isSafeInteger(cur.lwSince) && cur.lwSince >= 0 && { lwSince: cur.lwSince, ...(typeof cur.lwEntry1 === 'string' && { lwEntry1: cur.lwEntry1 }) }) })); out.push(f); } catch { /* best effort */ }
   }
   return out;
 }
@@ -137,22 +140,25 @@ export function unreadableAnchors(ledgerFile) {
 
 /* the ledger marker's era (policy.js LEDGER_MARK, review V1 F7): `lwSince` also in files of its own next to the copies,
  * which no older version writes, rewrites or deletes (its owner-state reset rewrites the anchor copies without the field).
- * Written once: a file that holds a well-formed value is never changed; the reader takes the lowest value of all places */
+ * Each is bound to its ledger by the hash of ledger entry 1 (`entry1`, review V1 F8: a state folder deleted and started over
+ * leaves these files behind; one written for another ledger is not used, and is replaced). Written once: a file that
+ * holds a well-formed value for this ledger is never changed; the reader takes the lowest value of all places */
 const eraNameOf = (ledgerFile) => nameOf(ledgerFile).replace(/^anchor-/, 'era-');
 /** The era files of one ledger, outside the state folder. */
 export const eraCopyFiles = (ledgerFile) => anchorDirs().map((d) => path.join(d, eraNameOf(ledgerFile)));
-const eraOf = (d) => (d && Number.isSafeInteger(d.lwSince) && d.lwSince >= 0 ? d.lwSince : null);
-/** The lowest `lwSince` the era files hold (null when none). */
-export function readEraCopies(ledgerFile) {
+const eraOf = (d, entry1) => (d && typeof entry1 === 'string' && d.entry1 === entry1 && Number.isSafeInteger(d.lwSince) && d.lwSince >= 0 ? d.lwSince : null);
+/** The lowest `lwSince` the era files written for this ledger (`entry1`) hold (null when none). */
+export function readEraCopies(ledgerFile, entry1) {
   let low = null;
-  for (const f of eraCopyFiles(ledgerFile)) { const v = eraOf(readOne(f)); if (v != null && (low == null || v < low)) low = v; }
+  for (const f of eraCopyFiles(ledgerFile)) { const v = eraOf(readOne(f), entry1); if (v != null && (low == null || v < low)) low = v; }
   return low;
 }
-/** Records `since` in every era file that has no well-formed value yet (never rewrites one that has). Best effort. */
-export function writeEraFiles(ledgerFile, since, at = new Date().toISOString()) {
+/** Records `since` in every era file that has no well-formed value for this ledger yet (never rewrites one that has). */
+export function writeEraFiles(ledgerFile, since, entry1, at = new Date().toISOString()) {
   let n = 0;
+  if (typeof entry1 !== 'string') return n;
   for (const f of eraCopyFiles(ledgerFile)) {
-    try { writeOne(f, (cur) => (eraOf(cur) != null ? null : { v: 1, ledger: ledgerFile, lwSince: since, at })); n++; } catch { /* best effort */ }
+    try { writeOne(f, (cur) => (eraOf(cur, entry1) != null ? null : { v: 1, ledger: ledgerFile, lwSince: since, entry1, at })); n++; } catch { /* best effort */ }
   }
   return n;
 }

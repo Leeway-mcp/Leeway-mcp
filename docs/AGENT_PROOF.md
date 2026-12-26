@@ -473,7 +473,12 @@ same rules as `acknowledge-setup`:
   without `lwSince`, and their `owner-state reset` rewrites the head copies without it; they never touch the era
   files. Until the first marked entry exists (a start that met an unended last line writes none), an agent that deletes
   or raises `lwSince` in all of these, the files outside the state folder included, hides what an older version decides
-  next: the same limit as rewriting the head copies. On a custom ledger path (`LEEWAY_LEDGER`) there are no files
+  next: the same limit as rewriting the head copies. After an older version's `owner-state reset`, only the three era
+  files still hold the era start, so changing those three is enough. Creating them with a high value before the first
+  1.12 start (bound to this ledger, see below) counts as raising them (they are written once). The era files and the copies' `lwSince` are bound to the
+  ledger by the hash of its entry 1: one written for another ledger (a state folder deleted and started over leaves the
+  files outside it behind) is not used and is replaced, so it neither hides nor adds anything. Breaking that binding on
+  purpose means changing those files or rewriting the ledger from entry 1, the limits above. On a custom ledger path (`LEEWAY_LEDGER`) there are no files
   outside the state folder: there the era is the first marked entry, or `ledger.era.json`, which anything that can
   write the state folder can delete. The marker is read
   at start and by `doctor`, not while a server runs: an older version deciding next to a running 1.12 server is named

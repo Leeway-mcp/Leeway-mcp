@@ -84,7 +84,9 @@ if (MODE === 'marks') {
 if (MODE === 'era') {
   // the agent (or a test) writes lwSince into the copies outside the state folder
   const A = await import(SRCURL('anchorstore.js'));
-  out({ n: A.writeEraCopies(process.env.LEDGER_FILE, Number(process.env.SINCE)) });
+  // bound to this ledger by the hash of its entry 1 (review V1 F8)
+  const entry1 = JSON.parse(fs.readFileSync(process.env.LEDGER_FILE, 'utf8').split('\n')[0]).hash;
+  out({ n: A.writeEraCopies(process.env.LEDGER_FILE, Number(process.env.SINCE), entry1) });
   process.exit(0);
 }
 if (MODE === 'tgmsg') {
@@ -630,12 +632,42 @@ if (OLDER_111) {
       const reset = readLines(H.L).find((e) => e.kind === 'owner_state_reset');
       check('review F7: no false warning on a pure 1.12 ledger with its own `owner-state reset` (marked) and decisions before and after it; the era files hold 0', r.status === 0 && reset?.lw === 1 && Number.isSafeInteger(own.spend) && !s1.unmarkedWarned && !s2.unmarkedWarned && m.runs.length === 0 && m.resets.includes(reset.seq) && eraVals(H).length === 3 && eraVals(H).every((x) => x === 0), { rc: r.status, reset, s1: s1.warnings, s2: s2.warnings, m, era: eraVals(H) });
     }
+    {
+      // F8 (review round 3): the owner deletes the state folder (the files outside it stay), runs 1.11 on the new ledger,
+      // then upgrades: the era records of the old ledger are bound to its entry 1, so they are not used; quiet, and the
+      // new ledger's era starts at the upgrade
+      const H = scratch('rv-f8-stale');
+      child('key', H.env); child('start', H.env); child('decide', H.env); child('start', H.env);
+      const old = eraVals(H);
+      fs.rmSync(H.d, { recursive: true, force: true });
+      child('key', H.env); child('start', H.env, { OLDER_SRC: osrc });
+      for (let i = 0; i < 3; i++) child('decide', H.env, { OLDER_SRC: osrc });
+      const n0 = readLines(H.L).length;
+      const s1 = child('start', H.env);
+      const now1 = eraVals(H);
+      check('review F8: a state folder deleted and started over with 1.11, then 1.12: the old ledger\'s era records (outside the state folder) are not used: no warning, and the era records are written anew for this ledger at the upgrade', old.length === 3 && old.every((x) => x === 0) && !s1.unmarkedWarned && now1.length === 3 && now1.every((x) => x === n0), { old, n0, s1: s1.warnings, now1 });
+      const d = child('decide', H.env, { OLDER_SRC: osrc });
+      const s2 = child('start', H.env);
+      check('review F8: after that, a 1.11 decision warns as usual', s2.unmarkedWarned && s2.runs[0]?.from === d.spend, { d, runs: s2.runs });
+    }
+    {
+      // an era record bound to another ledger is not used: it hides nothing (here: a high value in ledger.era.json, the
+      // outside era files keep the real one), and an older reset then still leaves the era to the outside era files
+      const { H, n0 } = upgraded('rv-f8-mismatch');
+      cutTail(H);
+      const ef = path.join(H.d, 'ledger.era.json');
+      fs.writeFileSync(ef, JSON.stringify({ v: 1, lwSince: 999, entry1: 'f'.repeat(64) }));
+      const r = ttyAt(osrc, H.env, 'reset owner state\n', 'owner-state', 'reset');
+      const d = child('decide', H.env, { OLDER_SRC: osrc });
+      const s2 = child('start', H.env), m2 = child('marks', H.env);
+      check('review F8: an era file bound to another ledger is not used and hides nothing: after an older reset the start still warns from the era the other era files hold', r.status === 0 && s2.unmarkedWarned && m2.since === n0 && s2.runs.at(-1)?.to === d.denial, { rc: r.status, n0, m2: { since: m2.since, first: m2.first }, runs: s2.runs });
+    }
     // no older version writes, rewrites or deletes the era files: its starts (owner-state anchor writes), decisions and
     // `owner-state reset`, for every older tree given (1.5.2 and 1.5.3 too)
     for (const [label, tree] of [['1.11', OLDER_111], ['1.10', OLDER['1.10']], ['1.9.1', OLDER['1.9.1']], ['1.5.3', OLDER_15['1.5.3']], ['1.5.2', OLDER_15['1.5.2']]].filter(([, t]) => t)) {
       const src = path.join(tree, 'src');
       const H = scratch(`rv-f7-untouched-${label}`);
-      child('key', H.env); child('start', H.env); child('decide', H.env);
+      child('key', H.env); child('start', H.env); child('decide', H.env); child('start', H.env);
       const snap = eraSnap(H);
       child('start', H.env, { OLDER_SRC: src }); child('decide', H.env, { OLDER_SRC: src });
       const r = ttyAt(src, H.env, 'reset owner state\n', 'owner-state', 'reset');

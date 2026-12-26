@@ -1401,7 +1401,7 @@ function sync() {
       // exist or this process rotates (otherwise a rotation seen later is checked against the running digest instead)
       cache.adigest = L.segs.length || ROTATE_BYTES ? createHash('sha256') : null;
       cache.segProblem = L.problem; // kept: later reads reuse this segment list and must report the same problem
-      cache.mk.since = readEra(); // the marker's era as recorded outside the ledger (LEDGER_MARK, lwSince)
+      cache.mk.since = readEra(firstHashOf(L)); // the marker's era as recorded outside the ledger (LEDGER_MARK, lwSince)
       if (L.problem) brokenAt(cache, 1, segmentProblem(L.problem));
     }
     const size = L.size;
@@ -1599,15 +1599,34 @@ const isoOrNull = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{
 // lower one only makes more entries warn). Older versions rewrite ledger.head.json without it, and their owner-state reset
 // rewrites the copies without it (review V1 F7): so it is also written once to files of its own that no older version
 // writes, rewrites or deletes, ledger.era.json in the state folder and era-<id>.json next to each copy (anchorstore.js),
-// and the reader takes the lowest value of all five.
+// and the reader takes the lowest value of all five. The copies' value and the era files are bound to their ledger by the
+// hash of entry 1 (review V1 F8: a state folder deleted and started over leaves the files outside it behind); one written
+// for another ledger, or for none, is not used (an older version's reset never rewrites entry 1).
 const sinceOk = (x) => (Number.isSafeInteger(x) && x >= 0 ? x : null);
 const minOf = (...xs) => { const v = xs.map(sinceOk).filter((x) => x != null); return v.length ? Math.min(...v) : null; };
-function readEra() {
+function readEra(entry1) {
   let a = null, h = null, s = null, x = null;
   try { h = readMark()?.lwSince; } catch { h = null; }
-  s = readEraFile();
-  if (HWM_ON) { try { a = readAnchors(logFile).lwSince; } catch { a = null; } try { x = readEraCopies(logFile); } catch { x = null; } }
+  if (typeof entry1 !== 'string') return sinceOk(h);
+  s = readEraFile(entry1);
+  if (HWM_ON) {
+    try { a = minOf(...readAnchors(logFile).eras.filter((r) => r.entry1 === entry1).map((r) => r.lwSince)); } catch { a = null; }
+    try { x = readEraCopies(logFile, entry1); } catch { x = null; }
+  }
   return minOf(h, a, s, x);
+}
+// The hash of ledger entry 1, which binds the era records to this ledger (F8): from the verified chain, or (before the
+// cache has read the ledger) the first line's own `hash` (a first line whose hash does not match it breaks the chain)
+const entry1Of = (c) => (c.vN >= 1 ? verifiedHash(c, 0) : null);
+function firstHashOf(L) {
+  try {
+    if (!L.size) return null;
+    const b = L.readAt(0, Math.min(L.size, MAX_LINE + 2));
+    const i = b.indexOf(0x0a);
+    if (i < 0) return null;
+    const e = JSON.parse(b.subarray(0, i).toString('utf8'));
+    return e && e.seq === 1 && typeof e.hash === 'string' && /^[0-9a-f]{64}$/.test(e.hash) ? e.hash : null;
+  } catch { return null; }
 }
 // One verified ledger entry, for the marker: the first marked entry (the era), the runs of decision entries without the
 // marker after it or after the recorded era (each {from, to, n, spends, usd, firstAt, lastAt}; a marked entry ends a run),
@@ -1636,19 +1655,23 @@ function noteMark(c, e, verified = true) {
 export function ledgerMarkState() {
   let c = sync();
   // another process recorded the era (or a lower one) since this cache was read: read the ledger again with it
-  const s = readEra();
+  const s = readEra(entry1Of(c));
   if (s != null && (c.mk.since == null || s < c.mk.since)) { cache = null; c = sync(); if (c.mk.since == null || s < c.mk.since) c.mk.since = s; }
   return { first: c.mk.first, since: c.mk.since, runs: c.mk.runs.map((r) => ({ ...r })), resets: [...c.mk.resets], chainOk: c.chainOk };
 }
 // Records the marker's era (lwSince) in ledger.head.json and the copies outside the state folder, when they do not have
-// it or have a later one, and in the era files (ledger.era.json, era-<id>.json) when they have none yet; best effort (the
-// other places, and the marked entries themselves, remain)
+// it or have a later one, and in the era files (ledger.era.json, era-<id>.json) when they have none for this ledger yet
+// (all but ledger.head.json bound to its entry 1); best effort (the other places, and the marked entries themselves, remain)
 function recordEra(since, c) {
   if (sinceOk(since) == null) return;
   c.mk.since = minOf(c.mk.since, since);
   try { const m = readMark(); if (m && !(sinceOk(m.lwSince) != null && m.lwSince <= since)) writeMark({ ...m, lwSince: since }, m); } catch { /* best effort */ }
-  writeEraFile(since);
-  if (HWM_ON) { try { writeEraCopies(logFile, since); } catch { /* best effort */ } try { writeEraFiles(logFile, since); } catch { /* best effort */ } }
+  // the records outside ledger.head.json are bound to this ledger's entry 1 (F8): none before there is a verified one
+  const entry1 = entry1Of(c);
+  if (entry1 == null) return;
+  const low = c.mk.since ?? since; // the lowest era known (another record may hold a lower one than this start's)
+  writeEraFile(low, entry1);
+  if (HWM_ON) { try { writeEraCopies(logFile, low, entry1); } catch { /* best effort */ } try { writeEraFiles(logFile, low, entry1); } catch { /* best effort */ } }
 }
 /**
  * A start of this version on a ledger with entries and no marked entry yet (an upgrade: the start may write nothing else)
@@ -1768,16 +1791,17 @@ function appendEntry(body) {
 }
 const headFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.head.json');
 // ledger.era.json (review V1 F7): the marker's era (lwSince) in a file of its own, which no older version writes, rewrites
-// or deletes. Written once (a file that holds a well-formed value is never changed), only into a state folder that exists
+// or deletes. Bound to the ledger by the hash of its entry 1 (F8). Written once (a file that holds a well-formed value for
+// this ledger is never changed), only into a state folder that exists
 const eraFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.era.json');
-function readEraFile() {
-  try { return sinceOk(JSON.parse(fs.readFileSync(eraFile, 'utf8'))?.lwSince); } catch { return null; }
+function readEraFile(entry1) {
+  try { const j = JSON.parse(fs.readFileSync(eraFile, 'utf8')); return typeof entry1 === 'string' && j?.entry1 === entry1 ? sinceOk(j.lwSince) : null; } catch { return null; }
 }
-function writeEraFile(since) {
-  if (sinceOk(since) == null || readEraFile() != null) return;
+function writeEraFile(since, entry1) {
+  if (sinceOk(since) == null || typeof entry1 !== 'string' || readEraFile(entry1) != null) return;
   const tmp = `${eraFile}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(tmp, JSON.stringify({ v: 1, lwSince: since, at: new Date().toISOString() }));
+    fs.writeFileSync(tmp, JSON.stringify({ v: 1, lwSince: since, entry1, at: new Date().toISOString() }));
     renameRetry(tmp, eraFile);
   } catch { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } }
 }
