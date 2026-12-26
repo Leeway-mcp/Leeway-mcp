@@ -246,6 +246,22 @@ export const isBurnPayTo = (payTo) => {
   return n <= 0x11 || n === 0x100;
 };
 /**
+ * What a burn or zero address is, for a refusal ("the zero address", "the burn address 0x…dEaD", "the precompile
+ * address 0x…0001", "the Solana system program address", "the Solana incinerator address"), or null when `payTo` is not
+ * one (isBurnPayTo). Fixed text: the address shown is one of the fixed set, never other input.
+ */
+export const burnPayToName = (payTo) => {
+  if (!isBurnPayTo(payTo)) return null;
+  if (payTo === BURN_PAY_TO_SOLANA[0]) return 'the Solana system program address';
+  if (payTo === BURN_PAY_TO_SOLANA[1]) return 'the Solana incinerator address';
+  const h = payTo.slice(2).toLowerCase();
+  if (/^0{40}$/.test(h)) return 'the zero address';
+  if (h.endsWith('dead')) return 'the burn address 0x000000000000000000000000000000000000dEaD';
+  return `the precompile address 0x${h}`;
+};
+/** The refusal suffix shared by x402 and MPP: what a burn pay-to means and what to do. */
+export const BURN_PAY_TO_HINT = 'no one can spend from it, so a payment there is lost. Ask the merchant for the address it is actually paid at; no approval, grant or limit can allow this';
+/**
  * The observed pay-tos of one endpoint: its current options under a scheme Leeway pays, and its pay_to_seen entries (no
  * scheme: see above), never a burn address. `accepts` and `seen` as the index has them (already capped by the caller).
  * @returns {{current: string[], history: string[], any: boolean}} (network, pay-to) ids; `any`: at least one such

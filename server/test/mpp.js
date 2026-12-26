@@ -205,6 +205,8 @@ const offers = (c, q) => {
     'evm-nocred': H(challenge({ amount, method: 'evm', md: { chainId: 80002 } })),
     'evm-brace': H(challenge({ amount, method: 'evm', realm: 'api.example.com","x":"{' })),
     'usdc-zero': H(challenge({ amount, recipient: '0x0000000000000000000000000000000000000000' })),
+    'usdc-dead': H(challenge({ amount, recipient: '0x000000000000000000000000000000000000dEaD' })),
+    'usdc-ecrecover': H(challenge({ amount, recipient: '0x0000000000000000000000000000000000000001' })),
     'usdc-token': H(challenge({ amount, recipient: USDC.amoy })),
     'usdc-self': H(challenge({ amount, recipient: AGENT })),
     'usdc-unicode': H(challenge({ amount, description: 'café €1 💸', escape: true })),
@@ -381,6 +383,9 @@ await refused('evm-permit2-only', /does not list "authorization" \(EIP-3009\).*i
 await refused('evm-nocred', /does not list "authorization" \(EIP-3009\).*absent: the reference implementation then accepts Permit2 only/, 'evm without credentialTypes (mppx then accepts Permit2 only)');
 await refused('evm-brace', /quote or brace is refused/, 'an evm realm containing a brace or quote (nonce preimage defence)');
 await refused('usdc-zero', /recipient is the zero address/, 'the zero address as recipient');
+// 1.11 (x402 follow-up D2): every address no one can spend from, as for x402 (x402index.js isBurnPayTo)
+await refused('usdc-dead', /recipient is the burn address 0x000000000000000000000000000000000000dEaD: refused \(no one can spend from it.*Ask the merchant/, 'the burn address 0x…dEaD as recipient');
+await refused('usdc-ecrecover', /recipient is the precompile address 0x0000000000000000000000000000000000000001: refused/, 'the ecrecover precompile (0x…0001) as recipient');
 await refused('usdc-token', /recipient is the USDC token contract itself/, 'the USDC token contract as recipient');
 before = seen.length;
 r = await pay('api.example.com', 'usdc-self');

@@ -20,6 +20,7 @@ import { isAddress, keccak256, stringToBytes } from 'viem';
 import { CHAINS, X402_USDC, pinSymbol } from './data.js';
 import { configErrors } from './config.js';
 import { x402LoopbackAllowed, isLoopbackName, isLoopbackIp, X402_LOOPBACK_HINT } from './outbound.js';
+import { burnPayToName, BURN_PAY_TO_HINT } from './x402index.js';
 
 const lc = (s) => String(s).toLowerCase();
 
@@ -43,7 +44,6 @@ export const MAX_PARAM_BYTES = 16 * 1024;
 /** Fields that would delegate the right to pay later, outside the gate: never signed, never present in a credential (S36). */
 export const DELEGATION_FIELDS = ['keyAuthorization', 'authorizedSigner', 'permit', 'permit2', 'feePayer', 'allowance', 'approve'];
 export const MPP_METHODS = ['usdc', 'evm'];
-const ZERO = '0x0000000000000000000000000000000000000000';
 
 /* ---------------- merchant-supplied text ---------------- */
 // Everything a merchant writes (challenge id, realm, description, field values) is untrusted text that ends up in front of
@@ -232,7 +232,9 @@ export function checkChallenge(c, { now = Date.now() } = {}) {
   if (req.description != null && (typeof req.description !== 'string' || req.description.length > 1000)) return no('request.description is not a string of at most 1000 characters: refused');
   if (req.externalId != null && (typeof req.externalId !== 'string' || req.externalId.length > 256)) return no('request.externalId is not a string of at most 256 characters: refused');
   if (typeof req.recipient !== 'string' || !isAddress(req.recipient)) return no(`request.recipient is not a valid address (wrong length or bad checksum): ${shown(req.recipient, 48)}`, { priceable });
-  if (lc(req.recipient) === ZERO) return no('request.recipient is the zero address: refused', { priceable });
+  // an address no one can spend from (x402index.js isBurnPayTo: the zero address, the precompiles, 0x…dEaD), as for x402
+  const burn = burnPayToName(req.recipient);
+  if (burn) return no(`request.recipient is ${burn}: refused (${BURN_PAY_TO_HINT})`, { priceable });
   const md = req.methodDetails;
   if (!md || typeof md !== 'object' || Array.isArray(md)) return no('request.methodDetails is missing: refused', { priceable });
   let chainId, decimals, credentialTypes;

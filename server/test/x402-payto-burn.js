@@ -2,7 +2,7 @@
 // never a "known pay-to". Covers the address set and its checked copy in the index builder, the flopx.xyz /v1/export
 // case from the 2026-12-25 data (exact USDG to 0x…dEaD on eip155:4663), options under other schemes, an older index read
 // from disk, the policy rules that test a known pay-to (the templates and the documented example), the builder and the
-// chain step, and one payment end to end. Offline: the merchant is an in-process fetch and test/fixtures/chain-stub.mjs
+// chain step, one payment end to end, and (1.11) x402_pay, x402_quote and x402_authorize refusing a burn pay-to outright. Offline: the merchant is an in-process fetch and test/fixtures/chain-stub.mjs
 // answers the token reads.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -273,13 +273,71 @@ section('x402_pay end to end (in-process merchant, base-sepolia)');
   const ok = await payX402(ctx, { url: U, fetchImpl: merchant(PAY_TO) });
   check('the known pay-to: paid inside the micro-allowance', ok.status === 'paid' && paid.length === 1, JSON.stringify(ok).slice(0, 300));
   const res = await payX402(ctx, { url: U, fetchImpl: merchant(DEAD) });
-  const a = res.approval_id ? getApproval(res.approval_id) : null;
-  check('the same endpoint asking for exact USDC to 0x…dEaD: parked by park-unseen-pay-to, nothing signed', res.status === 'pending_approval' && paid.length === 1 && (a?.reasons ?? []).some((r) => /park-unseen-pay-to": needs_approval; x402 index ok: pay_to_seen_for_endpoint=false/.test(r)), JSON.stringify(res).slice(0, 400));
-  check('the result shows the facts: not known, a burn address', res.x402_index?.pay_to_is_burn === true && res.x402_index.endpoint?.pay_to_matches === false && res.x402_index.endpoint?.pay_to_seen_for_endpoint === false, JSON.stringify(res.x402_index).slice(0, 400));
-  const risk = a ? approvalLines(a).find((l) => l.startsWith('Risk: ')) ?? '' : '';
-  check('the owner\'s approval request says the pay-to is a burn address', /pay-to is a burn or zero address/.test(risk), risk);
+  // since the outright refusal (below) the payment never reaches the policy: no approval to ask, whatever the index says
+  check('the same endpoint asking for exact USDC to 0x…dEaD: refused before the policy, nothing signed, no approval asked', res.status === 'blocked' && !res.approval_id && paid.length === 1 && /pay_to is the burn address 0x000000000000000000000000000000000000dEaD: never paid/.test(res.reason), JSON.stringify(res).slice(0, 400));
+  // the facts for that pay-to (policy_explain, or an approval line built from them) still name it
+  const ix = await IX.x402IndexFacts({ url: U, payTo: DEAD, network: 'base-sepolia', amount: '10000', asset: USDC_SEPOLIA, scheme: 'exact', now: NOW });
+  const risk = approvalLines({ id: 'A1B2C3D4E5F60718', summary: 'x402 payment', value_usd: 0.01, expires_at: new Date(NOW).toISOString(), details: { risk: `x402 exact on base-sepolia, pay-to ${DEAD} not flagged; ${IX.factsLine(ix.display)}` } }).find((l) => l.startsWith('Risk: ')) ?? '';
+  check('the facts say not known, a burn address, and an approval Risk line built from them says so', ix.display.pay_to_is_burn === true && ix.display.endpoint?.pay_to_matches === false && ix.display.endpoint?.pay_to_seen_for_endpoint === false && /pay-to is a burn or zero address/.test(risk), risk);
   delete process.env.LEEWAY_X402_INDEX;
   IX.clearIndexCache();
+}
+
+/* ================= x402_pay refuses a burn pay-to outright ================= */
+section('x402_pay and x402_quote refuse a burn or zero pay-to, with no index, inside the micro-allowance');
+{
+  const { quoteX402 } = await import('../src/execute.js');
+  const { createGrant } = await import('../src/policy.js');
+  const { authorizeX402 } = await import('../src/x402client.js');
+  const ledgerFiles = () => [process.env.LEEWAY_LEDGER, process.env.LEEWAY_LEDGER_LOG].map((f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null));
+  // the policy file read at start parks a pay-to the index has not seen: the real-pay-to cases use the endpoint the
+  // index lists (burnshop.example); every burn case runs with no index at all
+  const withIndex = (on) => { if (on) process.env.LEEWAY_X402_INDEX = path.join(dir, 'e2e-index.json'); else delete process.env.LEEWAY_X402_INDEX; IX.clearIndexCache(); };
+  const LISTED = 'https://burnshop.example/data';
+  const paid = [];
+  // the merchant's 402 lists `payTos` in its own order (exact USDC on base-sepolia, $0.01: inside the $1 micro-allowance)
+  const merchant = (...payTos) => async (url, init = {}) => {
+    const h = init.headers ?? {};
+    if (h['X-PAYMENT'] || h['PAYMENT-SIGNATURE']) { paid.push(url); return new Response('{"data":"paid"}', { status: 200, headers: { 'content-type': 'application/json' } }); }
+    return new Response(JSON.stringify({ x402Version: 1, accepts: payTos.map((payTo) => ({ scheme: 'exact', network: 'base-sepolia', asset: USDC_SEPOLIA, payTo, maxAmountRequired: '10000', resource: url, maxTimeoutSeconds: 60 })) }), { status: 402, headers: { 'content-type': 'application/json' } });
+  };
+  const U = 'https://plain.example/data';
+  withIndex(true);
+  const ok = await payX402(ctx, { url: LISTED, fetchImpl: merchant(PAY_TO) });
+  check('control: a real pay-to inside the micro-allowance is paid', ok.status === 'paid' && paid.length === 1, JSON.stringify(ok).slice(0, 300));
+  withIndex(false);
+  const cases = [
+    [ZERO, 'the zero address'],
+    [DEAD, 'the burn address 0x000000000000000000000000000000000000dEaD'],
+    [DEAD.toLowerCase(), 'the burn address 0x000000000000000000000000000000000000dEaD'],
+    ['0x0000000000000000000000000000000000000001', 'the precompile address 0x0000000000000000000000000000000000000001'],
+    ['0x0000000000000000000000000000000000000011', 'the precompile address 0x0000000000000000000000000000000000000011'],
+    ['0x0000000000000000000000000000000000000100', 'the precompile address 0x0000000000000000000000000000000000000100'],
+  ];
+  for (const [a, name] of cases) {
+    const snap = ledgerFiles(), before = paid.length;
+    const r = await payX402(ctx, { url: U, fetchImpl: merchant(a) });
+    check(`x402_pay: pay_to ${a} is refused outright, nothing signed, reserved or recorded`, r.status === 'blocked' && r.reason.includes(`the merchant's pay_to is ${name}: never paid, nothing was signed (no one can spend from it`) && /Ask the merchant for the address it is actually paid at/.test(r.reason) && paid.length === before && JSON.stringify(ledgerFiles()) === JSON.stringify(snap), JSON.stringify(r).slice(0, 400));
+    const q = await quoteX402(ctx, { url: U, fetchImpl: merchant(a) });
+    check(`x402_quote agrees for ${a}: not payable, the same reason, nothing would settle`, !q.settles && q.options[0]?.payable === false && q.options[0].amount_usd === null && q.options[0].problem === `the merchant's pay_to is ${name}: never paid, nothing was signed (${IX.BURN_PAY_TO_HINT})`, JSON.stringify(q.options[0]));
+  }
+  const near = await payX402(ctx, { url: U, fetchImpl: merchant('0x0000000000000000000000000000000000000012') });
+  check('0x…0012 (not a precompile Leeway knows) is not refused as a burn address (here it waits for the policy file\'s index rule)', near.status !== 'blocked' && !/no one can spend from it/.test(JSON.stringify(near)), JSON.stringify(near).slice(0, 300));
+  withIndex(true);
+  const before = paid.length;
+  const mixed = await payX402(ctx, { url: LISTED, fetchImpl: merchant(DEAD, PAY_TO) });
+  check('a 402 listing 0x…dEaD first and a real pay-to second: the real one is paid (the merchant\'s order, burn skipped)', mixed.status === 'paid' && paid.length === before + 1, JSON.stringify(mixed).slice(0, 300));
+  const mq = await quoteX402(ctx, { url: LISTED, fetchImpl: merchant(DEAD, PAY_TO) });
+  withIndex(false);
+  check('x402_quote agrees: the burn option unpayable, the real one settles', mq.options[0]?.payable === false && mq.options[1]?.payable === true && Boolean(mq.settles), JSON.stringify(mq.settles));
+  createGrant({ counterparty: 'grant-burn.example', maxUsdTotal: 0.5, maxUsdPerTx: 0.05, hours: 1 });
+  const g = await payX402(ctx, { url: 'https://grant-burn.example/data', fetchImpl: merchant(DEAD) });
+  check('a grant for the host does not cover it', g.status === 'blocked' && /burn address/.test(g.reason), JSON.stringify(g).slice(0, 300));
+  // payments from code (x402_authorize, preview) pick the option through the same check
+  Object.assign(process.env, { LEEWAY_X402_CLIENT: 'preview', LEEWAY_X402_POST_HOSTS: 'plain.example' });
+  const az = await authorizeX402(ctx, { url: U, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: USDC_SEPOLIA, payTo: DEAD, maxAmountRequired: '10000', resource: U, maxTimeoutSeconds: 60 }], fetchImpl: merchant(DEAD) });
+  check('x402_authorize (payments from code): refused the same way, no header handed out', az.status === 'blocked' && /pay_to is the burn address/.test(az.reason ?? '') && !az.header, JSON.stringify(az).slice(0, 300));
+  delete process.env.LEEWAY_X402_CLIENT; delete process.env.LEEWAY_X402_POST_HOSTS;
 }
 
 fs.rmSync(dir, { recursive: true, force: true });

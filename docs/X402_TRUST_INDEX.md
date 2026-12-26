@@ -96,6 +96,12 @@ common burn sink), `0x000000000000000000000000000000000000dEaD`, and on Solana t
 (`11111111111111111111111111111111`) and the incinerator (`1nc1nerator11111111111111111111111111111111`): the same EVM
 set the transaction firewall treats as no one's account.
 
+- `x402_pay`, `x402_quote` and `x402_authorize` refuse an EVM pay-to that is one of these addresses outright, with or
+  without an index, inside the micro-allowance, a grant, a session or a mandate alike: nothing is signed, reserved or
+  recorded, and the refusal names the address and says to ask the merchant for the address it is actually paid at. When
+  the merchant also offers a payable option with a real pay-to, that one is paid (the merchant's order, as always). MPP
+  refuses such a `recipient` the same way. So the facts below matter where no payment is attempted: `policy_explain`
+  and the approval line built from the facts.
 - A live pay-to that is a burn address matches nothing: these facts are `false` (or unknown when the endpoint observed
   no other pay-to), `pay_to_changed_days` is `0`, and `age_days` and `payers_24h` are unknown, because a burn address's
   long, busy history says nothing about a payee. The tools show `pay_to_is_burn: true` next to the facts and the
