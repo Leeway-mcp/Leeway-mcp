@@ -41,6 +41,8 @@ const srv = await startServer(siteDir, {
     if (p === '/app-api/crew/me') return { status: 200, json: { pass: null } };
     // Home, the first screen, reads its feed: every private section off
     if (p === '/app-api/home') return { status: 200, json: { ok: true, v: 1, now: Date.now(), crew: { state: 'off' }, alerts: { state: 'off' }, console: { state: 'off' }, daily: { state: 'off' } } };
+    // the crew service mounts the live demo routes always; without CREW_DEMO_AGENT_* its health says on:false
+    if (p === '/app-api/demo/health') return { status: 200, json: { ok: true, on: false } };
     return { status: 404, json: { error: { code: 'not_found', message: 'no route' } } };
   },
 });

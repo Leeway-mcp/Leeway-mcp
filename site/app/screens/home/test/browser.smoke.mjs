@@ -7,6 +7,8 @@
 //   - startapp deep links: home__a__<ref> (alert page), an unknown ref (gone), crew__alerts, lc1_… (console),
 //     home__d__…, home__c__…, home__m__… (+ "Check this merchant"), a hostile param -> home
 //   - hostile alert text stays text; no uncaught error, no CSP violation, no request off the origin
+//   - "Try it now" inside Telegram with nothing paired: /app-api/demo/health on:false -> the offline sample
+//     (#/console/demo, its inbox fills); on:true -> the live demo (#/console/live-demo, the Console starts it)
 // Run: node site/app/screens/home/test/browser.smoke.mjs [--site <dir with the shell>] [--shots <dir>]
 //   (LEEWAY_CHROME=<chrome>; skipped when no Chrome or no shell in that site dir)
 import fs from 'node:fs';
@@ -35,6 +37,7 @@ const H = 3600_000;
 const REF = '3f9a0c11d2e4b5a6';
 const LC1 = 'lc1_' + 'Q'.repeat(218);
 let scenario = 'full';
+let demoLive = false; // what /app-api/demo/health says
 const T0 = () => Date.now();
 function homeFor(s) {
   const now = T0();
@@ -69,6 +72,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/app-api/auth') return json(200, { ok: true, token: 'lw1.fake.session', expiresAt: Date.now() + H });
     if (req.headers.authorization !== 'Bearer lw1.fake.session') return json(401, { error: 'no_session', message: 'Please sign in again.' });
     if (p === '/app-api/home') return scenario === 'down' ? json(500, { error: 'internal', message: 'Something went wrong.' }) : json(200, homeFor(scenario));
+    if (p === '/app-api/demo/health') return json(200, demoLive ? { ok: true, on: true, off: false, active: 0, max: 4 } : { ok: true, on: false });
+    // the live demo's start is held for a while (the Console shows "Starting the demo agent…"), then all agents are busy
+    if (p === '/app-api/demo/start' && req.method === 'POST') { await sleep(6000); return json(503, { error: 'busy', message: 'All demo agents are busy.' }); }
     if (p === `/app-api/home/alert/${REF}`) return json(200, ALERT());
     if (p.startsWith('/app-api/home/alert/')) return json(404, { error: 'not_found', message: 'This alert is no longer here (alerts are kept 7 days).' });
     if (p === '/app-api/check' && req.method === 'POST') return json(200, CHECK);
@@ -281,6 +287,30 @@ try {
     await clean(p, `state ${s}`);
     await p.shot(name);
   }
+  /* 5. "Try it now" inside Telegram, nothing paired: the live demo only while the crew service says it is on */
+  scenario = 'new';
+  for (const on of [false, true]) {
+    demoLive = on;
+    const tag = on ? 'on' : 'off';
+    apiLog.length = 0;
+    await p.open({ tg: '' });
+    await p.until(`${feedReady} && !!${q('.hm-lead .hm-btn--primary')}`);
+    check(`telegram, live demo ${tag}: Home asks GET /app-api/demo/health with the session`, apiLog.some((x) => x.p === '/app-api/demo/health' && x.auth === 'Bearer lw1.fake.session'), JSON.stringify(apiLog.map((x) => x.p)));
+    check(`telegram, live demo ${tag}: the product card still says "Try it now" / "No install"`, await p.ev(`${q('.hm-lead .hm-btn--primary .hm-btn__t')}?.textContent === 'Try it now' && ${q('.hm-lead .hm-btn--primary .hm-btn__s')}?.textContent === 'No install'`));
+    await p.shot(`12-telegram-demo-${tag}-home`);
+    await p.ev(click('.hm-lead .hm-btn--primary'));
+    if (!on) {
+      check('telegram, live demo off: "Try it now" opens the offline sample (#/console/demo), no live demo screen', await p.until('location.hash === "#/console/demo"', 4000) && await p.until('document.querySelectorAll(".scr-console .cn-appr").length >= 2', 10000) && await p.ev('!document.querySelector(".scr-console").textContent.includes("switched off")'), await p.ev('location.hash'));
+      check('telegram, live demo off: no demo start was asked', !apiLog.some((x) => x.p === '/app-api/demo/start'));
+    } else {
+      check('telegram, live demo on: "Try it now" opens the live demo (#/console/live-demo) and the Console starts it', await p.until('location.hash === "#/console/live-demo"', 4000) && await p.until('/Starting the demo agent/.test(document.querySelector(".scr-console")?.textContent || "")', 6000), await p.ev('location.hash'));
+      check('telegram, live demo on: POST /app-api/demo/start was sent', apiLog.some((x) => x.p === '/app-api/demo/start' && x.method === 'POST'));
+    }
+    await p.shot(`13-telegram-demo-${tag}-try`);
+    await clean(p, `try it now, demo ${tag}`);
+  }
+  demoLive = false;
+
   scenario = 'hostile';
   await p.open({ tg: '' });
   const hostileShown = await p.until(`${feedReady} && /<img src=x/.test(${txt('[data-card="alerts"] .hm-row__t')})`);

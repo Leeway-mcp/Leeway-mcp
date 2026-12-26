@@ -94,7 +94,10 @@ The live demo agent (`#/console/live-demo`, screens/console/livedemo.js; communi
 to this phone through the real relay: the demo terminal on the pairing screen takes the phone's code and prints the
 demo machine's own code to type back. It is added next to the owner's own pairing, never in place of it, and Home
 shows its card only while nothing is paired. "Offline preview" (`#/console/demo`) is the sample console on this phone.
-Both are "Try it now" ("No install" under it) on Home and on the Console welcome. Outside Telegram, where pairing
+Both are "Try it now" ("No install" under it) on Home and on the Console welcome. The live demo is offered only while
+`GET /app-api/demo/health` says `on: true` (screens/console/demo-on.js, asked inside Telegram): otherwise Home's
+"Try it now" opens the offline preview, the Console's Try-it sheet offers the sample alone, and `#/console/live-demo`
+opens the sample (or, with a pairing of your own, your console). Outside Telegram, where pairing
 cannot sign in, "Try it now" is the gold button and "Pair with my Leeway" (second, "Opens in Telegram") opens
 `startapp=console__pair`. The Insights tile opens `#/insights` with `ctx.nav(path, { push: true })`, so Back returns to
 the Console although Insights is listed under More. A path the app does not know (`#/nope`) opens Home with a short

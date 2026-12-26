@@ -120,7 +120,7 @@ export function mount(root, ctx) {
   }
   /* the product, for anyone with nothing paired: the offline preview's held request in one card (console/sample.js) */
   function leadEl() {
-    const L = leadCard(HELD_SAMPLE, heldReason(), { inTelegram: Boolean(tg.inTelegram) });
+    const L = leadCard(HELD_SAMPLE, heldReason(), { inTelegram: Boolean(tg.inTelegram), liveDemo: feed?.demo?.on === true });
     return h('section.hm-lead', { attrs: { 'aria-label': L.kicker }, data: { card: 'lead' } }, [
       h('div.hm-lead__top', {}, [h('span.hm-card__ico', {}, icon('console')), h('p.hm-card__k', { text: L.kicker }), badge(L.badge)]),
       h('h2.hm-lead__t', { text: L.title }),

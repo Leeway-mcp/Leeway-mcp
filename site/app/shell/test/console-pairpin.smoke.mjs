@@ -29,6 +29,8 @@ const check = (name, ok, extra = '') => { if (ok) passed++; else failed++; conso
 const srv = await startServer(siteDir, {
   api: ({ path: p }) => (p === '/app-api/auth' ? { status: 200, json: { token: 'fake-session-1', expiresIn: 3600 } }
     : p === '/app-api/home' ? { status: 200, json: { ok: true, v: 1, now: Date.now(), crew: { state: 'off' }, alerts: { state: 'off' }, console: { state: 'ok', paired: 0 }, daily: { state: 'off' } } }
+    // the crew service mounts the live demo routes always; without CREW_DEMO_AGENT_* its health says on:false
+    : p === '/app-api/demo/health' ? { status: 200, json: { ok: true, on: false } }
       : { status: 404, json: { error: { code: 'not_found', message: 'no route' } } }),
 });
 const browser = await launchChrome(chrome);

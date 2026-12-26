@@ -4,11 +4,15 @@
 //   loadHome(ctx, opts) -> HomeFeed
 //     - GET /app-api/home through ctx.api (only inside Telegram, where the shell can sign in): crew, alerts, console,
 //       daily, every value read by the crew service from its own modules
+//     - GET /app-api/demo/health through ctx.api (same sign-in): whether the live demo agent is on, which "Try it now"
+//       needs (../console/demo-on.js; off, an error or no answer in time is off)
 //     - the public site files through core/data.js: the burn ledger (/token/burns.json) and the homepage's "latest
 //       release" badge; the same getters the rest of the app uses, same origin only
 //     - this device: the Daily Break streak and best (localStorage, written by the daily screen) and the last Check
 //       (the check screen's session store), read only
 // Nothing here invents a number: a section without data says so (state 'off', 'signed-out', 'error' or 'empty').
+
+import { liveDemoOn } from '../console/demo-on.js';
 
 export const STATES = Object.freeze(['ok', 'empty', 'off', 'signed-out', 'error', 'loading']);
 const DAY_MS = 86_400_000;
@@ -211,11 +215,13 @@ export async function loadHome(ctx, o = {}) {
   const apiP = signedIn && typeof ctx?.api === 'function'
     ? ctx.api('home', { signal: o.signal }).then((r) => (r && r.ok && r.v === 1 ? r : Promise.reject(new Error('bad answer'))), (e) => Promise.reject(e))
     : Promise.reject(Object.assign(new Error('signed out'), { code: 'no_telegram' }));
-  const [apiR, burnsR, releaseR, healthR] = await Promise.allSettled([
+  const demoP = signedIn && typeof ctx?.api === 'function' ? liveDemoOn(ctx.api, { signal: o.signal }) : Promise.resolve(false);
+  const [apiR, burnsR, releaseR, healthR, demoR] = await Promise.allSettled([
     apiP,
     dataP.then((d) => (d ? d.getBurns() : null)),
     dataP.then((d) => (d ? d.getRelease() : null)),
     healthSection(local.session, now),
+    demoP,
   ]);
   const api = apiR.status === 'fulfilled' ? apiR.value : null;
   const apiErr = apiR.status === 'rejected' ? apiR.reason : null;
@@ -234,6 +240,8 @@ export async function loadHome(ctx, o = {}) {
     release: releaseSection(releaseR.status === 'fulfilled' ? releaseR.value : null),
     health: healthR.status === 'fulfilled' ? healthR.value : { state: 'none', link: linkOf('health') },
     passport: passportSection(local),
+    // the live demo agent: on only when the crew service says so (signed in); "Try it now" opens the sample otherwise
+    demo: { on: demoR.status === 'fulfilled' && demoR.value === true },
   };
   f.attention = attentionOf(f, now);
   return f;

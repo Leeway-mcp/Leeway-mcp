@@ -199,10 +199,11 @@ export function isPaired(f) {
 /**
  * The product card for anyone with nothing paired: the offline preview's first held request (screens/console/sample.js)
  * told in one line, with the two ways forward. "Try it now" (no install), the demo's one name on Home and Console (review
- * 18ba F12): inside Telegram it starts the live demo agent; outside, the offline preview (the live demo needs a Telegram
- * sign-in).
+ * 18ba F12): inside Telegram, while the crew service says the live demo agent is on (liveDemo: the feed's demo.on), it
+ * starts the live demo; otherwise the offline preview (outside Telegram the live demo needs a sign-in; with the demo
+ * off, its screen could only say so).
  */
-export function leadCard(sample, reason, { inTelegram = false } = {}) {
+export function leadCard(sample, reason, { inTelegram = false, liveDemo = false } = {}) {
   const v = Number(sample.value_usd);
   return {
     id: 'lead', kicker: 'Owner Console', badge: { text: 'Sample', tone: 'mute' },
@@ -210,7 +211,7 @@ export function leadCard(sample, reason, { inTelegram = false } = {}) {
     reason: `Held: ${reason}.`,
     meta: [sample.agent_name, sample.counterparty],
     sub: 'You approve it from your phone with a PIN, or stop every spend with one hold. Leeway keeps running on your own machine.',
-    primary: { text: 'Try it now', sub: 'No install', route: inTelegram ? '#/console/live-demo' : '#/console/demo' },
+    primary: { text: 'Try it now', sub: 'No install', route: inTelegram && liveDemo ? '#/console/live-demo' : '#/console/demo' },
     secondary: { text: 'Install in 2 min', route: '#/setup' },
   };
 }

@@ -1,4 +1,5 @@
 // Dev page for the home screen on a stub ctx (no shell, no network): ?s=full|stop|grace|new|down|out  &r=a/<ref>|d/<day>|m/<host>
+// &demo=on: /app-api/demo/health says the live demo agent is on (default off, as on a server without CREW_DEMO_AGENT_*)
 // Sample data only, tagged "Dev preview · sample data" on the page.
 import { mount } from '../index.js';
 
@@ -21,12 +22,13 @@ const api = async (p) => {
   if (p === 'home') return structuredClone(home);
   if (p === `home/alert/${REF}`) return { ok: true, alert: { ...alerts.latest[0], watchId: 1 } };
   if (p.startsWith('home/alert/')) throw Object.assign(new Error('gone'), { code: 'not_found', status: 404 });
+  if (p === 'demo/health') return { ok: true, on: q.get('demo') === 'on' };
   if (p === 'check') return { ok: true, verdict: 'careful', reasons: [{ level: 'careful', title: 'Sample reason', detail: 'Sample detail.' }] };
   throw new Error(p);
 };
 const r = (q.get('r') || '').split('/').filter(Boolean);
 const ctx = {
-  api, route: { id: 'home', sub: r }, nav: (path) => { location.search = `?s=${s}&r=${String(path).replace(/^#\/home\/?/, '')}`; return true; },
+  api, route: { id: 'home', sub: r }, nav: (path) => { location.search = `?s=${s}${q.get('demo') ? `&demo=${q.get('demo')}` : ''}&r=${String(path).replace(/^#\/home\/?/, '')}`; return true; },
   tg: { inTelegram: s !== 'out', user: s !== 'out' ? { firstName: 'Ada' } : null, haptic() {}, backButton() {}, openLink: (u) => console.log('open', u) },
   store: { get: (k, d) => d, set() {} }, ui: { badge() {} },
 };

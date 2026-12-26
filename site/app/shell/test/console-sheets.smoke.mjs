@@ -4,7 +4,8 @@
 // centre after checking that elementFromPoint there is the key itself; then STOP: "Hold to stop" is held the same way.
 // Once a sheet closes the tab bar is back and works. Run twice: a plain browser, and a fake Telegram with a 34px bottom
 // safe area (the tab bar and the sheets add it). v3b's machine STOP ("Stop <machine>?") and "Stop all N machines?" sheets are opened with the
-// console's own sheet builder and checked the same way.
+// console's own sheet builder and checked the same way. Inside Telegram "Try it now" asks /app-api/demo/health first:
+// with the live demo off the sheet offers the sample alone; with it on, the live demo first and the sample second.
 // Run: LEEWAY_CHROME=<chrome> node site/app/shell/test/console-sheets.smoke.mjs [--shots <dir>] [--dist <dir>]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,8 +26,10 @@ if (shots) fs.mkdirSync(shots, { recursive: true });
 let failed = 0, passed = 0;
 const check = (name, ok, extra = '') => { if (ok) passed++; else failed++; console.log(`${ok ? '✓' : '✕'} ${name}${!ok && extra ? `  · ${extra}` : ''}`); };
 
+let demoLive = false; // what /app-api/demo/health says
 const srv = await startServer(siteDir, {
   api: ({ path: p }) => (p === '/app-api/auth' ? { status: 200, json: { token: 'fake-session-1', expiresIn: 3600 } }
+    : p === '/app-api/demo/health' ? { status: 200, json: demoLive ? { ok: true, on: true, off: false, active: 0, max: 4 } : { ok: true, on: false } }
     : p === '/app-api/home' ? { status: 200, json: { ok: true, v: 1, now: Date.now(), crew: { state: 'off' }, alerts: { state: 'off' }, console: { state: 'ok', paired: 0 }, daily: { state: 'off' } } }
       : { status: 404, json: { error: { code: 'not_found', message: 'no route' } } }),
 });
@@ -62,11 +65,14 @@ async function run(label, { tg }) {
   check(`${label}: Console is mounted in the shell, with the 5-tab bar`, await p.until('document.body.dataset.screen === "console" && document.querySelectorAll("#tabs .lw-tab").length === 5 && !!document.querySelector(".scr-console")'));
   check(`${label}: the welcome has one way in to try it ("Try it now") and no opt-in footnote`, await p.until('[...document.querySelectorAll(".scr-console .cn-welcome button")].filter((b) => /Try it now|Offline preview|demo agent/.test(b.textContent)).length === 1 && !document.querySelector(".scr-console").textContent.includes("unless you turn it on")', 8000));
   await p.ev('[...document.querySelectorAll(".scr-console button")].find((x) => /Try it now/.test(x.textContent)).click()');
-  const want = tg ? 'Run a real Leeway for 20 min' : 'Open in Telegram';
-  check(`${label}: Try it now offers "${want}" first and the sample second`, await p.until(`(() => { const b = [...document.querySelectorAll(".cn-trysheet button")]; return b.length === 2 && b[0].textContent.includes(${JSON.stringify(want)}) && b[1].textContent.includes("look at a sample"); })()`, 3000));
+  if (tg) {
+    check(`${label}: live demo off: Try it now offers the sample alone ("Look at a sample", gold), no live demo`, await p.until('(() => { const b = [...document.querySelectorAll(".cn-trysheet button")]; return b.length === 1 && b[0].textContent.includes("Look at a sample") && b[0].classList.contains("cn-btn--gold") && !document.querySelector(".cn-trysheet").textContent.includes("20 min"); })()', 3000));
+  } else {
+    check(`${label}: Try it now offers "Open in Telegram" first and the sample second`, await p.until('(() => { const b = [...document.querySelectorAll(".cn-trysheet button")]; return b.length === 2 && b[0].textContent.includes("Open in Telegram") && b[1].textContent.includes("look at a sample"); })()', 3000));
+  }
   await sleep(400);
   await p.shot(`console-in-shell-${label}-try`);
-  await p.ev('[...document.querySelectorAll(".cn-trysheet button")].find((x) => /look at a sample/.test(x.textContent)).click()');
+  await p.ev('[...document.querySelectorAll(".cn-trysheet button")].find((x) => /look at a sample/i.test(x.textContent)).click()');
   check(`${label}: the offline preview fills the inbox`, await p.until('document.querySelectorAll(".cn-appr").length >= 2', 10000));
   // the Console is a kept tab: the preview is still there after a trip to another tab
   await p.ev('document.querySelector("#tabs .lw-tab[data-tab=home]").click()');
@@ -167,9 +173,26 @@ async function run(label, { tg }) {
   await p.close();
 }
 
+/** Inside Telegram with the live demo on: the sheet is as before (the live demo first, the sample second). */
+async function liveOn() {
+  demoLive = true;
+  const p = await openPage(browser, { width: 390, height: 844, mobile: true, scale: 2, reducedMotion: false, shots, extraScript: fakeTelegram() + 'try { localStorage.setItem("lw:intro-seen", "1"); } catch {}' });
+  await p.go(`${srv.origin}/app/#/console`);
+  await p.until('[...document.querySelectorAll(".scr-console .cn-welcome button")].some((b) => /Try it now/.test(b.textContent))', 8000);
+  await p.ev('[...document.querySelectorAll(".scr-console button")].find((x) => /Try it now/.test(x.textContent)).click()');
+  check('telegram, live demo on: Try it now offers "Run a real Leeway for 20 min" first and the sample second', await p.until('(() => { const b = [...document.querySelectorAll(".cn-trysheet button")]; return b.length === 2 && b[0].textContent.includes("Run a real Leeway for 20 min") && b[1].textContent.includes("or look at a sample"); })()', 3000));
+  await sleep(400);
+  await p.shot(`console-in-shell-telegram-demo-on-try`);
+  const errs = await pageErrors(p);
+  check('telegram, live demo on: no uncaught error, no CSP violation', errs.length === 0, errs.join(' | '));
+  await p.close();
+  demoLive = false;
+}
+
 try {
   await run('browser', { tg: false });
   await run('telegram', { tg: true });
+  await liveOn();
 } finally {
   await browser.close(); srv.close();
 }

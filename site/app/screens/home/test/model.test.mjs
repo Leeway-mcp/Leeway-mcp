@@ -67,6 +67,29 @@ const ctxOf = ({ api = API, inTelegram = true, throwCode = null } = {}) => ({ tg
   const sec = await loadHome(ctxOf({ api: { ...API, alerts: { state: 'ok', keepDays: 7, count: 1, latest: [{ ref: '<img>', kind: 'x', chainName: 'B', wallet: 'w', summary: '<b>', created: NOW, tx: null }] } } }), { data: data(), storage: { local: mem(), session: mem() }, now: () => NOW });
   check('an alert with a malformed ref links to the alerts list, not a made-up route', sec.alerts.latest[0].link.route === '#/crew/alerts');
 }
+/* the live demo agent: on only when /app-api/demo/health says on:true (screens/console/demo-on.js) */
+{
+  const { liveDemoOn } = await import('../../console/demo-on.js');
+  const asked = [];
+  const ctxDemo = (health, { inTelegram = true } = {}) => ({ tg: { inTelegram }, api: async (p, o) => { asked.push(p); if (p === 'home') return structuredClone(API); if (p === 'demo/health') return typeof health === 'function' ? health(o) : health; throw new Error(p); } });
+  const opts = () => ({ data: data(), storage: { local: mem(), session: mem() }, now: () => NOW });
+  const on = await loadHome(ctxDemo({ ok: true, on: true, off: false, active: 0, max: 4 }), opts());
+  check('demo: health on:true -> feed.demo.on (asked through the shell api as demo/health)', on.demo.on === true && asked.includes('demo/health'));
+  const off = await loadHome(ctxDemo({ ok: true, on: false }), opts());
+  check('demo: health on:false (CREW_DEMO_AGENT_* unset, kill switch, service down) -> off', off.demo.on === false && off.console.state === 'ok');
+  const err = await loadHome(ctxDemo(() => { throw Object.assign(new Error('Not found.'), { code: 'not_found', status: 404 }); }), opts());
+  check('demo: the health call fails (an older crew service, a 404, the network) -> off, the rest of the feed as before', err.demo.on === false && err.signedIn === true && err.crew.state === 'ok');
+  const odd = await loadHome(ctxDemo({ ok: true, on: 'yes' }), opts());
+  check('demo: anything but on === true is off', odd.demo.on === false);
+  asked.length = 0;
+  const out = await loadHome(ctxDemo({ ok: true, on: true }, { inTelegram: false }), opts());
+  check('demo: outside Telegram nothing is asked and the demo is off', out.demo.on === false && !asked.includes('demo/health'));
+  const t0 = Date.now();
+  const slow = await liveDemoOn(async () => new Promise((ok) => setTimeout(() => ok({ on: true }), 500)), { timeoutMs: 40 });
+  check('demo-on: no answer in time -> off, without waiting for the call', slow === false && Date.now() - t0 < 400, `${Date.now() - t0} ms`);
+  check('demo-on: no api, or an api that throws at once -> off', (await liveDemoOn(null)) === false && (await liveDemoOn(() => { throw new Error('x'); })) === false);
+  check('demo-on: on:true in time -> on', (await liveDemoOn(async () => ({ ok: true, on: true }))) === true);
+}
 /* attention order */
 {
   const base = await loadHome(ctxOf(), { data: data(), storage: { local: mem(), session: mem() }, now: () => NOW });
@@ -146,9 +169,12 @@ const ctxOf = ({ api = API, inTelegram = true, throwCode = null } = {}) => ({ tg
     }
     check('attention line: never Daily Break (it is its card), only alerts or the pass', attentionLine({ ...so, attention: 'daily' }, NOW) === null && attentionLine(f, NOW)?.cta.route === '#/home/a/0123456789abcdef');
     const S = await import('../../console/sample.js');
-    const Lt = leadCard(S.HELD_SAMPLE, S.heldReason(), { inTelegram: true }), Lo = leadCard(S.HELD_SAMPLE, S.heldReason(), { inTelegram: false });
+    const Lt = leadCard(S.HELD_SAMPLE, S.heldReason(), { inTelegram: true, liveDemo: true }), Lo = leadCard(S.HELD_SAMPLE, S.heldReason(), { inTelegram: false });
+    const Loff = leadCard(S.HELD_SAMPLE, S.heldReason(), { inTelegram: true, liveDemo: false }), Ldef = leadCard(S.HELD_SAMPLE, S.heldReason(), { inTelegram: true });
+    const Lout = leadCard(S.HELD_SAMPLE, S.heldReason(), { inTelegram: false, liveDemo: true });
     check('product card: "An agent asked to pay $12. Leeway held it." with the preview\'s own reason', Lt.title === 'An agent asked to pay $12. Leeway held it.' && Lt.reason === 'Held: $12.00 is above the per-payment limit of $10.00.', `${Lt.title} / ${Lt.reason}`);
-    check('product card: "Try it now" / "No install" (the Console\'s name for it too) is the live demo in Telegram, the offline preview outside; "Install in 2 min" is Setup', Lt.primary.text === 'Try it now' && Lt.primary.sub === 'No install' && Lo.primary.text === 'Try it now' && Lt.primary.route === '#/console/live-demo' && Lo.primary.route === '#/console/demo' && Lt.secondary.text === 'Install in 2 min' && Lt.secondary.route === '#/setup');
+    check('product card: "Try it now" / "No install" (the Console\'s name for it too) is the live demo in Telegram while it is on, the offline preview outside; "Install in 2 min" is Setup', Lt.primary.text === 'Try it now' && Lt.primary.sub === 'No install' && Lo.primary.text === 'Try it now' && Lt.primary.route === '#/console/live-demo' && Lo.primary.route === '#/console/demo' && Lt.secondary.text === 'Install in 2 min' && Lt.secondary.route === '#/setup');
+    check('product card: in Telegram with the live demo off (or not known) "Try it now" opens the offline preview; outside Telegram it does even when the demo is on', Loff.primary.route === '#/console/demo' && Ldef.primary.route === '#/console/demo' && Lout.primary.route === '#/console/demo' && Loff.primary.text === 'Try it now' && Loff.primary.sub === 'No install');
     // the figures are what leeway-mcp's own engine does: a $12 x402 payment under a $10 per-payment limit is held
     const W = await import('../../../engine/world.js');
     const w = W.createWorld({ env: { LEEWAY_PER_TX_LIMIT_USD: String(S.HELD_SAMPLE.per_payment_limit_usd), LEEWAY_DAILY_LIMIT_USD: '50', LEEWAY_REQUIRE_APPROVAL: 'false' }, now: Date.UTC(2026, 11, 25, 9), seed: 'home-lead', setup: {} });

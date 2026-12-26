@@ -8,6 +8,7 @@ import { support, parsePairing, isOldPairing, newKeys, makeCommit, openNonce, ma
 import { openKeystore, memoryKeystore, nextSeq, loadRecords } from './keystore.js';
 import { createRelayLink } from './link.js';
 import { createDemo, DEMO_PIN } from './demo.js';
+import { liveDemoOn } from './demo-on.js';
 import { DEMO_ROUTE, startLiveDemo, demoWatcher, sendCode, endDemo, demoRibbon, demoTerminal, timelineCard, summaryCard, demoOver, addDemoView } from './livedemo.js';
 import { h, icon, usd, valueText, shortId, shortAddr, hhmm, ago, left, shown, holdable, swipeable, sheet, pinPad, reduced } from './ui.js';
 import { pickActive, sortPending, pendingCount, machineName, fpShort, summaryOf, PAIR_NONCE_MS, PAIR_CONFIRM_MS, WATCH_MS, WATCH_STOP_MS } from './machines.js';
@@ -77,6 +78,14 @@ export function mount(root, ctx) {
   const T_CONFIRM = Number(ctx?.timing?.pairConfirmMs) > 0 ? Number(ctx.timing.pairConfirmMs) : PAIR_CONFIRM_MS;
   let alive = true, tick = null, toastT = 0;
   const view = () => S.stack[S.stack.length - 1];
+  // whether the live demo agent is on (demo-on.js: the crew service's /app-api/demo/health). Asked inside Telegram only
+  // (outside there is no sign-in to ask with), at most once a minute; "Try it now" offers the live demo only when it is on
+  let demoAsk = null;
+  function demoOn() {
+    if (!tg.inTelegram) return Promise.resolve(false);
+    if (!demoAsk || Date.now() - demoAsk.at > 60_000) demoAsk = { at: Date.now(), p: liveDemoOn(ctx.api) };
+    return demoAsk.p;
+  }
 
   function toast(text, tone = '') {
     toastEl.textContent = text; toastEl.className = `cn-toast is-on${tone ? ` cn-toast--${tone}` : ''}`;
@@ -131,6 +140,15 @@ export function mount(root, ctx) {
     if (sub[0] === DEMO_ROUTE) {
       const demoRec = recs.find((r) => r.demo);
       if (demoRec) return startLive(demoRec);
+    }
+    // the live demo is off (or does not answer): #/console/live-demo opens the offline sample instead of a screen that
+    // can only say so; a phone with its own pairing just shows its console
+    const demoNow = sub[0] === DEMO_ROUTE ? await demoOn() : false;
+    if (!alive) return;
+    if (sub[0] === DEMO_ROUTE && !demoNow) {
+      leaveDemoRoute();
+      if (!own.length && wcOk) return startDemo();
+    } else if (sub[0] === DEMO_ROUTE) {
       // already paired: the demo machine is ADDED, never a silent switch; ask first
       if (own.length) { S.rec = null; S.mode = 'adddemo'; S.addOwn = active && !active.demo ? active : pickActive(own); return render(); }
       return beginLiveDemo();
@@ -141,7 +159,7 @@ export function mount(root, ctx) {
     if (fromLink) return active ? offerAnother(fromLink, active) : beginPair(fromLink);
     // #/console/pair (Setup's last step, review 18ba F10): straight to the pairing, inside Telegram and with no console yet
     if (!active && sub[0] === 'pair' && tg.inTelegram) return beginPair('');
-    if (!active) { S.mode = old.length ? 'repair' : 'welcome'; render(); }
+    if (!active) { S.mode = old.length ? 'repair' : 'welcome'; render(); demoOn(); } // asked now: the welcome's "Try it now" needs it
   }
 
   /* ───────── live ───────── */
@@ -1106,8 +1124,9 @@ export function mount(root, ctx) {
   }
   /**
    * "Try it now": inside Telegram, a real Leeway for 20 minutes (the live demo) first and the sample (the offline preview)
-   * second; outside Telegram the live demo cannot sign in, so its button opens it in Telegram (a t.me link to
-   * #/console/live-demo) instead of ending on an error.
+   * second, while the live demo is on (demoOn); with it off, the sample alone. Outside Telegram the live demo cannot
+   * sign in, so its button opens it in Telegram (a t.me link to #/console/live-demo, which opens the sample when the
+   * live demo is off) instead of ending on an error.
    */
   // pairing needs a sign-in: Telegram's, or the dev page's test relay (?api=1)
   function canPair() { return Boolean(tg.inTelegram) || ctx?.signedIn === true; }
@@ -1117,9 +1136,23 @@ export function mount(root, ctx) {
     try { if (tg.openLink?.(link) !== false) return; } catch { /* */ }
     globalThis.open?.(link, '_blank', 'noopener');
   }
-  function tryChoice() {
-    if (S.live?.busy) return;
+  let trying = false;
+  async function tryChoice() {
+    if (S.live?.busy || trying) return;
     const inTg = Boolean(tg.inTelegram);
+    // inside Telegram with the live demo off: the sample leads and the live demo is not listed
+    trying = true;
+    const liveOn = inTg ? await demoOn() : false;
+    trying = false;
+    if (!alive) return;
+    if (inTg && !liveOn) {
+      const btn = h('button.cn-btn.cn-btn--gold', { type: 'button', on: { click: () => { s.close(); startDemo(); } } }, icon('bolt'), h('span', { text: 'Look at a sample' }));
+      const s = openSheet(h('div.cn-confirm.cn-trysheet', null,
+        h('h3', { text: 'Try it on a sample' }),
+        h('p', { text: 'A sample Leeway runs in this page. Its agent asks to pay: approve with a PIN, deny, or STOP it. No real money moves.' }),
+        btn), { label: 'Try it now' });
+      return;
+    }
     const openTg = () => openOut(LIVE_DEMO_LINK);
     const live = inTg
       ? h('button.cn-btn.cn-btn--gold', { type: 'button', on: { click: () => { s.close(); beginLiveDemo(); } } }, icon('agent'), h('span', { text: 'Run a real Leeway for 20 min' }))
