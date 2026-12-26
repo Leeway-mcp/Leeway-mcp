@@ -55,7 +55,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { runWithIdempotencyKey } from './idempotency-context.js';
-import { recordEvent } from './policy.js';
+import { recordEvent, ledgerApprovalVoid } from './policy.js';
 import { hashParams, getApprovalRecord } from './approvals.js';
 import { scrubRpcUrls } from './data.js';
 import { maskKeyHost } from './rpcenv.js';
@@ -567,9 +567,9 @@ const scopePrefix = (scope) => sha(scope ?? '').slice(0, 16) + '-';
 const OP_STEP_MAX_MS = 3600_000;
 export const operationClock = () => readMeta().op ?? 0;
 
-// an approval settled unused (approvals.js voidApproval: approvals.json, completed from the ledger's approval_voided entry
-// on every read). An unreadable store counts as not settled: the parked record stays, as before
-const voidedApproval = (id) => { try { return Boolean(getApprovalRecord(id)?.voided); } catch { return false; } };
+// an approval settled unused (approvals.js voidApproval): the ledger's approval_voided entry, never a `voided` field in
+// approvals.json (red team RT-F3-4). A ledger that cannot be read counts as not settled: the parked record stays
+const voidedApproval = (id) => { try { return Boolean(ledgerApprovalVoid(String(id).toUpperCase())); } catch { return false; } };
 
 /** Whether a finished record may go: by the wall clock, the operation clock, its kind, and the approval it waits for. */
 export function expired(rec, now = Date.now(), op = operationClock()) {

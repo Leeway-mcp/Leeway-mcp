@@ -976,7 +976,7 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
       // pending-spend journal drain compares a journalled spend with it: approvalUsedBy)
       // 1.9.0: the same first entry also says whether the value could be priced (`unpriced`: usd 0 stands for an unknown
       // value) and for whom: an approval on probation is bounded by this record, never by approvals.json (ledgerApprovalRequest)
-      else if (e.kind === 'approval_requested' && typeof e.approval === 'string' && LEDGER_APPROVAL_ID_RE.test(e.approval) && typeof e.usd === 'number' && Number.isFinite(e.usd) && e.usd >= 0 && !c.requested.has(e.approval)) { c.requested.set(e.approval, e.usd); c.requestedOf.set(e.approval, Object.freeze({ unpriced: e.unpriced === true, counterparty: typeof e.counterparty === 'string' ? e.counterparty : '' })); }
+      else if (e.kind === 'approval_requested' && typeof e.approval === 'string' && LEDGER_APPROVAL_ID_RE.test(e.approval) && typeof e.usd === 'number' && Number.isFinite(e.usd) && e.usd >= 0 && !c.requested.has(e.approval)) { c.requested.set(e.approval, e.usd); c.requestedOf.set(e.approval, Object.freeze({ unpriced: e.unpriced === true, counterparty: typeof e.counterparty === 'string' ? e.counterparty : '', ...(typeof e.termsHash === 'string' && /^[0-9a-f]{64}$/.test(e.termsHash) && { termsHash: e.termsHash }) })); }
       // owner trust facts (1.9.0, ownertrust.js): read from verified lines only, so a line appended by hand without a
       // valid chain hash never counts
       else if (OWNER_TRUST_KINDS.has(e.kind)) noteOwnerTrust(c, e);
@@ -2445,6 +2445,9 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     if (typeof body.subject === 'string' && SUBJECTS.includes(body.subject)) e.subject = body.subject;
     if (typeof body.reason === 'string' && body.reason) e.reason = body.reason.replace(/[\u0000-\u001f]/g, ' ').slice(0, 160);
     for (const k of ['expiresAt', 'useBy']) if (body[k] && Number.isFinite(Date.parse(body[k]))) e[k] = new Date(Date.parse(body[k])).toISOString();
+    // a paid MCP request (approval_requested, 1.11): the hash of its terms without the pins, the agent included (execute.js
+    // gate). approvals.js voidApproval settles an approval only for these recorded terms; older versions ignore the field
+    if (kind === 'approval_requested' && typeof body.termsHash === 'string' && /^[0-9a-f]{64}$/.test(body.termsHash)) e.termsHash = body.termsHash;
     if (Array.isArray(body.reasons)) e.reasons = ledgerReasons(body.reasons).map((r) => String(r).replace(/[\u0000-\u001f]/g, ' ').slice(0, 160));
     // x402 Trust Index: the facts the decision saw, with the index's status and, when it could not be read, why
     // (normalised like a spend entry's action.x402Index), so a refusal or an approval request records every use
@@ -3645,6 +3648,8 @@ export const ledgerPassportIssued = (id) => sync().passportIssued.get(String(id)
 export const approvalUsedInLedger = (id) => readLog().consumed.has(String(id));
 /** The ledger's records of approvals settled unused: id -> {at, reason} (each id's first approval_voided entry). Read only. */
 export const ledgerApprovalsVoided = () => readLog().voided;
+/** The ledger's record that approval `id` was settled unused ({at, reason}: its first approval_voided entry), or null. */
+export const ledgerApprovalVoid = (id) => readLog().voided.get(String(id)) ?? null;
 /** The ledger's record that approval `id` was used ({at: epoch ms or NaN, agentId}: its first approval_used entry), or null. */
 export const ledgerApprovalUse = (id) => readLog().consumed.get(String(id)) ?? null;
 /**

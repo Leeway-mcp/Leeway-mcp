@@ -211,9 +211,22 @@ const isMap = (o) => Boolean(o && typeof o === 'object' && !Array.isArray(o));
  * file is "no pins yet" only while the ledger holds no paid MCP spend: once one was paid, a missing file means the pins
  * were deleted or moved, and deleting them must not reset what changed since (red team AM, info 6).
  */
+// Windows: another program (a backup tool, an editor, an indexer) can hold the file open for a moment; read again for up
+// to about 200 ms before the pins count as unreadable, as the approvals store does (approvals.js read)
+const PINS_READ_RETRY = new Set(['EBUSY', 'EPERM', 'EACCES']);
+const PINS_READ_TRIES = 20;
+const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+function readPinsText() {
+  for (let i = 0; ; i++) {
+    try { return fs.readFileSync(pinsFile(), 'utf8'); } catch (e) {
+      if (!PINS_READ_RETRY.has(e?.code) || i >= PINS_READ_TRIES) throw e;
+    }
+    sleepMs(10);
+  }
+}
 function readPins() {
   let text;
-  try { text = fs.readFileSync(pinsFile(), 'utf8'); } catch (e) {
+  try { text = readPinsText(); } catch (e) {
     if (e?.code !== 'ENOENT') return { corrupt: true, why: `cannot read ${pinsFile()} (${e?.code ?? e?.message})` };
     let paidBefore = true; // a ledger that cannot be read fails closed
     try { paidBefore = ledgerHasPaidMcpSpend(); } catch { /* fail closed */ }

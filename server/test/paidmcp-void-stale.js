@@ -19,6 +19,10 @@
 //      older server's src folder (with its dependencies reachable, e.g. a `git archive` of release/1.10 with node_modules
 //      next to it), that version reads the same state: its ledger verifies, today's spend is the same, the approval reads
 //      expired and is refused, and its export lists the entry
+//   V8 nothing in approvals.json decides a void (red team RT-F3): forged kind / agent / status on another agent's approval,
+//      a pending request, a request whose ledger entry records no terms (asked before 1.11); a store rolled back to its
+//      pending copy still shows the void everywhere and releases the key; a pins file another program holds open is a
+//      plain refusal, never a void; a `voided` written into approvals.json releases nothing and is not shown
 process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -54,7 +58,7 @@ const { payMcpTool, pinsForTest, challengeFromResult, resourceUrlOf } = await im
 const { payX402 } = await import('../src/execute.js');
 const { withIdempotency, toolScope, withoutKeys } = await import('../src/idempotency.js');
 const { contextFor } = await import('../src/tools.js');
-const { decide, getApproval, getApprovalRecord, agentApprovalView, listApprovals } = await import('../src/approvals.js');
+const { decide, getApproval, getApprovalRecord, agentApprovalView, listApprovals, createApproval, consume, checkApproval, voidApproval, hashParams } = await import('../src/approvals.js');
 const P = await import('../src/policy.js');
 const { buildExport } = await import('../src/ledgerexport.js');
 const { analyze } = await import('../src/radar.js');
@@ -121,7 +125,8 @@ let v1 = null;
   const o1 = await s.pay(undefined, acc1);
   check('V1.1 a raised price parks (asked at pins A / 10000)', o1.status === 'pending_approval', why(o1));
   approve(o1.approval_id);
-  check('V1.1b the request keeps the hash of its terms (without the pins)', /^[0-9a-f]{64}$/.test(String(getApprovalRecord(o1.approval_id)?.termsHash)), JSON.stringify(getApprovalRecord(o1.approval_id)?.termsHash));
+  const asked = entries().find((e) => e.kind === 'approval_requested' && e.approval === String(o1.approval_id).toUpperCase());
+  check('V1.1b the ledger records the hash of its terms (without the pins) with the request, approvals.json does not', /^[0-9a-f]{64}$/.test(String(asked?.termsHash)) && !('termsHash' in getApprovalRecord(o1.approval_id)), JSON.stringify(asked?.termsHash));
   const o2 = await ownerMoves(s, state, B, '10000');
   check('V1.2 the owner switches the pay-to: pins B / 10000', o2.status === 'authorized' && s.pins() === s.PN(B, '10000'), `${o2.status} ${s.pins()}`);
   state.payTo = A; state.amount = '20000'; // the server offers o1's terms again
@@ -336,6 +341,128 @@ console.log('— V7: older versions read the ledger with approval_voided entries
     check('V7.5 ... reads the settled approval as expired and refuses it', o.status === 'expired' && typeof o.use === 'string' && o.use.length > 0, `${o.status} ${o.use}`);
     check('V7.6 ... and its export lists the entries', typeof o.rows === 'number' && o.rows === vs.length, String(o.rows));
   }
+}
+
+/* ---------- V8: nothing in approvals.json decides a void (red team RT-F3) ---------- */
+console.log('— V8: forged approvals.json fields, a rolled-back store, a pins file held open, a forged voided flag');
+const APP = process.env.LEEWAY_APPROVALS;
+const editRec = (id, fn) => { const db = JSON.parse(fs.readFileSync(APP, 'utf8')); db.items = db.items.map((x) => (x.id === id ? fn({ ...x }) : x)); fs.writeFileSync(APP, JSON.stringify(db, null, 2)); };
+const rawRec = (id) => JSON.parse(fs.readFileSync(APP, 'utf8')).items.find((x) => x.id === id);
+const cliRun = (...args) => spawnSync(process.execPath, ['src/index.js', ...args], { env: process.env, encoding: 'utf8', timeout: 60000 });
+const recentOf = (id) => { try { return (stateBody('no-such-device', Date.now(), stateShared()).recent ?? []).find((a) => a.id === id) ?? null; } catch (e) { return { error: e.message }; } };
+{
+  // R1: another agent's owner-approved transfer, rewritten in approvals.json as this caller's x402 request
+  const state = { amount: '10000', payTo: A };
+  const s = await scenario(state);
+  await s.pay();
+  const vParams = { to: '0x1111111111111111111111111111111111111111', amount: '5', chain: 'base-sepolia', agent: 'agent-b' };
+  const v = createApproval({ kind: 'transfer', params: vParams, summary: 'agent-b transfer 5 USDC', valueUsd: 5, reasons: ['over per-tx'], agentId: 'agent-b', agentName: 'agent-b' });
+  approve(v.id);
+  state.amount = '20000';
+  const acc1 = await s.accepts();
+  const own = await s.pay(undefined, acc1);
+  const T = entries().find((e) => e.kind === 'approval_requested' && e.approval === String(own.approval_id).toUpperCase())?.termsHash;
+  const before = rawRec(v.id);
+  editRec(v.id, (x) => { x.kind = 'x402'; delete x.agentId; delete x.agentName; x.termsHash = T; return x; });
+  const r = await s.pay(v.id, acc1);
+  check('V8.1 forged kind, agent and terms on another agent\'s approval: refused, not settled, no ledger entry', r.status !== 'authorized' && !r.result && !r.approval_voided && voidedEntries(v.id).length === 0, `${r.status} voided=${r.approval_voided} ${why(r).slice(0, 120)}`);
+  editRec(v.id, () => before);
+  check('V8.2 ... and the owner\'s approval stays usable by the agent that asked (checkApproval, then consume)', checkApproval(v.id, vParams, 'agent-b') === null && consume(v.id, vParams, 'agent-b') == null && usedEntries(v.id).length === 1, String(checkApproval(v.id, vParams, 'agent-b')));
+  // R1b: a pending request of another agent, shown approved in approvals.json for the presentation, then put back
+  const qParams = { to: '0x3333333333333333333333333333333333333333', amount: '7', chain: 'base-sepolia', agent: 'agent-b' };
+  const q = createApproval({ kind: 'x402', params: qParams, summary: 'agent-b pending x402', valueUsd: 7, reasons: ['over per-tx'], agentId: 'agent-b', agentName: 'agent-b' });
+  const qBefore = rawRec(q.id);
+  editRec(q.id, (x) => { x.status = 'approved'; x.decidedBy = 'owner'; delete x.agentId; delete x.agentName; x.termsHash = T; return x; });
+  const r2 = await s.pay(q.id, acc1);
+  editRec(q.id, () => qBefore);
+  check('V8.3 a pending request forged approved: refused, not settled', r2.status !== 'authorized' && !r2.approval_voided && voidedEntries(q.id).length === 0 && getApprovalRecord(q.id).status === 'pending', `${r2.approval_voided} ${getApprovalRecord(q.id).status}`);
+  approve(q.id);
+  check('V8.4 ... the owner approves it later and the agent that asked uses it', consume(q.id, qParams, 'agent-b') == null && usedEntries(q.id).length === 1);
+  // the caller's own paid MCP request, still pending in the ledger, forged approved: no owner decision, no void
+  editRec(own.approval_id, (x) => { x.status = 'approved'; x.decidedBy = 'owner'; return x; });
+  await ownerMoves(s, state, B, '10000');
+  state.payTo = A; state.amount = '20000';
+  const r3 = await s.pay(own.approval_id, acc1);
+  check('V8.5 its own request with the recorded terms, undecided in the ledger (forged approved): refused, not settled', r3.status !== 'authorized' && !r3.result && !r3.approval_voided && voidedEntries(own.approval_id).length === 0, `${r3.status} ${r3.approval_voided} ${why(r3).slice(0, 120)}`);
+  // a request whose ledger entry records no terms (asked by a version before 1.11, or not through the gate)
+  const terms = { url: 'http://older.example/w', amount: '1', chain: 'base-sepolia' };
+  const old = createApproval({ kind: 'x402', params: { ...terms, paidMcpPins: { payTo: A, price: '1' } }, summary: 'older request', valueUsd: 1, reasons: ['r'] });
+  approve(old.id);
+  const vo = voidApproval(old.id, { termsHash: hashParams(terms), paramsHash: hashParams({ ...terms, paidMcpPins: { payTo: B, price: '1' } }) });
+  check('V8.6 no terms recorded in the ledger for the request: not settled (refused as in 1.10), still approved', vo === false && voidedEntries(old.id).length === 0 && getApprovalRecord(old.id).status === 'approved', `${vo} ${getApprovalRecord(old.id).status}`);
+  check('V8.7 malformed hashes settle nothing', voidApproval(old.id, { termsHash: 'x', paramsHash: 'y' }) === false && voidApproval(old.id, {}) === false && voidedEntries(old.id).length === 0);
+  await ownerMoves(s, state, A, '10000');
+}
+{
+  // R2: approvals.json rolled back to its copy from before the owner approved
+  const state = { amount: '10000', payTo: A };
+  const s = await scenario(state);
+  await s.pay();
+  state.amount = '20000';
+  const acc1 = await s.accepts();
+  const k = await s.payKeyed('v8-r2', null, acc1);
+  const id = String(k.approval_id).toUpperCase();
+  const pendingSnap = rawRec(id);
+  approve(id);
+  await ownerMoves(s, state, B, '10000');
+  state.payTo = A; state.amount = '20000';
+  const stale = await s.payKeyed('v8-r2', id, acc1);
+  check('V8.8 refused and settled (control)', stale.approval_voided === true && voidedEntries(id).length === 1, stale.status);
+  editRec(id, () => pendingSnap);
+  const rec = getApprovalRecord(id), view = getApproval(id);
+  check('V8.9 rolled back to pending: approvals.json and approval_status read expired with the ledger\'s void', rec.status === 'expired' && rec.voided?.reason === 'stale pins' && view.status === 'expired' && view.voided?.reason === 'stale pins', JSON.stringify({ rec: rec.status, view: view.status, voided: view.voided }));
+  editRec(id, () => pendingSnap);
+  const line = cliRun('approvals').stdout.split('\n').find((l) => l.includes(id)) ?? '';
+  check('V8.10 ... `leeway-mcp approvals` lists it as voided', new RegExp(`${id}\\s+voided`).test(line), line);
+  editRec(id, () => pendingSnap);
+  const it = recentOf(id);
+  check('V8.11 ... the Owner Console recent list shows it expired, voided', it && it.status === 'expired' && it.voided === true, JSON.stringify(it));
+  editRec(id, () => pendingSnap);
+  const again = await s.payKeyed('v8-r2', null, acc1);
+  check('V8.12 ... and the key is released: the same key asks the owner again (a new id, not a replay)', again.status === 'pending_approval' && String(again.approval_id).toUpperCase() !== id && !again.idempotency, `${again.status} ${again.approval_id} ${again.idempotency?.state ?? ''}`);
+  // a reason written into approvals.json is not what the owner sees: the ledger's is
+  editRec(id, (x) => { x.voided = { at: 'forged', reason: `${'x'.repeat(500)} forged` }; return x; });
+  const shown = getApproval(id).voided;
+  check('V8.13 the reason shown is the ledger\'s, cut, never the one in approvals.json', shown?.reason === 'stale pins' && shown.at !== 'forged', JSON.stringify(shown).slice(0, 120));
+}
+{
+  // R3: the pins file held open without sharing (a scanner, a backup tool) while an approval is presented
+  const state = { amount: '10000', payTo: A };
+  const s = await scenario(state);
+  await s.pay();
+  state.amount = '20000';
+  const acc1 = await s.accepts();
+  const o = await s.pay(undefined, acc1);
+  approve(o.approval_id);
+  const pf = process.env.LEEWAY_PAID_MCP_PINS;
+  if (process.platform !== 'win32') console.log('· V8.14-V8.15 skipped: holding a file open without sharing needs Windows');
+  else {
+    const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$f=[System.IO.File]::Open('${pf.replace(/'/g, "''")}','Open','Read','None'); Start-Sleep -Milliseconds 3500; $f.Close()`], { stdio: 'ignore' });
+    let held = false;
+    for (let i = 0; i < 100 && !held; i++) { try { fs.readFileSync(pf); await new Promise((res) => setTimeout(res, 50)); } catch (e) { held = e.code !== 'ENOENT'; } }
+    const r = held ? await s.pay(o.approval_id, acc1) : { status: 'not-held' };
+    await new Promise((res) => holder.on('close', res));
+    check('V8.14 presented while the pins file was held open: refused, not settled', held && r.status !== 'authorized' && !r.result && !r.approval_voided && voidedEntries(o.approval_id).length === 0, `held=${held} ${r.status} voided=${r.approval_voided} ${why(r).slice(0, 160)}`);
+    const after = await s.pay(o.approval_id, acc1);
+    check('V8.15 ... a moment later (pins readable, unchanged A / 10000) the owner\'s approval pays', after.status === 'authorized' && s.pins() === s.PN(A, '20000'), `${after.status} ${why(after).slice(0, 120)} ${s.pins()}`);
+  }
+}
+{
+  // R5: a voided flag written into approvals.json over a parked, approved request
+  const state = { amount: '10000', payTo: A };
+  const s = await scenario(state);
+  await s.pay();
+  state.amount = '20000';
+  const acc1 = await s.accepts();
+  const k = await s.payKeyed('v8-r5', null, acc1);
+  const id = String(k.approval_id).toUpperCase();
+  approve(id);
+  editRec(id, (x) => { x.voided = { at: new Date().toISOString(), reason: 'forged' }; return x; });
+  const again = await s.payKeyed('v8-r5', null, acc1);
+  check('V8.16 a forged voided flag releases nothing: the key replays the parked request', again.status === 'pending_approval' && String(again.approval_id).toUpperCase() === id && again.idempotency?.state === 'replayed' && voidedEntries(id).length === 0, `${again.status} ${again.approval_id} ${again.idempotency?.state}`);
+  check('V8.17 ... and is not shown as a void', !getApproval(id).voided && getApproval(id).status === 'approved', JSON.stringify(getApproval(id).voided ?? null));
+  const paid = await s.payKeyed('v8-r5', id, acc1);
+  check('V8.18 ... the owner\'s approval pays under its key, once', paid.status === 'authorized' && usedEntries(id).length === 1, `${paid.status} ${why(paid).slice(0, 120)}`);
 }
 
 for (const { srv, client } of opened) { await client.close().catch(() => {}); await srv.close?.().catch(() => {}); }
