@@ -1323,11 +1323,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   // the ledger marker's era (1.12, policy.js ensureLedgerMarker): a recording start on a ledger with no marked entry yet (an
   // upgrade) appends one, so that whatever an older version decides after this start is told apart. Best effort: the next
   // entry written carries the marker anyway
-  if (record) {
-    let em = null;
-    try { em = ensureLedgerMarker(now); } catch { /* the next write marks the ledger */ }
-    if (em?.ended && write) warnings.push(`the ledger ended in an unended line at this start (no Leeway writer leaves one under the ledger lock): the ledger marker entry (\`ledger_marked\`, entry ${em.seq}) ended it, so the chain now fails at that line and spending stops until it is repaired. If no Leeway process crashed while writing, something running as your OS user (the agent?) wrote it, which can keep the ledger marker's era from starting: see docs/AGENT_PROOF.md and \`leeway-mcp ledger verify\``);
-  }
+  if (record) { try { ensureLedgerMarker(now); } catch { /* the next write marks the ledger */ } }
   if (CORROBORATE && L.resetSeq) {
     const seen = readAnchors(ledgerLog).resetSeen;
     reset = { seq: L.resetSeq, at: L.resetAt, by: L.resetBy, accepted: seen >= L.resetSeq };

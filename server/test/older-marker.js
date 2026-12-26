@@ -23,7 +23,8 @@
 //     anchoring follows; without an owner key, a Telegram confirmation of a change held after the range; opt-out records
 //     (by time on a custom ledger path); with an owner key a confirmation clears nothing, nor does a forged reset;
 //   - the hands-on review (section 9): R1 a confirmation after an unseen older decision, R2/R2b a forged or agent-typed
-//     reset, R3b an unended last line at the upgrade start (the era, lwSince, is kept outside the ledger too).
+//     reset, R3b an unended last line at the upgrade start, left or cut off, and a crash-torn line (the era, lwSince,
+//     is kept outside the ledger too; such a line is left as 1.11 leaves it).
 // Offline; every install has its own scratch HOME, USERPROFILE, APPDATA, LOCALAPPDATA and TEMP; throwaway owner keys only.
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -508,25 +509,53 @@ if (OLDER_111) {
   check('review F3: lwSince in the copies outside the state folder starts the era there: unmarked decisions after it count even before the first marked entry', m1.runs.map((r) => `${r.from}-${r.to}`).join(',') === `${c.seq}-${c.seq}` && e.n === 2 && m2.since === 0 && m2.runs.map((r) => `${r.from}-${r.to}`).join(',') === `${a.seq}-${b.seq},${c.seq}-${c.seq}`, { m1: m1.runs, m2 });
 }
 {
-  // R3b (F3): an unended last line at the first start of this version after an upgrade (real older tree)
+  // R3b (F3): an unended last line at the first start of this version after an upgrade (real older tree). The start leaves
+  // it as 1.11 does (no marker entry then), but records the era (lwSince) in ledger.head.json and both copies outside the
+  // state folder, at the tip: whatever an older version decides after it counts, whether that line stays or is cut off
   const r3 = OLDER_111 ?? OLDER['1.10'] ?? OLDER['1.9.1'];
   if (r3) {
     const osrc = path.join(r3, 'src');
-    const H = scratch('rv-r3b');
-    child('key', H.env); child('start', H.env, { OLDER_SRC: osrc }); child('decide', H.env, { OLDER_SRC: osrc });
-    const n0 = rawLines(H.L).length;
-    fs.appendFileSync(H.L, '{"seq":');
-    const s1 = child('start', H.env);
-    const lines = rawLines(H.L);
-    let head = null;
-    try { head = JSON.parse(fs.readFileSync(path.join(H.d, 'ledger.head.json'), 'utf8')); } catch { head = null; }
-    const copies = ['AppData/Local/leeway-mcp', 'AppData/Roaming/leeway-mcp'].flatMap((d) => { try { return fs.readdirSync(path.join(H.h, d)).filter((f) => /^anchor-/.test(f)).map((f) => JSON.parse(fs.readFileSync(path.join(H.h, d, f), 'utf8'))); } catch { return []; } });
-    check('review R3b: the start that meets an unended last line ends it with the marker entry and warns; lwSince is in ledger.head.json and in both copies outside the state folder', lines.length === n0 + 2 && lines[n0] === '{"seq":' && /"kind":"ledger_marked"/.test(lines[n0 + 1]) && s1.warnings.some((w) => /^the ledger ended in an unended line at this start/.test(w)) && head?.lwSince === n0 && copies.length === 2 && copies.every((x) => x.lwSince === n0), { n0, tail: lines.slice(-2).map((l) => l.slice(0, 80)), warnings: s1.warnings, head, copies: copies.map((x) => x.lwSince) });
-    // the agent cuts the partial line out again (the only way to repair the chain): the marker entry stays
-    fs.writeFileSync(H.L, lines.filter((_, i) => i !== n0).join('\n') + '\n');
-    const d = child('decide', H.env, { OLDER_SRC: osrc });
-    const s2 = child('start', H.env);
-    check('review R3b: with that line cut out again, the marker entry stays, and the older decisions after it warn', Number.isSafeInteger(d.spend) && s2.unmarkedWarned && s2.runs[0]?.from === d.spend, { d, s2 });
+    const copiesOf = (H) => ['AppData/Local/leeway-mcp', 'AppData/Roaming/leeway-mcp'].flatMap((d) => { try { return fs.readdirSync(path.join(H.h, d)).filter((f) => /^anchor-/.test(f)).map((f) => JSON.parse(fs.readFileSync(path.join(H.h, d, f), 'utf8'))); } catch { return []; } });
+    const headOf = (H) => { try { return JSON.parse(fs.readFileSync(path.join(H.d, 'ledger.head.json'), 'utf8')); } catch { return null; } };
+    const upgraded = (name) => {
+      const H = scratch(name);
+      child('key', H.env); child('start', H.env, { OLDER_SRC: osrc }); child('decide', H.env, { OLDER_SRC: osrc });
+      const n0 = rawLines(H.L).length;
+      fs.appendFileSync(H.L, '{"seq":');
+      const before = fs.readFileSync(H.L, 'utf8');
+      const s1 = child('start', H.env);
+      return { H, n0, before, s1, after: fs.readFileSync(H.L, 'utf8'), m1: child('marks', H.env) };
+    };
+    // (1) the line is left; an older version decides (its append ends that line, as 1.11's does: the chain fails there)
+    {
+      const { H, n0, before, s1, after, m1 } = upgraded('rv-r3b-left');
+      const head = headOf(H), copies = copiesOf(H);
+      check('review R3b: a start that meets an unended last line leaves it as 1.11 does (no marker entry, no break, no warning) and records lwSince at the tip in ledger.head.json and both copies outside the state folder', after === before && !s1.unmarkedWarned && !s1.warnings.some((w) => /unended/.test(w)) && m1.chainOk === true && m1.first == null && m1.since === n0 && head?.lwSince === n0 && copies.length === 2 && copies.every((x) => x.lwSince === n0), { n0, s1: s1.warnings, m1, head, copies: copies.map((x) => x.lwSince) });
+      const d = child('decide', H.env, { OLDER_SRC: osrc });
+      const s2 = child('start', H.env);
+      check('review R3b (1): the line left, an older version decides after it: the start warns and names its decisions', Number.isSafeInteger(d.spend) && s2.unmarkedWarned && s2.runs.some((r) => r.from <= d.spend && d.spend <= r.to), { d, s2 });
+    }
+    // (2) the line is cut off again (as if never there); an older version decides
+    {
+      const { H, n0 } = upgraded('rv-r3b-cut');
+      const buf = fs.readFileSync(H.L, 'utf8');
+      fs.writeFileSync(H.L, buf.slice(0, buf.lastIndexOf('\n') + 1));
+      const d = child('decide', H.env, { OLDER_SRC: osrc });
+      const s2 = child('start', H.env);
+      const m2 = child('marks', H.env);
+      check('review R3b (2): the line cut off again, an older version decides: lwSince still starts the era there, and the start warns', rawLines(H.L).length >= n0 + 2 && Number.isSafeInteger(d.spend) && s2.unmarkedWarned && s2.runs[0]?.from === d.spend && m2.chainOk === true && m2.since === n0 && m2.first > d.denial, { n0, lines: rawLines(H.L).length, d, runs: s2.runs, m2 });
+    }
+    // (3) a crash-torn last line, no older version: nothing warns, the ledger reads as 1.11 reads it, spending goes on
+    {
+      const { H, before, s1, after, m1 } = upgraded('rv-r3b-torn');
+      // `ledger verify` reads the whole file, the torn line included: it says the same as the older version's own
+      const v = cli(H.env, 'ledger', 'verify'), vo = cliAt(osrc, H.env, 'ledger', 'verify');
+      const s2 = child('start', H.env);
+      const own = child('decide', H.env);
+      const m2 = child('marks', H.env);
+      check('review R3b (3): a crash-torn last line and no older version: no warning, the start writes nothing to the ledger, the ledger as read for decisions is intact, and `ledger verify` says what the older version says', after === before && !s1.unmarkedWarned && !s2.unmarkedWarned && m1.chainOk === true && m1.runs.length === 0 && v.status === vo.status, { s1: s1.warnings, s2: s2.warnings, m1, v: v.status, vo: vo.status });
+      check('review R3b (3): as in 1.11, the next append (here a decision of this version) ends the torn line and the spend still counts; the marker adds nothing to it: no unmarked range is named', Number.isSafeInteger(own.spend) && m2.runs.length === 0, { own, m2 });
+    }
   } else console.log('- review R3b: skipped (set LEEWAY_TEST_OLDER_111, _110 or _191)');
 }
 void v1Home;

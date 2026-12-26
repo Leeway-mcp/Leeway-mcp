@@ -437,8 +437,12 @@ same rules as `acknowledge-setup`:
   ledger marker …: ledger entries 12–14 (3 decisions, 2 spends for $1.20, from …)`), and `doctor` shows the `!` row.
   The era begins at the first 1.12 start that records anything: it notes the last entry before it as `lwSince` in
   `ledger.head.json` and in the head copies outside the state folder (so that cutting a line off the ledger cannot move
-  it), and appends a `ledger_marked` entry if it writes nothing else. A last line left unended at that start is ended
-  by that entry, which breaks the chain at that line, loudly. Entries written before the era never warn.
+  it), and appends a `ledger_marked` entry if it writes nothing else. A last line left unended at that start (a
+  crash, another process mid-line, or something else) is left as 1.11 leaves it: that start writes no marker entry
+  (the next start or the next entry does), but records `lwSince` anyway, so whatever an older version decides after
+  it counts, whether the line stays (an older version's append then ends it, and the chain fails there, as in 1.11) or
+  is cut off again. Unmarked decision entries after a line that breaks the chain count too: they only add warnings.
+  Entries written before the era never warn.
   `acknowledge-older` lists these ranges next to the records and signs both (format 3: each range's first and last
   entry and its count; past 32 ranges it signs the oldest 32, and you run it again for the rest). A later decision of
   an older version is a new range, which warns again; an acknowledgement copied after it, or with its ranges rewritten,

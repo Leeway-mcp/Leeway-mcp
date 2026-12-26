@@ -958,7 +958,7 @@ function teamPush(c, e, kept) { c.teamLog.push(kept); c.teamTip = typeof e.hash 
 // below, made by a worker); anything else is checked here
 function ingest(c, line, off = 0, end = 0, checked = false) {
   c.lines++;
-  let e = null;
+  let e = null, noted = false;
   c.lastHash = undefined; // the last line's own `hash` (rewindOf), never its text
   if (overlong(line)) { brokenAt(c, c.lines, OVERLONG); c.tip = tipAfter(c, null); return; } // never parsed (red team AB-4)
   try { e = JSON.parse(line); } catch { if (c.chainOk) c.bad = { seq: c.lines, error: 'line is not valid JSON' }; c.chainOk = false; c.tip = tipAfter(c, null); return; }
@@ -984,11 +984,16 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
       // process's, each folded once here; nothing is kept while the breaker is off
       // `brkEv`: the last entry that can change a trip (a spend, a refusal, a resume), for breakerCheckNow
       if (breakerConfig.enabled) { breakerFold(c.brk, e); if (e.kind === 'policy_denied' || e.kind === 'spend_resume' || ((!e.kind || e.kind === 'mandate_used') && typeof e.valueUsd === 'number')) c.brkEv = e.seq; }
-      // the 1.12 ledger marker (LEDGER_MARK): decision entries without it after the first marked entry, from verified
-      // lines only (a line appended without a valid chain hash breaks the chain, which is said on its own)
+      // the 1.12 ledger marker (LEDGER_MARK): decision entries without it after the first marked entry (or the era
+      // recorded outside the ledger)
       noteMark(c, e);
+      noted = true;
     }
   }
+  // a line that does not verify (the chain broke at it or before it: an unended line an older version ended when it
+  // appended, a line written by hand): an unmarked decision on it counts too, so an older version deciding after a broken
+  // line is named as well as the break (review V1 F3). Such lines never set the era or a reset: they only add warnings
+  if (!noted && e && typeof e === 'object') noteMark(c, e, false);
   if (mark && c.lines === mark.seq) c.hashAtMark = e?.hash;
   // the roster cut-over carried as a field by the first entry 1.5.3 wrote (appendEntry); a roster_cutover entry: below
   if (e?.rosterCutover === true && e.kind !== CUTOVER_KIND && !c.cutover) { c.cutover = { seq: e.seq, at: e.at }; teamPush(c, e, { kind: CUTOVER_KIND, seq: e.seq, at: e.at }); }
@@ -1603,10 +1608,11 @@ function readEra() {
 // One verified ledger entry, for the marker: the first marked entry (the era), the runs of decision entries without the
 // marker after it or after the recorded era (each {from, to, n, spends, usd, firstAt, lastAt}; a marked entry ends a run),
 // and the owner-state resets
-function noteMark(c, e) {
+function noteMark(c, e, verified = true) {
   const m = c.mk;
-  if (e.kind === 'owner_state_reset' && Number.isSafeInteger(e.seq)) { m.resets.push(e.seq); if (m.resets.length > 64) m.resets.shift(); }
-  if (e[LEDGER_MARK] === 1) { if (m.first == null) m.first = e.seq; m.open = false; return; }
+  if (!Number.isSafeInteger(e.seq)) return;
+  if (verified && e.kind === 'owner_state_reset') { m.resets.push(e.seq); if (m.resets.length > 64) m.resets.shift(); }
+  if (e[LEDGER_MARK] === 1) { if (verified) { if (m.first == null) m.first = e.seq; m.open = false; } return; }
   if (!isDecisionEntry(e) || (m.first == null && !(m.since != null && e.seq > m.since))) return;
   let r = m.open || m.runs.length >= MARK_RUNS_MAX ? m.runs.at(-1) : null;
   if (!r) { r = { from: e.seq, to: e.seq, n: 0, spends: 0, usd: 0, firstAt: isoOrNull(e.at), lastAt: null }; m.runs.push(r); }
@@ -1626,7 +1632,6 @@ export function ledgerMarkState() {
   if (s != null && (c.mk.since == null || s < c.mk.since)) { cache = null; c = sync(); if (c.mk.since == null || s < c.mk.since) c.mk.since = s; }
   return { first: c.mk.first, since: c.mk.since, runs: c.mk.runs.map((r) => ({ ...r })), resets: [...c.mk.resets], chainOk: c.chainOk };
 }
-const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // Records the marker's era (lwSince) in ledger.head.json and the copies outside the state folder, when they do not have
 // it or have a later one; best effort (the other place, and the marked entries themselves, remain)
 function recordEra(since, c) {
@@ -1638,23 +1643,24 @@ function recordEra(since, c) {
 /**
  * A start of this version on a ledger with entries and no marked entry yet (an upgrade: the start may write nothing else)
  * appends `ledger_marked`, so that the marker's era begins before anything an older version decides next. Not on a ledger
- * whose chain fails, that went backwards or ends in an unterminated line: the next entry written carries the marker anyway.
- * Returns {seq, written} or null.
+ * whose chain fails, that went backwards or ends in an unterminated line (left as it is: the next entry written carries
+ * the marker anyway); the era is recorded outside the ledger in every case (recordEra). Returns {seq (null: no marked
+ * entry yet), written, since}.
  */
 export function ensureLedgerMarker(now = Date.now()) {
   return withLock(() => {
-    let c = sync();
-    // an unended last line under the lock (no writer of this version is mid-line): wait a moment for it, then the marker
-    // entry ends it as appendEntry ends any such line (the chain then fails at it, loudly; review V1 F3)
-    for (let i = 0; c.pend && i < 4; i++) { sleepMs(50); c = sync(); }
-    // the era, recorded outside the ledger too: the last entry before the first marked one, else the ledger's tip now
+    const c = sync();
+    // the era, recorded outside the ledger too (review V1 F3): the last entry before the first marked one, else the
+    // ledger's tip now, so whatever is written next counts. Also when no marker entry can be written below (an unended
+    // last line: a crash, another process mid-line, or something else; left as it is, as 1.11 leaves it): cutting that
+    // line off later does not move the era (the reader takes the lowest lwSince), and the next start or the next entry
+    // written carries the marker
     recordEra(c.mk.first != null ? c.mk.first - 1 : (c.tip?.seq ?? 0), c);
     if (c.mk.first != null) return { seq: c.mk.first, written: false, since: c.mk.since };
-    if (!c.lines || !c.chainOk || c.vN !== c.lines || rewindOf(c, readMark()).rewound) return null;
+    if (!c.lines || !c.chainOk || c.pend || c.vN !== c.lines || rewindOf(c, readMark()).rewound) return { seq: null, written: false, since: c.mk.since };
     const at = new Date(now).toISOString();
-    const ended = c.pend > 0;
     const e = appendEntry({ at, day: dayOf(at), kind: 'ledger_marked', note: 'from here on, every entry leeway-mcp 1.12 or later writes carries lw: 1; a decision entry without it was written by an older version, or by hand' });
-    return { seq: e.seq, written: true, ended, since: c.mk.since };
+    return { seq: e.seq, written: true, since: c.mk.since };
   });
 }
 
