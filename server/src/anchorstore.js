@@ -135,6 +135,28 @@ export function unreadableAnchors(ledgerFile) {
   return anchorFiles(ledgerFile).filter((f) => { try { fs.statSync(f); } catch { return false; } return readOne(f) == null; });
 }
 
+/* the ledger marker's era (policy.js LEDGER_MARK, review V1 F7): `lwSince` also in files of its own next to the copies,
+ * which no older version writes, rewrites or deletes (its owner-state reset rewrites the anchor copies without the field).
+ * Written once: a file that holds a well-formed value is never changed; the reader takes the lowest value of all places */
+const eraNameOf = (ledgerFile) => nameOf(ledgerFile).replace(/^anchor-/, 'era-');
+/** The era files of one ledger, outside the state folder. */
+export const eraCopyFiles = (ledgerFile) => anchorDirs().map((d) => path.join(d, eraNameOf(ledgerFile)));
+const eraOf = (d) => (d && Number.isSafeInteger(d.lwSince) && d.lwSince >= 0 ? d.lwSince : null);
+/** The lowest `lwSince` the era files hold (null when none). */
+export function readEraCopies(ledgerFile) {
+  let low = null;
+  for (const f of eraCopyFiles(ledgerFile)) { const v = eraOf(readOne(f)); if (v != null && (low == null || v < low)) low = v; }
+  return low;
+}
+/** Records `since` in every era file that has no well-formed value yet (never rewrites one that has). Best effort. */
+export function writeEraFiles(ledgerFile, since, at = new Date().toISOString()) {
+  let n = 0;
+  for (const f of eraCopyFiles(ledgerFile)) {
+    try { writeOne(f, (cur) => (eraOf(cur) != null ? null : { v: 1, ledger: ledgerFile, lwSince: since, at })); n++; } catch { /* best effort */ }
+  }
+  return n;
+}
+
 /* the stop switch (policy.js stopSpending): the stop in force, copied outside the state folder in files of their own, so an
  * owner-state reset (resetAnchorCopies) leaves them alone and a ledger cut back to before the stop still reads stopped */
 const stopNameOf = (ledgerFile) => nameOf(ledgerFile).replace(/^anchor-/, 'stop-');

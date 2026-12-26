@@ -24,7 +24,9 @@
 //     (by time on a custom ledger path); with an owner key a confirmation clears nothing, nor does a forged reset;
 //   - the hands-on review (section 9): R1 a confirmation after an unseen older decision, R2/R2b a forged or agent-typed
 //     reset, R3b an unended last line at the upgrade start, left or cut off, and a crash-torn line (the era, lwSince,
-//     is kept outside the ledger too; such a line is left as 1.11 leaves it).
+//     is kept outside the ledger too; such a line is left as 1.11 leaves it); R3c/F7 an older version's owner-state reset
+//     in that window (the era files, ledger.era.json and era-<id>.json, keep the era; the unmarked reset counts as an older
+//     decision), and that no older version (1.11, 1.10, 1.9.1, LEEWAY_TEST_OLDER_153 / _152) touches the era files.
 // Offline; every install has its own scratch HOME, USERPROFILE, APPDATA, LOCALAPPDATA and TEMP; throwaway owner keys only.
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -44,6 +46,7 @@ const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? `{${
 const UNMARKED_RE = /an older Leeway version decided on this state folder while LEEWAY_ALLOWLIST_PARTIES was on: decision entries without the ledger marker/;
 const OLDER = { '1.10': process.env.LEEWAY_TEST_OLDER_110 || null, '1.9.1': process.env.LEEWAY_TEST_OLDER_191 || null };
 const OLDER_111 = process.env.LEEWAY_TEST_OLDER_111 || null;
+const OLDER_15 = { '1.5.2': process.env.LEEWAY_TEST_OLDER_152 || null, '1.5.3': process.env.LEEWAY_TEST_OLDER_153 || null };
 
 /* ---------------- children (each runs in the scratch environment it is given) ---------------- */
 if (MODE === 'key') {
@@ -555,6 +558,90 @@ if (OLDER_111) {
       const m2 = child('marks', H.env);
       check('review R3b (3): a crash-torn last line and no older version: no warning, the start writes nothing to the ledger, the ledger as read for decisions is intact, and `ledger verify` says what the older version says', after === before && !s1.unmarkedWarned && !s2.unmarkedWarned && m1.chainOk === true && m1.runs.length === 0 && v.status === vo.status, { s1: s1.warnings, s2: s2.warnings, m1, v: v.status, vo: vo.status });
       check('review R3b (3): as in 1.11, the next append (here a decision of this version) ends the torn line and the spend still counts; the marker adds nothing to it: no unmarked range is named', Number.isSafeInteger(own.spend) && m2.runs.length === 0, { own, m2 });
+    }
+    // F7 (review round 2): the era also lives in files no older version writes, rewrites or deletes (ledger.era.json in
+    // the state folder, era-<id>.json next to each copy outside it); an older version's owner_state_reset after the era
+    // start (no marker) ends nothing, clears nothing, and counts as an older decision
+    const eraFiles = (H) => [path.join(H.d, 'ledger.era.json'), ...['AppData/Local/leeway-mcp', 'AppData/Roaming/leeway-mcp'].flatMap((d) => { try { return fs.readdirSync(path.join(H.h, d)).filter((x) => /^era-[0-9a-f]{16}\.json$/.test(x)).map((x) => path.join(H.h, d, x)); } catch { return []; } })];
+    const eraVals = (H) => eraFiles(H).map((x) => { try { return JSON.parse(fs.readFileSync(x, 'utf8')).lwSince ?? null; } catch { return 'unreadable'; } });
+    const eraSnap = (H) => eraFiles(H).map((x) => `${x}\n${fs.readFileSync(x, 'utf8')}`).join('\n');
+    const cutTail = (H) => { const b = fs.readFileSync(H.L, 'utf8'); fs.writeFileSync(H.L, b.slice(0, b.lastIndexOf('\n') + 1)); };
+    const ttyAt = (src, env, input, ...args) => spawnSync(process.execPath, ['--import', FAKE_TTY, path.join(src, 'index.js'), ...args], { env, encoding: 'utf8', input, timeout: 120000 });
+    const lwSinceAll = (H) => [headOf(H)?.lwSince ?? null, ...copiesOf(H).map((x) => x.lwSince ?? null)];
+    {
+      const { H, n0 } = upgraded('rv-f7-files');
+      const v = eraVals(H);
+      check('review F7: the start on the unended line also writes the era to ledger.era.json and to an era file next to each copy outside the state folder', v.length === 3 && v.every((x) => x === n0), { n0, v });
+    }
+    const r3c = [['1.11', OLDER_111], ['1.10', OLDER['1.10']], ['1.9.1', OLDER['1.9.1']]].filter(([, t]) => t);
+    for (const [label, tree] of r3c) {
+      const src = path.join(tree, 'src');
+      const { H, n0 } = upgraded(`rv-r3c-${label}`);
+      cutTail(H);
+      const snap = eraSnap(H);
+      const r = ttyAt(src, H.env, 'reset owner state\n', 'owner-state', 'reset');
+      const reset = readLines(H.L).find((e) => e.kind === 'owner_state_reset');
+      const lost = lwSinceAll(H);
+      const d = child('decide', H.env, { OLDER_SRC: src });
+      const same = eraSnap(H) === snap;
+      const s2 = child('start', H.env);
+      const m2 = child('marks', H.env);
+      const run = s2.runs[0];
+      check(`review R3c (${label}): its \`owner-state reset\` in the partial-line window drops lwSince from ledger.head.json and both copies, and leaves the era files as they were`, r.status === 0 && reset && reset.lw === undefined && lost.every((x) => x == null) && same, { rc: r.status, err: (r.stderr || '').slice(-300), reset, lost, same });
+      check(`review R3c (${label}): the era files still start the era: the next start warns, and the range names the older reset itself and the decisions after it (the reset ends nothing and clears nothing)`, s2.unmarkedWarned && s2.runs.length === 1 && run?.from === reset?.seq && run?.to === d.denial && m2.since === n0 && !m2.resets.includes(reset?.seq) && m2.first > d.denial, { n0, reset: reset?.seq, d, runs: s2.runs, m2 });
+    }
+    if (!r3c.length) console.log('- review R3c: skipped (set LEEWAY_TEST_OLDER_111, _110 or _191)');
+    {
+      // the era files gone together with every lwSince copy: the documented copy-tampering limit (silent)
+      const { H } = upgraded('rv-f7-all-gone');
+      cutTail(H);
+      for (const x of eraFiles(H)) fs.rmSync(x);
+      const hd = path.join(H.d, 'ledger.head.json'), hj = JSON.parse(fs.readFileSync(hd, 'utf8')); delete hj.lwSince; fs.writeFileSync(hd, JSON.stringify(hj));
+      for (const dir of ['AppData/Local/leeway-mcp', 'AppData/Roaming/leeway-mcp']) for (const x of fs.readdirSync(path.join(H.h, dir)).filter((n) => /^anchor-/.test(n))) { const p = path.join(H.h, dir, x), j = JSON.parse(fs.readFileSync(p, 'utf8')); delete j.lwSince; fs.writeFileSync(p, JSON.stringify(j)); }
+      const d = child('decide', H.env, { OLDER_SRC: osrc });
+      const s2 = child('start', H.env);
+      check('review F7: the era files deleted together with lwSince in ledger.head.json and both copies (files outside the state folder rewritten too): silent, the documented copy-tampering limit', Number.isSafeInteger(d.spend) && !s2.unmarkedWarned, { d, s2: s2.warnings });
+    }
+    {
+      // lwSince gone from ledger.head.json and both copies, the era files kept: the era files still start the era
+      const { H } = upgraded('rv-f7-files-only');
+      cutTail(H);
+      const hd = path.join(H.d, 'ledger.head.json'), hj = JSON.parse(fs.readFileSync(hd, 'utf8')); delete hj.lwSince; fs.writeFileSync(hd, JSON.stringify(hj));
+      for (const dir of ['AppData/Local/leeway-mcp', 'AppData/Roaming/leeway-mcp']) for (const x of fs.readdirSync(path.join(H.h, dir)).filter((n) => /^anchor-/.test(n))) { const p = path.join(H.h, dir, x), j = JSON.parse(fs.readFileSync(p, 'utf8')); delete j.lwSince; fs.writeFileSync(p, JSON.stringify(j)); }
+      const d = child('decide', H.env, { OLDER_SRC: osrc });
+      const s2 = child('start', H.env);
+      check('review F7: lwSince gone from ledger.head.json and both copies, the era files kept: the start still warns', s2.unmarkedWarned && s2.runs[0]?.from === d.spend, { d, runs: s2.runs });
+    }
+    {
+      // no false warnings: an older version's reset BEFORE the upgrade (before the era) counts as before; 1.12 decides after
+      const H = scratch('rv-f7-pre-reset');
+      child('key', H.env); child('start', H.env, { OLDER_SRC: osrc }); child('decide', H.env, { OLDER_SRC: osrc });
+      const r = ttyAt(osrc, H.env, 'reset owner state\n', 'owner-state', 'reset');
+      child('start', H.env, { OLDER_SRC: osrc }); child('decide', H.env, { OLDER_SRC: osrc });
+      const s1 = child('start', H.env), own = child('decide', H.env), s2 = child('start', H.env), m = child('marks', H.env);
+      check('review F7: no false warning on an upgrade after an older version\'s own reset (before the era), with this version deciding after it', r.status === 0 && Number.isSafeInteger(own.spend) && !s1.unmarkedWarned && !s2.unmarkedWarned && m.runs.length === 0, { rc: r.status, s1: s1.warnings, s2: s2.warnings, m });
+    }
+    {
+      // no false warnings: this version's own reset on a pure 1.12 ledger (its reset entry carries the marker)
+      const H = scratch('rv-f7-own-reset');
+      child('key', H.env); child('start', H.env); child('decide', H.env);
+      const r = ttyCli(H.env, 'reset owner state\n', 'owner-state', 'reset');
+      const s1 = child('start', H.env), own = child('decide', H.env), s2 = child('start', H.env), m = child('marks', H.env);
+      const reset = readLines(H.L).find((e) => e.kind === 'owner_state_reset');
+      check('review F7: no false warning on a pure 1.12 ledger with its own `owner-state reset` (marked) and decisions before and after it; the era files hold 0', r.status === 0 && reset?.lw === 1 && Number.isSafeInteger(own.spend) && !s1.unmarkedWarned && !s2.unmarkedWarned && m.runs.length === 0 && m.resets.includes(reset.seq) && eraVals(H).length === 3 && eraVals(H).every((x) => x === 0), { rc: r.status, reset, s1: s1.warnings, s2: s2.warnings, m, era: eraVals(H) });
+    }
+    // no older version writes, rewrites or deletes the era files: its starts (owner-state anchor writes), decisions and
+    // `owner-state reset`, for every older tree given (1.5.2 and 1.5.3 too)
+    for (const [label, tree] of [['1.11', OLDER_111], ['1.10', OLDER['1.10']], ['1.9.1', OLDER['1.9.1']], ['1.5.3', OLDER_15['1.5.3']], ['1.5.2', OLDER_15['1.5.2']]].filter(([, t]) => t)) {
+      const src = path.join(tree, 'src');
+      const H = scratch(`rv-f7-untouched-${label}`);
+      child('key', H.env); child('start', H.env); child('decide', H.env);
+      const snap = eraSnap(H);
+      child('start', H.env, { OLDER_SRC: src }); child('decide', H.env, { OLDER_SRC: src });
+      const r = ttyAt(src, H.env, 'reset owner state\n', 'owner-state', 'reset');
+      child('start', H.env, { OLDER_SRC: src }); child('decide', H.env, { OLDER_SRC: src });
+      const reset = readLines(H.L).find((e) => e.kind === 'owner_state_reset');
+      check(`review F7: ${label} (starts, decisions, its \`owner-state reset\`) leaves ledger.era.json and both era files outside the state folder byte-identical`, eraFiles(H).length === 3 && r.status === 0 && reset && eraSnap(H) === snap, { n: eraFiles(H).length, rc: r.status, err: (r.stderr || '').slice(-300), reset: Boolean(reset) });
     }
   } else console.log('- review R3b: skipped (set LEEWAY_TEST_OLDER_111, _110 or _191)');
 }

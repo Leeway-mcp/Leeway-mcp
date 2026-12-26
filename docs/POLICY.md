@@ -306,7 +306,7 @@ To let value reach only listed addresses, there are two ways:
   that records anything), while the switch was on, warn too, by ledger entry range (an older firewall proxy, which
   records nothing in the owner state, included); `acknowledge-older` signs those ranges too. 1.11 enforces the switch
   but writes no marker, so a 1.11 run after 1.12 shows there as well: review and acknowledge those entries. With an
-  owner key, only that acknowledgement, or an owner-state reset you accept while the owner key anchored after it
+  owner key, only that acknowledgement, or an owner-state reset of 1.12 or later that you accept while the owner key anchored after it
   is confirmed (not on probation), clears the ranges; confirming a change does not (without an owner key, a change confirmed in the Telegram
   owner chat clears the ranges that ended before the start that held it). What the marker does not prove (a rewrite of
   the ledger together with the head copies outside the state folder, with no Telegram pin naming a later entry):

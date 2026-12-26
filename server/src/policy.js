@@ -25,7 +25,7 @@ import { sessionLeftText } from './sessiontext.js';
 import { lookalikeIndex, findLookalike, normAddress, showDiff, lookalikeCharsError, familyOf, normId, ADDRESS_FAMILIES, LOOKALIKE_PREFIX, LOOKALIKE_SUFFIX, LOOKALIKE_MIN_CHARS } from './lookalike-core.js';
 import { loaded as configLoaded } from './configfile.js';
 import { otelEvalStart, otelNoteEvaluation, otelNoteLedger } from './otel.js';
-import { readAnchors, writeHwm, writeEraCopies, anchorFiles, writeStopCopies, readStopCopies, stopCopyFiles } from './anchorstore.js';
+import { readAnchors, writeHwm, writeEraCopies, readEraCopies, writeEraFiles, anchorFiles, writeStopCopies, readStopCopies, stopCopyFiles } from './anchorstore.js';
 import { forEachLedgerLine } from './ledgerscan.js';
 import { entryHash, badAmount, canonicalLine, MAX_LINE, overlong } from './ledgerhash.js';
 import { createVerifier, PARALLEL_MIN_BYTES } from './ledgerverify.js';
@@ -1596,24 +1596,32 @@ const isoOrNull = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{
 // and in the copies outside the state folder (anchorstore.js), written by the first start of this version that records
 // anything (ensureLedgerMarker). An unmarked decision entry after it counts even when no marked entry follows yet, so a
 // line left unended at that start, cut off later, does not keep the era from starting. The lowest value found counts (a
-// lower one only makes more entries warn); older versions rewrite ledger.head.json without it, the copies keep it.
+// lower one only makes more entries warn). Older versions rewrite ledger.head.json without it, and their owner-state reset
+// rewrites the copies without it (review V1 F7): so it is also written once to files of its own that no older version
+// writes, rewrites or deletes, ledger.era.json in the state folder and era-<id>.json next to each copy (anchorstore.js),
+// and the reader takes the lowest value of all five.
 const sinceOk = (x) => (Number.isSafeInteger(x) && x >= 0 ? x : null);
 const minOf = (...xs) => { const v = xs.map(sinceOk).filter((x) => x != null); return v.length ? Math.min(...v) : null; };
 function readEra() {
-  let a = null, h = null;
+  let a = null, h = null, s = null, x = null;
   try { h = readMark()?.lwSince; } catch { h = null; }
-  if (HWM_ON) { try { a = readAnchors(logFile).lwSince; } catch { a = null; } }
-  return minOf(h, a);
+  s = readEraFile();
+  if (HWM_ON) { try { a = readAnchors(logFile).lwSince; } catch { a = null; } try { x = readEraCopies(logFile); } catch { x = null; } }
+  return minOf(h, a, s, x);
 }
 // One verified ledger entry, for the marker: the first marked entry (the era), the runs of decision entries without the
 // marker after it or after the recorded era (each {from, to, n, spends, usd, firstAt, lastAt}; a marked entry ends a run),
-// and the owner-state resets
+// and the owner-state resets. An owner_state_reset without the marker after the era start (an older version's `owner-state
+// reset`, review V1 F7) is no reset here: it ends nothing and clears no run, and counts in a run like a decision entry
 function noteMark(c, e, verified = true) {
   const m = c.mk;
   if (!Number.isSafeInteger(e.seq)) return;
-  if (verified && e.kind === 'owner_state_reset') { m.resets.push(e.seq); if (m.resets.length > 64) m.resets.shift(); }
-  if (e[LEDGER_MARK] === 1) { if (verified) { if (m.first == null) m.first = e.seq; m.open = false; } return; }
-  if (!isDecisionEntry(e) || (m.first == null && !(m.since != null && e.seq > m.since))) return;
+  const reset = e.kind === 'owner_state_reset';
+  const noteReset = () => { if (verified) { m.resets.push(e.seq); if (m.resets.length > 64) m.resets.shift(); } };
+  if (e[LEDGER_MARK] === 1) { if (verified) { if (reset) noteReset(); if (m.first == null) m.first = e.seq; m.open = false; } return; }
+  const inEra = m.first != null || (m.since != null && e.seq > m.since);
+  if (reset && !inEra) { noteReset(); return; }
+  if (!inEra || !(reset || isDecisionEntry(e))) return;
   let r = m.open || m.runs.length >= MARK_RUNS_MAX ? m.runs.at(-1) : null;
   if (!r) { r = { from: e.seq, to: e.seq, n: 0, spends: 0, usd: 0, firstAt: isoOrNull(e.at), lastAt: null }; m.runs.push(r); }
   r.to = e.seq; r.n++; r.lastAt = isoOrNull(e.at) ?? r.lastAt;
@@ -1633,12 +1641,14 @@ export function ledgerMarkState() {
   return { first: c.mk.first, since: c.mk.since, runs: c.mk.runs.map((r) => ({ ...r })), resets: [...c.mk.resets], chainOk: c.chainOk };
 }
 // Records the marker's era (lwSince) in ledger.head.json and the copies outside the state folder, when they do not have
-// it or have a later one; best effort (the other place, and the marked entries themselves, remain)
+// it or have a later one, and in the era files (ledger.era.json, era-<id>.json) when they have none yet; best effort (the
+// other places, and the marked entries themselves, remain)
 function recordEra(since, c) {
   if (sinceOk(since) == null) return;
   c.mk.since = minOf(c.mk.since, since);
   try { const m = readMark(); if (m && !(sinceOk(m.lwSince) != null && m.lwSince <= since)) writeMark({ ...m, lwSince: since }, m); } catch { /* best effort */ }
-  if (HWM_ON) { try { writeEraCopies(logFile, since); } catch { /* best effort */ } }
+  writeEraFile(since);
+  if (HWM_ON) { try { writeEraCopies(logFile, since); } catch { /* best effort */ } try { writeEraFiles(logFile, since); } catch { /* best effort */ } }
 }
 /**
  * A start of this version on a ledger with entries and no marked entry yet (an upgrade: the start may write nothing else)
@@ -1757,6 +1767,20 @@ function appendEntry(body) {
   return entry;
 }
 const headFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.head.json');
+// ledger.era.json (review V1 F7): the marker's era (lwSince) in a file of its own, which no older version writes, rewrites
+// or deletes. Written once (a file that holds a well-formed value is never changed), only into a state folder that exists
+const eraFile = path.join(path.dirname(logFile), path.basename(logFile, path.extname(logFile)) + '.era.json');
+function readEraFile() {
+  try { return sinceOk(JSON.parse(fs.readFileSync(eraFile, 'utf8'))?.lwSince); } catch { return null; }
+}
+function writeEraFile(since) {
+  if (sinceOk(since) == null || readEraFile() != null) return;
+  const tmp = `${eraFile}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ v: 1, lwSince: since, at: new Date().toISOString() }));
+    renameRetry(tmp, eraFile);
+  } catch { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } }
+}
 // ledger.head.json is replaced in one step (a temp file renamed over it): a reader never sees it missing or half written
 let markWarned = false;
 // a rename that Windows refuses for a moment (a reader holds the marker open): retried, as approvals.js does. The set was
