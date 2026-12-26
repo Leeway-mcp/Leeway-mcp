@@ -48,6 +48,18 @@
 //                         given but cannot be compared (no valid network)
 // Facts, not judgements: an observed pay-to is not a verified one, and an observed price range is not a fair price.
 //
+// What counts as an observed pay-to (1.11): only options under a scheme Leeway pays (PAY_TO_SCHEMES: exact, upto), and
+// never an address no one can spend from (isBurnPayTo: the zero address, the EVM precompiles, 0x…dEaD, Solana's system
+// program and incinerator). An option under another scheme (a merchant's own, e.g. "flopx-transfer") or one paying a
+// burn address says nothing about where a paid option's money goes, so it never makes pay_to_matches,
+// pay_to_seen_for_endpoint, pay_to_seen_for_host or the host's current pay-to true. A live pay-to that is a burn address
+// matches nothing (false, or unknown when nothing else is observed), has no age_days or payers_24h (unknown: a burn
+// address has a long, busy history that says nothing about a payee), and the tools and the approval line name it
+// (display.pay_to_is_burn). A live option under another scheme has unknown pay-to facts. The index builder (build.mjs)
+// records pay_to_seen the same way; an older index is filtered here when it is read: its pay_to_seen entries carry no
+// scheme, so an entry is left out when it is a burn address, or when the endpoint's current options name that
+// (network, pay-to) only under schemes Leeway does not pay.
+//
 // Merchant statements (preview, method 2.2.0; docs/specs/merchant-statement-v1.md): a seller signs its pay-to addresses
 // and maximum prices per endpoint and serves them at /.well-known/leeway-merchant.json; the probe carries a valid
 // document in the index (merchants[<origin>]). This server verifies it again when it loads the index (signature, key
@@ -211,6 +223,61 @@ const canonAsset = (v) => (typeof v === 'string' && /^[A-Za-z0-9:_.-]{1,100}$/.t
  * valid.
  */
 export const payToId = (network, payTo) => { const n = canonNetwork(network), a = canonPayTo(payTo); return n && a ? `${n}|${a}` : null; };
+/**
+ * The x402 schemes whose options count as pay-to observations: the schemes Leeway pays (execute.js PAID_SCHEMES; a
+ * checked copy, test/x402-payto-burn.js). Matched exactly, as execute.js does: "Exact" is not "exact".
+ */
+export const PAY_TO_SCHEMES = Object.freeze(['exact', 'upto']);
+const paidScheme = (s) => PAY_TO_SCHEMES.includes(s);
+// Addresses no one can spend from. EVM (compared in lower case): the zero address, the precompiles 0x01-0x11 and 0x100,
+// and 0x…dEaD: the same set as onchain.js NOT_A_PAYEE (a transfer there is a burn, never a payment). 0x…0001 is the
+// ecrecover precompile on every EVM chain: no key, no code that can move a token, and a common burn sink, so it is in.
+// Solana: the system program id (the all-zero key) and the incinerator. community/x402-index/lib.mjs keeps a checked copy.
+export const BURN_PAY_TO_SOLANA = Object.freeze(['11111111111111111111111111111111', '1nc1nerator11111111111111111111111111111111']);
+/** True when `payTo` is an address no one can spend from (a burn or zero address); false for anything else. */
+export const isBurnPayTo = (payTo) => {
+  if (typeof payTo !== 'string') return false;
+  if (BURN_PAY_TO_SOLANA.includes(payTo)) return true;
+  if (!/^0x[0-9a-f]{40}$/i.test(payTo)) return false;
+  const h = payTo.slice(2).toLowerCase();
+  if (h === '000000000000000000000000000000000000dead') return true;
+  if (!h.startsWith('0'.repeat(36))) return false;
+  const n = parseInt(h.slice(36), 16);
+  return n <= 0x11 || n === 0x100;
+};
+/**
+ * What a burn or zero address is, for a refusal ("the zero address", "the burn address 0x…dEaD", "the precompile
+ * address 0x…0001", "the Solana system program address", "the Solana incinerator address"), or null when `payTo` is not
+ * one (isBurnPayTo). Fixed text: the address shown is one of the fixed set, never other input.
+ */
+export const burnPayToName = (payTo) => {
+  if (!isBurnPayTo(payTo)) return null;
+  if (payTo === BURN_PAY_TO_SOLANA[0]) return 'the Solana system program address';
+  if (payTo === BURN_PAY_TO_SOLANA[1]) return 'the Solana incinerator address';
+  const h = payTo.slice(2).toLowerCase();
+  if (/^0{40}$/.test(h)) return 'the zero address';
+  if (h.endsWith('dead')) return 'the burn address 0x000000000000000000000000000000000000dEaD';
+  return `the precompile address 0x${h}`;
+};
+/** The refusal suffix shared by x402 and MPP: what a burn pay-to means and what to do. */
+export const BURN_PAY_TO_HINT = 'no one can spend from it, so a payment there is lost. Ask the merchant for the address it is actually paid at; no approval, grant or limit can allow this';
+/**
+ * The observed pay-tos of one endpoint: its current options under a scheme Leeway pays, and its pay_to_seen entries (no
+ * scheme: see above), never a burn address. `accepts` and `seen` as the index has them (already capped by the caller).
+ * @returns {{current: string[], history: string[], any: boolean}} (network, pay-to) ids; `any`: at least one such
+ * observation, with or without a valid network (it counts for the change time, but only one with a network can match)
+ */
+export function observedPayTo(accepts, seen) {
+  const opts = (Array.isArray(accepts) ? accepts : []).filter((o) => o && typeof o === 'object');
+  const paidOpts = opts.filter((o) => paidScheme(o.scheme) && !isBurnPayTo(o.pay_to));
+  const current = paidOpts.map((o) => payToId(o.network, o.pay_to)).filter(Boolean);
+  const paid = new Set(current);
+  // a (network, pay-to) the endpoint advertises now, but only under schemes Leeway does not pay
+  const unpaidOnly = new Set(opts.filter((o) => !paidScheme(o.scheme)).map((o) => payToId(o.network, o.pay_to)).filter((id) => id && !paid.has(id)));
+  const kept = (Array.isArray(seen) ? seen : []).filter((x) => x && typeof x === 'object' && !isBurnPayTo(x.pay_to) && !unpaidOnly.has(payToId(x.network, x.pay_to)));
+  const history = kept.map((x) => payToId(x.network, x.pay_to)).filter(Boolean);
+  return { current, history, any: [...paidOpts, ...kept].some((x) => canonPayTo(x.pay_to)) };
+}
 const DIGITS = /^\d{1,78}$/;
 const MAX_PCT = 1_000_000;
 
@@ -298,12 +365,12 @@ export function parseIndex(text, { now = Date.now() } = {}) {
     if (!o) continue;
     const h = byHost.get(o) ?? { payTo: new Set(), current: new Set(), changedAt: null, firstAt: null, lastSeenAt: null, changeUnknown: false, observed: false, endpoints: 0 };
     h.endpoints++;
-    const obsAll = [...(Array.isArray(e.pay_to_seen) ? e.pay_to_seen.slice(0, 50) : []), ...(Array.isArray(e.accepts) ? e.accepts.slice(0, 20) : [])].filter((x) => x && typeof x === 'object');
-    // every observed pay-to counts as an observation (for the change time); only one with a valid network can match
-    const seen = obsAll.map((x) => canonPayTo(x.pay_to)).filter(Boolean);
-    for (const id of obsAll.map((x) => payToId(x.network, x.pay_to)).filter(Boolean)) if (h.payTo.size < 1000) h.payTo.add(id);
-    for (const x of Array.isArray(e.accepts) ? e.accepts.slice(0, 20) : []) { const id = payToId(x?.network, x?.pay_to); if (id && h.current.size < 1000) h.current.add(id); }
-    if (seen.length) {
+    // observed pay-tos: options under a scheme Leeway pays, never a burn address (observedPayTo). Every one counts as an
+    // observation (for the change time); only one with a valid network can match
+    const ob = observedPayTo(Array.isArray(e.accepts) ? e.accepts.slice(0, 20) : [], Array.isArray(e.pay_to_seen) ? e.pay_to_seen.slice(0, 50) : []);
+    for (const id of [...ob.history, ...ob.current]) if (h.payTo.size < 1000) h.payTo.add(id);
+    for (const id of ob.current) if (h.current.size < 1000) h.current.add(id);
+    if (ob.any) {
       h.observed = true;
       const c = e.pay_to_last_changed_at;
       const timeOk = (v) => isoOk(v) && Date.parse(v) <= now + FUTURE_MS;
@@ -580,7 +647,7 @@ function endpointView(ep, facts) {
 export function factsFor(idx, { url, payTo = null, network = null, amount = null, asset = null, scheme = null, now = Date.now() } = {}) {
   const code = idx.status !== 'ok' ? (Object.hasOwn(INDEX_ERRORS, idx.error_code ?? '') ? idx.error_code : 'error') : null;
   const base = { source: cleanText(idx.source ?? '', 300) || null, status: idx.status, ...(idx.generated_at && { generated_at: idx.generated_at }), ...(idx.method_version && { method_version: idx.method_version }), ...(idx.signed && { signed: true }), ...(code && { error_code: code, error: cleanText(idx.error ?? errorText(code), 200) }) };
-  if (idx.status !== 'ok') return { policy: unknownFacts(idx.status, code), display: { ...base, listed: null, note: NOTE } };
+  if (idx.status !== 'ok') return { policy: unknownFacts(idx.status, code), display: { ...base, ...(isBurnPayTo(payTo) && { pay_to_is_burn: true }), listed: null, note: NOTE } };
   // stale: an older index served again (rollback), an unreadable rollback record, or older than 8 days
   const staleCode = ['rollback', 'rollback_state'].includes(idx.stale_code) ? idx.stale_code : now - Date.parse(idx.generated_at) > STALE_MS ? 'too_old' : null;
   const stale = Boolean(staleCode);
@@ -588,12 +655,17 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
   const near = ep ? null : idx.byPath.get(pathKey(url)) ?? null;
   const live = typeof payTo === 'string' ? payTo.toLowerCase() : null;
   const onBase = network != null && BASE_NETWORKS.includes(String(network).toLowerCase());
-  const p = live && ADDR_RE.test(live) && onBase ? idx.payTo.get(`base:${live}`) ?? null : null;
-  // pay-to facts compare (network, pay-to): the live option's network and the observation's must be the same chain
-  const liveId = payToId(network, payTo);
-  const advertised = ep && Array.isArray(ep.accepts) ? ep.accepts.slice(0, 20).map((o) => payToId(o?.network, o?.pay_to)).filter(Boolean) : [];
-  // this exact endpoint's observations (method 2.1.0 pay_to_seen, and its current accepts)
-  const epSeen = ep ? new Set([...advertised, ...(Array.isArray(ep.pay_to_seen) ? ep.pay_to_seen.slice(0, 50).map((x) => payToId(x?.network, x?.pay_to)).filter(Boolean) : [])]) : null;
+  // a burn or zero address: no chain facts (its long, busy history says nothing about a payee)
+  const burn = isBurnPayTo(payTo);
+  const p = live && ADDR_RE.test(live) && onBase && !burn ? idx.payTo.get(`base:${live}`) ?? null : null;
+  // pay-to facts compare (network, pay-to): the live option's network and the observation's must be the same chain. A
+  // live option under a scheme Leeway does not pay is not compared (unknown); policy_explain gives no scheme
+  const liveId = scheme != null && !paidScheme(scheme) ? null : payToId(network, payTo);
+  // this exact endpoint's observations: its current options and (method 2.1.0) pay_to_seen, under a scheme Leeway pays
+  // and never a burn address (observedPayTo)
+  const ob = ep ? observedPayTo(Array.isArray(ep.accepts) ? ep.accepts.slice(0, 20) : [], Array.isArray(ep.pay_to_seen) ? ep.pay_to_seen.slice(0, 50) : []) : null;
+  const advertised = ob ? ob.current : [];
+  const epSeen = ob ? new Set([...advertised, ...ob.history]) : null;
   let age = null, lower = null;
   if (p) {
     const first = isoOk(p.first_seen_at), older = isoOk(p.older_than_at);
@@ -647,6 +719,8 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
   const policy = stale ? unknownFacts('stale', staleCode) : { status: 'ok', ...facts };
   const display = {
     ...base, ...(stale && { status: 'stale', error_code: staleCode, stale_note: STALE_NOTES[staleCode] }), ...(staleCode === 'rollback' && idx.newest_accepted_at && { newest_accepted_at: idx.newest_accepted_at }),
+    // display only, not a policy fact: it is a property of the address, known without any index
+    ...(burn && { pay_to_is_burn: true }),
     listed: facts.listed,
     ...(ep && { endpoint: endpointView(ep, facts) }),
     ...(near && { path_match: { ...endpointView(near, null), note: 'another URL on the same path (a different query): shown for information only; the policy treats this URL as not listed' } }),
@@ -675,10 +749,12 @@ const MS_REASONS = ['endpoint not in merchant statement', 'pay_to not in merchan
 export function factsLine(display) {
   if (!display) return '';
   const st = ['ok', 'stale', 'unavailable', 'invalid', 'unverified'].includes(display.status) ? display.status : 'unknown';
-  if (st !== 'ok' && st !== 'stale') return `x402 index: ${st} (facts unknown)`;
+  // a burn or zero pay-to is named whatever the index says: it is a property of the address
+  const burnTail = display.pay_to_is_burn === true ? '; pay-to is a burn or zero address' : '';
+  if (st !== 'ok' && st !== 'stale') return `x402 index: ${st} (facts unknown)${burnTail}`;
   // an older index served again (or an unreadable rollback record): its facts are what an older index said, so none is
   // shown to the owner
-  if (st === 'stale' && ['rollback', 'rollback_state'].includes(display.error_code)) return 'x402 index: rolled back (facts unknown)';
+  if (st === 'stale' && ['rollback', 'rollback_state'].includes(display.error_code)) return `x402 index: rolled back (facts unknown)${burnTail}`;
   const p = display.pay_to;
   const h = display.host;
   // "unchanged" is never said next to a live pay-to the index does not currently observe on the host. The value is measured
@@ -701,9 +777,12 @@ export function factsLine(display) {
       : ms.status === 'valid' ? null : `merchant statement: ${['none', 'invalid', 'unavailable'].includes(ms.status) ? ms.status : 'unknown'}`;
   const msGood = ms?.status === 'valid' ? (ms.pay_to_in_statement === true && ms.price_within_statement === true ? 'pay-to and price within the merchant statement' : 'merchant statement valid, live option not comparable') : null;
   const payTo = p ? `pay-to ${p.age_days != null ? `${p.age_is_lower_bound ? 'at least ' : ''}${p.age_days} d old` : 'age unknown'}${p.payers_24h != null ? `, ${p.payers_24h} payer(s) in 24h` : ''}` : 'pay-to not in the index';
-  if (!display.listed) return `x402 index${staleTag}: endpoint not listed${display.path_match ? ' (another query on the same path is)' : ''}; ${[msBad, change, hostUnseen, msGood, payTo].filter(Boolean).join('; ')}`;
+  // a burn or zero pay-to comes first: what is paid there is lost
+  const burnBit = display.pay_to_is_burn === true ? 'pay-to is a burn or zero address' : null;
+  if (!display.listed) return `x402 index${staleTag}: endpoint not listed${display.path_match ? ' (another query on the same path is)' : ''}; ${[burnBit, msBad, change, hostUnseen, msGood, payTo].filter(Boolean).join('; ')}`;
   const e = display.endpoint;
   const deciding = [
+    burnBit,
     msBad,
     e.pay_to_seen_for_endpoint === false ? 'pay-to not seen on this endpoint' : null,
     priceBit,
@@ -730,6 +809,6 @@ export async function x402IndexFacts({ url, payTo = null, network = null, amount
     if (idx.status === 'off') return null;
     return factsFor(idx, { url, payTo, network, amount, asset, scheme, now });
   } catch {
-    return factsFor({ status: 'unavailable', error_code: 'error' }, { url });
+    return factsFor({ status: 'unavailable', error_code: 'error' }, { url, payTo });
   }
 }

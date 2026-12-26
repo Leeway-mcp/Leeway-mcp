@@ -92,6 +92,27 @@ export const canonNetwork = (v) => {
   return Object.hasOwn(NETWORK_ALIASES, l) ? NETWORK_ALIASES[l] : /^eip155:\d+$/.test(l) ? l : v;
 };
 
+/* ---------- what counts as an observed pay-to ----------
+ * Only options under a scheme Leeway pays, and never an address no one can spend from. The same rules as
+ * server/src/x402index.js PAY_TO_SCHEMES and isBurnPayTo (server/test/x402-payto-burn.js checks this copy). An option under
+ * a merchant's own scheme, or one paying a burn address, says nothing about where a paid option's money goes: it stays
+ * in `accepts` and `prices` (what was advertised) but is not recorded in pay_to_seen and gets no chain facts.
+ */
+export const PAY_TO_SCHEMES = Object.freeze(['exact', 'upto']);
+export const isPaidScheme = (s) => PAY_TO_SCHEMES.includes(s);
+export const BURN_PAY_TO_SOLANA = Object.freeze(['11111111111111111111111111111111', '1nc1nerator11111111111111111111111111111111']);
+/** The zero address, the EVM precompiles 0x01-0x11 and 0x100, 0x…dEaD, Solana's system program and incinerator. */
+export const isBurnPayTo = (v) => {
+  if (typeof v !== 'string') return false;
+  if (BURN_PAY_TO_SOLANA.includes(v)) return true;
+  if (!/^0x[0-9a-f]{40}$/i.test(v)) return false;
+  const h = v.slice(2).toLowerCase();
+  if (h === '000000000000000000000000000000000000dead') return true;
+  if (!h.startsWith('0'.repeat(36))) return false;
+  const n = parseInt(h.slice(36), 16);
+  return n <= 0x11 || n === 0x100;
+};
+
 /* ---------- removals ----------
  * exclude.json: endpoints removed on request (README.md, "Corrections and takedown"). A host removes every endpoint
  * on it and on its subdomains; a URL removes that endpoint and every endpoint below its path (same origin).

@@ -810,7 +810,7 @@ section('builder (build.mjs) observations, offline');
   const up = B.build({ crawlDoc: crawl, probeDoc: probe(t3, { payTo: OTHER, amount: '9000' }), prevIndex: legacy, now: new Date(Date.parse(t3)), exclude: { hosts: [], urls: [] } }).endpoints[0];
   check('a 2.0.0 index upgrades: the previous accepts seed the observations, the history gives the change time', up.prices[0].min === '9000' && up.prices[0].max === '12000' && up.pay_to_seen.length === 2 && up.pay_to_last_changed_at === t3 && up.first_seen_at === t1, JSON.stringify(up).slice(0, 600));
   // RT-X402IDX P3-6: the builder compares networks with the server's table: a v1 name and its CAIP-2 id are one observation
-  const merged = B.mergePayTo(null, [{ network: 'base', pay_to: PAY_TO }, { network: 'eip155:8453', pay_to: PAY_TO.toUpperCase().replace('0X', '0x') }], t1);
+  const merged = B.mergePayTo(null, [{ scheme: 'exact', network: 'base', pay_to: PAY_TO }, { scheme: 'exact', network: 'eip155:8453', pay_to: PAY_TO.toUpperCase().replace('0X', '0x') }], t1);
   const mergedP = B.mergePrices(null, [{ scheme: 'exact', network: 'base', asset: USDC_SEPOLIA, amount: '5' }, { scheme: 'exact', network: 'eip155:8453', asset: USDC_SEPOLIA, amount: '7' }], t1);
   check('builder: "base" and "eip155:8453" are one pay-to observation and one price range', merged.length === 1 && mergedP.length === 1 && mergedP[0].min === '5' && mergedP[0].max === '7', JSON.stringify({ merged, mergedP }));
   const csv = B.toCsv(d3).split('\n');

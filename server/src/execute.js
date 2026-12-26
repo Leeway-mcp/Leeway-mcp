@@ -19,7 +19,7 @@ import { passRevokeOnce } from './stopguard.js';
 import { record, markSent, recordEvent, spendStop, stopReason, STOP_REVOKE_MAX_USD, takeStopRevoke, GUARD_CLASSES, reserveSpend, reserveAgain, releaseClaim, openReservation, reservationTtlMs, RESERVATION_MIN_MS, ownerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive, UNPRICED_REASON } from './policy.js';
 import { CHAINS, X402_USDC, pinSymbol, pinSchemes, pinVersions, rpc as chainRpc } from './data.js';
 import { readAllowance } from './allowances.js';
-import { x402IndexFacts, factsLine, unknownFacts, indexSetting } from './x402index.js';
+import { x402IndexFacts, factsLine, unknownFacts, indexSetting, burnPayToName, BURN_PAY_TO_HINT } from './x402index.js';
 import { X402_NETWORKS, x402AssetsText } from './x402-networks.js';
 import { isGatewayOption, gatewayOptionProblem, gatewayValiditySeconds, gatewayRequiredValidity, gatewayDomain, gatewayWalletOf, GATEWAY_WALLET_ABI, TRANSFER_WITH_AUTHORIZATION_TYPES } from './circle.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, touchedOnlyTokenList, knownToken } from './contracts.js';
@@ -1024,9 +1024,12 @@ function optionProblem(o, version) {
   if (version == null) return 'the 402 names an x402Version that is not the number 1 or 2 (a string "2" is not version 2): no option of it is paid, nothing was signed';
   // a pay_to that is not a valid address (wrong length, bad EIP-55 checksum) can never be paid
   if (!isAddress(String(o.payTo ?? ''))) return `the merchant's pay_to address is not a valid address (wrong length or bad checksum): ${merchantText(String(o.payTo), 64)}`;
-  // a pay_to that is never a merchant (on every pinned asset and rail): the zero address, or the token contract itself.
-  // Refused outright, so no micro-allowance, grant, session or mandate can cover it (the payer itself: payX402)
-  if (lc(o.payTo) === ZERO_ADDRESS) return 'the merchant\'s pay_to is the zero address: never paid, nothing was signed';
+  // a pay_to that is never a merchant (on every pinned asset and rail): an address no one can spend from (the zero
+  // address, the precompiles 0x01-0x11 and 0x100, 0x…dEaD: x402index.js isBurnPayTo, the set onchain.js NOT_A_PAYEE
+  // uses), or the token contract itself. Refused outright, with or without an x402 index, so no micro-allowance, grant,
+  // session or mandate can cover it (the payer itself: payX402)
+  const burn = burnPayToName(o.payTo);
+  if (burn) return `the merchant's pay_to is ${burn}: never paid, nothing was signed (${BURN_PAY_TO_HINT})`;
   if (lc(o.payTo) === pin.address) return `the merchant's pay_to is the ${pinSymbol(pin)} token contract itself: never paid, nothing was signed`;
   // an amount with leading zeros ("08623", review P4-3): Leeway would sign 8623 and echo "08623" in `accepted`, which a
   // strict merchant rejects either way (the signed value differs from its string; a rewritten echo differs from what it
