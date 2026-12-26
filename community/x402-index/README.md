@@ -243,7 +243,7 @@ the next so they outlive the 60-day history; an index built before 2.1.0 is seed
 |---|---|
 | `first_seen_at`, `last_seen_at` | first and latest probe that read the endpoint's payment requirements |
 | `prices[]` | per scheme, network and asset: the lowest (`min`) and highest (`max`) advertised amount observed, atomic units, with first and last observation (at most 20) |
-| `pay_to_seen[]` | every network and pay-to advertised, with first and last observation (at most 20) |
+| `pay_to_seen[]` | every network and pay-to advertised under a scheme Leeway pays (`exact`, `upto`), with first and last observation (at most 20). Never a burn or zero address (`lib.mjs` `isBurnPayTo`: the zero address, the EVM precompiles, `0x…dEaD`, the Solana system program and incinerator); such an address also gets no chain facts in `pay_to{}`. An entry carried from an older build is dropped when it is one, or when the current options name it only under other schemes ([details](../../docs/X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)) |
 | `pay_to_last_changed_at` | the probe at which the advertised pay-to set last changed (`null`: no change observed; absent: no pay-to observed) |
 | `tls` | the latest probe's TLS protocol and certificate, when that certificate was first seen and when it last changed |
 

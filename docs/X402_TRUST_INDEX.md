@@ -30,7 +30,7 @@ fields and adds:
 | `url`, `key` | The endpoint key: scheme, host (lower case, no default port), path and query, without fragment, credentials or secret-looking query parameters |
 | `first_seen_at`, `last_seen_at` | First and latest probe that read the endpoint's payment requirements (a readable 402) |
 | `prices[]` | Per scheme, network and asset: `min` and `max`, the lowest and highest amount advertised in any readable 402 the probes saw, in the asset's atomic units, with `first_seen_at` and `last_seen_at`. Observed prices, not what a payment is charged. At most 20, the most recently seen kept |
-| `pay_to_seen[]` | Every `network` and `pay_to` the endpoint advertised in a readable 402, with first and last observation. At most 20 |
+| `pay_to_seen[]` | Every `network` and `pay_to` the endpoint advertised in a readable 402 under a scheme Leeway pays (`exact`, `upto`), with first and last observation. Never a burn or zero address ([what counts as an observed pay-to](#what-counts-as-an-observed-pay-to)). At most 20 |
 | `pay_to_last_changed_at` | The probe at which the advertised pay-to set last differed from the previous readable 402. `null`: no change observed. Absent: no pay-to observed |
 | `tls` | The latest probe's TLS `protocol`, the leaf certificate's `cert_sha256`, `issuer` (organisation), `not_before`, `not_after`, when that certificate was first seen (`cert_first_seen_at`) and when the certificate last changed (`cert_changed_at`). Facts about one connection, not a judgement: the probe already refuses a certificate Node.js does not trust |
 | `sources`, top-level `sources[]` | Which public discovery lists named the endpoint, and each source's terms as read (source notes) |
@@ -83,6 +83,34 @@ address observed on one chain says nothing about the same address on another. Th
 derived from the server's chain list (`server/src/x402-networks.js`); the index builder uses a checked copy of it. Addresses: EVM
 hex compared case-insensitively, other ids (base58) exactly. An observation without a valid network never matches, and
 a live option without one leaves these facts unknown.
+
+### What counts as an observed pay-to
+
+Since 1.11, only an option under a scheme Leeway pays (`exact` or `upto`, matched exactly as Leeway pays them: `Exact`
+is another scheme) is a pay-to observation, and a burn or zero address never is. A merchant's own scheme (any other name)
+or an option that pays a burn address says nothing about where a paid option's money goes, so it
+never makes `pay_to_matches`, `pay_to_seen_for_endpoint` or `pay_to_seen_for_host` true, and it is not one of the
+origin's current pay-tos for `pay_to_changed_days`. The burn and zero addresses are the EVM zero address, the
+precompiles `0x…0001` to `0x…0011` and `0x…0100` (`0x…0001` is `ecrecover`: no key, no code that can move a token, and a
+common burn sink), `0x000000000000000000000000000000000000dEaD`, and on Solana the system program id
+(`11111111111111111111111111111111`) and the incinerator (`1nc1nerator11111111111111111111111111111111`): the same EVM
+set the transaction firewall treats as no one's account.
+
+- A live pay-to that is a burn address matches nothing: these facts are `false` (or unknown when the endpoint observed
+  no other pay-to), `pay_to_changed_days` is `0`, and `age_days` and `payers_24h` are unknown, because a burn address's
+  long, busy history says nothing about a payee. The tools show `pay_to_is_burn: true` next to the facts and the
+  approval line starts with "pay-to is a burn or zero address", also when the index cannot answer. It is not a policy
+  fact: it is a property of the address that needs no index, and as an `x402_index` fact it would be unknown whenever
+  the index is unavailable, so a deny rule on it would refuse every payment then. The facts above already make the
+  example rules and the policy templates park or refuse such a payment.
+- A live option under a scheme Leeway does not pay leaves the pay-to facts unknown. (`x402_pay` refuses such a scheme
+  before it pays.)
+- The index builder records `pay_to_seen` the same way and reads no chain facts for a burn address. An index built
+  before this rule is filtered when it is read: its `pay_to_seen` entries carry no scheme, so an entry is left out when
+  it is a burn address, or when the endpoint's current options name that network and pay-to only under schemes Leeway
+  does not pay. The next build drops the same entries. An older entry for a pay-to that no current option names still
+  counts: its scheme was not recorded.
+- The options themselves stay in `accepts` and `prices`: they are what the endpoint advertised.
 
 The three example rules:
 

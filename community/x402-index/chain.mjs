@@ -26,7 +26,7 @@
 // Usage: node community/x402-index/chain.mjs [--rpc https://base-rpc.publicnode.com] [--max-calls 1500]
 //                                           [--probe work/probe.json] [--index site/x402-index/index.json] [--out work/chain.json]
 import path from 'node:path';
-import { args, readJson, writeJson, isMain, sleep, lc, isAddress, isBaseNetwork, padTopic, topicAddress, BASE, TRANSFER_TOPIC, WORK_DIR, SITE_DIR, UA, METHOD_VERSION } from './lib.mjs';
+import { args, readJson, writeJson, isMain, sleep, lc, isAddress, isBurnPayTo, isBaseNetwork, padTopic, topicAddress, BASE, TRANSFER_TOPIC, WORK_DIR, SITE_DIR, UA, METHOD_VERSION } from './lib.mjs';
 
 export const DEFAULTS = {
   maxCalls: 1500, perAddressCalls: 30, chunk: 50_000, minChunk: 1000, minIntervalMs: 250,
@@ -121,10 +121,10 @@ export async function blockAtTime(tsOf, target, { latest, latestTs, rate, iter =
 
 const blockOf = (l) => parseInt(l.blockNumber, 16);
 
-/** Distinct Base pay-to addresses advertised by probed endpoints, in probe order. */
+/** Distinct Base pay-to addresses advertised by probed endpoints, in probe order. A burn or zero address is not read. */
 export function basePayTos(probeDoc) {
   const out = [];
-  for (const r of probeDoc?.results ?? []) for (const o of r.accepts ?? []) if (isBaseNetwork(o.network) && isAddress(o.pay_to) && !out.includes(lc(o.pay_to))) out.push(lc(o.pay_to));
+  for (const r of probeDoc?.results ?? []) for (const o of r.accepts ?? []) if (isBaseNetwork(o.network) && isAddress(o.pay_to) && !isBurnPayTo(o.pay_to) && !out.includes(lc(o.pay_to))) out.push(lc(o.pay_to));
   return out;
 }
 

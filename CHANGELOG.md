@@ -61,6 +61,11 @@ It limits the blast radius of a bad or hijacked trading agent: it does not prote
 - Tested against local stand-ins of the x402 SDKs written from their published code, not the SDKs themselves; a run against the real `@x402/*` packages and a real seller on a testnet is still to do
 - x402 only (no MPP on this path); Leeway's own request carries no body and none of the client's headers, so a merchant that prices only with them is refused
 
+#### x402 Endpoint Facts: a burn address is never a known pay-to
+
+**Changed**
+- **Only options under a scheme Leeway pays count as observed pay-tos, and a burn or zero address never does.** An option under a merchant's own scheme, or one paying the zero address, a precompile (`0x…0001` to `0x…0011`, `0x…0100`), `0x…dEaD` or Solana's system program or incinerator, no longer makes `pay_to_matches`, `pay_to_seen_for_endpoint` or `pay_to_seen_for_host` true. Seen in the 2026-12-25 index: an endpoint on Robinhood Chain advertises an `exact` USDG option and an option under its own scheme paying `0x…dEaD`, so an exact USDG payment to `0x…dEaD` got `pay_to_matches: true` and `pay_to_seen_for_endpoint: true`; it now gets `false` for both, `pay_to_changed_days` `0`, and unknown `age_days` and `payers_24h`. A live option under a scheme Leeway does not pay has unknown pay-to facts. The tools show `pay_to_is_burn: true` (display only, not a policy fact) and the approval line starts with "pay-to is a burn or zero address". Older indexes are filtered when they are read; the index builder (`community/x402-index`) records `pay_to_seen` the same way, drops such entries carried from an older build, and reads no chain facts for a burn address. Docs: docs/X402_TRUST_INDEX.md, "What counts as an observed pay-to". Tests: `test/x402-payto-burn.js`
+
 #### Paid MCP tools (`LEEWAY_PAID_MCP=preview`)
 
 **Changed**

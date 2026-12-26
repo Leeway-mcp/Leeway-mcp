@@ -13,7 +13,8 @@
 // Observations (method 2.1.0), carried over from the previous index so they outlive the 60-day history:
 //   first_seen_at / last_seen_at  first and last probe that read the endpoint's payment requirements (a readable 402)
 //   prices            per (scheme, network, asset): the lowest and highest advertised amount observed (atomic units)
-//   pay_to_seen       every (network, pay-to) the endpoint advertised, with first and last observation
+//   pay_to_seen       every (network, pay-to) the endpoint advertised under a scheme Leeway pays (exact, upto), with
+//                     first and last observation; never a burn or zero address (lib.mjs isBurnPayTo)
 //   pay_to_last_changed_at  the probe at which the advertised pay-to set last differed from the one before it (null:
 //                     no change observed; absent: no pay-to observed)
 //   tls               the latest probe's TLS protocol and leaf certificate (fingerprint, issuer, validity), when the
@@ -28,7 +29,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { isExcluded, loadExclude, args, readJson, writeJson, isMain, lc, isAddress, isBaseNetwork, WORK_DIR, SITE_DIR, SCHEMA, METHOD_VERSION, DISCLAIMER, HEURISTICS, FLAG_IDS, DAY_MS, UA, endpointKey, normOptions, canonNetwork } from './lib.mjs';
+import { isExcluded, loadExclude, args, readJson, writeJson, isMain, lc, isAddress, isBurnPayTo, isPaidScheme, isBaseNetwork, WORK_DIR, SITE_DIR, SCHEMA, METHOD_VERSION, DISCLAIMER, HEURISTICS, FLAG_IDS, DAY_MS, UA, endpointKey, normOptions, canonNetwork } from './lib.mjs';
 import { signFile } from './sign.mjs';
 import { STATEMENT_STATUSES } from './merchant.mjs';
 import { MERCHANT_ERRORS } from '../../server/src/merchant-core.js';
@@ -104,17 +105,26 @@ export function mergePrices(prev, accepts, at, max = DEFAULTS.observationsMax) {
     .sort((a, b) => priceKey(a).localeCompare(priceKey(b)));
 }
 
-/** Every (network, pay-to) the endpoint advertised (method 2.1.0), with its first and last observation. */
-export function mergePayTo(prev, accepts, at, max = DEFAULTS.observationsMax) {
+/**
+ * Every (network, pay-to) the endpoint advertised (method 2.1.0) under a scheme Leeway pays, with its first and last
+ * observation. Never a burn or zero address, and never an option under another scheme: it says nothing about where a
+ * paid option's money goes (x402 follow-up D2). `current`: the endpoint's latest options; an entry carried from the
+ * previous index (it has no scheme) is dropped when they name its (network, pay-to) only under schemes Leeway does not
+ * pay, which also cleans an index built before this rule.
+ */
+export function mergePayTo(prev, accepts, at, max = DEFAULTS.observationsMax, current = []) {
   const m = new Map();
   const key = (x) => `${netKey(x.network)}|${canonId(x.pay_to)}`;
+  const cur = (Array.isArray(current) ? current : []).filter((o) => o?.network && o?.pay_to);
+  const paidNow = new Set(cur.filter((o) => isPaidScheme(o.scheme)).map(key));
+  const unpaidOnly = new Set(cur.filter((o) => !isPaidScheme(o.scheme)).map(key).filter((k) => !paidNow.has(k)));
   for (const x of Array.isArray(prev) ? prev : []) {
-    if (!x || !x.network || typeof x.pay_to !== 'string' || !x.pay_to) continue;
+    if (!x || !x.network || typeof x.pay_to !== 'string' || !x.pay_to || isBurnPayTo(x.pay_to) || unpaidOnly.has(key(x))) continue;
     const e = { network: x.network, pay_to: canonId(x.pay_to), first_seen_at: isoOk(x.first_seen_at), last_seen_at: isoOk(x.last_seen_at) };
     if (!m.has(key(e))) m.set(key(e), e);
   }
   for (const o of at ? accepts ?? [] : []) {
-    if (!o?.network || !o?.pay_to) continue;
+    if (!o?.network || !o?.pay_to || !isPaidScheme(o.scheme) || isBurnPayTo(o.pay_to)) continue;
     const e = m.get(key(o));
     if (!e) m.set(key(o), { network: o.network, pay_to: canonId(o.pay_to), first_seen_at: at, last_seen_at: at });
     else { e.first_seen_at = earlier(e.first_seen_at, at); e.last_seen_at = later(e.last_seen_at, at); }
@@ -237,7 +247,7 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
     history = history.filter((e) => Date.parse(e.at) > t - DEFAULTS.historyDays * DAY_MS).slice(-DEFAULTS.historyMax);
     if (!history.length) continue; // never probed (robots.txt, or history older than 60 days): no facts to publish
     const sources = listedNow ? [...c.sources].sort() : [];
-    prices = mergePrices(prices, [], null); payToSeen = mergePayTo(payToSeen, [], null); // re-validated, capped
+    prices = mergePrices(prices, [], null); payToSeen = mergePayTo(payToSeen, [], null, DEFAULTS.observationsMax, accepts); // re-validated, capped
     const changedAt = later(isoOk(p?.pay_to_last_changed_at), lastPayToChange(history));
     endpoints.push({
       url: key, key,
@@ -262,7 +272,8 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
   const prevPay = prevIndex?.pay_to ?? {};
   const pay_to = {};
   const wanted = new Set();
-  for (const e of endpoints) for (const o of e.accepts ?? []) if (isBaseNetwork(o.network) && isAddress(o.pay_to)) wanted.add(lc(o.pay_to));
+  // a burn or zero address gets no chain facts: its history says nothing about a payee
+  for (const e of endpoints) for (const o of e.accepts ?? []) if (isBaseNetwork(o.network) && isAddress(o.pay_to) && !isBurnPayTo(o.pay_to)) wanted.add(lc(o.pay_to));
   for (const a of [...wanted].sort()) {
     const k = `base:${a}`;
     // a fresh result already carries what the previous index knew (chain.mjs reuses age and code)
@@ -318,7 +329,7 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
         first_seen_at: 'first probe that read the endpoint\'s payment requirements (a readable 402)',
         last_seen_at: 'latest probe that read the endpoint\'s payment requirements',
         prices: 'per scheme, network and asset: the lowest (min) and highest (max) amount advertised in any readable 402 the probes saw, in the asset\'s atomic units, with first and last observation; observed prices, not what a payment is charged',
-        pay_to_seen: 'every network and pay-to address the endpoint advertised in a readable 402, with first and last observation',
+        pay_to_seen: 'every network and pay-to address the endpoint advertised in a readable 402 under a scheme Leeway pays (exact, upto), with first and last observation; never a burn or zero address (the zero address, the EVM precompiles, 0x…dEaD, the Solana system program and incinerator)',
         pay_to_last_changed_at: 'the probe at which the advertised pay-to addresses last differed from the previous readable 402 (null: no change observed; absent: no pay-to observed)',
         statement: 'method 2.2.0: the merchant statement facts for the options this endpoint advertised, against /.well-known/leeway-merchant.json of its origin: status valid, mismatch, none, invalid or unavailable; statement_valid, pay_to_in_statement, price_within_statement (null: unknown). What the merchant signed, not that it is honest; not a certification',
         merchants: 'method 2.2.0: per origin, the latest statement check, the served document when valid (buyers verify it again), and the merchant key fingerprint with when it was first seen and last changed',
