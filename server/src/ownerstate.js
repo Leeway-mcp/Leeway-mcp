@@ -1187,9 +1187,9 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   // enforce the switch, and the state it recorded keeps it only because this version reads that record so (inheritMissing).
   // Said at every start (and by doctor) until the owner acknowledges that record with the owner key (`owner-state
   // acknowledge-older`: a signed ledger entry naming its head), confirms a change on this version, or resets
-  const older = olderAckView(f, { records });
-  const olderAt = older.rec && !older.status.counts ? older.rec.at : null;
-  if (olderAt && write) warnings.push(olderUnenforcedWarning(older.rec, older.status));
+  const older = olderAckView(f, { records, now });
+  const olderAt = older.counts ? null : older.pending.at(-1).at;
+  if (olderAt && write) warnings.push(olderUnenforcedWarning(older));
   let anchoredNow = false, exemptAlert = null;
   const newlyHeld = [];
   // a record this process only computed (it does not write: doctor, CLI commands, the firewall) is marked, so doctor can
@@ -1323,7 +1323,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
     reset = { seq: L.resetSeq, at: L.resetAt, by: L.resetBy, accepted: seen >= L.resetSeq };
     if (write && !reset.accepted) warnings.push(`the owner state was reset at ${String(L.resetAt ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${L.resetSeq}), and the settings anchored after it are in force: ${describe(fRec.accepted ?? cur)}${resetBreakerNote(fRec.accepted ?? cur)}. If you did not run \`leeway-mcp owner-state reset\`, something running as your OS user (the agent?) replaced what the owner set up: stop the agent and see docs/AGENT_PROOF.md. Once you have checked these settings, run \`leeway-mcp owner-state accept-reset\` in your own terminal (this warning repeats at every start until then)`);
   }
-  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow, exemptAlert, ...(olderAt && { olderUnenforced: olderAt }), ...(older.rec && { olderRecord: { ...older.rec, status: older.status } }) };
+  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow, exemptAlert, ...(olderAt && { olderUnenforced: olderAt }), ...(older.pending.length && { olderRecord: older }) };
 }
 
 // Owner states anchored for other ledgers of this OS user (their copies outside the state folder), looked up in the anchor
@@ -1403,40 +1403,65 @@ export function unpinnedCustomLedger(ev = null, e = env) {
 // this version clears it, as nothing there is the owner's alone
 const OLDER_KEPT_AP = /^(?:tightened|adopted|unprotected|confirmed \([^)]*\)) \(read as an older version reads it; kept: [^)]*limits\.allowlistParties/;
 const OWNER_CONFIRMED = /^confirmed \((?:owner key|Telegram owner chat)\)/;
-// The latest such record as {at, head} (`head`: the owner state head its history entry ends on, which names it in an
-// owner acknowledgement, `owner-state acknowledge-older`), else null
-export const olderUnenforcedRecord = (f) => {
+// Every such record since the last clearing (`pending`, oldest first), each {at (as the record says), head (the owner
+// state head its history entry ends on, which names it in an owner acknowledgement, `owner-state acknowledge-older`),
+// prevAt (the time of the history entry before it)}. A record anything running as this OS user can append (a tightening
+// needs no proof) only adds to the list: it never hides an earlier one (red team N4-ack R2)
+export const olderUnenforcedRecords = (f) => {
   const optOut = f?.accepted?.owner?.mode === 'opt-out';
-  let rec = null;
+  let recs = [], prevAt = null;
   for (const h of Array.isArray(f?.history) ? f.history : []) {
     const how = String(h?.how ?? '');
-    if (OLDER_KEPT_AP.test(how)) rec = { at: String(h.at ?? '') || 'an unknown time', head: typeof h.head === 'string' && HEAD_RE.test(h.head) ? h.head : null };
-    else if (rec !== null && !how.includes('read as an older version') && (optOut || (OWNER_CONFIRMED.test(how) && Array.isArray(h.proves) && h.proves.includes('limits.allowlistParties')))) rec = null;
+    if (OLDER_KEPT_AP.test(how)) recs.push({ at: String(h.at ?? '') || 'an unknown time', head: typeof h.head === 'string' && HEAD_RE.test(h.head) ? h.head : null, prevAt });
+    else if (recs.length && !how.includes('read as an older version') && (optOut || (OWNER_CONFIRMED.test(how) && Array.isArray(h.proves) && h.proves.includes('limits.allowlistParties')))) recs = [];
+    prevAt = typeof h?.at === 'string' ? h.at : prevAt;
   }
-  return rec;
+  return recs;
 };
+/** The latest record of olderUnenforcedRecords as {at, head}, else null. */
+export const olderUnenforcedRecord = (f) => { const r = olderUnenforcedRecords(f).at(-1); return r ? { at: r.at, head: r.head } : null; };
+// whether the owner state head is such a record (nothing of this version recorded the state after it)
+const headIsOlder = (f) => OLDER_KEPT_AP.test(String(f?.history?.at(-1)?.how ?? ''));
 export const olderUnenforcedAt = (f) => olderUnenforcedRecord(f)?.at ?? null;
-export const olderUnenforcedText = (at) => `an older Leeway version (1.10 or earlier) started on this state folder${at && at !== 'an unknown time' ? ` at ${at.slice(0, 16).replace('T', ' ')} UTC` : ''} while LEEWAY_ALLOWLIST_PARTIES was on. That version does not enforce it: the spends it decided were checked against the allowlist by their counterparty only, not by every address they pay. Review the ledger entries since then (the ledger file, or the owner dashboard). The owner state keeps the switch on. This warning stays, at every start and in doctor, until you acknowledge that record with the owner key (\`leeway-mcp owner-state acknowledge-older\` in your own terminal, once you have reviewed those entries), an owner-state change is confirmed on this version with the owner key or the Telegram owner chat, or the owner state is started over (\`leeway-mcp owner-state reset\`); with ${UNKEYED_ENV}=${UNKEYED_VALUE} the next start of this version clears it. If you did not start an older version, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md`;
+export const olderUnenforcedText = (at) => `an older Leeway version (1.10 or earlier) started on this state folder${at && at !== 'an unknown time' ? ` at ${at.slice(0, 16).replace('T', ' ')} UTC` : ''} while LEEWAY_ALLOWLIST_PARTIES was on. That version does not enforce it: the spends it decided were checked against the allowlist by their counterparty only, not by every address they pay. Review the ledger entries since then (the ledger file, or the owner dashboard). The owner state keeps the switch on. This warning stays, at every start and in doctor, until you acknowledge the older-version records with the owner key (\`leeway-mcp owner-state acknowledge-older\` in your own terminal, once you have reviewed those entries and a start of this version has recorded the state since), an owner-state change is confirmed on this version with the owner key or the Telegram owner chat, or the owner state is started over (\`leeway-mcp owner-state reset\`); with ${UNKEYED_ENV}=${UNKEYED_VALUE} the next start of this version clears it. If you did not start an older version, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md`;
 
-/* -------- the owner's acknowledgement of an older-version record (`owner-state acknowledge-older`, 1.11) -------- */
+/* -------- the owner's acknowledgement of older-version records (`owner-state acknowledge-older`, 1.11) -------- */
 // An owner who reviewed what an older version decided, and has no owner-state change to confirm, silences the warning above
-// for that one record with an acknowledgement signed with the owner key in force: an owner_state_older_acknowledged ledger
-// entry, built like the setup acknowledgement (owner_state_setup_acknowledged, format 2): the signature covers the owner
-// state head of the record's history entry and its time, the ledger tip it follows (`ledgerTip`: its place in the ledger),
-// `by` and `reason`. It names one record: a later start of an older version writes a new one (another head), which warns
-// again, and an acknowledgement copied after it names the old head. Never while the key is on probation (an unconfirmed
-// key, which Leeway cannot tell from one the agent made, must not hide what an older version did); with
-// LEEWAY_OWNER_PUBKEY set only the pinned key counts; on a custom ledger path without the pin it is never counted (the key
-// in force comes from the owner state file, which nothing checks there). No Telegram path, as for acknowledge-setup, and
-// no MCP tool reaches it. A ledger entry (not an owner state record), so no version's owner state fold changes: versions
-// from 1.5.2 on count any `owner_*` ledger entry without a value as a non-spend event, and the owner state heads the
-// ledger corroborates are read from owner_state_anchored / owner_state_changed entries only.
+// with an acknowledgement signed with the owner key in force: an owner_state_older_acknowledged ledger entry, built like
+// the setup acknowledgement (owner_state_setup_acknowledged, format 2). It names every older-version record not yet
+// acknowledged since the last clearing (`records`: their owner state heads, and the time each shows: a valid ISO time
+// that is not in the future nor before the entry ahead of it, else null), and the signature covers them with the ledger
+// tip it follows (`ledgerTip`: its place in the ledger), `by` and `reason`. A record counts as acknowledged when a counting
+// entry names its head; a later recording start of an older version writes a new record (another head), which warns
+// again, and an acknowledgement copied after it names the old heads. Refused while the owner state head is itself such a
+// record (red team N4-ack R1): a restart of the same older version would then find its own state in force and write
+// nothing, so a 1.11 start must record the state with the switch first. Never while the key is on probation; with
+// LEEWAY_OWNER_PUBKEY set only the pinned key counts; on a custom ledger path without the pin it is never counted (the
+// key in force comes from the owner state file, which nothing checks there). One signed by an earlier owner key of this
+// history is said apart, never counted. No Telegram path, as for acknowledge-setup, and no MCP tool reaches it. A ledger
+// entry (not an owner state record), so no version's owner state fold changes: versions from 1.5.2 on count any `owner_*`
+// ledger entry without a value as a non-spend event, and the owner state heads the ledger corroborates are read from
+// owner_state_anchored / owner_state_changed entries only. Format 1 never left a test and is not read.
 export const OLDER_ACK_KIND = 'owner_state_older_acknowledged';
-const OLDER_ACK_FORMAT = 1;
-/** The `reason` an acknowledgement of older-version record `rec` ({at, head}) carries (signed with it). */
-export const olderAckReason = (rec) => `the older-version record at owner state head ${String(rec?.head ?? '?').slice(0, 16)} acknowledged by the owner`;
-/** What the owner key signs to acknowledge older-version record `rec` with key `keyB64` at `at`, after ledger entry `ledgerTip`. */
-export const olderAckPayload = (rec, keyB64, at, { ledgerTip = null, by = 'cli', reason = olderAckReason(rec) } = {}) => ({ t: 'leeway-older-ack', v: OLDER_ACK_FORMAT, record: { head: rec?.head ?? null, at: rec?.at ?? null }, key: keyB64, at, ledgerTip: ledgerTip && typeof ledgerTip === 'object' ? { seq: ledgerTip.seq ?? null, hash: ledgerTip.hash ?? null } : null, by, reason });
+const OLDER_ACK_FORMAT = 2;
+const OLDER_ACK_MAX = 32; // records one acknowledgement names (more: refused, the warning stays; an owner-state reset clears it)
+const ISO_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const AT_SKEW_MS = 5 * 60_000;
+/** The time older-version record `r` shows (olderUnenforcedRecords): its own when valid, else null ("an unknown time"). */
+export function olderShownAt(r, now = Date.now()) {
+  const at = r?.at;
+  if (typeof at !== 'string' || !ISO_AT.test(at)) return null;
+  const t = Date.parse(at);
+  if (!Number.isFinite(t) || t < Date.parse('2020-01-01T00:00:00Z') || t > now + AT_SKEW_MS) return null;
+  const p = typeof r.prevAt === 'string' && ISO_AT.test(r.prevAt) ? Date.parse(r.prevAt) : NaN;
+  if (Number.isFinite(p) && t < p) return null;
+  return at;
+}
+const atText = (at) => (at ? `${at.slice(0, 16).replace('T', ' ')} UTC` : 'an unknown time');
+/** The `reason` an acknowledgement of `records` carries (signed with it). */
+export const olderAckReason = (records) => `${records?.length ?? 0} older-version record(s) acknowledged by the owner, the last at owner state head ${String(records?.at(-1)?.head ?? '?').slice(0, 16)}`;
+/** What the owner key signs to acknowledge `records` ([{head, at}]) with key `keyB64` at `at`, after ledger entry `ledgerTip`. */
+export const olderAckPayload = (records, keyB64, at, { ledgerTip = null, by = 'cli', reason = olderAckReason(records) } = {}) => ({ t: 'leeway-older-ack', v: OLDER_ACK_FORMAT, records: (Array.isArray(records) ? records : []).map((r) => ({ head: r?.head ?? null, at: r?.at ?? null })), key: keyB64, at, ledgerTip: ledgerTip && typeof ledgerTip === 'object' ? { seq: ledgerTip.seq ?? null, hash: ledgerTip.hash ?? null } : null, by, reason });
 /** The owner_state_older_acknowledged entries of the ledger since the last owner-state reset (at most the last 64), as written. */
 export function ledgerOlderAcks(file = ledgerLog) {
   let acks = [];
@@ -1449,94 +1474,144 @@ export function ledgerOlderAcks(file = ledgerLog) {
   } catch { acks = []; }
   return acks;
 }
+/** The ledger entries that recorded owner state heads since the last owner-state reset: Map(head -> {seq, at}), the first of each. */
+export function ledgerHeadEntries(file = ledgerLog) {
+  let m = new Map();
+  try {
+    forEachLedgerLine(file, '"owner_state_', (line) => {
+      let e; try { e = JSON.parse(line); } catch { return; }
+      if (e?.kind === 'owner_state_reset') m = new Map();
+      else if ((e?.kind === 'owner_state_anchored' || e?.kind === 'owner_state_changed') && HEAD_RE.test(String(e.target ?? '')) && !m.has(e.target)) m.set(e.target, { seq: Number.isSafeInteger(e.seq) ? e.seq : null, at: typeof e.at === 'string' && ISO_AT.test(e.at) ? e.at : null });
+    });
+  } catch { m = new Map(); }
+  return m;
+}
+const recsOf = (e) => (Array.isArray(e?.records) ? e.records : []);
 /**
- * Whether older-version record `rec` ({at, head}, olderUnenforcedRecord) is acknowledged by `acks` (ledgerOlderAcks):
- * {ack: {seq, at, fingerprint} | null, counts: boolean (an acknowledgement that silences it), bad: [seq] (unsigned, badly
- * signed, another key's), moved: [{seq, after}] (no longer where it was signed), notPinned: [seq], others: [seq] (they
- * name another record: an earlier older start), probation, key, pin, pinMismatch, unpinned}. As setupAckStatus.
+ * Which of `pending` (olderUnenforcedRecords, each with a head) `acks` (ledgerOlderAcks) acknowledge: {covered: Set(head),
+ * acks: [{seq, at, fingerprint, heads}] (counting entries that name a pending record), bad: [seq] (unsigned, badly signed,
+ * another key's), earlier: [{seq, fingerprint}] (signed with an earlier owner key of this history), moved: [{seq, after}]
+ * (no longer where it was signed), notPinned: [seq], unpinned: [seq] (custom path, no pin), others: [seq] (they name no
+ * record still waiting: earlier ones), probation, key, pin, pinMismatch}. As setupAckStatus.
  */
-export function olderAckStatus(rec, acks = [], { key = null, probation = false, pin = null, custom = false } = {}) {
+export function olderAckStatus(pending, acks = [], { key = null, probation = false, pin = null, custom = false, earlierKeys = [] } = {}) {
   const pinMismatch = Boolean(pin && key && pin !== key);
-  const out = { ack: null, counts: false, bad: [], moved: [], notPinned: [], others: [], probation: Boolean(probation), key, pin, pinMismatch, unpinned: false };
-  if (!rec?.head) return out;
+  const out = { covered: new Set(), acks: [], bad: [], earlier: [], moved: [], notPinned: [], unpinned: [], others: [], probation: Boolean(probation), key, pin, pinMismatch };
+  const heads = new Set((Array.isArray(pending) ? pending : []).map((r) => r?.head).filter((h) => typeof h === 'string'));
   const seqOf = (e) => (Number.isSafeInteger(e?.seq) ? e.seq : null);
+  const signedBy = (e, k) => typeof k === 'string' && e.key === k && typeof e.at === 'string' && recsOf(e).length > 0 && verifyOwnerSigBy(k, olderAckPayload(recsOf(e), k, e.at, { ledgerTip: e.ledgerTip, by: e.by, reason: e.reason }), e.proof);
   for (const e of Array.isArray(acks) ? acks : []) {
-    if (e?.record?.head !== rec.head) { out.others.push(seqOf(e)); continue; }
-    const good = typeof key === 'string' && e.key === key && typeof e.at === 'string' && e.record.at === rec.at && verifyOwnerSigBy(key, olderAckPayload(rec, key, e.at, { ledgerTip: e.ledgerTip, by: e.by, reason: e.reason }), e.proof);
-    if (!good) { out.bad.push(seqOf(e)); continue; }
+    const named = recsOf(e).map((r) => r?.head).filter((h) => heads.has(h));
+    if (!named.length) { out.others.push(seqOf(e)); continue; }
+    if (!signedBy(e, key)) {
+      if ((earlierKeys ?? []).some((k) => k !== key && signedBy(e, k))) out.earlier.push({ seq: seqOf(e), fingerprint: fp(e.key) });
+      else out.bad.push(seqOf(e));
+      continue;
+    }
     if (!ackPlaced(e)) { out.moved.push({ seq: e.seq, after: e.ledgerTip?.seq ?? null }); continue; }
     if (pinMismatch) { out.notPinned.push(e.seq); continue; }
-    if (!out.ack) out.ack = { seq: e.seq, at: e.at, fingerprint: fp(key) };
+    if (out.probation) continue;
+    if (custom && !pin) { out.unpinned.push(e.seq); continue; }
+    out.acks.push({ seq: e.seq, at: e.at, fingerprint: fp(key), heads: named });
+    for (const h of named) out.covered.add(h);
   }
-  if (out.probation) out.ack = null;
-  if (out.ack && custom && !pin) out.unpinned = true;
-  out.counts = Boolean(out.ack) && !out.unpinned;
   return out;
 }
 /**
- * The latest older-version record of fold `f` and whether the owner acknowledged it: {rec, status} (rec null: none).
+ * The older-version records of fold `f` and whether the owner acknowledged them: {pending, recs (those not acknowledged,
+ * each with `shownAt` and `ledger`: the ledger entry that recorded its head, or null), status, counts (nothing waits)}.
  * `records`: what `f` folded (for probation, ownerTrust); fails closed: an unreadable trust reads as probation.
  */
-export function olderAckView(f, { records = [], trust = null, e = env, acks = null } = {}) {
-  const rec = olderUnenforcedRecord(f);
-  if (!rec) return { rec: null, status: null };
+export function olderAckView(f, { records = [], trust = null, e = env, acks = null, now = Date.now() } = {}) {
+  const pending = olderUnenforcedRecords(f);
+  if (!pending.length) return { pending, recs: [], status: null, counts: true };
   let t = trust;
   if (!t) { try { t = ownerTrust({ records }); } catch { t = { probation: true }; } }
   const s = f?.accepted;
   const key = s?.owner?.mode === 'key' && typeof s.owner.key === 'string' ? s.owner.key : null;
-  return { rec, status: olderAckStatus(rec, acks ?? ledgerOlderAcks(), { key, probation: Boolean(t?.probation), pin: pinnedOwnerKey(e), custom: customLedgerVars(e).length > 0 }) };
+  const earlierKeys = [...new Set((f?.history ?? []).map((h) => h?.key).filter((k) => typeof k === 'string' && k !== key))];
+  const status = olderAckStatus(pending, acks ?? ledgerOlderAcks(), { key, probation: Boolean(t?.probation), pin: pinnedOwnerKey(e), custom: customLedgerVars(e).length > 0, earlierKeys });
+  const L = ledgerHeadEntries();
+  const recs = pending.filter((r) => !(r.head && status.covered.has(r.head))).map((r) => ({ head: r.head, at: r.at, shownAt: olderShownAt(r, now), ledger: (r.head && L.get(r.head)) || null }));
+  return { pending, recs, status, counts: recs.length === 0, headIsOlder: headIsOlder(f) };
 }
+// the records waiting, for a person: when each shows, and the ledger entry that recorded it (written by the start itself)
+const recListText = (recs) => {
+  const one = (r) => `${String(r.head ?? '?').slice(0, 12)}… at ${atText(r.shownAt)}, ${r.ledger ? `ledger entry ${r.ledger.seq}${r.ledger.at ? ` (${atText(r.ledger.at)})` : ''}` : 'no ledger entry records it'}`;
+  return `${recs.slice(0, 8).map(one).join('; ')}${recs.length > 8 ? `; and ${recs.length - 8} more` : ''}`;
+};
+/** Where the owner's review starts: the ledger entry of the first record waiting, or its time. */
+export const olderReviewFrom = (recs) => { const r = recs?.[0]; return r?.ledger?.seq ? `ledger entry ${r.ledger.seq}` : r?.shownAt ? atText(r.shownAt) : 'the start of the ledger (the record\'s time is unknown and no ledger entry records it)'; };
 // what the start warning adds about acknowledgement entries that do not count
 const olderAckNote = (st) => {
   if (!st) return '';
   const parts = [];
+  const pl = (n, one, many) => (n > 1 ? many : one);
   const bad = st.bad.filter((x) => x != null);
-  if (bad.length) parts.push(`ledger entr${bad.length > 1 ? 'ies' : 'y'} ${bad.join(', ')} claim${bad.length > 1 ? '' : 's'} to acknowledge this record but ${bad.length > 1 ? 'are' : 'is'} not signed with the owner key in force: if you did not write ${bad.length > 1 ? 'them' : 'it'}, something running as your OS user did`);
-  if (st.moved.length) parts.push(`ledger entr${st.moved.length > 1 ? 'ies' : 'y'} ${st.moved.map((m) => m.seq).join(', ')} acknowledge${st.moved.length > 1 ? '' : 's'} it but ${st.moved.length > 1 ? 'are' : 'is'} no longer where ${st.moved.length > 1 ? 'they were' : 'it was'} signed (entries before ${st.moved.length > 1 ? 'them' : 'it'} were removed or rewritten): ${st.moved.length > 1 ? 'they do' : 'it does'} not count`);
+  if (bad.length) parts.push(`ledger entr${pl(bad.length, 'y', 'ies')} ${bad.join(', ')} claim${pl(bad.length, 's', '')} to acknowledge these records but ${pl(bad.length, 'is', 'are')} not signed with the owner key in force: if you did not write ${pl(bad.length, 'it', 'them')}, something running as your OS user did`);
+  if (st.earlier.length) parts.push(`ledger entr${pl(st.earlier.length, 'y', 'ies')} ${st.earlier.map((x) => `${x.seq} (owner key ${x.fingerprint})`).join(', ')} ${pl(st.earlier.length, 'was', 'were')} signed with an earlier owner key of this owner state; only the owner key in force counts: run \`leeway-mcp owner-state acknowledge-older\` again`);
+  if (st.moved.length) parts.push(`ledger entr${pl(st.moved.length, 'y', 'ies')} ${st.moved.map((m) => m.seq).join(', ')} acknowledge${pl(st.moved.length, 's', '')} them but ${pl(st.moved.length, 'is', 'are')} no longer where ${pl(st.moved.length, 'it was', 'they were')} signed (entries before ${pl(st.moved.length, 'it', 'them')} were removed or rewritten): ${pl(st.moved.length, 'it does', 'they do')} not count`);
   const others = st.others.filter((x) => x != null);
-  if (others.length) parts.push(`ledger entr${others.length > 1 ? 'ies' : 'y'} ${others.join(', ')} acknowledge${others.length > 1 ? '' : 's'} an earlier older-version record, not this one`);
-  if (st.pinMismatch) parts.push(`LEEWAY_OWNER_PUBKEY pins owner key ${fp(st.pin)}, not the owner key in force (${fp(st.key)}): only the pinned key acknowledges it`);
-  if (st.probation) parts.push(`the owner key in force is on probation, so it cannot acknowledge it (${PROBATION_HOW})`);
-  if (st.unpinned) parts.push(`ledger entry ${st.ack.seq} acknowledges it with owner key ${st.ack.fingerprint}, the key the owner state file names: on this custom ledger path that file is not checked against the ledger and LEEWAY_OWNER_PUBKEY is not set, so it does not count until you set LEEWAY_OWNER_PUBKEY to your key`);
+  if (others.length) parts.push(`ledger entr${pl(others.length, 'y', 'ies')} ${others.join(', ')} acknowledge${pl(others.length, 's', '')} an earlier older-version record, not ${pl(others.length, 'one', 'any')} of these`);
+  if (st.pinMismatch) parts.push(`LEEWAY_OWNER_PUBKEY pins owner key ${fp(st.pin)}, not the owner key in force (${fp(st.key)}): only the pinned key acknowledges them`);
+  if (st.probation) parts.push(`the owner key in force is on probation, so it cannot acknowledge them (${PROBATION_HOW})`);
+  if (st.unpinned.length) parts.push(`ledger entr${pl(st.unpinned.length, 'y', 'ies')} ${st.unpinned.join(', ')} acknowledge${pl(st.unpinned.length, 's', '')} them with the key the owner state file names: on this custom ledger path that file is not checked against the ledger and LEEWAY_OWNER_PUBKEY is not set, so ${pl(st.unpinned.length, 'it does', 'they do')} not count until you set LEEWAY_OWNER_PUBKEY to your key`);
   return parts.length ? ` (${parts.join('; ')})` : '';
 };
-/** The start warning for older-version record `rec` with its acknowledgement status (olderAckView). */
-export const olderUnenforcedWarning = (rec, status) => `${olderUnenforcedText(rec.at)}${olderAckNote(status)}`;
-/**
- * The doctor row for older-version record `rec` with its acknowledgement status: {ok: true, text} when the owner
- * acknowledged it, else {ok: false, text, fix} (the `!` row).
- */
-export function olderAckRow(rec, status) {
-  const at = rec.at && rec.at !== 'an unknown time' ? `${rec.at.slice(0, 16).replace('T', ' ')} UTC` : 'an unknown time';
-  if (status?.counts) return { ok: true, text: `an older Leeway version (1.10 or earlier) started on this state folder at ${at} while LEEWAY_ALLOWLIST_PARTIES was on (owner state head ${rec.head.slice(0, 12)}…): acknowledged by the owner on ${String(status.ack.at).slice(0, 16).replace('T', ' ')} UTC (ledger entry ${status.ack.seq}, owner key ${status.ack.fingerprint}). A later start of an older version warns again` };
-  const fix = status?.probation ? `review the ledger entries since then. The owner key in force is on probation, so it cannot acknowledge this (${PROBATION_HOW}); a change confirmed on this version, or \`leeway-mcp owner-state reset\`, clears it too; keep older versions off this state folder`
-    : status?.pinMismatch ? 'review the ledger entries since then; see the `owner key pin` or `owner change` row: once the owner key in force is the pinned key, run `leeway-mcp owner-state acknowledge-older` in your own terminal; keep older versions off this state folder'
-    : status?.unpinned ? `compare ${status.ack.fingerprint} with the public key \`leeway-mcp owner-key init\` printed for you: if it is yours, set LEEWAY_OWNER_PUBKEY to it in the environment of every MCP client and service that uses this state folder (then this row is ✓); if it is not, stop the agent and see docs/AGENT_PROOF.md`
-    : status?.key ? 'review the ledger entries since then, then run `leeway-mcp owner-state acknowledge-older` in your own terminal (it signs with your owner key that you reviewed this record); a change you confirm on this version with the owner key or the Telegram owner chat (`leeway-mcp owner-key changes`), or `leeway-mcp owner-state reset`, clears it too; keep older versions off this state folder'
+/** The start warning for the records waiting in `view` (olderAckView). */
+export const olderUnenforcedWarning = (view) => `${olderUnenforcedText(view.recs[0]?.shownAt ?? null)} Older-version record${view.recs.length > 1 ? `s (${view.recs.length})` : ''} not acknowledged: ${recListText(view.recs)}; review from ${olderReviewFrom(view.recs)}${olderAckNote(view.status)}`;
+/** The doctor row for `view` (olderAckView): {ok: true, text} when the owner acknowledged every record, else {ok: false, text, fix}. */
+export function olderAckRow(view) {
+  const st = view?.status;
+  if (view?.counts) {
+    const last = st?.acks?.at(-1);
+    const first = view.pending[0];
+    return { ok: true, text: `an older Leeway version (1.10 or earlier) started on this state folder at ${atText(olderShownAt(first))} while LEEWAY_ALLOWLIST_PARTIES was on (${view.pending.length} record(s)): acknowledged by the owner on ${String(last?.at ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${last?.seq ?? '?'}, owner key ${last?.fingerprint ?? '?'}). A later recording start of an older version warns again (a start that records nothing, such as an older firewall proxy, leaves no trace)` };
+  }
+  const fix = st?.probation ? `review the ledger from ${olderReviewFrom(view.recs)}. The owner key in force is on probation, so it cannot acknowledge this (${PROBATION_HOW}); a change confirmed on this version, or \`leeway-mcp owner-state reset\`, clears it too; keep older versions off this state folder`
+    : st?.pinMismatch ? 'review the ledger entries since then; see the `owner key pin` or `owner change` row: once the owner key in force is the pinned key, run `leeway-mcp owner-state acknowledge-older` in your own terminal; keep older versions off this state folder'
+    : st?.unpinned?.length ? 'set LEEWAY_OWNER_PUBKEY to your owner key in the environment of every MCP client and service that uses this state folder (then the acknowledgement counts); if the key the owner state file names is not yours, stop the agent and see docs/AGENT_PROOF.md'
+    : st?.key ? `review the ledger from ${olderReviewFrom(view.recs)}, then run \`leeway-mcp owner-state acknowledge-older\` in your own terminal (it signs with your owner key that you reviewed these records)${view.headIsOlder ? ' after one start of this version with LEEWAY_ALLOWLIST_PARTIES=on' : ''}; a change you confirm on this version with the owner key or the Telegram owner chat (\`leeway-mcp owner-key changes\`), or \`leeway-mcp owner-state reset\`, clears it too; keep older versions off this state folder`
       : 'review the ledger entries since then; the row clears after an owner-state change you confirm on this version with the owner key or the Telegram owner chat (`leeway-mcp owner-key changes`), or after `leeway-mcp owner-state reset` (`owner-state acknowledge-older` needs an owner key); keep older versions off this state folder';
-  return { ok: false, text: olderUnenforcedWarning(rec, status), fix };
+  return { ok: false, text: olderUnenforcedWarning(view), fix };
 }
+const sameRecs = (a, b) => canonical((a ?? []).map((r) => ({ head: r?.head ?? null, at: r?.at ?? null }))) === canonical((b ?? []).map((r) => ({ head: r?.head ?? null, at: r?.at ?? null })));
 /**
- * The owner acknowledges the latest older-version record (`leeway-mcp owner-state acknowledge-older`, a terminal, a typed
- * confirmation and the owner passphrase): `signer` must be the private key of the owner key in force, which must not be on
- * probation, nor differ from LEEWAY_OWNER_PUBKEY; the ledger records owner_state_older_acknowledged. Checked here, not only
- * in the CLI.
+ * Why older-version records cannot be acknowledged now (before any passphrase), or null: `view` (olderAckView) and
+ * `trust` (ownerTrust). The CLI and acknowledgeOlderRecord both check it.
  */
-export function acknowledgeOlderRecord({ signer = null, by = 'cli', now = Date.now() } = {}) {
+export function olderAckRefusal(view, trust) {
+  if (!view.recs.length) return null;
+  if (view.recs.some((r) => !r.head)) return 'an older-version record has no owner state head: nothing an acknowledgement can name';
+  if (view.recs.length > OLDER_ACK_MAX) return `${view.recs.length} older-version records wait (more than ${OLDER_ACK_MAX} for one acknowledgement): something running as your OS user (the agent?) may be appending them; review the ledger and see docs/AGENT_PROOF.md, or start over with \`leeway-mcp owner-state reset\``;
+  if (!view.status.key) return 'no owner key is in force: an acknowledgement is signed with the owner key. Without one, an owner-state change you confirm on this version in the Telegram owner chat, or `leeway-mcp owner-state reset`, clears the warning';
+  if (trust?.probation || view.status.probation) return `acknowledge-older refused: ${PROBATION_WHY}, and an acknowledgement signed with it would hide what an older version decided: the warning stays. ${PROBATION_HOW}`;
+  if (view.status.pinMismatch) return `acknowledge-older refused: LEEWAY_OWNER_PUBKEY pins owner key ${fp(view.status.pin)}, not the owner key in force (${fp(view.status.key)}): only the pinned key acknowledges it (\`leeway-mcp doctor\` shows the \`owner key pin\` row)`;
+  if (view.headIsOlder) return 'acknowledge-older refused: the owner state head is still the record the older version wrote, so a restart of that version would write nothing and could not warn again. Start Leeway 1.11 once with LEEWAY_ALLOWLIST_PARTIES=on first (it records the state with the switch), then run this again';
+  return null;
+}
+/** The records an acknowledgement of `view` signs: [{head, at}] (`at` the time each shows, or null). */
+export const olderAckRecords = (view) => view.recs.map((r) => ({ head: r.head, at: r.shownAt }));
+/**
+ * The owner acknowledges the older-version records waiting (`leeway-mcp owner-state acknowledge-older`, a terminal, a typed
+ * confirmation and the owner passphrase): `signer` must be the private key of the owner key in force (not on probation,
+ * not differing from LEEWAY_OWNER_PUBKEY); `expect` (the CLI: the records it showed, olderAckRecords) must still be what
+ * waits under the lock, else nothing is signed (red team N4-ack R3). The ledger records owner_state_older_acknowledged.
+ */
+export function acknowledgeOlderRecord({ signer = null, by = 'cli', now = Date.now(), expect = null } = {}) {
   return withLock(() => {
     const ev = evaluateUnlocked();
     if (ev.anchoredNow) throw new Error('nothing is anchored yet: start the server once first');
     const trust = ownerTrust({ records: ev.records });
     const fileRecs = ev.records.filter((r) => !r.computedHere);
-    const { rec, status } = olderAckView(fold(fileRecs), { records: fileRecs });
-    if (!rec) throw new Error('the owner state history has no record an older version (1.10 or earlier) wrote while LEEWAY_ALLOWLIST_PARTIES was on that still warns: nothing to acknowledge');
-    if (!rec.head) throw new Error('the older-version record has no owner state head: nothing an acknowledgement can name');
-    const key = status.key;
-    if (!key) throw new Error('no owner key is in force: an acknowledgement is signed with the owner key');
-    if (trust.probation || status.probation) throw new Error(`acknowledge-older refused: ${PROBATION_WHY}, and an acknowledgement signed with it would hide what an older version decided. ${PROBATION_HOW}`);
-    if (status.pinMismatch) throw new Error(`acknowledge-older refused: LEEWAY_OWNER_PUBKEY pins owner key ${fp(status.pin)}, not the owner key in force (${fp(key)}); only the pinned key acknowledges it (\`leeway-mcp doctor\` shows the \`owner key pin\` row)`);
-    if (status.ack) throw new Error(`the older-version record at owner state head ${rec.head.slice(0, 12)}… was acknowledged already (ledger entry ${status.ack.seq})`);
-    if (!signer || typeof signer !== 'object') throw new Error('acknowledging the older-version record needs the owner key (its passphrase): run `leeway-mcp owner-state acknowledge-older` in your own terminal');
+    const view = olderAckView(fold(fileRecs), { records: fileRecs, now });
+    if (!view.recs.length) throw new Error('the owner state history has no record an older version (1.10 or earlier) wrote while LEEWAY_ALLOWLIST_PARTIES was on that still warns: nothing to acknowledge');
+    const records = olderAckRecords(view);
+    if (expect && !sameRecs(expect, records)) throw new Error('the older-version records changed while you were typing (another older start, or a record appended): nothing was signed; run `leeway-mcp owner-state acknowledge-older` again and review what it shows');
+    const why = olderAckRefusal(view, trust);
+    if (why) throw new Error(why);
+    if (!signer || typeof signer !== 'object') throw new Error('acknowledging the older-version records needs the owner key (its passphrase): run `leeway-mcp owner-state acknowledge-older` in your own terminal');
+    const key = view.status.key;
     let pub = null;
     try { pub = crypto.createPublicKey(signer).export({ format: 'der', type: 'spki' }).toString('base64'); } catch { pub = null; }
     if (pub !== key) throw new Error(`this key (${pub ? fp(pub) : 'not a key'}) is not the owner key in force (${fp(key)})`);
@@ -1544,12 +1619,12 @@ export function acknowledgeOlderRecord({ signer = null, by = 'cli', now = Date.n
     const ledgerTip = ledgerTipNow();
     if (!ledgerTip) throw new Error('the ledger fails verification (`leeway-mcp ledger verify`): an acknowledgement is bound to its place in the ledger, so nothing was recorded');
     const at = new Date(now).toISOString();
-    const reason = olderAckReason(rec);
-    const payload = olderAckPayload(rec, key, at, { ledgerTip, by, reason });
+    const reason = olderAckReason(records);
+    const payload = olderAckPayload(records, key, at, { ledgerTip, by, reason });
     const proof = proofFor(signer, payload);
     if (!verifyOwnerSigBy(key, payload, proof)) throw new Error('the owner key signature does not verify');
-    const entry = recordOlderAcknowledgement({ record: { head: rec.head, at: rec.at }, key, proof, at, by, reason, ledgerTip });
-    return { seq: entry.seq, at, record: rec, fingerprint: fp(key) };
+    const entry = recordOlderAcknowledgement({ records, key, proof, at, by, reason, ledgerTip });
+    return { seq: entry.seq, at, records, fingerprint: fp(key) };
   });
 }
 /** One line for a state: owner, Telegram, the main limits, execution. */

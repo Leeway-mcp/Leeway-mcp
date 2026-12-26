@@ -495,7 +495,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else if (p.allowlist.length) ok('allowlist parties', `in force: off (LEEWAY_ALLOWLIST_PARTIES): the allowlist checks the counterparty only (the merchant host, the called contract, the payee of a plain transfer of a curated token; a swap on Leeway's own route as kyberswap). The other addresses a spend pays (an x402 pay-to, value a called contract passes on, a spender) are checked by the denylist, screening and the counterparty budgets, not by the allowlist; to bind them too, set LEEWAY_ALLOWLIST_PARTIES=on or add a policy-file rule counterparty not_in [...] (docs/POLICY.md)`);
     // an older version started while the switch was on: `!` until the owner acknowledges that record with the owner key
     // (`owner-state acknowledge-older`: ✓ for that record only), confirms a change on this version, or resets
-    if (ap.older) { const r = olderAckRow(ap.older, ap.older.status); if (r.ok) ok('allowlist parties', r.text); else warn('allowlist parties', r.text, r.fix); }
+    if (ap.older) { const r = olderAckRow(ap.older); if (r.ok) ok('allowlist parties', r.text); else warn('allowlist parties', r.text, r.fix); }
   }
   // recipient screening (sanctions.js): each list's date, and a warning once ANY list is older than 30 days (a fresh
   // custom list never hides a stale OFAC list)
