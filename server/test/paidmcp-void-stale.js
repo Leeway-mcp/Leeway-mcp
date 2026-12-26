@@ -308,7 +308,8 @@ console.log('— V6: approval_status, the CLI, the dashboard, the Owner Console,
   const row = x.rows.find((r) => r.kind === 'approval_voided' && r.approved_by === `voided ${id}`);
   check('V6.8 ledger export: an approval_voided row (decision voided, the reason, no USD value, not in the spend total)', row && row.decision === 'voided' && row.policy_rules === 'stale pins' && row.usd_value === '', JSON.stringify(row));
   const later = Date.now() + 3 * 3600_000; // past every use-by
-  const r = analyze({ days: 1, now: later });
+  // two UTC days: from 21:00 UTC on, `later` falls on the next UTC day, and a one-day window would leave out the requests made now
+  const r = analyze({ days: 2, now: later });
   const reqs = entries().filter((e) => e.kind === 'approval_requested').map((e) => e.approval);
   const voidedIds = new Set(entries().filter((e) => e.kind === 'approval_voided').map((e) => e.approval));
   const unusedNotVoided = reqs.filter((a) => !voidedIds.has(a) && !entries().some((e) => (e.kind === 'approval_used' || (e.kind === 'approval_decided' && e.decision === 'deny')) && e.approval === a));
