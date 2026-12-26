@@ -300,15 +300,18 @@ To let value reach only listed addresses, there are two ways:
   appended later does not hide it. Once you have reviewed those entries, `leeway-mcp owner-state acknowledge-older`
   in your own terminal signs, with the owner key, that you reviewed the records listed (every one not acknowledged
   yet, the earliest first, with the ledger entry each start wrote): starts stop warning about them, and `doctor`
-  shows ✓ for them only. A later recording start of an older version warns again, but the ✓ is not proof that no
-  older version ran: a start that records nothing (an older firewall proxy) leaves no trace, and an agent with write
-  access to the state folder can make an older start leave none
-  ([AGENT_PROOF.md](AGENT_PROOF.md#what-152-adds-on-a-shared-machine)). The warning also clears after an owner-state
-  change you confirm on 1.11 with the owner
+  shows ✓ for them only. A later recording start of an older version warns again. Since 1.12 Leeway also sees what an
+  older version decided in the ledger, whatever it recorded in the owner state: every entry 1.12 and later write
+  carries a marker (`"lw":1`), and decision entries without it after the ledger's first marked entry, while the switch
+  was on, warn the same way, by ledger entry range (an older firewall proxy, which records nothing in the owner state,
+  included); `acknowledge-older` signs those ranges too. 1.11 enforces the switch but writes no marker, so a 1.11 run
+  after 1.12 shows there as well. Only a rewrite of the ledger could remove such an entry, which Leeway reads as a
+  ledger gone backwards unless the head copies outside the state folder are rewritten too and no Telegram pin names a
+  later entry ([AGENT_PROOF.md](AGENT_PROOF.md#what-152-adds-on-a-shared-machine)). The warning also clears after an
+  owner-state change you confirm on this version with the owner
   key or the Telegram owner chat (a confirmation an older CLI made does not clear it: only one that binds the switch
   does), or after `leeway-mcp owner-state reset`; with `LEEWAY_UNKEYED_OWNER=agent-can-approve`
-  (no owner proof exists) the next start of 1.11 clears it. Leeway can tell only from a record the older version
-  writes.
+  (no owner proof exists) a later record of this version clears it.
 - **A policy-file rule** with `counterparty` `not_in` ([above](#allow-lists-in-and-not_in)), which matches the
   counterparty and the parties the callers pass (the pay-to, the addresses the wallet pays directly, the spenders), with
   the switch off:

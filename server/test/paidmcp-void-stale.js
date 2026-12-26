@@ -321,7 +321,7 @@ console.log('— V7: older versions read the ledger with approval_voided entries
   const v = P.verifyLedger();
   check('V7.1 the chain verifies with the new entries', v.ok, JSON.stringify(v).slice(0, 200));
   const vs = entries().filter((e) => e.kind === 'approval_voided');
-  check('V7.2 an approval_voided entry is not a spend (no valueUsd, no usd) and names only id, hash, reason and agent', vs.length >= 4 && vs.every((e) => !('valueUsd' in e) && !('usd' in e) && Object.keys(e).every((k) => ['seq', 'at', 'day', 'kind', 'approval', 'paramsHash', 'reason', 'agentId', 'prev', 'hash', 'rosterCutover'].includes(k))), JSON.stringify(vs[0]));
+  check('V7.2 an approval_voided entry is not a spend (no valueUsd, no usd) and names only id, hash, reason and agent (and the 1.12 ledger marker)', vs.length >= 4 && vs.every((e) => !('valueUsd' in e) && !('usd' in e) && Object.keys(e).every((k) => ['seq', 'lw', 'at', 'day', 'kind', 'approval', 'paramsHash', 'reason', 'agentId', 'prev', 'hash', 'rosterCutover'].includes(k))), JSON.stringify(vs[0]));
   const older = process.env.LEEWAY_TEST_OLDER_SRC;
   if (!older) console.log('· V7.3-V7.6 skipped: set LEEWAY_TEST_OLDER_SRC to an older server src folder to run them');
   else {

@@ -2,6 +2,23 @@
 
 ## Server
 
+### Unreleased (1.12.0)
+
+Not on npm yet. Built on 1.11.0.
+
+#### The ledger marker: older-version decisions seen in the ledger
+
+**Added**
+- Every ledger entry Leeway writes carries `"lw":1` right after its `seq` (team entries excepted). 1.11 and earlier never write it, and older versions read and verify a marked ledger as before (the chain hash covers whatever fields an entry has). The first start on a ledger with entries and no marked entry appends a `ledger_marked` entry when it writes nothing else, so the marker's era begins there.
+- With `LEEWAY_ALLOWLIST_PARTIES` on, a decision entry without the marker after the ledger's first marked entry (a spend, a refusal, an approval asked or used, a hold, a Safe proposal, a paid MCP or x402 refusal) is an older version's decision. Every start warns and `doctor` shows a `!` allowlist parties row, naming the ledger entry ranges, the count of decisions and the spends' total. Until 1.11, Leeway saw an older version only through the owner state record its start writes, so an older start that recorded nothing (an older firewall proxy, or an older start after something running as the OS user put an older-shaped record in the owner state file and took it out again) left no trace. Entries written before the first marked entry never warn, nor do older decisions made while the switch was off.
+- `leeway-mcp owner-state acknowledge-older` lists these ranges next to the older-version records and signs both: format 3 of `owner_state_older_acknowledged` names each range (its first and last entry and its count, all before the entry's own place in the ledger); with records only it still writes format 2, as 1.11. A later older decision is a new range and warns again; an acknowledgement copied after it, with its ranges rewritten or stripped, or past its own place, counts for nothing. More than 32 ranges are refused before the passphrase. An owner-state change confirmed on this version that binds the switch, or `owner-state reset`, clears them too, as for the records.
+
+**Changed**
+- `doctor`'s ✓ row after an acknowledgement no longer says it is not proof that no older version ran; it says a later decision of an older version warns again. What the marker does not prove (a rewrite of the ledger together with the head copies outside the state folder, with no Telegram pin naming a later entry; an older version pointed at another state folder): docs/AGENT_PROOF.md.
+- 1.11 enforces the switch but writes no marker: running 1.11 on a state folder after 1.12 shows the same warning.
+
+Docs: docs/AGENT_PROOF.md, docs/POLICY.md. Tests: `test/older-marker.js` (with `LEEWAY_TEST_OLDER_110`, `LEEWAY_TEST_OLDER_191` and `LEEWAY_TEST_OLDER_111`, the older versions' own starts, decisions and `ledger verify`).
+
 ### Unreleased (1.11.0)
 
 Not on npm yet. Built on the 1.10.0 candidate; with every new preview off, the tool list is byte-identical to 1.10.0's. The new templates, presets and scenarios change nothing until you use them. Two changes apply without opting in: `/mcp` refuses a request whose `Origin` is not in `LEEWAY_HTTP_ALLOWED_ORIGINS`, and on a loopback bind a `Host` that does not name this machine, previews off too (see "Pay from code" below; a browser-based MCP client or a reverse proxy needs one setting); and where the circuit breaker is on, its settings join the owner state at the next start, so turning it off or loosening it then needs the owner key (see "Circuit breaker" below).

@@ -479,7 +479,7 @@ let cache = null, cacheGen = 0;
 // agent id the ledger cache keeps for an approval_used entry (agent ids are 1-32 characters; LEEWAY_AGENT_ID labels are short)
 const LEDGER_APPROVAL_ID_RE = /^(?:[0-9A-F]{16}|[0-9A-F]{6})$/i;
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0 });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, mk: { first: null, open: false, runs: [], resets: [] } });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -984,6 +984,9 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
       // process's, each folded once here; nothing is kept while the breaker is off
       // `brkEv`: the last entry that can change a trip (a spend, a refusal, a resume), for breakerCheckNow
       if (breakerConfig.enabled) { breakerFold(c.brk, e); if (e.kind === 'policy_denied' || e.kind === 'spend_resume' || ((!e.kind || e.kind === 'mandate_used') && typeof e.valueUsd === 'number')) c.brkEv = e.seq; }
+      // the 1.12 ledger marker (LEDGER_MARK): decision entries without it after the first marked entry, from verified
+      // lines only (a line appended without a valid chain hash breaks the chain, which is said on its own)
+      noteMark(c, e);
     }
   }
   if (mark && c.lines === mark.seq) c.hashAtMark = e?.hash;
@@ -1563,6 +1566,65 @@ export function reverifyLedger() {
   });
 }
 
+// The ledger marker (1.12, red team N4 round 2, V1). Every entry this version writes carries `lw: 1`, right after its seq
+// (team entries excepted, NO_CUTOVER_FIELD: team.js and teamlog.js check their shape). No earlier version writes the field,
+// and none takes a top-level field from what an agent sends (entries are built field by field: cleanMeta, recordEvent), so
+// a decision entry without it after the ledger's first marked entry was written by an older version (1.11 or earlier), or
+// by hand. That is how a start sees an older version that decided spends while LEEWAY_ALLOWLIST_PARTIES was on even when
+// the older start recorded nothing in the owner state (ownerstate.js olderAckView), and how the owner names what was
+// reviewed (`owner-state acknowledge-older`). The field is hashed with the entry like any other, so older versions verify
+// and read a marked ledger as before.
+// The marker is not a secret: anything running as this OS user can append a marked line, with a valid chain hash. That adds
+// lines; it never marks or removes a line already written. An older version's unmarked line can only be marked or removed
+// by rewriting the ledger from it on, which the head marker, the copies outside the state folder and the Telegram pin see
+// (ledgerRewind), unless the agent rewrites the copies too and no Telegram pin names a later entry (docs/AGENT_PROOF.md).
+export const LEDGER_MARK = 'lw';
+// What an older version records when it decides a spend: a spend (allowed), a denial, an approval asked or used, a hold, a
+// Safe proposal, a paid MCP or x402 refusal. Owner actions, registry and owner-state events are not decisions.
+const DECISION_KINDS = new Set(['mandate_used', 'policy_denied', 'approval_requested', 'approval_used', 'reservation_opened', 'safe_proposed', 'x402_mcp_refused', 'x402_unsupported']);
+/** Whether ledger entry `e` records a spend decision (LEDGER_MARK). */
+export const isDecisionEntry = (e) => Boolean(e) && typeof e === 'object' && ((e.kind == null && typeof e.valueUsd === 'number') || DECISION_KINDS.has(e.kind));
+const MARK_RUNS_MAX = 256; // runs kept per ledger; past it the last one grows (it then spans marked entries too)
+const isoOrNull = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(t) ? t : null);
+// One verified ledger entry, for the marker: the first marked entry (the era), the runs of decision entries without the
+// marker after it (each {from, to, n, spends, usd, firstAt, lastAt}; a marked entry ends a run), and the owner-state resets
+function noteMark(c, e) {
+  const m = c.mk;
+  if (e.kind === 'owner_state_reset' && Number.isSafeInteger(e.seq)) { m.resets.push(e.seq); if (m.resets.length > 64) m.resets.shift(); }
+  if (e[LEDGER_MARK] === 1) { if (m.first == null) m.first = e.seq; m.open = false; return; }
+  if (m.first == null || !isDecisionEntry(e)) return;
+  let r = m.open || m.runs.length >= MARK_RUNS_MAX ? m.runs.at(-1) : null;
+  if (!r) { r = { from: e.seq, to: e.seq, n: 0, spends: 0, usd: 0, firstAt: isoOrNull(e.at), lastAt: null }; m.runs.push(r); }
+  r.to = e.seq; r.n++; r.lastAt = isoOrNull(e.at) ?? r.lastAt;
+  if ((e.kind == null || e.kind === 'mandate_used') && typeof e.valueUsd === 'number' && Number.isFinite(e.valueUsd) && e.valueUsd >= 0) { r.spends++; r.usd = round(r.usd + e.valueUsd); }
+  m.open = true;
+}
+/**
+ * The ledger marker as the verified chain has it (LEDGER_MARK): {first: the seq of the first marked entry or null, runs:
+ * [{from, to, n, spends, usd, firstAt, lastAt}] (decision entries without the marker after it, oldest first), resets:
+ * [seq] (owner_state_reset entries, the last 64), chainOk}. Copies: nothing the caller does changes the cache.
+ */
+export function ledgerMarkState() {
+  const c = sync();
+  return { first: c.mk.first, runs: c.mk.runs.map((r) => ({ ...r })), resets: [...c.mk.resets], chainOk: c.chainOk };
+}
+/**
+ * A start of this version on a ledger with entries and no marked entry yet (an upgrade: the start may write nothing else)
+ * appends `ledger_marked`, so that the marker's era begins before anything an older version decides next. Not on a ledger
+ * whose chain fails, that went backwards or ends in an unterminated line: the next entry written carries the marker anyway.
+ * Returns {seq, written} or null.
+ */
+export function ensureLedgerMarker(now = Date.now()) {
+  return withLock(() => {
+    const c = sync();
+    if (c.mk.first != null) return { seq: c.mk.first, written: false };
+    if (!c.lines || !c.chainOk || c.pend || c.vN !== c.lines || rewindOf(c, readMark()).rewound) return null;
+    const at = new Date(now).toISOString();
+    const e = appendEntry({ at, day: dayOf(at), kind: 'ledger_marked', note: 'from here on, every entry leeway-mcp 1.12 or later writes carries lw: 1; a decision entry without it was written by an older version, or by hand' });
+    return { seq: e.seq, written: true };
+  });
+}
+
 // Never a line longer than MAX_LINE (red team AE): an entry whose JSON would be longer is cut down before it is hashed,
 // the same way every time. The largest field (ties: by name) is shortened first (strings to ENTRY_CLIP_TEXT characters,
 // arrays and objects to their first ENTRY_CLIP_ITEMS items, nesting to ENTRY_CLIP_DEPTH), and removed when that does not
@@ -1571,7 +1633,7 @@ export function reverifyLedger() {
 // mandate, approval, approvedBy, journaled and rules) are never cut: when the line cannot fit without cutting one, the
 // entry is refused (nothing is written) instead. Callers bound what outside parties control at the source; this is the
 // backstop.
-const ENTRY_KEEP = new Set(['seq', 'at', 'day', 'kind', 'valueUsd', 'prev', 'counterparty', 'grant', 'session', 'mandate', 'mandateDigest', 'allowanceUsd', 'approval', 'approvedBy', 'journaled', 'rules', 'agentId', 'reservation', 'reservationFinal', 'usd', 'until']);
+const ENTRY_KEEP = new Set(['seq', LEDGER_MARK, 'at', 'day', 'kind', 'valueUsd', 'prev','counterparty', 'grant', 'session', 'mandate', 'mandateDigest', 'allowanceUsd', 'approval', 'approvedBy', 'journaled', 'rules', 'agentId', 'reservation', 'reservationFinal', 'usd', 'until']);
 const ENTRY_CLIP_TEXT = 256, ENTRY_CLIP_ITEMS = 16, ENTRY_CLIP_DEPTH = 4;
 const jsonBytes = (v) => Buffer.byteLength(JSON.stringify(v) ?? '');
 function clipValue(v, depth = 0) {
@@ -1630,7 +1692,8 @@ function appendEntry(body) {
     && !(!rewoundHere && m0 && m0.seq > 0 && m0.seq === c.lines && m0.hash === last?.hash)
     && rewindOf(c, m0).rewound; // under the ledger lock with `c` just synced: no writer between a line and its marker, and
     // never ledgerRewind() here (its readLog() may import legacy entries, which appends: recursion under the reentrant lock)
-  const entry = fitEntry({ seq: (last?.seq ?? 0) + 1, ...body, prev: last?.hash ?? GENESIS });
+  // the ledger marker (LEDGER_MARK, 1.12): on every entry but the team entries, right after the seq
+  const entry = fitEntry({ seq: (last?.seq ?? 0) + 1, ...(!NO_CUTOVER_FIELD.has(body?.kind) && { [LEDGER_MARK]: 1 }), ...body, prev: last?.hash ?? GENESIS });
   entry.hash = hashOf(entry);
   // an unterminated line at the end (a crashed writer, or someone else): end it first, so it stays a line of its own and
   // never swallows this entry (red team AB-4); the chain then fails at that line, and this spend still counts
@@ -1899,7 +1962,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(reservation_opened|reservation_released|rewind_acknowledged|verified_issued|passport_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|upstream_changed|upstreams_adopted|vote_refused|radar_pause|spend_stop|spend_resume|stop_revoke|resume_announced|policy_denied|x402_unsupported|x402_mcp_refused|x402_client_failed|outbound_refused|approval_requested|approval_voided|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+|ledger_rotated)$/;
+export const MARKER_ERA_KINDS = /^(ledger_marked|reservation_opened|reservation_released|rewind_acknowledged|verified_issued|passport_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|upstream_changed|upstreams_adopted|vote_refused|radar_pause|spend_stop|spend_resume|stop_revoke|resume_announced|policy_denied|x402_unsupported|x402_mcp_refused|x402_client_failed|outbound_refused|approval_requested|approval_voided|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+|ledger_rotated)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -2071,7 +2134,7 @@ function initHeadMarker() {
     if (readSessions().length || readIntentsRaw().some((i) => i?.status === 'approved')) return;
     // a spend entry with `envDigest` (written by every spend since 1.0, which writes markers too) means a marker existed:
     // a spends-only ledger whose ledger.head.json was deleted stays a rewind (release review P3-2)
-    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created' || e?.kind === 'approval_decided' || MARKER_ERA_KINDS.test(String(e?.kind)) || typeof e?.envDigest === 'string'; } catch { return true; } })) return;
+    if (lines.some((l) => { try { const e = JSON.parse(l); return e?.session != null || e?.kind === 'session_ended' || e?.kind === 'grant_created' || e?.kind === 'approval_decided' || MARKER_ERA_KINDS.test(String(e?.kind)) || typeof e?.envDigest === 'string' || e?.[LEDGER_MARK] === 1; } catch { return true; } })) return;
     withLock(() => {
       if (readMark() || fs.existsSync(headFile)) return;
       const v = verifyLedger();
@@ -2169,8 +2232,11 @@ export function recordSetupAcknowledgement({ anchoring, setupExempt, key, proof,
  * only right after `ledgerTip` (checked under the lock), and as given. A writer only: a start and doctor count the entry
  * only when the signature verifies and it is still where it was signed (ownerstate.js olderAckStatus).
  */
-export function recordOlderAcknowledgement({ records, key, proof, at, by = 'cli', reason, ledgerTip }) {
-  if (!Array.isArray(records) || !records.length || records.length > 32 || !records.every((r) => r && typeof r.head === 'string' && /^[0-9a-f]{64}$/.test(r.head) && (r.at === null || (typeof r.at === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(r.at))))) throw new Error('the acknowledgement names no owner state records (each a head and a valid time or none)');
+export function recordOlderAcknowledgement({ records, key, proof, at, by = 'cli', reason, ledgerTip, unmarked = null }) {
+  // format 3 (1.12): `unmarked`, the ranges of decision entries without the ledger marker it names ([{from, to, n}], at most
+  // 32, each before the ledger tip); then `records` may be empty
+  if (unmarked != null && (!Array.isArray(unmarked) || !unmarked.length || unmarked.length > 32 || !unmarked.every((u) => u && Number.isSafeInteger(u.from) && Number.isSafeInteger(u.to) && Number.isSafeInteger(u.n) && u.from >= 1 && u.from <= u.to && u.n >= 1 && u.to <= (ledgerTip?.seq ?? 0)))) throw new Error('the acknowledgement names no well-formed ranges of unmarked ledger entries (each from, to and a count, before the ledger tip)');
+  if (!Array.isArray(records) || (!records.length && !unmarked) || records.length > 32 || !records.every((r) => r && typeof r.head === 'string' && /^[0-9a-f]{64}$/.test(r.head) && (r.at === null || (typeof r.at === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(r.at))))) throw new Error('the acknowledgement names no owner state records (each a head and a valid time or none)');
   if (proof?.via !== 'owner' || typeof proof.sig !== 'string' || proof.sig.length > 200 || typeof key !== 'string' || key.length > 200 || !Number.isFinite(Date.parse(at))) throw new Error('the acknowledgement is not signed with an owner key');
   if (typeof by !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(by) || typeof reason !== 'string' || !reason || reason.length > 160 || /[\u0000-\u001f\u007f]/.test(reason)) throw new Error('the acknowledgement\'s `by` or `reason` would not be written as signed');
   if (!ledgerTip || !Number.isSafeInteger(ledgerTip.seq) || typeof ledgerTip.hash !== 'string' || !/^[0-9a-f]{64}$/.test(ledgerTip.hash)) throw new Error('the acknowledgement names no ledger tip');
@@ -2178,7 +2244,7 @@ export function recordOlderAcknowledgement({ records, key, proof, at, by = 'cli'
     if (!sync().lines) importLegacy();
     const tip = ledgerTipNow();
     if (!tip || tip.seq !== ledgerTip.seq || tip.hash !== ledgerTip.hash) throw new Error('the ledger moved on since the acknowledgement was signed (it is signed to follow ledger entry ' + ledgerTip.seq + '): nothing was recorded, run it again');
-    const entry = appendEntry({ at, day: dayOf(at), kind: 'owner_state_older_acknowledged', by, records: records.map((r) => ({ head: r.head, at: r.at })), key, ledgerTip: { seq: ledgerTip.seq, hash: ledgerTip.hash }, reason, proof: { via: 'owner', sig: proof.sig } });
+    const entry = appendEntry({ at, day: dayOf(at), kind: 'owner_state_older_acknowledged', by, records: records.map((r) => ({ head: r.head, at: r.at })), ...(unmarked && { unmarked: unmarked.map((u) => ({ from: u.from, to: u.to, n: u.n })) }), key, ledgerTip: { seq: ledgerTip.seq, hash: ledgerTip.hash }, reason, proof: { via: 'owner', sig: proof.sig } });
     if (entry.seq !== ledgerTip.seq + 1 || entry.prev !== ledgerTip.hash) throw new Error(`the acknowledgement was written as ledger entry ${entry.seq}, not right after ledger entry ${ledgerTip.seq}: it does not count; run it again`);
     return entry;
   });

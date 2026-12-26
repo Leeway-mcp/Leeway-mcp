@@ -160,7 +160,7 @@ const ackBody = (records, key, at, sig, tip = null, reason = reasonOf(records)) 
 const signWith = (priv, p) => crypto.sign(null, Buffer.from(canonical(p)), priv).toString('base64');
 const apRows = (o) => String(o).split('\n').filter((l) => /^\s*[✓!✗]\s+allowlist parties/.test(l));
 const warnRow = (o) => apRows(o).find((l) => /^\s*!\s+allowlist parties\s+an older Leeway version \(1\.10 or earlier\) started on this state folder/.test(l)) ?? null;
-const okRow = (o) => apRows(o).find((l) => /^\s*✓\s+allowlist parties\s+an older Leeway version \(1\.10 or earlier\) started on this state folder at .* acknowledged by the owner on \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC \(ledger entry \d+, owner key [0-9A-F:]+\)\. A later recording start of an older version warns again; this is not proof that no older version ran since/.test(l)) ?? null;
+const okRow = (o) => apRows(o).find((l) => /^\s*✓\s+allowlist parties\s+an older Leeway version \(1\.10 or earlier\) started on this state folder at .* acknowledged by the owner on \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC \(ledger entry \d+, owner key [0-9A-F:]+\)\. A later decision of an older version warns again: every entry Leeway 1\.12 and later writes carries the ledger marker/.test(l)) ?? null;
 const doctor = (env) => cli(env, 'doctor').stdout;
 // the fix line under a `!` row (doctor prints it on the next line)
 const fixOf = (o) => { const ls = String(o).split('\n'); const i = ls.findIndex((l) => /^\s*!\s+allowlist parties\s+an older Leeway/.test(l)); return i >= 0 ? ls.slice(i + 1, i + 3).join(' ') : ''; };

@@ -418,16 +418,39 @@ the acknowledgement follows (its place in the ledger) and the entry's `by` and `
 you type (another older start, or a record appended), nothing is signed and it asks you to run it again. Starts then
 stop warning about those records, and `doctor` shows
 `✓ allowlist parties  an older Leeway version (1.10 or earlier) started on this state folder at … acknowledged by the
-owner on <date> UTC (ledger entry N, owner key …)`. It follows the same rules as `acknowledge-setup`:
+owner on <date> UTC (ledger entry N, owner key …). A later decision of an older version warns again: …`. Since 1.12
+the same command also lists and signs the ranges of ledger entries an older version decided (below). It follows the
+same rules as `acknowledge-setup`:
 - It names those records only. A later recording start of an older version writes a new record, and the warning and
   the `!` row come back for it. The old acknowledgement, left in place or copied after the new record, does not
   cover it. A record the agent appends cannot hide an earlier one: it only adds to the list, and the review starts
   no later than the ledger entries of the records before it.
-- **The ✓ row is not proof that no older version ran.** Leeway sees an older start only through the record it
-  writes. An older start that records nothing (an older firewall proxy, which follows the state without writing to
-  it) leaves no trace, and an agent with write access to the state folder can make an older start leave none too.
-  Keep older versions off the state folder, and see [Isolation](ISOLATION.md): an agent that cannot write the state
-  folder cannot do this.
+- **What an older version decided is seen in the ledger too (1.12).** Up to 1.11, Leeway saw an older version only
+  through the owner state record its start writes, so a start that records nothing (an older firewall proxy, which
+  follows the state without writing to it, or an older start after something running as your OS user put an
+  older-shaped record in the owner state file and took it out again) left no trace. Since 1.12 every ledger entry
+  Leeway writes carries a marker, `"lw":1` right after its `seq` (team entries excepted); 1.11 and earlier never write
+  it. A decision entry without the marker (a spend, a refusal, an approval asked or used, a hold, a Safe proposal, a
+  paid MCP or x402 refusal) written after the ledger's first marked entry, while the switch was on, is an older
+  version's decision, whatever that version recorded in the owner state. Every start then warns, naming the ledger
+  entries (`an older Leeway version decided on this state folder while LEEWAY_ALLOWLIST_PARTIES was on: decision entries
+  without the ledger marker …: ledger entries 12–14 (3 decisions, 2 spends for $1.20, from …)`), and `doctor` shows the
+  `!` row. The first 1.12 start on an upgraded ledger appends a `ledger_marked` entry if it writes nothing else, so
+  that the marker's era begins there; entries written before it never warn. `acknowledge-older` lists these ranges
+  next to the records and signs both (format 3: each range's first and last entry and its count). A later decision of
+  an older version is a new range, which warns again; an acknowledgement copied after it, or with its ranges rewritten,
+  does not cover it. 1.11 enforces the switch but writes no marker either: running 1.11 on the state folder after 1.12
+  shows the same warning.
+- **What the marker does not prove.** It is not a secret: anything running as your OS user can append a marked line
+  with a valid chain hash. That only adds entries. Removing an older version's unmarked entry, or marking it, means
+  rewriting the ledger from that entry on, which Leeway reads as a ledger that went backwards (the head marker, the
+  copies of the head outside the state folder and the head pinned in the Telegram owner chat), unless the agent also
+  rewrites the head copies outside the state folder and no Telegram pin names a later entry: the same limit as any
+  other ledger rewrite (see "What 1.5.2 adds on a shared machine"). An older start that decides nothing leaves no
+  trace, and needs none. An older version pointed at another state folder (another `LEEWAY_LEDGER`, `HOME` or
+  `USERPROFILE`) writes to that folder's ledger, not this one: the "other owner states" warning covers that. Keep older
+  versions off the state folder, and see [Isolation](ISOLATION.md): an agent that cannot write the state folder can do
+  none of this.
 - It is refused without a terminal, and no MCP tool can do it. There is no Telegram path, as for `acknowledge-setup`.
   Without an owner key, a change you confirm on 1.11 in the Telegram owner chat, or `owner-state reset`, still clears
   the warning.
