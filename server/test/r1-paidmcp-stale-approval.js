@@ -9,8 +9,9 @@
 //   C. the normal flow is unchanged: park, approve, retry pays once and moves the pins
 //   D. a policy payment of another tool on the same server between the ask and the retry (same pay-to) leaves the
 //      approval usable
-//   E. under an idempotency key (as tools.js runs x402_mcp_pay): the refusal says to use a new key; the same key returns
-//      the request it parked earlier; a new key gets a fresh request for the owner, whose approval pays
+//   E. under an idempotency key (as tools.js runs x402_mcp_pay): the refused approval is settled unused (1.11), so the
+//      same key asks the owner again (no replay of the request it parked earlier); a new key gets a fresh request too,
+//      whose approval pays (more in test/paidmcp-void-stale.js)
 //   F. an approval asked in the 1.9.x parameter shape (no pins bound): refused, and the note says it came from an older
 //      version (and the stale note of A/B does not)
 process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on';
@@ -135,7 +136,7 @@ console.log('— B: stale approval whose reasons are a subset of today\'s');
   const stale = await pay(x.approval_id, xAccepts);
   check('B3 the stale approval is not used: nothing signed', stale.status !== 'authorized' && !stale.result, `${stale.status}: ${why(stale).slice(0, 200)}`);
   check('B4 the refusal says the pins changed since the approval was asked, and what to do', /pinned/.test(String(stale.note)) && /without approval_id/.test(String(stale.note)) && /Nothing was signed/.test(String(stale.note)), String(stale.note).slice(0, 300));
-  check('B4b the note is neutral (the pay-to or price pins changed since it was asked; no claim that the owner approved what moved them, no older version) and asks for a new idempotency_key', /the pay-to or price pins \(or the terms\) changed since this approval was asked/.test(String(stale.note)) && /with a new idempotency_key/.test(String(stale.note)) && !/owner approved|approved by the owner/i.test(String(stale.note)) && !/older leeway-mcp version/.test(String(stale.note)), String(stale.note).slice(0, 300));
+  check('B4b the note is neutral (the pay-to or price pins changed since it was asked; no claim that the owner approved what moved them, no older version), says the approval is settled and that the same or a new idempotency_key asks again', /the pay-to or price pins changed since this approval was asked/.test(String(stale.note)) && /settled it unused/.test(String(stale.note)) && /with the same or a new idempotency_key/.test(String(stale.note)) && stale.approval_voided === true && !/owner approved|approved by the owner/i.test(String(stale.note)) && !/older leeway-mcp version/.test(String(stale.note)), String(stale.note).slice(0, 300));
   check('B5 the pins stay at A / 40000', JSON.stringify(pins()) === JSON.stringify({ payTo: [A], price: ['40000'] }), JSON.stringify(pins()));
   const fresh = await pay();
   check('B6 the same terms without an approval park (a new request for the owner)', fresh.status === 'pending_approval' && /pay-to switch/.test(why(fresh)), why(fresh));
@@ -198,9 +199,9 @@ console.log('— E: a stale approval under its idempotency key');
   check('E2 a newer approval pays under e-k2 and moves the pins to B / 30000', k2paid.status === 'authorized' && JSON.stringify(pins()) === JSON.stringify({ payTo: [B], price: ['30000'] }), `${k2paid.status} ${JSON.stringify(pins())}`);
   state.amount = '20000'; state.payTo = A;
   const stale = await payKeyed('e-k1', k1.approval_id, acc1);
-  check('E3 the stale approval under e-k1 is refused, nothing signed, and the note asks for a new idempotency_key', stale.status === 'blocked' && !stale.result && /with a new idempotency_key/.test(String(stale.note)), `${stale.status} ${String(stale.note).slice(0, 160)}`);
+  check('E3 the stale approval under e-k1 is refused, nothing signed, settled, and the note says the same or a new idempotency_key asks again', stale.status === 'blocked' && !stale.result && stale.approval_voided === true && /with the same or a new idempotency_key/.test(String(stale.note)), `${stale.status} ${String(stale.note).slice(0, 160)}`);
   const sameKey = await payKeyed('e-k1', null, acc1);
-  check('E4 the same key without approval_id returns the request parked earlier (why the note asks for a new key)', sameKey.status === 'pending_approval' && String(sameKey.approval_id).toUpperCase() === String(k1.approval_id).toUpperCase() && sameKey.idempotency?.state === 'replayed', `${sameKey.status} ${sameKey.approval_id}`);
+  check('E4 the same key without approval_id asks the owner again (a new approval id, not a replay of the settled request)', sameKey.status === 'pending_approval' && String(sameKey.approval_id).toUpperCase() !== String(k1.approval_id).toUpperCase() && !sameKey.idempotency && /pay-to switch/.test(why(sameKey)), `${sameKey.status} ${sameKey.approval_id} ${sameKey.idempotency?.state ?? ''}`);
   const fresh = await payKeyed('e-k3', null, acc1);
   check('E5 a new key gets a fresh request for the owner (a new approval id, today\'s reason: pay-to switch), not the stuck replay', fresh.status === 'pending_approval' && String(fresh.approval_id).toUpperCase() !== String(k1.approval_id).toUpperCase() && /pay-to switch/.test(why(fresh)) && !fresh.idempotency, `${fresh.status} ${fresh.approval_id} ${why(fresh).slice(0, 100)}`);
   approve(fresh.approval_id);

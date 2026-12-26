@@ -191,6 +191,8 @@ export function approvalCard(a, { notified = null, visible = null, tg, agent = n
   return {
     v: 1, type: 'approval', id, status, used: Boolean(a.used) || status === 'used',
     ...(/^approved \(/.test(String(a.status ?? '')) && { not_usable: cardText(a.status, 120) }),
+    // an approval settled unused (approvals.js voidApproval, 1.11): it stays `expired`, and the card says it was voided and why
+    ...(status === 'expired' && a.voided && typeof a.voided === 'object' && { voided: { reason: cardText(a.voided.reason ?? 'stale pins', 40), at: iso(a.voided.at) } }),
     ...(budget && { budget }),
     ...(offer && { session_offer: offer }),
     action: actionOf(a.kind), summary: cardText(a.summary, 400), chain: chainFor(id),
@@ -508,6 +510,7 @@ function steps(m) {
   var s = [['Requested', 'done'], ['Owner decides', 'todo'], ['Approved', 'todo'], ['Used', 'todo']];
   if (st === 'pending') s[1][1] = 'now';
   else if (st === 'denied') { s[1] = ['Denied', 'bad']; s.length = 2; }
+  else if (st === 'expired' && m.voided) { s[1][1] = 'done'; s[2][1] = 'done'; s[3] = ['Voided', 'bad']; }
   else if (st === 'expired' && !decided) { s[1] = ['Expired undecided', 'bad']; s.length = 2; }
   else if (st === 'expired') { s[1][1] = 'done'; s[2][1] = 'done'; s[3] = ['Expired unused', 'bad']; }
   else if (st === 'approved') { s[1][1] = 'done'; s[2][1] = m.not_usable ? 'bad' : 'now'; if (m.not_usable) s[2][0] = 'Not usable'; }
@@ -560,7 +563,7 @@ function render() {
     return finish();
   }
   var titles = TAGS[m.type] || {};
-  root.appendChild(el('h1', null, titles[m.status] || (m.type === 'intent' ? 'Intent mandate' : 'Approval request')));
+  root.appendChild(el('h1', null, (m.type === 'approval' && m.status === 'expired' && m.voided ? 'Voided' : titles[m.status]) || (m.type === 'intent' ? 'Intent mandate' : 'Approval request')));
   if (m.type === 'approval') { hero(m); steps(m); }
   var dl = el('dl');
   if (m.type === 'intent') row(dl, 'Action', m.action);
@@ -596,6 +599,7 @@ function render() {
     var bl = m.budget && typeof m.budget === 'object' && typeof m.budget.remaining_usd === 'number' ? m.budget : null;
     if (bl) row(dl, 'Budget left today', money(bl.remaining_usd) + (typeof bl.limit_usd === 'number' ? ' of ' + money(bl.limit_usd) + ' (the agent\'s daily limit)' : ''), 'amount');
     if (m.not_usable) row(dl, 'Not usable', String(m.not_usable), 'risk');
+    if (m.status === 'expired' && m.voided && typeof m.voided === 'object') row(dl, 'Voided', 'refused for other pins than it was asked against (' + String(m.voided.reason || 'stale pins') + '), settled unused: it is never used' + (m.voided.at ? ' · ' + when(m.voided.at) : ''), 'risk');
   }
   row(dl, 'Agent', m.agent && m.agent.id ? (m.agent.name && m.agent.name !== m.agent.id ? m.agent.name + ' (' + m.agent.id + ')' : m.agent.id) : null);
   if (m.status === 'pending') row(dl, 'Expires', when(m.expires_at));

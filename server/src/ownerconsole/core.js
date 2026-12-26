@@ -314,7 +314,7 @@ export function stateBody(dev, now = Date.now(), shared = stateShared(now)) {
   for (const it of shared.items) {
     const { view: a, record: rec } = it;
     if (a.status === 'pending' && a.kind !== 'roster') { if (rec && rec.status === 'pending') held.push(it); }
-    else if (recent.length < 10 && a.status !== 'pending') recent.push({ id: a.id, status: a.effective_status ?? a.status, decided_by: a.decided_by ?? null, summary: a.summary, value_usd: num(a.value_usd) });
+    else if (recent.length < 10 && a.status !== 'pending') recent.push({ id: a.id, status: a.effective_status ?? a.status, ...(a.voided && { voided: true }), decided_by: a.decided_by ?? null, summary: a.summary, value_usd: num(a.value_usd) });
   }
   // every pending request counts (hands-on review v3 N2); the phone gets the PENDING_MAX most important ones in
   // consolePendingOrder (value, then age) and `pending_total`, so it can say how many more wait in the terminal

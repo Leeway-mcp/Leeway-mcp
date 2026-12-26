@@ -9,7 +9,10 @@
 //                                approval id) is recorded under K, bound to the exact arguments
 //   same key, same arguments     the recorded outcome comes back; nothing runs again. A parked call stays parked with
 //                                the SAME approval id (no second request to the owner); presenting that approval id
-//                                with the same key runs the approved retry, once, and records its outcome
+//                                with the same key runs the approved retry, once, and records its outcome. A parked
+//                                call whose approval was settled unused (voided, 1.11: an x402_mcp_pay approval refused
+//                                for other pins than it was asked against) is released: the same key runs the call again
+//                                (a fresh request for the owner), never the parked one with the settled approval id
 //   same key, other arguments    refused and recorded in the ledger (idempotency_refused): a key covers one call
 //   key still "running"          refused: the first call is in flight, or the process died between sending and
 //                                recording. Nothing runs again; the client checks the ledger, the approvals or the
@@ -52,7 +55,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { runWithIdempotencyKey } from './idempotency-context.js';
-import { recordEvent } from './policy.js';
+import { recordEvent, ledgerApprovalVoid } from './policy.js';
 import { hashParams, getApprovalRecord } from './approvals.js';
 import { scrubRpcUrls } from './data.js';
 import { maskKeyHost } from './rpcenv.js';
@@ -335,6 +338,12 @@ export async function withIdempotency({ key, scope, tool, params, approvalId = n
     }
     if (r.error) return { error: r.error, r };
     if (r.approvalId) {
+      // parked, its approval settled unused (approvals.js voidApproval): released, the call runs again as for a new key
+      // (the record is replaced, so the store's count is unchanged). It can never pay with that approval id any more
+      if (!wanted && voidedApproval(r.approvalId)) {
+        writeRecord(file, { v: 1, key, scope, tool: String(tool), hash, state: 'running', startedAt: new Date(now).toISOString(), attemptAt: new Date(now).toISOString(), pid: process.pid });
+        return { run: true };
+      }
       // parked: the same call again is the same parked call; with its approval id it is the approved retry (once)
       if (!wanted) return { replay: r.outcome, r };
       if (sameApproval(r.approvalId)) return mark(r);
@@ -557,6 +566,10 @@ const scopePrefix = (scope) => sha(scope ?? '').slice(0, 16) + '-';
  */
 const OP_STEP_MAX_MS = 3600_000;
 export const operationClock = () => readMeta().op ?? 0;
+
+// an approval settled unused (approvals.js voidApproval): the ledger's approval_voided entry, never a `voided` field in
+// approvals.json (red team RT-F3-4). A ledger that cannot be read counts as not settled: the parked record stays
+const voidedApproval = (id) => { try { return Boolean(ledgerApprovalVoid(String(id).toUpperCase())); } catch { return false; } };
 
 /** Whether a finished record may go: by the wall clock, the operation clock, its kind, and the approval it waits for. */
 export function expired(rec, now = Date.now(), op = operationClock()) {

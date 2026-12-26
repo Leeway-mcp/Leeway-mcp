@@ -479,7 +479,7 @@ let cache = null, cacheGen = 0;
 // agent id the ledger cache keeps for an approval_used entry (agent ids are 1-32 characters; LEEWAY_AGENT_ID labels are short)
 const LEDGER_APPROVAL_ID_RE = /^(?:[0-9A-F]{16}|[0-9A-F]{6})$/i;
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0 });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0 });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -976,7 +976,7 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
       // pending-spend journal drain compares a journalled spend with it: approvalUsedBy)
       // 1.9.0: the same first entry also says whether the value could be priced (`unpriced`: usd 0 stands for an unknown
       // value) and for whom: an approval on probation is bounded by this record, never by approvals.json (ledgerApprovalRequest)
-      else if (e.kind === 'approval_requested' && typeof e.approval === 'string' && LEDGER_APPROVAL_ID_RE.test(e.approval) && typeof e.usd === 'number' && Number.isFinite(e.usd) && e.usd >= 0 && !c.requested.has(e.approval)) { c.requested.set(e.approval, e.usd); c.requestedOf.set(e.approval, Object.freeze({ unpriced: e.unpriced === true, counterparty: typeof e.counterparty === 'string' ? e.counterparty : '' })); }
+      else if (e.kind === 'approval_requested' && typeof e.approval === 'string' && LEDGER_APPROVAL_ID_RE.test(e.approval) && typeof e.usd === 'number' && Number.isFinite(e.usd) && e.usd >= 0 && !c.requested.has(e.approval)) { c.requested.set(e.approval, e.usd); c.requestedOf.set(e.approval, Object.freeze({ unpriced: e.unpriced === true, counterparty: typeof e.counterparty === 'string' ? e.counterparty : '', ...(typeof e.termsHash === 'string' && /^[0-9a-f]{64}$/.test(e.termsHash) && { termsHash: e.termsHash }) })); }
       // owner trust facts (1.9.0, ownertrust.js): read from verified lines only, so a line appended by hand without a
       // valid chain hash never counts
       else if (OWNER_TRUST_KINDS.has(e.kind)) noteOwnerTrust(c, e);
@@ -1000,6 +1000,13 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
       const ag = e.agentId == null || e.agentId === '' ? null : typeof e.agentId === 'string' && e.agentId.length <= AGENT_ID_MAX ? e.agentId : undefined;
       c.consumed.set(e.approval, Object.freeze(ag === undefined ? { at: Date.parse(e.at), agentId: null, agentInvalid: true } : { at: Date.parse(e.at), agentId: ag }));
     }
+    c.valid++; c.last = e; return;
+  }
+  // an owner approval settled unused (see markApprovalVoided, 1.11): refused for other pins than it was asked against, so it
+  // is never used later, whatever approvals.json says. Not a spend; the first entry of an id stands. It only takes
+  // permission away, so it counts from any line, as approval_used does. Older versions skip the kind (no valueUsd)
+  if (e?.kind === 'approval_voided' && typeof e.approval === 'string') {
+    if (LEDGER_APPROVAL_ID_RE.test(e.approval) && !c.voided.has(e.approval)) c.voided.set(e.approval, Object.freeze({ at: Date.parse(e.at), reason: typeof e.reason === 'string' ? e.reason.slice(0, 40) : '' }));
     c.valid++; c.last = e; return;
   }
   // an ended budget session (see endSession): not a spend; the session stays ended whatever sessions.json says
@@ -1892,7 +1899,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(reservation_opened|reservation_released|rewind_acknowledged|verified_issued|passport_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|upstream_changed|upstreams_adopted|vote_refused|radar_pause|spend_stop|spend_resume|stop_revoke|resume_announced|policy_denied|x402_unsupported|x402_mcp_refused|x402_client_failed|outbound_refused|approval_requested|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+|ledger_rotated)$/;
+export const MARKER_ERA_KINDS = /^(reservation_opened|reservation_released|rewind_acknowledged|verified_issued|passport_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|upstream_changed|upstreams_adopted|vote_refused|radar_pause|spend_stop|spend_resume|stop_revoke|resume_announced|policy_denied|x402_unsupported|x402_mcp_refused|x402_client_failed|outbound_refused|approval_requested|approval_voided|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+|ledger_rotated)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -2438,6 +2445,9 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     if (typeof body.subject === 'string' && SUBJECTS.includes(body.subject)) e.subject = body.subject;
     if (typeof body.reason === 'string' && body.reason) e.reason = body.reason.replace(/[\u0000-\u001f]/g, ' ').slice(0, 160);
     for (const k of ['expiresAt', 'useBy']) if (body[k] && Number.isFinite(Date.parse(body[k]))) e[k] = new Date(Date.parse(body[k])).toISOString();
+    // a paid MCP request (approval_requested, 1.11): the hash of its terms without the pins, the agent included (execute.js
+    // gate). approvals.js voidApproval settles an approval only for these recorded terms; older versions ignore the field
+    if (kind === 'approval_requested' && typeof body.termsHash === 'string' && /^[0-9a-f]{64}$/.test(body.termsHash)) e.termsHash = body.termsHash;
     if (Array.isArray(body.reasons)) e.reasons = ledgerReasons(body.reasons).map((r) => String(r).replace(/[\u0000-\u001f]/g, ' ').slice(0, 160));
     // x402 Trust Index: the facts the decision saw, with the index's status and, when it could not be read, why
     // (normalised like a spend entry's action.x402Index), so a refusal or an approval request records every use
@@ -3105,9 +3115,31 @@ export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = nul
     const jp = journalProblem() ?? claimsProblem();
     if (jp) return `${jp.replace(/^the /, 'approvals are refused: the ')}`;
     if (sync().consumed.has(String(id))) return `approval ${id} was already used`;
+    if (sync().voided.has(String(id))) return APPROVAL_VOIDED_TEXT(id);
     if (!stopExempt) { const s = stopIn(sync(), now); if (s) return `${stopReason(s)}. Approval ${id} was not used: it still holds after the resume, until its use-by time`; }
     const at = new Date(now).toISOString();
     appendEntry({ at, day: dayOf(at), kind: 'approval_used', approval: String(id), paramsHash: String(paramsHash), ...agentTag(agentId) });
+    return null;
+  });
+}
+/** Why a voided approval is refused (approvals.js and markApprovalUsed say the same). */
+export const APPROVAL_VOIDED_TEXT = (id) => `approval ${id} no longer applies: it was refused for other pins than it was asked against and is settled, so it is never used. Ask the owner for a new approval`;
+/**
+ * Settles owner approval `id` unused (1.11, paid MCP): it was refused because the pay-to or price pins it was asked against
+ * changed, and it must not pay if they return to those values within its use-by time. One `approval_voided` entry
+ * (reason, e.g. "stale pins"), under the ledger lock; from then on markApprovalUsed refuses the id, whatever approvals.json
+ * says, in any process. Not a spend (no valueUsd: older versions skip the entry). Refused (a reason, nothing written) when
+ * the ledger already records the approval as used; null when recorded, or already voided.
+ */
+export function markApprovalVoided(id, paramsHash, { reason = 'stale pins', agentId = null } = {}, now = Date.now()) {
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const k = String(id);
+    if (!LEDGER_APPROVAL_ID_RE.test(k)) return `approval ${k} is not an approval id`;
+    if (sync().consumed.has(k)) return `approval ${k} was already used`;
+    if (sync().voided.has(k)) return null;
+    const at = new Date(now).toISOString();
+    appendEntry({ at, day: dayOf(at), kind: 'approval_voided', approval: k, paramsHash: String(paramsHash), reason: String(reason).replace(/[\u0000-\u001f]/g, ' ').slice(0, 40), ...agentTag(agentId) });
     return null;
   });
 }
@@ -3614,6 +3646,10 @@ export function recordPassportIssued({ passport, passportHash, policyHash, agent
 export const ledgerPassportIssued = (id) => sync().passportIssued.get(String(id)) ?? null;
 /** True when the ledger records approval `id` as used. */
 export const approvalUsedInLedger = (id) => readLog().consumed.has(String(id));
+/** The ledger's records of approvals settled unused: id -> {at, reason} (each id's first approval_voided entry). Read only. */
+export const ledgerApprovalsVoided = () => readLog().voided;
+/** The ledger's record that approval `id` was settled unused ({at, reason}: its first approval_voided entry), or null. */
+export const ledgerApprovalVoid = (id) => readLog().voided.get(String(id)) ?? null;
 /** The ledger's record that approval `id` was used ({at: epoch ms or NaN, agentId}: its first approval_used entry), or null. */
 export const ledgerApprovalUse = (id) => readLog().consumed.get(String(id)) ?? null;
 /**

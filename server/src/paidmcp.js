@@ -37,6 +37,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { payX402, guardRefused, guardOf } from './execute.js';
 import { urlVerdict, guardedFetch, redirectOwnerText } from './outbound.js';
 import { recordEvent, normCounterparty, ledgerHasPaidMcpSpend } from './policy.js';
+import { voidApproval } from './approvals.js';
 import { configErrors } from './config.js';
 import { cleanText } from './mpp.js';
 import { showDiff } from './lookalike-core.js';
@@ -210,9 +211,22 @@ const isMap = (o) => Boolean(o && typeof o === 'object' && !Array.isArray(o));
  * file is "no pins yet" only while the ledger holds no paid MCP spend: once one was paid, a missing file means the pins
  * were deleted or moved, and deleting them must not reset what changed since (red team AM, info 6).
  */
+// Windows: another program (a backup tool, an editor, an indexer) can hold the file open for a moment; read again for up
+// to about 200 ms before the pins count as unreadable, as the approvals store does (approvals.js read)
+const PINS_READ_RETRY = new Set(['EBUSY', 'EPERM', 'EACCES']);
+const PINS_READ_TRIES = 20;
+const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+function readPinsText() {
+  for (let i = 0; ; i++) {
+    try { return fs.readFileSync(pinsFile(), 'utf8'); } catch (e) {
+      if (!PINS_READ_RETRY.has(e?.code) || i >= PINS_READ_TRIES) throw e;
+    }
+    sleepMs(10);
+  }
+}
 function readPins() {
   let text;
-  try { text = fs.readFileSync(pinsFile(), 'utf8'); } catch (e) {
+  try { text = readPinsText(); } catch (e) {
     if (e?.code !== 'ENOENT') return { corrupt: true, why: `cannot read ${pinsFile()} (${e?.code ?? e?.message})` };
     let paidBefore = true; // a ledger that cannot be read fails closed
     try { paidBefore = ledgerHasPaidMcpSpend(); } catch { /* fail closed */ }
@@ -306,6 +320,10 @@ const STALE_APPROVAL = /was granted for different parameters/;
 // what to do next: a new idempotency_key, since the same key returns the call it parked earlier (idempotency.js keeps a
 // refused approved retry resumable), with this approval id again
 const NEXT_CALL = 'Call x402_mcp_pay again without approval_id and with a new idempotency_key (the same key returns the request parked earlier): the owner decides the current terms';
+// the approval was asked for these very terms against other pins, and Leeway settled it unused (approvals.js voidApproval,
+// an approval_voided ledger entry): it never pays later, also if the pins return to what it was asked against, and the
+// request it parked under an idempotency key is released, so the same key asks the owner again
+const VOIDED_NOTE = 'This approval no longer applies, and Leeway has settled it unused: it is never used later, also if the pins return to the values it was asked against. An x402_mcp_pay approval is bound to the terms and to the pay-to and price Leeway had pinned for this server and tool when it was asked, and the pay-to or price pins changed since this approval was asked. Call x402_mcp_pay again without approval_id, with the same or a new idempotency_key: the owner decides the current terms';
 const STALE_NOTE = `This approval no longer applies: an x402_mcp_pay approval is bound to the terms and to the pay-to and price Leeway had pinned for this server and tool when it was asked, and the pay-to or price pins (or the terms) changed since this approval was asked. ${NEXT_CALL}`;
 // an approval asked before approvals were bound to the pins (execute.js x402BindOlder: its hash is the unbound one)
 const OLDER_NOTE = `This approval was asked under an older leeway-mcp version (1.9.x or earlier), before an x402_mcp_pay approval was bound to the pay-to and price Leeway had pinned for this server and tool, so it is not used. ${NEXT_CALL}`;
@@ -384,7 +402,7 @@ export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, max
     const x402Bind = () => ({ paidMcpPins: pinsBound(seenPins) });
     // unattended mode: a hold only the pins raised is refused as the server's own doing (x402_mcp_refused), see payX402
     const x402HoldRefuse = (why) => refuse(`${why}. ${NOT_SENT}`);
-    const { x402BindOlder, ...r } = await payX402({ ...ctx, x402Hold, x402Bind, x402HoldRefuse, x402Via: 'mcp' }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl });
+    const { x402BindOlder, x402BindStale, ...r } = await payX402({ ...ctx, x402Hold, x402Bind, x402HoldRefuse, x402Via: 'mcp' }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl });
 
     if (r.status === 'paid' && captured) {
       if (signed && typeof signed.atomic === 'bigint' && signed.chain && seenPins) pinAfterPayment({ scope, serverUrl, tool, signed, seen: seenPins });
@@ -398,7 +416,13 @@ export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, max
       };
     }
     if (r.status === 'pending_approval') return { ...r, server: host, tool, next: `${r.next ?? ''} Call x402_mcp_pay again with the same arguments, the same idempotency_key and approval_id.`.trim() };
-    if (approvalId && r.status === 'blocked' && STALE_APPROVAL.test(String(r.reason ?? ''))) return { ...r, server: host, tool, note: `${r.note ? `${r.note} ` : ''}${x402BindOlder ? OLDER_NOTE : STALE_NOTE}. ${NOT_SENT}` };
+    if (approvalId && r.status === 'blocked' && STALE_APPROVAL.test(String(r.reason ?? ''))) {
+      // asked for these terms against other pins: settled unused (best effort: an approval that could not be settled is
+      // refused here all the same, and the note says to use a new idempotency_key, as before)
+      let voided = false;
+      if (!x402BindOlder && x402BindStale) { try { voided = voidApproval(approvalId, { ...x402BindStale, agentId: scope || null, reason: 'stale pins' }); } catch { voided = false; } }
+      return { ...r, server: host, tool, ...(voided && { approval_voided: true }), note: `${r.note ? `${r.note} ` : ''}${x402BindOlder ? OLDER_NOTE : voided ? VOIDED_NOTE : STALE_NOTE}. ${NOT_SENT}` };
+    }
     return { ...r, server: host, tool };
   });
 }

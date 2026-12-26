@@ -233,6 +233,8 @@ export function exportRows(entries, pick = () => true, { statusOf = () => 'verif
       case 'x402_client_failed': return 'failed (reported by your app)';
       case 'approval_requested': return 'needs approval';
       case 'approval_decided': return e.decision === 'approve' ? 'approved' : 'denied';
+      // an approval settled unused (since 1.11: refused for other pins than it was asked against)
+      case 'approval_voided': return 'voided';
       case 'approval_vote': return `vote: ${e.decision === 'approve' ? 'approve' : 'deny'}`;
       // authorized-maximum reservations (since 1.5.x): the maximum held, and what was released (failed, expired, closed)
       case 'reservation_opened': return 'reserved';
@@ -258,6 +260,7 @@ export function exportRows(entries, pick = () => true, { statusOf = () => 'verif
       case 'approval_requested': return { approved_by: `requested ${e.approval ?? ''}`.trim(), ...((Array.isArray(e.reasons) && e.reasons.length) || codeOf(e).length ? { policy_rules: [...codeOf(e), ...(Array.isArray(e.reasons) ? e.reasons : []).map((r) => clean(r, 160))].join(' | ') } : {}) };
       case 'approval_decided': return { approved_by: `${e.decision === 'approve' ? 'approved' : 'denied'} ${e.approval} by ${clean(e.by || 'owner', 40)}`, approval_method: methodOf(e) };
       case 'approval_used': return { approved_by: `used ${e.approval}` };
+      case 'approval_voided': return { approved_by: `voided ${e.approval}`, policy_rules: clean(e.reason ?? '', 40) };
       case 'approval_vote': return { approved_by: `${e.decision} ${e.subject}:${e.target} by ${clean(e.approver, 40)} (${e.via === 'telegram' ? 'telegram' : 'key'})`, approval_method: e.via === 'telegram' ? 'telegram' : 'approver key' };
       case 'grant_created': return { approved_by: `grant ${e.grant}` };
       case 'session_started': case 'session_ended': return { approved_by: `session ${e.session}` };

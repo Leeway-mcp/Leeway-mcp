@@ -678,7 +678,8 @@ switch (cmd) {
       // a damaged approvals.json is refused with a message that names it (hands-on review 1.5.0, P3-6): no stack trace
       try { a = getApproval(argv[1]); } catch (e) { failCli(e.message); }
       if (!a) { console.error(`no approval with id ${argv[1]}`); process.exit(1); }
-      say(`${a.id}  ${a.effective_status === 'used' ? 'used' : a.status}  ${valueText(a)}  ${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}`);
+      say(`${a.id}  ${a.effective_status === 'used' ? 'used' : a.voided ? 'voided' : a.status}  ${valueText(a)}  ${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}`);
+      if (a.voided) say(`  voided ${a.voided.at ?? ''}: refused for other pins than it was asked against (${a.voided.reason}), settled unused`);
       for (const l of requestLines(a).filter((x) => !x.startsWith('Arguments: '))) say(`  ${l}`);
       const d = a.details || {};
       if (typeof d.arguments === 'string') {
@@ -698,7 +699,7 @@ switch (cmd) {
     try { items = listApprovals(); older = olderPendingApprovals(); } catch (e) { failCli(e.message); }
     if (!items.length) console.log('No approval requests.');
     const show = (a) => {
-      say(`${a.id}  ${(a.effective_status === 'used' ? 'used' : a.status).padEnd(9)} ${valueText(a).padEnd(9)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : a.agent_label ? `[${a.agent_label}] ` : ''}${a.summary}`);
+      say(`${a.id}  ${(a.effective_status === 'used' ? 'used' : a.voided ? 'voided' : a.status).padEnd(9)} ${valueText(a).padEnd(9)} ${a.agent_id ? `[${a.agent_name ?? a.agent_id}] ` : a.agent_label ? `[${a.agent_label}] ` : ''}${a.summary}`);
       if (a.not_usable) say(`    not usable: ${a.not_usable}`);
       // pending requests: the same detail lines as the notifications (Out / In, allowances, risk, why)
       if (a.status === 'pending') for (const l of requestLines(a).slice(a.agent_id || a.agent_label ? 2 : 1)) say(`    ${l}`);
