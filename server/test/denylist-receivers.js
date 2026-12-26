@@ -104,6 +104,10 @@ if (MODE === 'sim') {
   res.revoke_in_multicall = await sim({ to: USDC, data: multicall(['0x095ea7b3' + word(BigInt(B)) + word(0n)]) });
   // a revoke-shaped call on a contract that is not a known token and shows no revoke (no Approval event): not left out
   res.revoke_shaped_credit = await sim({ to: VAULT, data: '0x095ea7b3' + word(BigInt(B)) + word(0n) });
+  // a revoke that cannot be confirmed (a contract that is not a known token, no Approval(0) event) while nothing moves:
+  // parked for the owner, never refused (removing an allowance is the owner's safety action); the same inside a multicall
+  res.revoke_unverified = await sim({ to: ROUTER, data: '0x095ea7b3' + word(BigInt(B)) + word(0n) });
+  res.revoke_unverified_in_multicall = await sim({ to: ROUTER, data: multicall(['0x095ea7b3' + word(BigInt(B)) + word(0n)]) });
   // a revoke sent with native value is not a plain revoke
   res.revoke_with_value = await sim({ to: USDC, data: '0x095ea7b3' + word(BigInt(B)) + word(0n), valueWei: 1n });
   // a batch whose earlier call goes to a listed contract: refused for that target
@@ -186,6 +190,11 @@ const named = (r) => r.d === 'deny' && r.why.some((x) => x.includes(B) && /denyl
   check('N3: a batch whose earlier call goes to a listed address is refused for it', calldataNamed(deny.batch_target), deny.batch_target);
   check('N3: approve(listed address, 0) on a contract that is not a known token and shows no revoke (it takes 20 USDC) is refused', calldataNamed(deny.revoke_shaped_credit), deny.revoke_shaped_credit);
   check('N3: approve(listed address, 0) sent with native value is not a plain revoke (refused)', calldataNamed(deny.revoke_with_value), deny.revoke_with_value);
+  const UNVERIFIED_REVOKE = `${B} is on the denylist, and this spend is an unverified revoke of its allowance`;
+  check('N3: an unverified revoke of a listed spender (not a known token, no Approval(0) event, nothing moves) is parked for the owner, naming it, not refused', deny.revoke_unverified.d === 'needs_approval' && deny.revoke_unverified.why.some((x) => x.startsWith(UNVERIFIED_REVOKE)), deny.revoke_unverified);
+  check('N3: ... and the same inside a multicall', deny.revoke_unverified_in_multicall.d === 'needs_approval' && deny.revoke_unverified_in_multicall.why.some((x) => x.startsWith(UNVERIFIED_REVOKE)), deny.revoke_unverified_in_multicall);
+  check('N3: ... while an unverified revoke that moves value (it takes 20 USDC) stays refused', calldataNamed(deny.revoke_shaped_credit), deny.revoke_shaped_credit);
+  check('N3 control: with no denylist, the unverified revokes are allowed', none.revoke_unverified.d === 'allow' && none.revoke_unverified_in_multicall.d === 'allow', { a: none.revoke_unverified, b: none.revoke_unverified_in_multicall });
   check('N3 control: the ERC-4626 deposit to the wallet itself is allowed with B on the list', deny.own_and_burn.d === 'allow', deny.own_and_burn);
 }
 {

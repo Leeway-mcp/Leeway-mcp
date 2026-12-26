@@ -345,7 +345,10 @@ multicall, a Safe or a smart account; never the planner's funding pull):
   calldata), or the target of any of the calls, is refused, though nothing moves to it. A plain revoke is left out, so
   revoking a listed spender's allowance stays possible: `approve(spender, 0)` and the like with no value sent, on a
   token of Leeway's or the host's token list, or one the simulation shows taking that allowance to zero, and
-  `setApprovalForAll(operator, false)`. The sender, its own accounts and burn addresses are never read.
+  `setApprovalForAll(operator, false)`. A revoke Leeway cannot confirm that way (a contract that is not a known token,
+  no event showing the allowance at zero) is parked for you when nothing moves, never refused: the reason names it as
+  an unverified revoke of a denylisted spender. With value moving it is refused. The sender, its own accounts and burn
+  addresses are never read.
 - **`LEEWAY_ALLOWLIST_PARTIES=on`**: an address argument the calldata names is a party too.
   - An address argument of a call Leeway decodes (a known signature such as `depositFor(address,uint256)`,
     `deposit(uint256,address)` or a router's `to`, an approval-type call, the recipients of the Universal Router

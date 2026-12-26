@@ -4024,7 +4024,7 @@ export function allowlistPartiesOf({ who = '', parties = [], bind = null } = {})
   return [...new Set(list.filter((x) => typeof x === 'string' && x).map(normCounterparty))].filter((p) => p && p !== who);
 }
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], receivers = null, bind = null, bindExchange = null, bindUnverified = [], bindNamed = [], bindNamedContract = [], bindNamedLoose = [], bindNamedUnread = 0, named = null, namedSkip = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, movesValue, recipientsIncomplete = false }) {
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], receivers = null, bind = null, bindExchange = null, bindUnverified = [], bindNamed = [], bindNamedContract = [], bindNamedLoose = [], bindNamedUnread = 0, named = null, namedRevoke = null, namedSkip = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, movesValue, recipientsIncomplete = false }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateSeen(c, now, claims);
@@ -4066,7 +4066,11 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   for (const p of new Set([...parties, ...extraScreen, ...received].map(normCounterparty))) { const e = p && p !== who && deniedBy(p); if (e) { deniedParty.add(p); deny(deniedWhy(p, e, shownParty(p))); } }
   // N3 (1.12) `named` (the simulation): the calldata of the agent's calls and their targets; a denylisted address it names
   // is refused, whatever moves (an escrow's depositFor(0xB…, amount) credits 0xB… inside the contract, with no transfer)
-  for (const p of deniedNamedIn(named, namedSkip)) if (p !== who && !deniedParty.has(p)) deny(`${p} is on the denylist (the calldata of this spend names it)`);
+  const deniedNamed = deniedNamedIn(named, namedSkip);
+  for (const p of deniedNamed) if (p !== who && !deniedParty.has(p)) deny(`${p} is on the denylist (the calldata of this spend names it)`);
+  // `namedRevoke` (the simulation): revoke-shaped calls Leeway could not confirm as plain revokes (a contract that is not a
+  // known token, no Approval(0) event); a listed address only they name is decided below, once `valueMoves` is known
+  const revokeNamed = deniedNamedIn(namedRevoke, namedSkip).filter((p) => p !== who && !deniedParty.has(p) && !deniedNamed.includes(p));
   // recipient screening (sanctions.js, LEEWAY_SANCTIONS): a listed counterparty or recipient is a hard deny, like the
   // denylist; deny is sticky, so no owner approval, grant, session or mandate covers it. `screen` (the simulation) lists the
   // every from and to of every traced transfer and the spenders that receive rights (a plain revoke's spender is left
@@ -4114,8 +4118,14 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   const contractOff = namedOff(bindNamedContract);
   const looseOff = namedOff(bindNamedLoose).filter((p) => !contractOff.includes(p));
   const namedUnread = apOn && !microExempt && Number.isSafeInteger(bindNamedUnread) && bindNamedUnread > 0 ? bindNamedUnread : 0;
-  const allowlistPark = (Boolean(offList || partyOff) && !microExempt && !valueMoves) || unverifiedDest.length > 0 || contractOff.length > 0 || looseOff.length > 0 || namedUnread > 0;
+  const allowlistPark = (Boolean(offList || partyOff) && !microExempt && !valueMoves) || unverifiedDest.length > 0 || contractOff.length > 0 || looseOff.length > 0 || namedUnread > 0 || revokeNamed.length > 0;
   const PARK = 'the call moves no value, so the owner decides (no micro-allowance, grant, session or mandate covers it)';
+  // N3 (1.12): a listed spender named only by an unverified revoke: removing an allowance is the owner's safety action, so
+  // it is parked (never refused) while nothing moves; with value moving it is refused, as any address the calldata names
+  for (const p of revokeNamed) {
+    if (valueMoves) deny(`${p} is on the denylist (the calldata of this spend names it)`);
+    else ask(`${p} is on the denylist, and this spend is an unverified revoke of its allowance (the contract is not a known token and the simulation shows no allowance going to zero): the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'denylist');
+  }
   if (offList && !microExempt) { if (valueMoves) deny(offList); else ask(`${offList}: ${PARK}`, 'allowlist'); }
   if (partyOff && !microExempt) { if (valueMoves) deny(`${partyOff[0]}; ${partyOff[1]}`); else ask(`${partyOff[0]}: ${PARK}; ${partyOff[1]}`, 'allowlist'); }
   if (unverifiedDest.length) ask(`a destination of this spend cannot be checked against the allowlist (${unverifiedDest.slice(0, 3).join('; ')}; LEEWAY_ALLOWLIST_PARTIES=on): the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'allowlist');

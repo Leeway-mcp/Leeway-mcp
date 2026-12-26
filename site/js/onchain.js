@@ -733,29 +733,38 @@ export function argAddresses(data, depth = 0) {
 
 // N3 (1.12): the addresses a call names. A plain revoke (an approval-type call that grants nothing) names the spender it
 // takes a right from: not counted, top-level or inside a container (red team N5: a revoke stays possible). `plain(to,
-// data, top)` says whether a call is one; simulateTx passes a stricter test (the revoke is confirmed: see plainRevoke there),
-// the default reads the calldata only
+// data, top)` says whether a call is one: 'plain', 'unverified' (revoke-shaped, but not confirmed: the denylist parks
+// what only such a call names, policy.js `namedRevoke`) or false. simulateTx passes a stricter test (the revoke is
+// confirmed: see revokeKind there); the default reads the calldata only
 const isRevokeOnly = (data) => Boolean(APPROVAL_CALLS[lc(data || '0x').slice(0, 10)]) && approvalCalls(data).every((g) => !g.grant);
-const calldataRevoke = (to, data) => isRevokeOnly(data);
+const calldataRevoke = (to, data) => (isRevokeOnly(data) ? 'plain' : false);
 // type(uint160).max: a Permit2 amount or expiration-free allowance, never an account
 const UINT160_MAX = '0x' + 'f'.repeat(40);
 /**
  * The calldata a call names addresses in (N3, 1.12), as hex strings without 0x: the call's data, less every plain revoke
  * it runs inside a container (a multicall, a Safe, a smart account), and nothing for a plain revoke itself (`plain`).
- * A container whose inner calls cannot be placed in its data is kept whole (stricter). policy.js reads every 20-byte
- * window at a byte boundary of each part against the denylist.
+ * A revoke that is not confirmed as plain ('unverified') is cut out the same way, and its hex is returned apart, as
+ * `revokes` (namedRevokes). A container whose inner calls cannot be placed in its data is kept whole (stricter).
+ * policy.js reads every 20-byte window at a byte boundary of each part against the denylist.
  */
 export function namedHex(data, { to = null, plain = calldataRevoke, depth = 0 } = {}) {
   return namedParts(data, lc(to ?? ''), plain, depth, true).parts;
 }
+/** namedHex's parts and the hex of the unverified revokes it cut out: { parts, revokes }. */
+export function namedRevokes(data, { to = null, plain = calldataRevoke, depth = 0 } = {}) {
+  const r = namedParts(data, lc(to ?? ''), plain, depth, true);
+  return { parts: r.parts, revokes: r.revokes };
+}
 function namedParts(data, to, plain, depth, top) {
   const d = lc(data || '0x');
-  if (!hexBytes(d)) return { parts: [], cut: true };
-  if (d.length >= 10 && plain(to, d, top)) return { parts: [], cut: true };
+  if (!hexBytes(d)) return { parts: [], revokes: [], cut: true };
+  const kind = d.length >= 10 ? plain(to, d, top) : false;
+  if (kind === 'plain') return { parts: [], revokes: [], cut: true };
+  if (kind === 'unverified') return { parts: [], revokes: [d.slice(2)], cut: true };
   const h = d.slice(2);
   const inner = d.length >= 10 ? innerCallsOf(d.slice(0, 10), d.slice(10), depth) : undefined;
-  if (!Array.isArray(inner)) return { parts: h.length >= 40 ? [h] : [], cut: false };
-  const cuts = [], more = [];
+  if (!Array.isArray(inner)) return { parts: h.length >= 40 ? [h] : [], revokes: [], cut: false };
+  const cuts = [], more = [], revokes = [];
   for (const c of inner) {
     // a delegatecall runs the target's code in the account: whatever its selector, it is not a revoke
     if (c.op === 1) continue;
@@ -768,14 +777,15 @@ function namedParts(data, to, plain, depth, top) {
     if (i === -1) continue; // not found at a byte boundary: the container is read whole (a revoke inside it counts)
     cuts.push([i, i + ih.length]);
     more.push(...sub.parts);
+    revokes.push(...sub.revokes);
   }
-  if (!cuts.length) return { parts: h.length >= 40 ? [h] : [], cut: false };
+  if (!cuts.length) return { parts: h.length >= 40 ? [h] : [], revokes: [], cut: false };
   cuts.sort((x, y) => x[0] - y[0]);
   const parts = [];
   let at = 0;
   for (const [s, e] of cuts) { if (s > at) parts.push(h.slice(at, s)); at = e; }
   if (at < h.length) parts.push(h.slice(at));
-  return { parts: [...parts.filter((p) => p.length >= 40), ...more], cut: true };
+  return { parts: [...parts.filter((p) => p.length >= 40), ...more], revokes, cut: true };
 }
 // Uniswap Universal Router execute(bytes commands, bytes[] inputs[, uint256 deadline]) (N3): the address words of each
 // command's input (Commands.sol: the command type is the low 6 bits). Any other command's input is read as address-shaped
@@ -811,7 +821,7 @@ export function namedArgs(data, { to = null, plain = calldataRevoke, depth = 0 }
   const slot = (a, i) => { const w = word(a, i); if (w.length === 64) add(typed, '0x' + w.slice(24)); };
   const walk = (dt, dp, delegated, at, top = false) => {
     const d = lc(dt || '0x');
-    if (!hexBytes(d) || d.length < 10 || (!delegated && plain(at, d, top))) return;
+    if (!hexBytes(d) || d.length < 10 || (!delegated && plain(at, d, top) === 'plain')) return;
     const sel = d.slice(0, 10), a = d.slice(10);
     if (sel in BRIDGE_CALLS) return;
     const inner = innerCallsOf(sel, a, dp);
@@ -819,7 +829,7 @@ export function namedArgs(data, { to = null, plain = calldataRevoke, depth = 0 }
       for (const i of CONTAINER_PAYEE_SLOTS[sel] ?? []) add(typed, cleanAddr(word(a, i)));
       for (const c of inner) {
         const target = c.to === SELF ? at : lc(c.to);
-        if (c.op !== 1 && plain(target, lc(c.data || '0x'), false)) continue;
+        if (c.op !== 1 && plain(target, lc(c.data || '0x'), false) === 'plain') continue;
         if (c.to !== SELF) add(targets, target);
         walk(c.data, dp + 1, c.op === 1, target);
       }
@@ -1994,25 +2004,30 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // moves the value to the escrow only and credits 0xB… in its storage. Never what a revoke names (namedHex), the
   // sender or its measured accounts (`namedSkip`); policy.js leaves out burn addresses. Not the planner's funding pull
   // A revoke is left out only when it is plain: no value sent with it, and the contract is a known token (Leeway's list or
-  // the host's), or the call is
-  // setApprovalForAll(operator, false), or the simulation saw the allowance of every address it names go to zero on that
-  // contract (an Approval event with amount 0, Permit2's events), as recipient screening confirms a revoke
+  // the host's), or the call is setApprovalForAll(operator, false), or the simulation saw the allowance of every address
+  // it names go to zero on that contract (an Approval event with amount 0, Permit2's events), as recipient screening
+  // confirms a revoke. A revoke-shaped call sent with no value that cannot be confirmed (a contract that is not a known
+  // token, no such event) is 'unverified': a listed address only it names is parked for the owner when nothing moves
+  // (removing an allowance is the owner's safety action), refused when value moves (`namedRevoke`, policy.js)
   const knownTokenSet = new Set([...Object.values(TOKENS[chain] || {}).map(([a]) => lc(a)), ...hostTokens.map(lc)]);
-  const plainRevoke = (t, d, value = 0n) => {
+  const revokeKind = (t, d, value = 0n) => {
     if (BigInt(value || 0) !== 0n || !isRevokeOnly(d)) return false;
-    if (knownTokenSet.has(t) || lc(d).startsWith('0xa22cb465')) return true;
+    if (knownTokenSet.has(t) || lc(d).startsWith('0xa22cb465')) return 'plain';
     const spec = APPROVAL_CALLS[lc(d).slice(0, 10)], a = lc(d).slice(10);
     const names = spec[2].map((i) => word(a, i)).filter((w) => w.length === 64).map((w) => '0x' + w.slice(24)).filter((x) => !measured.has(x));
-    return names.every((x) => revoked.some((r) => r.spender === x && (r.via === 'permit2' ? r.permit2 === t : r.token === t)));
+    return names.every((x) => revoked.some((r) => r.spender === x && (r.via === 'permit2' ? r.permit2 === t : r.token === t))) ? 'plain' : 'unverified';
   };
-  // the calls themselves are filtered with their value below; inside them, an inner call's value is not read (native
-  // value an inner call sends is traced like any other)
-  const plainAt = (t, d, top) => !top && plainRevoke(t, d);
-  const namedCalls = agentCalls.filter((x) => !plainRevoke(x.to, x.data, x.value));
-  const namedData = namedCalls.flatMap((x) => namedHex(x.data, { to: x.to, plain: plainAt }));
+  // a call is classified with its own value; inside it, an inner call's value is not read (native value an inner call
+  // sends is traced like any other)
+  const plainAt = (value) => (t, d, top) => revokeKind(t, d, top ? value : 0n);
+  const namedCalls = agentCalls.filter((x) => revokeKind(x.to, x.data, x.value) !== 'plain');
+  const namedSplit = namedCalls.map((x) => namedRevokes(x.data, { to: x.to, plain: plainAt(x.value) }));
+  const namedData = namedSplit.flatMap((r) => r.parts);
+  const namedRevoke = namedSplit.flatMap((r) => r.revokes);
   const named = [...namedData, ...[...new Set(namedCalls.map((x) => lc(x.to)))].map((a) => a.slice(2))];
   const evalArgs = { valueUsd: outUsd, unpriced, movesValue, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.filter(granting).map((x) => x.spender)], receivers, bind, ...(bindExchange && { bindExchange }), ...(bindUnverified.length && { bindUnverified }), screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates, called: calledContracts, ...(recipientsIncomplete && { recipientsIncomplete: true }) }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) };
-  let policy = ctx.evaluate({ ...evalArgs, named, namedSkip: [...measured] });
+  const namedArgsIn = { named, ...(namedRevoke.length && { namedRevoke }), namedSkip: [...measured] };
+  let policy = ctx.evaluate({ ...evalArgs, ...namedArgsIn });
   // N3 (1.12), LEEWAY_ALLOWLIST_PARTIES=on (a decision carries `bound` only then): the addresses the agent's calldata
   // names are parties too, so value credited to one inside the called contract (an escrow's depositFor(0xB…, amount)) is
   // bound like value that moves to it (namedArgs):
@@ -2030,7 +2045,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   if (!swapRoute && Array.isArray(policy.bound) && policy.decision !== 'deny') {
     const bound = new Set(bind);
     const fresh = (a) => payable_(a) && a !== UINT160_MAX && !tokenSet.has(a) && !calledTo.has(a) && !bound.has(a);
-    const args = namedCalls.map((x) => namedArgs(x.data, { to: x.to, plain: plainAt }));
+    const args = namedCalls.map((x) => namedArgs(x.data, { to: x.to, plain: plainAt(x.value) }));
     const seen = new Set();
     const pick = (k) => [...new Set(args.flatMap((r) => r[k]))].filter((a) => fresh(a) && !seen.has(a) && seen.add(a));
     const typedNamed = pick('typed'), targetNamed = pick('targets'), looseNamed = pick('loose');
@@ -2045,7 +2060,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     const bindNamedContract = overCap ? [] : typedNamed.filter((a) => !codeless(a));
     const bindNamedLoose = overCap ? [] : looseNamed.filter(codeless);
     if (bindNamed.length || bindNamedContract.length || bindNamedLoose.length || overCap) {
-      policy = ctx.evaluate({ ...evalArgs, named, namedSkip: [...measured], ...(bindNamed.length && { bindNamed }), ...(bindNamedContract.length && { bindNamedContract }), ...(bindNamedLoose.length && { bindNamedLoose }), ...(overCap && { bindNamedUnread: cands.length }) });
+      policy = ctx.evaluate({ ...evalArgs, ...namedArgsIn, ...(bindNamed.length && { bindNamed }), ...(bindNamedContract.length && { bindNamedContract }), ...(bindNamedLoose.length && { bindNamedLoose }), ...(overCap && { bindNamedUnread: cands.length }) });
     }
   }
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
