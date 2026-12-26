@@ -47,7 +47,7 @@ const PARK_RE = /LEEWAY_ALLOWLIST_PARTIES=on\): the call moves no value, so the 
 const NAMED_RE = /\(a party of this spend: the calldata names (it|them) as (an account|accounts) \(no contract code\)/;
 const NAMED_LOOSE_RE = /named in the calldata of this spend \(an address-shaped word with no contract code/;
 const NAMED_MANY_RE = /too many to check each one against the allowlist/;
-const NAMED_CONTRACT_RE = /named in the calldata of this spend \(a contract, as an address argument, which the called contract may credit with value\)/;
+const NAMED_CONTRACT_RE = /named in the calldata of this spend \(a contract, as an address argument\) and not on the allowlist; to allow it without asking, add it to the allowlist \(LEEWAY_ALLOWLIST_PARTIES=on; the called contract may credit it with value\)/;
 
 /* ---------------- children ---------------- */
 if (MODE === 'eval') {

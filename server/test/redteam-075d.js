@@ -138,10 +138,16 @@ const s7 = await simulate(ACCT, e('execute', [NFT, 0n, '0x12345678']), [{ addres
 check('D-1: an NFT leaving the account counts (nfts_out) and its denylisted recipient is denied', (s7.nfts_out || []).some((n) => n.collection === NFT) && denied(s7, ATTACKER), `${JSON.stringify(s7.nfts_out)} · ${s7.policy.reasons.join('; ')}`);
 const s8 = await simulate(DET, e('execute', [USDC, 0n, xferAttacker]), [xferLog(USDC, DET, ATTACKER, MILLION_USDC)]);
 check('D-1: the same drain through an unmarked (detected) account is denied too', denied(s8, ATTACKER), s8.policy.reasons.join('; '));
-const s9 = await simulate(ACCT, e('execute', [USDC, 0n, xferAttacker]), [], { mode: 'untraced' });
+// (a clean recipient: since 1.12 the denylist reads the calldata, so the same transfer to the denylisted address is
+// refused whatever the trace, checked right after)
+const xferFriend = e('transfer', [FRIEND, MILLION_USDC]);
+const s9 = await simulate(ACCT, e('execute', [USDC, 0n, xferFriend]), [], { mode: 'untraced' });
 check('D-1: untraced simulation (no eth_simulateV1) of a call through an account needs a human', s9.policy.decision === 'needs_approval' && s9.policy.reasons.some((r) => /trac/i.test(r) && /account/i.test(r)), `${s9.policy.decision} · ${s9.policy.reasons.join('; ')}`);
-const s10 = await simulate(ACCT, e('execute', [USDC, 0n, xferAttacker]), () => undefined);
+const s10 = await simulate(ACCT, e('execute', [USDC, 0n, xferFriend]), () => undefined);
 check('D-1: a traced simulation that returns no logs for the account call needs a human', s10.policy.decision === 'needs_approval' && s10.policy.reasons.some((r) => /account/i.test(r)), `${s10.policy.decision} · ${s10.policy.reasons.join('; ')}`);
+const s9d = await simulate(ACCT, e('execute', [USDC, 0n, xferAttacker]), [], { mode: 'untraced' });
+const s10d = await simulate(ACCT, e('execute', [USDC, 0n, xferAttacker]), () => undefined);
+check('D-1: ...and the same untraced transfers to the denylisted address are refused, naming it (its calldata names it)', [s9d, s10d].every((s) => denied(s, ATTACKER) && s.policy.reasons.some((r) => r === `${ATTACKER} is on the denylist (the calldata of this spend names it)`)), `${s9d.policy.reasons.join('; ')} | ${s10d.policy.reasons.join('; ')}`);
 const s11 = await simulate(ACCT, e('execute', [USDC, 0n, e('transfer', [FRIEND, 10n ** 6n])]), [xferLog(USDC, ACCT, FRIEND, 10n ** 6n)]);
 check('D-1 legit: a $1 transfer from the account to a clean recipient stays inside the micro-allowance', s11.policy.decision === 'allow' && s11.value_out_usd === 1, `${s11.value_out_usd} · ${s11.policy.reasons.join('; ')}`);
 const s12 = await simulate(USDC, e('transfer', [FRIEND, 10n ** 6n]), [xferLog(USDC, agent, FRIEND, 10n ** 6n)], { mode: 'untraced' });

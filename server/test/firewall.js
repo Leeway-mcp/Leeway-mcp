@@ -370,6 +370,11 @@ n = seen.length;
 const n3 = await rpc(P3, 'eth_sendTransaction', [{ from: SENDER, to: PROTO, data: '0x2f4f21e2' + ATTACKER.slice(2).padStart(64, '0') + '1'.padStart(64, '0') }]);
 check('N3 via eth_sendTransaction: depositFor(denylisted address, amount) is refused, naming it, and not forwarded', n3.error?.code === -32041 && (n3.error.data?.reason ?? '').includes(`${ATTACKER} is on the denylist (the calldata of this spend names it)`) && !sawSince(n, 'eth_sendTransaction'), JSON.stringify(n3.error ?? n3.result));
 n = seen.length;
+// N3 review (1.12): a revoke of the denylisted address Leeway cannot confirm (ERC-777 revokeOperator on a contract that
+// is not a known token) is parked for the owner, never refused, also with the gas and fee fields a client sets
+const n3r = await rpc(P3, 'eth_sendTransaction', [{ from: SENDER, to: PROTO, data: '0xfad8b32a' + ATTACKER.slice(2).padStart(64, '0'), gas: '0x30d40', maxFeePerGas: '0x2faf080', maxPriorityFeePerGas: '0x1' }]);
+check('N3 via eth_sendTransaction: revokeOperator(denylisted address) with fee fields is parked for the owner (not refused) and not forwarded', n3r.error?.code === -32040 && (n3r.error.data?.reason ?? '').includes(`${ATTACKER} is on the denylist, and this spend is an unverified revoke`) && !sawSince(n, 'eth_sendTransaction'), JSON.stringify(n3r.error ?? n3r.result));
+n = seen.length;
 const d5 = await rpc(P3, 'eth_sendTransaction', [{ from: SENDER, to: ACCT, data: exe(FRIEND, '0x', BigInt(wei(0.5))) }]);
 check('legit: $0.50 of ETH sent through the account to a clean recipient is forwarded and recorded at $0.50 (unrounded: the wei amount is worth 0.4999… at the mock price)', d5.result && sawSince(n, 'eth_sendTransaction') && ledger(D3).some((e) => Math.abs(e.valueUsd - 0.5) < 1e-9), JSON.stringify(d5.error ?? ''));
 p3.child.kill();

@@ -4024,7 +4024,7 @@ export function allowlistPartiesOf({ who = '', parties = [], bind = null } = {})
   return [...new Set(list.filter((x) => typeof x === 'string' && x).map(normCounterparty))].filter((p) => p && p !== who);
 }
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], receivers = null, bind = null, bindExchange = null, bindUnverified = [], bindNamed = [], bindNamedContract = [], bindNamedLoose = [], bindNamedUnread = 0, named = null, namedRevoke = null, namedSkip = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, partyValueUsd = null, partyUnpriced = null, movesValue, recipientsIncomplete = false }) {
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], receivers = null, bind = null, bindExchange = null, bindUnverified = [], bindNamed = [], bindNamedContract = [], bindNamedLoose = [], bindNamedRevoke = [], bindNamedUnread = 0, bindNamedCapped = false, named = null, namedRevoke = null, namedSkip = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, partyValueUsd = null, partyUnpriced = null, movesValue, recipientsIncomplete = false }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateSeen(c, now, claims);
@@ -4116,29 +4116,44 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   const partyHow = (xs, list) => `to allow ${xs.length > 1 ? 'them' : 'it'}, add ${xs.length > 1 ? 'them' : 'it'} to ${list ? `the allowlist of agent ${agentId}` : 'LEEWAY_ALLOWLIST'} (a contract the protocol routes the value through, such as a pool, a strategy or a receipt token, counts too)`;
   const partyOff = offG.length ? [partyWhy(offG, false), partyHow(offG, false)] : offA.length ? [partyWhy(offA, true), partyHow(offA, true)] : null;
   const unverifiedDest = apOn && !microExempt && Array.isArray(bindUnverified) ? bindUnverified.filter((x) => typeof x === 'string' && x) : [];
-  // N3 (1.12): off the list, the owner decides for `bindNamedContract` (contracts named as typed address arguments) and
+  // N3 (1.12): off the list, the owner decides for `bindNamedContract` (contracts named as typed address arguments),
   // `bindNamedLoose` (address-shaped words of calldata no known signature decodes, with no contract code: a large number
-  // can look like one); `bindNamedUnread`: more addresses than could be read
+  // can look like one) and `bindNamedRevoke` (whom a revoke Leeway could not confirm takes a right from: a revoke grants
+  // nothing, so never refused); `bindNamedUnread`: more addresses than could be read (`bindNamedCapped`: the scan stopped
+  // at its cap)
   const offLists = (p) => Boolean((policy.allowlist.length && !policy.allowlist.includes(p)) || (A?.allowlist && !A.allowlist.includes(p)));
   const namedOff = (xs) => (apOn && !microExempt && Array.isArray(xs) ? allowlistPartiesOf({ who, bind: xs }).filter((p) => offLists(p) && !apParties.includes(p)) : []);
   const contractOff = namedOff(bindNamedContract);
   const looseOff = namedOff(bindNamedLoose).filter((p) => !contractOff.includes(p));
+  const revokeOff = namedOff(bindNamedRevoke).filter((p) => !contractOff.includes(p) && !looseOff.includes(p) && !revokeNamed.includes(p));
   const namedUnread = apOn && !microExempt && Number.isSafeInteger(bindNamedUnread) && bindNamedUnread > 0 ? bindNamedUnread : 0;
-  const allowlistPark = (Boolean(offList || partyOff) && !microExempt && !valueMoves) || unverifiedDest.length > 0 || contractOff.length > 0 || looseOff.length > 0 || namedUnread > 0 || revokeNamed.length > 0;
+  const allowlistPark = (Boolean(offList || partyOff) && !microExempt && !valueMoves) || unverifiedDest.length > 0 || contractOff.length > 0 || looseOff.length > 0 || revokeOff.length > 0 || namedUnread > 0 || revokeNamed.length > 0;
   const PARK = 'the call moves no value, so the owner decides (no micro-allowance, grant, session or mandate covers it)';
   // N3 (1.12): a listed spender named only by an unverified revoke: removing an allowance is the owner's safety action, so
   // it is parked (never refused) while nothing moves; with value moving it is refused, as any address the calldata names
   for (const p of revokeNamed) {
     if (valueMoves) deny(`${p} is on the denylist (the calldata of this spend names it)`);
-    else ask(`${p} is on the denylist, and this spend is an unverified revoke of its allowance (the contract is not a known token and the simulation shows no allowance going to zero): the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'denylist');
+    else ask(`${p} is on the denylist, and this spend is an unverified revoke of its allowance or other right (the contract is not a token Leeway knows, and no event in the simulation confirms the revoke): approving revokes it; the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'denylist');
   }
   if (offList && !microExempt) { if (valueMoves) deny(offList); else ask(`${offList}: ${PARK}`, 'allowlist'); }
   if (partyOff && !microExempt) { if (valueMoves) deny(`${partyOff[0]}; ${partyOff[1]}`); else ask(`${partyOff[0]}: ${PARK}; ${partyOff[1]}`, 'allowlist'); }
   if (unverifiedDest.length) ask(`a destination of this spend cannot be checked against the allowlist (${unverifiedDest.slice(0, 3).join('; ')}; LEEWAY_ALLOWLIST_PARTIES=on): the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'allowlist');
-  const askNamed = (xs, what) => ask(`${names(xs)} ${xs.length > 1 ? 'are' : 'is'} named in the calldata of this spend (${what}, which the called contract may credit with value) and not on the allowlist (LEEWAY_ALLOWLIST_PARTIES=on): the owner decides (no micro-allowance, grant, session or mandate covers it); to allow ${xs.length > 1 ? 'them' : 'it'} without asking, add ${xs.length > 1 ? 'them' : 'it'} to the allowlist`, 'allowlist');
+  // the hint comes before the rest, so a channel that cuts a long reason (the Telegram card) still shows it; none for a
+  // word that reads as a number (an amount changes with every trade: listing it would not help)
+  const them = (xs) => (xs.length > 1 ? 'them' : 'it');
+  const askNamed = (xs, what, hint = true) => ask(`${names(xs)} ${xs.length > 1 ? 'are' : 'is'} named in the calldata of this spend (${what}) and not on the allowlist${hint ? `; to allow ${them(xs)} without asking, add ${them(xs)} to the allowlist` : ''} (LEEWAY_ALLOWLIST_PARTIES=on; the called contract may credit ${them(xs)} with value): the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'allowlist');
   if (contractOff.length) askNamed(contractOff, contractOff.length > 1 ? 'contracts, as address arguments' : 'a contract, as an address argument');
-  if (looseOff.length) askNamed(looseOff, looseOff.length > 1 ? 'address-shaped words with no contract code' : 'an address-shaped word with no contract code');
-  if (namedUnread) ask(`the calldata of this spend names ${namedUnread} addresses or more, too many to check each one against the allowlist (LEEWAY_ALLOWLIST_PARTIES=on): the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'allowlist');
+  // a codeless word with 6 or more leading zero bytes (below 2^112) reads as a number, such as an amount, more likely
+  // than as an account: shown as a number too, with no hint
+  const numberLike = (p) => /^0x0{12}/.test(p);
+  const looseAddr = looseOff.filter((p) => !numberLike(p)), looseNum = looseOff.filter(numberLike);
+  if (looseAddr.length) askNamed(looseAddr, looseAddr.length > 1 ? 'address-shaped words with no contract code' : 'an address-shaped word with no contract code');
+  if (looseNum.length) askNamed(looseNum, `${looseNum.length > 1 ? 'address-shaped words with no contract code; they may be numbers, such as amounts' : 'an address-shaped word with no contract code; it may be a number, such as an amount'}: ${looseNum.slice(0, 3).map((p) => BigInt(p).toString()).join(', ')}`, false);
+  if (revokeOff.length) ask(`${names(revokeOff)} ${revokeOff.length > 1 ? 'are' : 'is'} not on the allowlist, and this spend is an unverified revoke of ${revokeOff.length > 1 ? 'their' : 'its'} allowance or other right (the contract is not a token Leeway knows, and no event in the simulation confirms the revoke; LEEWAY_ALLOWLIST_PARTIES=on): a revoke grants nothing, so approving only revokes it; the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'allowlist');
+  // past the cap of the calldata scan, the look-alike check says the same (below): one reason for one cause
+  const namedWhy = `the calldata of this spend names ${namedUnread} addresses${bindNamedCapped ? ' or more' : ''}, too many to check each one against the allowlist (LEEWAY_ALLOWLIST_PARTIES=on): the owner decides (no micro-allowance, grant, session or mandate covers it)`;
+  if (namedUnread && !(bindNamedCapped && lookalikeIncomplete)) ask(namedWhy, 'allowlist');
+  else if (namedUnread && decision !== 'deny') { decision = 'needs_approval'; if (kindsOut) kindsOut.push({ kind: 'allowlist', reason: namedWhy }); }
   // a spend that names no counterparty cannot be checked against a configured allowlist or denylist: a human decides
   // (never allowed, micro-payments included; grants and sessions need a counterparty, and mandates never waive this)
   if (decision !== 'deny' && !who && (valueUsd > 0 || unpriced) && (policy.allowlist.length || policy.denylist.length || A?.allowlist)) {

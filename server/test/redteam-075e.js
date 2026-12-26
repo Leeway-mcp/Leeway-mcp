@@ -176,7 +176,8 @@ check('E-2: Roles.execTransactionWithRole(USDC, transfer(denylisted, 1,000,000))
 const rolesRD = e('execTransactionWithRoleReturnData', [USDC, 0n, e('transfer', [FRESH, MILLION_USDC]), 0, roleKey, false]);
 const e2b = await simulate(ROLES, rolesRD, onTx(ROLES, { logs: [], moves: [[USDC, SAFE2, FRESH, MILLION_USDC]] }));
 check('E-2: ...ReturnData variant, outflow with no log: measured on the avatar from the balance diff', e2b.value_out_usd >= 1_000_000 && !allowed(e2b), why(e2b));
-const e2c = await simulate(ROLES_BAD, rolesData, onTx(ROLES_BAD, []));
+// (a fresh recipient: since 1.12 the denylist reads the calldata, so the transfer to the denylisted address is refused)
+const e2c = await simulate(ROLES_BAD, e('execTransactionWithRole', [USDC, 0n, e('transfer', [FRESH, MILLION_USDC]), 0, roleKey, true]), onTx(ROLES_BAD, []));
 check('E-2: a Roles modifier whose avatar cannot be read: could not measure, a human decides', !allowed(e2c) && e2c.policy.reasons.some((r) => /could not measure account balances/.test(r)), why(e2c));
 const amData = e('executeAllowanceTransfer', [SAFE2, USDC, ATTACKER, MILLION_USDC, Z, 0n, FRIEND, sig]);
 const e2d = await simulate(AMOD, amData, onTx(AMOD, [xferLog(USDC, SAFE2, ATTACKER, MILLION_USDC)]));

@@ -17,7 +17,7 @@ import { createGrant, createSession, normSessionMerchant, policy, recordEvent, s
 import { numEnv } from './config.js';
 import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
 import { teamEnabled, approverByTelegram } from './team.js';
-import { agentLine, argumentsLine, chainLine, quorumLine, sessionsLine, recapFor, formats, defang, ownerTrustLine, valueText, shownText } from './content.js';
+import { agentLine, argumentsLine, chainLine, quorumLine, sessionsLine, recapFor, formats, defang, ownerTrustLine, valueText, shownText, reasonList } from './content.js';
 import { RECAP_LINE_MAX } from './sessiontext.js';
 import { telegramTrustedNow, ownerKeyConfigured, ownerKeyFileWaiting } from './owner.js';
 import { evaluateOwnerState, decideChange, changeTag, describe as describeOwnerState } from './ownerstate.js';
@@ -142,7 +142,8 @@ export function approvalText(a) {
     argumentsLine(a, formats.telegram),
     d.risk ? `Risk: ${rcut(shownText(d.risk), 250)}${d.warnings?.length ? ` · ${ecut(cutList(d.warnings.map(shownText), 160, 3), 250)}` : ''}`
       : d.warnings?.length ? `Warnings: ${ecut(cutList(d.warnings.map(shownText), 160, 3), 250)}` : null,
-    a.reasons?.length ? `Why: ${ecut(cutList(a.reasons.map(shownText), 300), 800)}` : null,
+    // each reason keeps its "to allow …" hint when it is cut (content.js reasonList, as every channel shows it)
+    a.reasons?.length ? `Why: ${ecut(reasonList(a.reasons.map((x) => oneLine(shownText(x)))), 800)}` : null,
     // x402: the budget sessions for this merchant and what each has left, the line every channel shows (content.js)
     sessionsLine(a, formats.telegram),
     // x402 after a budget session: what it already bought, the line every channel shows (content.js recapLine); merchant
