@@ -66,6 +66,7 @@ It limits the blast radius of a bad or hijacked trading agent: it does not prote
 **Changed**
 - The payment options a paid MCP server gives Leeway are cleaned and JSON-quoted in the refusal when they differ from the client's (as for `x402_authorize`)
 - The signed payload `x402_mcp_pay` hands out is kept in its idempotency record only until its `valid_until` plus 60 s; the same key then answers "authorized, header expired" without it (it was kept for the record's 24 hours)
+- An `x402_mcp_pay` approval refused because the pay-to or price pins changed since it was asked is now settled unused (an `approval_voided` ledger entry, reason `stale pins`): it is never used later, also if the pins return to the values it was asked against, and the same `idempotency_key` then asks the owner again instead of returning the parked request. `leeway-mcp approvals`, the dashboard, the Owner Console and `approval_status` show it as voided (`status` stays `expired`); the ledger export lists the entry; spend radar does not count it as expired unused. Older versions read a ledger with these entries unchanged (not a spend; the approval reads expired). Tests: `test/paidmcp-void-stale.js`
 
 ### Unreleased (1.10.0)
 

@@ -187,7 +187,8 @@ function approvalStats(all, from, now) {
   const decided = new Map(), used = new Set();
   for (const e of all) {
     if (e.kind === 'approval_decided' && e.approval) decided.set(e.approval, e);
-    if (e.kind === 'approval_used' && e.approval) used.add(String(e.approval).toUpperCase());
+    // an approval settled unused (approval_voided, 1.11) was not left to expire: never counted as expired unused
+    if ((e.kind === 'approval_used' || e.kind === 'approval_voided') && e.approval) used.add(String(e.approval).toUpperCase());
   }
   const inP = (e) => { const t = timeOf(e); return t > from && t <= now; };
   const reqs = all.filter((e) => e.kind === 'approval_requested' && e.approval && inP(e));
@@ -568,7 +569,7 @@ function indexAdd(ix, e) {
     if (prev && prev.p !== p) listPush(ix.prices, e, x, { prev, p });
   }
   if (e.kind === 'approval_decided' && e.approval) ix.decided.set(e.approval, e);
-  if (e.kind === 'approval_used' && e.approval) ix.used.add(String(e.approval).toUpperCase());
+  if ((e.kind === 'approval_used' || e.kind === 'approval_voided') && e.approval) ix.used.add(String(e.approval).toUpperCase());
   if (e.kind === 'approval_requested' && e.approval) listPush(ix.requests, e, x);
 }
 let index = null;

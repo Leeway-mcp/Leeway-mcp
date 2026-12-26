@@ -296,6 +296,7 @@ export const STEPS = [
   "node test/r1-swap-regate.js",
   "node test/paid-mcp.js",
   "node test/r1-paidmcp-stale-approval.js",
+  "node test/paidmcp-void-stale.js",
   "node ../packages/x402-guard/test/guard.test.mjs",
   "node ../packages/x402-guard/test/hardening.test.mjs",
   "node ../packages/x402-guard/test/concurrency.test.mjs",
