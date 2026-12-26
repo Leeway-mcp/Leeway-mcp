@@ -300,8 +300,10 @@ To let value reach only listed addresses, there are two ways:
   appended later does not hide it. Once you have reviewed those entries, `leeway-mcp owner-state acknowledge-older`
   in your own terminal signs, with the owner key, that you reviewed the records listed (every one not acknowledged
   yet, the earliest first, with the ledger entry each start wrote): starts stop warning about them, and `doctor`
-  shows ✓ for them only. A later recording start of an older version warns again; one that records nothing (an
-  older firewall proxy) leaves no trace ([AGENT_PROOF.md](AGENT_PROOF.md#what-152-adds-on-a-shared-machine)). The warning also clears after an owner-state
+  shows ✓ for them only. A later recording start of an older version warns again, but the ✓ is not proof that no
+  older version ran: a start that records nothing (an older firewall proxy) leaves no trace, and an agent with write
+  access to the state folder can make an older start leave none
+  ([AGENT_PROOF.md](AGENT_PROOF.md#what-152-adds-on-a-shared-machine)). The warning also clears after an owner-state
   change you confirm on 1.11 with the owner
   key or the Telegram owner chat (a confirmation an older CLI made does not clear it: only one that binds the switch
   does), or after `leeway-mcp owner-state reset`; with `LEEWAY_UNKEYED_OWNER=agent-can-approve`

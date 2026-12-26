@@ -420,10 +420,14 @@ stop warning about those records, and `doctor` shows
 `✓ allowlist parties  an older Leeway version (1.10 or earlier) started on this state folder at … acknowledged by the
 owner on <date> UTC (ledger entry N, owner key …)`. It follows the same rules as `acknowledge-setup`:
 - It names those records only. A later recording start of an older version writes a new record, and the warning and
-  the `!` row come back for it. An older start that records nothing (an older firewall proxy, which follows the
-  state without writing to it) leaves no record, and so no warning either. The old acknowledgement, left in place or
-  copied after the new record, does not cover it. A record the agent appends cannot hide an earlier one: it only
-  adds to the list.
+  the `!` row come back for it. The old acknowledgement, left in place or copied after the new record, does not
+  cover it. A record the agent appends cannot hide an earlier one: it only adds to the list, and the review starts
+  no later than the ledger entries of the records before it.
+- **The ✓ row is not proof that no older version ran.** Leeway sees an older start only through the record it
+  writes. An older start that records nothing (an older firewall proxy, which follows the state without writing to
+  it) leaves no trace, and an agent with write access to the state folder can make an older start leave none too.
+  Keep older versions off the state folder, and see [Isolation](ISOLATION.md): an agent that cannot write the state
+  folder cannot do this.
 - It is refused without a terminal, and no MCP tool can do it. There is no Telegram path, as for `acknowledge-setup`.
   Without an owner key, a change you confirm on 1.11 in the Telegram owner chat, or `owner-state reset`, still clears
   the warning.

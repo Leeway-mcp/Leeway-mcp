@@ -61,7 +61,7 @@ if (MODE === 'start') {
   const t = T.applyOwnerStateWithTrust(ev);
   const w = ev.warnings.find((x) => OLDER_RE.test(x)) ?? null;
   const v = ev.olderRecord;
-  out({ olderWarned: Boolean(w), warning: w, older: v ? { heads: v.recs.map((r) => r.head), shown: v.recs.map((r) => r.shownAt), ledger: v.recs.map((r) => r.ledger?.seq ?? null), pending: v.pending.map((r) => r.head), counts: v.counts } : null, head: ev.head, probation: Boolean(t?.probation), ap: O.flagOn(ev.accepted?.limits, 'allowlistParties') });
+  out({ olderWarned: Boolean(w), warning: w, older: v ? { heads: v.recs.map((r) => r.head), shown: v.recs.map((r) => r.shownAt), ledger: v.recs.map((r) => r.ledger?.seq ?? null), pending: v.pending.map((r) => r.head), counts: v.counts, reviewSeq: v.reviewSeq } : null, head: ev.head, probation: Boolean(t?.probation), ap: O.flagOn(ev.accepted?.limits, 'allowlistParties') });
   process.exit(0);
 }
 if (MODE === 'older') {
@@ -160,7 +160,7 @@ const ackBody = (records, key, at, sig, tip = null, reason = reasonOf(records)) 
 const signWith = (priv, p) => crypto.sign(null, Buffer.from(canonical(p)), priv).toString('base64');
 const apRows = (o) => String(o).split('\n').filter((l) => /^\s*[✓!✗]\s+allowlist parties/.test(l));
 const warnRow = (o) => apRows(o).find((l) => /^\s*!\s+allowlist parties\s+an older Leeway version \(1\.10 or earlier\) started on this state folder/.test(l)) ?? null;
-const okRow = (o) => apRows(o).find((l) => /^\s*✓\s+allowlist parties\s+an older Leeway version \(1\.10 or earlier\) started on this state folder at .* acknowledged by the owner on \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC \(ledger entry \d+, owner key [0-9A-F:]+\)\. A later recording start of an older version warns again/.test(l)) ?? null;
+const okRow = (o) => apRows(o).find((l) => /^\s*✓\s+allowlist parties\s+an older Leeway version \(1\.10 or earlier\) started on this state folder at .* acknowledged by the owner on \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC \(ledger entry \d+, owner key [0-9A-F:]+\)\. A later recording start of an older version warns again; this is not proof that no older version ran since/.test(l)) ?? null;
 const doctor = (env) => cli(env, 'doctor').stdout;
 // the fix line under a `!` row (doctor prints it on the next line)
 const fixOf = (o) => { const ls = String(o).split('\n'); const i = ls.findIndex((l) => /^\s*!\s+allowlist parties\s+an older Leeway/.test(l)); return i >= 0 ? ls.slice(i + 1, i + 3).join(' ') : ''; };
@@ -180,7 +180,7 @@ if (OLDER) console.log(`- older starts: the older version's own (${OLDER})`); el
   check('setup: the first start anchors the owner key (not on probation) with the switch on, and does not warn', typeof k.publicKey === 'string' && s1.ap === true && s1.probation === false && !s1.olderWarned, { k, s1 });
   const o1 = older(H);
   const s2 = child('start', H.env);
-  check('an older start while the switch is on: the next start warns, naming that record and the ledger entry that recorded it', o1.ok === true && s2.olderWarned && s2.older?.heads.length === 1 && s2.older.counts === false && Number.isSafeInteger(s2.older.ledger[0]) && /owner-state acknowledge-older/.test(s2.warning) && new RegExp(`review from ledger entry ${s2.older.ledger[0]}`).test(s2.warning), { o1, s2 });
+  check('an older start while the switch is on: the next start warns, naming that record and the ledger entry that recorded it', o1.ok === true && s2.olderWarned && s2.older?.heads.length === 1 && s2.older.counts === false && Number.isSafeInteger(s2.older.ledger[0]) && /owner-state acknowledge-older/.test(s2.warning) && s2.older.reviewSeq <= s2.older.ledger[0] && new RegExp(`review from ledger entry ${s2.older.reviewSeq}`).test(s2.warning), { o1, s2 });
   const headA = s2.older.heads[0];
   let d = doctor(H.env);
   check('doctor: the `!` allowlist parties row, its fix naming `owner-state acknowledge-older`', Boolean(warnRow(d)) && !okRow(d) && /run `leeway-mcp owner-state acknowledge-older` in your own terminal/.test(fixOf(d)), apRows(d).join(' | ') + ' || ' + fixOf(d));
@@ -220,6 +220,7 @@ if (OLDER) console.log(`- older starts: the older version's own (${OLDER})`); el
   const yes2 = ttyCli(H.env, ACK_INPUT, 'owner-state', 'acknowledge-older');
   const s6 = child('start', H.env);
   d = doctor(H.env);
+  check('replay: the review of the new record starts no later than the acknowledgement that covered the old one', s5.older.reviewSeq <= a1.seq && new RegExp(`review from ledger entry ${s5.older.reviewSeq}`).test(s5.warning), { review: s5.older.reviewSeq, ack: a1.seq });
   check('replay: the owner acknowledges the new record (that one only); quiet again, ✓ row', yes2.status === 0 && acks(H).at(-1).records.length === 1 && acks(H).at(-1).records[0].head === headB && !s6.olderWarned && Boolean(okRow(d)), `${yes2.stderr.slice(-300)} | ${JSON.stringify(s6)} | ${apRows(d).join(' | ')}`);
   if (OLDER) {
     // the older version on a ledger and owner state holding these entries: it starts, and its own `ledger verify` passes
@@ -238,7 +239,7 @@ if (OLDER) console.log(`- older starts: the older version's own (${OLDER})`); el
   const fn = child('fn', H.env, { CALL: 'ack', SIGNER_FILE: k.file });
   const c = ttyCli(H.env, ACK_INPUT, 'owner-state', 'acknowledge-older');
   const d = doctor(H.env);
-  check('R1: with the older record still the owner state head, the function and the command refuse (before the passphrase), nothing written', HEAD_OLDER.test(String(fn.error)) && c.status === 1 && HEAD_OLDER.test(c.stderr) && /Start Leeway 1\.11 once with LEEWAY_ALLOWLIST_PARTIES=on first/.test(c.stderr) && !/Owner passphrase/.test(c.stderr) && acks(H).length === 0 && /after one start of this version with LEEWAY_ALLOWLIST_PARTIES=on/.test(fixOf(d)), `${JSON.stringify(fn)} | ${c.stderr.trim().slice(-300)} | ${fixOf(d)}`);
+  check('R1: with the older record still the owner state head, the function and the command refuse (before the passphrase), nothing written', HEAD_OLDER.test(String(fn.error)) && c.status === 1 && HEAD_OLDER.test(c.stderr) && /Start Leeway 1\.11 once with LEEWAY_ALLOWLIST_PARTIES=on first/.test(c.stderr) && /If it still refuses after such a start, something running as your OS user \(the agent\?\) is appending records/.test(c.stderr) && !/Owner passphrase/.test(c.stderr) && acks(H).length === 0 && /after one start of this version with LEEWAY_ALLOWLIST_PARTIES=on/.test(fixOf(d)), `${JSON.stringify(fn)} | ${c.stderr.trim().slice(-300)} | ${fixOf(d)}`);
   child('start', H.env);
   const ok = ttyCli(H.env, ACK_INPUT, 'owner-state', 'acknowledge-older');
   check('R1: after one start of this version it is accepted', ok.status === 0 && acks(H).length === 1, ok.stderr.trim().slice(-300));
@@ -254,10 +255,10 @@ if (OLDER) console.log(`- older starts: the older version's own (${OLDER})`); el
   const future = new Date(Date.now() + 20 * 86400_000).toISOString();
   const ag = agentRecord(H, future);
   const s2 = child('start', H.env);
-  check('R2: after the agent appends an older-shaped record with a future time, the warning still names the real one first, with its time and ledger entry', ag.ok === true && s2.olderWarned && s2.older?.heads.length === 2 && s2.older.heads[0] === headR && s2.warning.includes(`at ${minute(atR)} UTC`) && !s2.warning.includes(minute(future)) && new RegExp(`review from ledger entry ${seqR}`).test(s2.warning) && /at an unknown time, no ledger entry records it/.test(s2.warning) && s2.older.shown[1] === null, { s2, atR, future });
+  check('R2: after the agent appends an older-shaped record with a future time, the warning still names the real one first, with its time and ledger entry', ag.ok === true && s2.olderWarned && s2.older?.heads.length === 2 && s2.older.heads[0] === headR && s2.warning.includes(`at ${minute(atR)} UTC`) && !s2.warning.includes(minute(future)) && s2.older.reviewSeq <= seqR && new RegExp(`review from ledger entry ${s2.older.reviewSeq}`).test(s2.warning) && /at an unknown time \(it could not be validated: see the ledger entry\), no ledger entry records it/.test(s2.warning) && s2.older.shown[1] === null, { s2, atR, future });
   const c = ttyCli(H.env, ACK_INPUT, 'owner-state', 'acknowledge-older');
   const a = acks(H).at(-1);
-  check('R2: the prompt lists both records and the ack signs both heads (the real one\'s time, null for the future one)', c.status === 0 && c.stderr.includes(headR.slice(0, 12)) && c.stderr.includes(s2.older.heads[1].slice(0, 12)) && c.stderr.includes(`Review the ledger from ledger entry ${seqR}`) && a?.records?.length === 2 && a.records[0].head === headR && a.records[0].at === atR && a.records[1].at === null, `${c.stderr.slice(-600)} | ${JSON.stringify(a?.records)}`);
+  check('R2: the prompt lists both records and the ack signs both heads (the real one\'s time, null for the future one)', c.status === 0 && c.stderr.includes(headR.slice(0, 12)) && c.stderr.includes(s2.older.heads[1].slice(0, 12)) && c.stderr.includes(`Review the ledger from ledger entry ${s2.older.reviewSeq} first`) && a?.records?.length === 2 && a.records[0].head === headR && a.records[0].at === atR && a.records[1].at === null, `${c.stderr.slice(-600)} | ${JSON.stringify(a?.records)}`);
   // an acknowledgement of the agent's record alone (signed directly) would not cover the real one
   const H2 = scratch('misdirect-partial');
   const k2 = child('key', H2.env); child('start', H2.env); older(H2); child('start', H2.env);
@@ -277,8 +278,26 @@ if (OLDER) console.log(`- older starts: the older version's own (${OLDER})`); el
     const c3 = ttyCli(H3.env, ACK_INPUT, 'owner-state', 'acknowledge-older');
     const d3 = doctor(H3.env);
     const a3 = acks(H3).at(-1);
-    check(`${label} in a record: no raw control characters in the prompt or doctor, the time shows as unknown, and the acknowledgement is written`, !CTRL.test(c3.stderr) && !CTRL.test(apRows(d3).join('\n')) && c3.status === 0 && a3?.records?.length === 2 && a3.records[1].at === null && /an unknown time \(the record's own time is not a valid time/.test(c3.stderr), `${JSON.stringify(c3.stderr.slice(-500))} | ${JSON.stringify(a3?.records)}`);
+    check(`${label} in a record: no raw control characters in the prompt or doctor, the time shows as unknown, and the acknowledgement is written`, !CTRL.test(c3.stderr) && !CTRL.test(apRows(d3).join('\n')) && c3.status === 0 && a3?.records?.length === 2 && a3.records[1].at === null && /an unknown time \(its time could not be validated: the ledger entry is what a Leeway start wrote\)/.test(c3.stderr) && !/something running as your OS user may have written it/.test(c3.stderr), `${JSON.stringify(c3.stderr.slice(-500))} | ${JSON.stringify(a3?.records)}`);
   }
+}
+
+// 3b. P1 (red team round 2, poc-r2-pointer A and B): a record only the agent wrote cannot move the review start past the
+// older version's decisions, whether by its time (a few minutes ahead, inside the skew) or by an owner_state_changed line
+// naming it, appended after the decisions. The older start finds its own state in force and writes nothing (with
+// LEEWAY_TEST_OLDER_110 it runs; simulated, nothing is written either); the decisions are stand-in ledger entries
+for (const v of ['A', 'B']) {
+  const H = scratch(`pointer-${v}`);
+  child('key', H.env); child('start', H.env);
+  const ag = agentRecord(H, v === 'A' ? new Date(Date.now() + 4 * 60_000).toISOString() : new Date().toISOString());
+  if (OLDER) older(H);
+  const firstDecision = (readLines(H.L).at(-1)?.seq ?? 0) + 1;
+  for (let i = 0; i < 3; i++) appendRaw(H.L, { at: new Date().toISOString(), day: new Date().toISOString().slice(0, 10), kind: 'policy_denied', reason: `stand-in for an older-version decision ${i}` });
+  if (v === 'B') appendRaw(H.L, { at: new Date().toISOString(), day: new Date().toISOString().slice(0, 10), kind: 'owner_state_changed', target: ag.head, reason: 'forged pointer' });
+  const st = child('start', H.env);
+  const c = ttyCli(H.env, ACK_INPUT, 'owner-state', 'acknowledge-older');
+  const rv = /Review the ledger from ledger entry (\d+) first/.exec(c.stderr);
+  check(`P1 ${v}: the review starts at or before the first older-version decision (start warning and the prompt)`, st.olderWarned && Number.isSafeInteger(st.older?.reviewSeq) && st.older.reviewSeq < firstDecision && new RegExp(`review from ledger entry ${st.older.reviewSeq}`).test(st.warning) && rv && Number(rv[1]) < firstDecision, { firstDecision, review: st.older?.reviewSeq, ledger: st.older?.ledger, cli: rv?.[1], err: c.stderr.slice(-300) });
 }
 
 // 4. R3: the CLI signs the records it showed; a record written while the owner types makes it sign nothing
