@@ -292,6 +292,23 @@ const vis = new Set(['approval_status', 'my_budget']);
     const steps = v.byClass('step').map((e) => e.className.replace('step ', ''));
     check(`approval card ${status}${extra.decided_by ? ' (decided)' : ''}: title "${title}", steps ${stepStates.join('/')}`, v.text().includes(title) && same(steps, stepStates) && v.text().includes(label), `${steps.join('/')} · ${v.text().slice(0, 80)}`);
   }
+  // an approval settled unused (approvals.js voidApproval, 1.11): status expired with `voided`; the card says Voided and why
+  const voidedAt = new Date(NOW + 5 * 60_000).toISOString();
+  const vd = m({ status: 'expired', decided_by: 'owner-key', voided: { at: voidedAt, reason: 'stale pins' } });
+  check('approval card data: a voided approval keeps status expired and carries the void (reason, time)', vd.status === 'expired' && vd.voided?.reason === 'stale pins' && vd.voided?.at === voidedAt, JSON.stringify(vd.voided));
+  check('approval card data: a void on any other status is not carried', !('voided' in m({ status: 'approved', decided_by: 'owner-key', voided: { reason: 'stale pins' } })) && !('voided' in m({ status: 'expired', decided_by: 'owner-key' })));
+  {
+    const vv = await loadView(cardParts().script);
+    await vv.deliver(toolResult({ content: [{ type: 'text', text: '{}' }], _meta: { [CARD_META_KEY]: vd } }));
+    const st = vv.byClass('step').map((e) => e.className.replace('step ', ''));
+    const t = vv.text();
+    check('approval card voided: title "Voided" (before the amount), steps done/done/done/bad ending "Voided", never "Expired unused"', /Voided\$0\.06/.test(t) && same(st, ['done', 'done', 'done', 'bad']) && vv.byClass('step').at(-1)?.textContent.includes('Voided') && !t.includes('Expired unused'), `${st.join('/')} · ${t.slice(0, 120)}`);
+    check('approval card voided: the reason row (stale pins, settled unused)', /Voidedrefused for other pins than it was asked against \(stale pins\), settled unused: it is never used/.test(t), t.slice(0, 600));
+    const bad = m({ status: 'expired', decided_by: 'owner-key', voided: { reason: '<b>x</b>', at: 'nonsense' } });
+    const vx = await loadView(cardParts().script);
+    await vx.deliver(toolResult({ content: [{ type: 'text', text: '{}' }], _meta: { [CARD_META_KEY]: bad } }));
+    check('approval card voided: a reason with markup stays text, a bad time is left out', bad.voided.at == null && vx.html().includes('&lt;b&gt;x&lt;/b&gt;') && !vx.html().includes('<b>x</b>'), JSON.stringify(bad.voided));
+  }
   const v = await loadView(cardParts().script);
   await v.deliver(toolResult({ content: [{ type: 'text', text: '{}' }], _meta: { [CARD_META_KEY]: nu } }));
   check('approval card not usable: a red "Not usable" step and the reason', same(v.byClass('step').map((e) => e.className), ['step done', 'step done', 'step bad', 'step todo']) && /Not usable/.test(v.text()));

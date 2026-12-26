@@ -174,6 +174,7 @@ Screenshots (rendered locally with `node server/scripts/render-mcp-apps-shots.mj
 | denied | Denied by the owner | Requested ✓ · **Denied** (red) |
 | expired, never decided | Expired | Requested ✓ · **Expired undecided** (red) |
 | expired after approval | Expired | … Approved ✓ · **Expired unused** (red) |
+| voided (1.11: an `x402_mcp_pay` approval settled unused after it was refused for other pins than it was asked against; status stays `expired`) | Voided | … Approved ✓ · **Voided** (red), and a "Voided" row with the reason |
 
 The card keeps polling `approval_status` (read-only, the only tool it calls) while the request is pending, as in 1.0, so the state moves on screen when the owner decides elsewhere.
 
