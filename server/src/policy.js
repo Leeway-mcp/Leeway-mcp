@@ -2153,6 +2153,28 @@ export function recordSetupAcknowledgement({ anchoring, setupExempt, key, proof,
     return entry;
   });
 }
+/**
+ * The owner's acknowledgement of an older-version record (`leeway-mcp owner-state acknowledge-older`, ownerstate.js
+ * acknowledgeOlderRecord, which checks the signature before it calls this): appends `owner_state_older_acknowledged` with
+ * the record it names (`record`: {head, at}, the owner state head of its history entry), the owner key that signed, the
+ * ledger tip it was signed to follow, `by`, `reason` and the owner signature (`proof`), which covers all of them. Written
+ * only right after `ledgerTip` (checked under the lock), and as given. A writer only: a start and doctor count the entry
+ * only when the signature verifies and it is still where it was signed (ownerstate.js olderAckStatus).
+ */
+export function recordOlderAcknowledgement({ record, key, proof, at, by = 'cli', reason, ledgerTip }) {
+  if (!record || typeof record.head !== 'string' || !/^[0-9a-f]{64}$/.test(record.head) || typeof record.at !== 'string' || record.at.length > 64) throw new Error('the acknowledgement names no owner state record');
+  if (proof?.via !== 'owner' || typeof proof.sig !== 'string' || proof.sig.length > 200 || typeof key !== 'string' || key.length > 200 || !Number.isFinite(Date.parse(at))) throw new Error('the acknowledgement is not signed with an owner key');
+  if (typeof by !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(by) || typeof reason !== 'string' || !reason || reason.length > 160 || /[\u0000-\u001f\u007f]/.test(reason)) throw new Error('the acknowledgement\'s `by` or `reason` would not be written as signed');
+  if (!ledgerTip || !Number.isSafeInteger(ledgerTip.seq) || typeof ledgerTip.hash !== 'string' || !/^[0-9a-f]{64}$/.test(ledgerTip.hash)) throw new Error('the acknowledgement names no ledger tip');
+  return withLock(() => {
+    if (!sync().lines) importLegacy();
+    const tip = ledgerTipNow();
+    if (!tip || tip.seq !== ledgerTip.seq || tip.hash !== ledgerTip.hash) throw new Error('the ledger moved on since the acknowledgement was signed (it is signed to follow ledger entry ' + ledgerTip.seq + '): nothing was recorded, run it again');
+    const entry = appendEntry({ at, day: dayOf(at), kind: 'owner_state_older_acknowledged', by, record: { head: record.head, at: record.at }, key, ledgerTip: { seq: ledgerTip.seq, hash: ledgerTip.hash }, reason, proof: { via: 'owner', sig: proof.sig } });
+    if (entry.seq !== ledgerTip.seq + 1 || entry.prev !== ledgerTip.hash) throw new Error(`the acknowledgement was written as ledger entry ${entry.seq}, not right after ledger entry ${ledgerTip.seq}: it does not count; run it again`);
+    return entry;
+  });
+}
 // Free text and names on spend entries are bounded where they are written (red team AE): a counterparty (an address or a
 // host, which DNS caps at 253 characters) to CP_TEXT_MAX characters, a memo (it can quote a merchant's host or an error)
 // to MEMO_MAX characters without control characters. appendEntry (fitEntry) is the backstop for everything else.

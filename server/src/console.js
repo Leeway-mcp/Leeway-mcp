@@ -47,7 +47,7 @@ import { smtpSecurity } from './smtp.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { ownerConsoleChecks, consoleSecrets } from './ownerconsole/doctor.js';
 import { listIntents } from './intents.js';
-import { ADOPTED_WARNING_RE, flagOn, olderUnenforcedText, evaluateOwnerState, breakerProtection, flagProtection, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
+import { ADOPTED_WARNING_RE, flagOn, olderAckRow, evaluateOwnerState, breakerProtection, flagProtection, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
 import { ownerTrust, probationEffective, PROBATION_EXECUTION_OFF, trustView } from './ownertrust.js';
 import { setOwnerTrust, onProbation } from './probation.js';
 import { unreadableAnchors } from './anchorstore.js';
@@ -493,7 +493,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else if (ap.on) ok('allowlist parties', `in force: on (${where}${ap.anchored && !envOn ? `; this shell does not set LEEWAY_ALLOWLIST_PARTIES, and turning it off needs ${ap.protectedBy === 'owner_key' ? 'the owner key (a Telegram button does not)' : ap.protectedBy === 'probation' ? 'probation to be lifted first' : 'an owner confirmation'}` : ''}${ap.anchored && ap.protectedBy == null && ap.note && !/^not owner-protected/.test(ap.note) ? ` · ${ap.note}` : ''}). ${ALLOWLIST_PARTIES_COVERS}${empty}`);
     else if (envOn) warn('allowlist parties', `this shell sets LEEWAY_ALLOWLIST_PARTIES=on, but the owner state in force has it off: it applies once a server starts with it (a tightening, applied at once); a server your MCP client starts without it checks the counterparty only${empty}`, 'set LEEWAY_ALLOWLIST_PARTIES=on in the MCP client config env (and leeway.env / firewall.env) and restart them');
     else if (p.allowlist.length) ok('allowlist parties', `in force: off (LEEWAY_ALLOWLIST_PARTIES): the allowlist checks the counterparty only (the merchant host, the called contract, the payee of a plain transfer of a curated token; a swap on Leeway's own route as kyberswap). The other addresses a spend pays (an x402 pay-to, value a called contract passes on, a spender) are checked by the denylist, screening and the counterparty budgets, not by the allowlist; to bind them too, set LEEWAY_ALLOWLIST_PARTIES=on or add a policy-file rule counterparty not_in [...] (docs/POLICY.md)`);
-    if (ap.olderAt) warn('allowlist parties', olderUnenforcedText(ap.olderAt), 'review the ledger entries since then; the row clears after an owner-state change you confirm on this version with the owner key or the Telegram owner chat (`leeway-mcp owner-key changes`), or after `leeway-mcp owner-state reset`; keep older versions off this state folder');
+    // an older version started while the switch was on: `!` until the owner acknowledges that record with the owner key
+    // (`owner-state acknowledge-older`: ✓ for that record only), confirms a change on this version, or resets
+    if (ap.older) { const r = olderAckRow(ap.older, ap.older.status); if (r.ok) ok('allowlist parties', r.text); else warn('allowlist parties', r.text, r.fix); }
   }
   // recipient screening (sanctions.js): each list's date, and a warning once ANY list is older than 30 days (a fresh
   // custom list never hides a stale OFAC list)
@@ -1268,7 +1270,7 @@ function allowlistPartiesInForce(now = Date.now()) {
       // who confirms turning it off (F-5): `protectedBy` 'telegram' is the Telegram owner chat only (no owner key)
       let fp = null;
       try { fp = flagProtection(ev, 'allowlistParties'); } catch { fp = null; }
-      v = { on: flagOn(enforced?.limits, 'allowlistParties'), anchored: true, ...(ev.olderUnenforced && { olderAt: ev.olderUnenforced }), protectedBy: fp?.protectedBy ?? null, ...(fp && { note: fp.text }) };
+      v = { on: flagOn(enforced?.limits, 'allowlistParties'), anchored: true, ...(ev.olderRecord && { older: ev.olderRecord }), protectedBy: fp?.protectedBy ?? null, ...(fp && { note: fp.text }) };
     }
   } catch { v = { on: Boolean(policy.allowlistParties), anchored: false, unreadable: true }; }
   apMemo = { t: now, v };

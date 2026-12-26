@@ -297,7 +297,11 @@ To let value reach only listed addresses, there are two ways:
   `protected_by: "telegram"` ([OWNER_CONSOLE.md](OWNER_CONSOLE.md)). An older version (1.10 or earlier) that starts on the same state folder
   does not enforce the switch, though the state keeps it. Every start of 1.11 then warns about it (doctor shows it
   too), so you can review what that version decided. Leeway reads the whole owner-state history for it, so a record
-  appended later does not hide it. The warning clears after an owner-state change you confirm on 1.11 with the owner
+  appended later does not hide it. Once you have reviewed those entries, `leeway-mcp owner-state acknowledge-older`
+  in your own terminal signs, with the owner key, that you reviewed that record: starts stop warning about it, and
+  `doctor` shows ✓ for that record only; a later start of an older version warns again
+  ([AGENT_PROOF.md](AGENT_PROOF.md#what-152-adds-on-a-shared-machine)). The warning also clears after an owner-state
+  change you confirm on 1.11 with the owner
   key or the Telegram owner chat (a confirmation an older CLI made does not clear it: only one that binds the switch
   does), or after `leeway-mcp owner-state reset`; with `LEEWAY_UNKEYED_OWNER=agent-can-approve`
   (no owner proof exists) the next start of 1.11 clears it. Leeway can tell only from a record the older version

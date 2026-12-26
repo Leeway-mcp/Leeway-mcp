@@ -38,6 +38,7 @@ export const STEPS = [
   "node test/round1-party-budget.js",
   "node test/allowlist-parties.js",
   "node test/allowlist-parties-ownerstate.js",
+  "node test/owner-older-ack.js",
   "node test/round1-allowlist-parties.js",
   "node test/denylist-receivers.js",
   "node test/rt154-mandate-party-budget.js",
