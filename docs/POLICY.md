@@ -518,7 +518,10 @@ Give it a proposed action (`action`, `value_usd`, and whatever else you know: `c
 `asset` (one string or a list), `contract`, `method`, `slippage_bps`, `parties`) and it returns the decision, the decision the environment
 alone would reach, and `rule_trace`: every rule, whether it matched, the first condition that did not, and per-rule
 budget use (today, this week, this month). It does not check reputation, simulate, sign or record anything, and does not consider budget
-sessions (`x402_quote` does). It is in every profile, `readonly` included.
+sessions (`x402_quote` does). It is in every profile, `readonly` included. For action `x402` with a party (the pay-to)
+that no one can spend from (the zero address, the precompiles `0x…0001` to `0x…0011` and `0x…0100`, `0x…dEaD`), it
+answers `deny` with the refusal `x402_pay` gives before any limit or rule, `refused_before_policy: true`, and the
+policy's own answer in `policy_decision` ([details](X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)).
 
 ## The CLI
 

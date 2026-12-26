@@ -93,8 +93,10 @@ never makes `pay_to_matches`, `pay_to_seen_for_endpoint` or `pay_to_seen_for_hos
 origin's current pay-tos for `pay_to_changed_days`. The burn and zero addresses are the EVM zero address, the
 precompiles `0x…0001` to `0x…0011` and `0x…0100` (`0x…0001` is `ecrecover`: no key, no code that can move a token, and a
 common burn sink), `0x000000000000000000000000000000000000dEaD`, and on Solana the system program id
-(`11111111111111111111111111111111`) and the incinerator (`1nc1nerator11111111111111111111111111111111`): the same EVM
-set the transaction firewall treats as no one's account.
+(`11111111111111111111111111111111`) and the incinerator (`1nc1nerator11111111111111111111111111111111`). The EVM part
+is the set the transaction firewall leaves out of the recipients it reads and binds. Only x402 and MPP payments refuse
+these addresses: a plain transfer or an MCP gateway spend to `0x…dEaD` is decided by the limits like any other, because
+an owner may burn tokens there on purpose. Addresses compare case-insensitively, the `0x` prefix included.
 
 - `x402_pay`, `x402_quote` and `x402_authorize` refuse an EVM pay-to that is one of these addresses outright, with or
   without an index, inside the micro-allowance, a grant, a session or a mandate alike: nothing is signed, reserved or

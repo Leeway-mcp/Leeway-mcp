@@ -27,7 +27,7 @@ import { currentStatement, attestForTool } from './verified.js';
 import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, prepareCard, registerCardResource } from './card.js';
 import { BUDGET_TOOLS, withBudgetCard } from './budgetcard.js';
 import { elicitSetting, ELICIT_TOOLS, maybeElicit, prepareElicit } from './elicit.js';
-import { x402IndexFacts } from './x402index.js';
+import { x402IndexFacts, burnPayToName, BURN_PAY_TO_HINT } from './x402index.js';
 import { ledgerExportTool } from './ledgerexport.js';
 import { mppOn } from './mpp.js';
 import { x402PostOn, POST_BODY_MAX_BYTES, POST_CONTENT_TYPES } from './x402-post.js';
@@ -401,8 +401,13 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     const env = ctx.evaluate({ ...args, policyDoc: null });
     const pf = activePolicyFile();
     const { policy_file: info, ...decision } = full;
+    // x402_pay (and MPP) refuse a pay-to no one can spend from before any limit or rule (execute.js optionProblem, mpp.js
+    // checkChallenge): the dry run gives that refusal, not the policy's answer, which stays in policy_decision
+    const burn = action === 'x402' ? parties.map(burnPayToName).find(Boolean) : null;
+    const refusal = burn ? `x402_pay refuses this payment before any limit or policy rule: the pay-to is ${burn} (${BURN_PAY_TO_HINT})` : null;
     return {
       ...decision,
+      ...(refusal && { decision: 'deny', reasons: [refusal], refused_before_policy: true, policy_decision: { decision: decision.decision, reasons: decision.reasons } }),
       environment_decision: { decision: env.decision, reasons: env.reasons },
       policy_file: pf.doc
         ? { file: pf.file, version: pf.doc.version, ...(pf.doc.description && { description: pf.doc.description }), sha256: pf.doc.sha256, rules: pf.doc.rules.length, matched: info?.matched ?? [], tightened: env.decision !== full.decision }

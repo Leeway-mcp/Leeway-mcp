@@ -90,9 +90,9 @@ const PAY_FACTS = ['pay_to_matches', 'pay_to_seen_for_endpoint', 'pay_to_seen_fo
 section('burn and zero addresses, and the schemes that count');
 {
   const low = (n) => `0x${n.toString(16).padStart(40, '0')}`;
-  const burns = [ZERO, low(1), low(2), low(0x11), low(0x100), DEAD, DEAD.toLowerCase(), `0x${DEAD.slice(2).toUpperCase()}`, '11111111111111111111111111111111', '1nc1nerator11111111111111111111111111111111'];
+  const burns = [ZERO, low(1), low(2), low(0x11), low(0x100), DEAD, DEAD.toLowerCase(), `0x${DEAD.slice(2).toUpperCase()}`, `0X${DEAD.slice(2)}`, `0X${'0'.repeat(40)}`, '11111111111111111111111111111111', '1nc1nerator11111111111111111111111111111111'];
   const payees = [low(0x12), low(0x101), low(0xdea), `0xdead${'0'.repeat(36)}`, SELLER, OTHER, PAY_TO, '1111111111111111111111111111111', 'So11111111111111111111111111111111111111112', '', null, undefined, 1, {}, '0xdead'];
-  check('the zero address, 0x…0001 (ecrecover) to 0x…0011, 0x…0100, 0x…dEaD in any case, Solana\'s system program and incinerator are burn addresses', burns.every((a) => IX.isBurnPayTo(a)), JSON.stringify(burns.filter((a) => !IX.isBurnPayTo(a))));
+  check('the zero address, 0x…0001 (ecrecover) to 0x…0011, 0x…0100, 0x…dEaD in any case (an upper-case 0X prefix too), Solana\'s system program and incinerator are burn addresses', burns.every((a) => IX.isBurnPayTo(a)), JSON.stringify(burns.filter((a) => !IX.isBurnPayTo(a))));
   check('0x…0012, 0x…0101, 0x…0dea, a 0xdead… prefix, real payees and non-addresses are not', payees.every((a) => !IX.isBurnPayTo(a)), JSON.stringify(payees.filter((a) => IX.isBurnPayTo(a))));
   check('the index builder\'s copy (lib.mjs) gives the same answers', [...burns, ...payees].every((a) => LIB.isBurnPayTo(a) === IX.isBurnPayTo(a)) && JSON.stringify(LIB.BURN_PAY_TO_SOLANA) === JSON.stringify(IX.BURN_PAY_TO_SOLANA));
   check('the schemes that count are the ones Leeway pays (execute.js PAID_SCHEMES), in the server and the builder', JSON.stringify(IX.PAY_TO_SCHEMES) === JSON.stringify(PAID_SCHEMES) && JSON.stringify(LIB.PAY_TO_SCHEMES) === JSON.stringify(PAID_SCHEMES), JSON.stringify([IX.PAY_TO_SCHEMES, LIB.PAY_TO_SCHEMES, PAID_SCHEMES]));
@@ -112,6 +112,15 @@ section('flopx.xyz /v1/export (2026-12-25 data, an index built before this rule)
   check('… the approval line says so first', line.startsWith('x402 index: pay-to is a burn or zero address · pay-to not seen on this endpoint'), line);
   check('lower-case hex, and the network by its Leeway name ("robinhood"): the same', PAY_FACTS.every((k) => facts(idx, FLOPX, { payTo: DEAD.toLowerCase(), network: 'robinhood' }).policy[k] === false));
   check('the zero address and 0x…0001 on the same endpoint: never seen either', [ZERO, '0x0000000000000000000000000000000000000001'].every((a) => PAY_FACTS.every((k) => facts(idx, FLOPX, { payTo: a }).policy[k] === false)));
+  // red team R1: an upper-case 0X prefix is the same address (canonPayTo folds it), so it is a burn address too
+  const UP = `0X${DEAD.slice(2)}`;
+  const idxUp = parsedOf(doc([flopxEntry({
+    accepts: [...flopxEntry().accepts, { scheme: 'exact', network: 'eip155:4663', asset: USDG, amount: '500000', pay_to: UP }],
+    pay_to_seen: [...flopxEntry().pay_to_seen, { network: 'eip155:4663', pay_to: UP, first_seen_at: iso(60 * DAY), last_seen_at: iso(3600_000) }, { network: 'eip155:4663', pay_to: `0X${'0'.repeat(40)}`, first_seen_at: iso(60 * DAY), last_seen_at: iso(3600_000) }],
+  })]));
+  const up = facts(idxUp, FLOPX, { payTo: DEAD });
+  check('0X…dEaD in an exact option and in pay_to_seen (an index carrying the upper-case prefix): still not a known pay-to, a change now', PAY_FACTS.every((k) => up.policy[k] === false) && up.policy.pay_to_changed_days === 0 && !/unchanged/.test(IX.factsLine(up.display)), JSON.stringify(up.policy));
+  check('0X…0000 in pay_to_seen: the zero address is not a known pay-to either', PAY_FACTS.every((k) => facts(idxUp, FLOPX, { payTo: ZERO }).policy[k] === false));
   const ok = facts(idx, FLOPX, { payTo: SELLER });
   check('the real pay-to (exact USDG to 0x363f…cafe): every pay-to fact still true, no burn mark', PAY_FACTS.every((k) => ok.policy[k] === true) && ok.display.pay_to_is_burn === undefined, JSON.stringify(ok.policy));
   check('the real pay-to: its host pay-to is not a change', ok.policy.pay_to_changed_days !== 0 || ok.policy.pay_to_changed_days_exact !== true, JSON.stringify(ok.policy));
@@ -245,6 +254,7 @@ section('index builder (build.mjs) and chain step (chain.mjs)');
   const at = Date.parse(t2) + 3600_000;
   const rd = (payTo) => IX.factsFor(idx, { url: K, payTo, network: 'base', amount: '1000', asset: USDC_BASE, scheme: 'exact', now: at }).policy;
   check('the server reads the rebuilt index: 0x…dEaD, 0x…0001 and the custom-only address are not known; the seller is', [DEAD, '0x0000000000000000000000000000000000000001', OTHER].every((a) => PAY_FACTS.every((k) => rd(a)[k] === false)) && PAY_FACTS.every((k) => rd(SELLER)[k] === true));
+  check('the builder records nothing for an exact option paying 0X…dEaD or 0X…0000 (upper-case prefix)', B.mergePayTo(null, [{ scheme: 'exact', network: 'base', pay_to: `0X${DEAD.slice(2)}` }, { scheme: 'exact', network: 'base', pay_to: `0X${'0'.repeat(40)}` }], t1).length === 0 && B.mergePayTo([{ network: 'base', pay_to: `0X${DEAD.slice(2)}`, first_seen_at: t1, last_seen_at: t1 }], [], null).length === 0);
   check('mergePayTo directly: a new burn or custom-scheme observation is not recorded', B.mergePayTo(null, [{ scheme: 'exact', network: 'base', pay_to: DEAD }, { scheme: 'other', network: 'base', pay_to: OTHER }, { scheme: 'upto', network: 'base', pay_to: UPTO_PAY }], t1).map((x) => x.pay_to).join() === UPTO_PAY.toLowerCase());
   const again = B.build({ crawlDoc: crawl, probeDoc: probe(t2), prevIndex: d2, now: new Date(Date.parse(t2)), exclude: ex });
   check('a re-run of the same probe changes nothing (byte-identical)', B.serialize(again) === B.serialize(d2));
@@ -338,6 +348,29 @@ section('x402_pay and x402_quote refuse a burn or zero pay-to, with no index, in
   const az = await authorizeX402(ctx, { url: U, accepts: [{ scheme: 'exact', network: 'base-sepolia', asset: USDC_SEPOLIA, payTo: DEAD, maxAmountRequired: '10000', resource: U, maxTimeoutSeconds: 60 }], fetchImpl: merchant(DEAD) });
   check('x402_authorize (payments from code): refused the same way, no header handed out', az.status === 'blocked' && /pay_to is the burn address/.test(az.reason ?? '') && !az.header, JSON.stringify(az).slice(0, 300));
   delete process.env.LEEWAY_X402_CLIENT; delete process.env.LEEWAY_X402_POST_HOSTS;
+}
+
+/* ================= policy_explain ================= */
+section('policy_explain gives the x402_pay refusal for a burn pay-to (red team R3)');
+{
+  const { createServer } = await import('../src/tools.js');
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+  const server = createServer({});
+  const [ta, tb] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'leeway-x402-burn-test', version: '0.0.1' });
+  await Promise.all([server.connect(ta), client.connect(tb)]);
+  const explain = async (args) => { const r = await client.callTool({ name: 'policy_explain', arguments: args }); return r.isError ? { error: r.content?.[0]?.text } : JSON.parse(r.content[0].text); };
+  for (const [a, name] of [[DEAD, 'the burn address 0x000000000000000000000000000000000000dEaD'], [ZERO, 'the zero address'], ['0x0000000000000000000000000000000000000001', 'the precompile address 0x0000000000000000000000000000000000000001']]) {
+    const r = await explain({ action: 'x402', value_usd: 0.01, chain: 'base-sepolia', url: 'https://plain.example/data', parties: [a] });
+    check(`policy_explain, x402 to ${a} inside the micro-allowance, no index: deny with x402_pay's refusal, not allow`, r.decision === 'deny' && r.refused_before_policy === true && r.reasons.length === 1 && r.reasons[0] === `x402_pay refuses this payment before any limit or policy rule: the pay-to is ${name} (${IX.BURN_PAY_TO_HINT})`, JSON.stringify(r).slice(0, 400));
+    check(`… the policy's own answer is kept apart (policy_decision), the trace is still there`, r.policy_decision?.decision != null && Array.isArray(r.policy_decision.reasons) && Array.isArray(r.rule_trace) && r.environment_decision?.decision != null, JSON.stringify(r.policy_decision));
+  }
+  const real = await explain({ action: 'x402', value_usd: 0.01, chain: 'base-sepolia', url: 'https://plain.example/data', parties: [PAY_TO] });
+  check('a real pay-to: the policy decides as before (no refusal field)', real.refused_before_policy === undefined && real.policy_decision === undefined && ['allow', 'needs_approval', 'deny'].includes(real.decision) && !/no one can spend from it/.test(JSON.stringify(real.reasons)), JSON.stringify(real).slice(0, 300));
+  const tr = await explain({ action: 'transfer', value_usd: 0.01, chain: 'base-sepolia', counterparty: DEAD });
+  check('a plain transfer to 0x…dEaD is not given the x402 refusal (the owner may burn on purpose; limits decide)', tr.refused_before_policy === undefined && !/x402_pay refuses/.test(JSON.stringify(tr.reasons)), JSON.stringify(tr).slice(0, 300));
+  await client.close();
 }
 
 fs.rmSync(dir, { recursive: true, force: true });

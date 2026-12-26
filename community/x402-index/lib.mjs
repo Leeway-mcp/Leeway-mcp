@@ -105,7 +105,7 @@ export const BURN_PAY_TO_SOLANA = Object.freeze(['111111111111111111111111111111
 export const isBurnPayTo = (v) => {
   if (typeof v !== 'string') return false;
   if (BURN_PAY_TO_SOLANA.includes(v)) return true;
-  if (!isAddress(v)) return false;
+  if (!/^0x[0-9a-f]{40}$/i.test(v)) return false;
   const h = v.slice(2).toLowerCase();
   if (h === '000000000000000000000000000000000000dead') return true;
   if (!h.startsWith('0'.repeat(36))) return false;
