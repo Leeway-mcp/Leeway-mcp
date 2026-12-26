@@ -324,7 +324,7 @@ What the switch binds, besides the counterparty:
 | x402 / MPP payment | The merchant host | The pay-to the merchant names (the MPP recipient) |
 | Transfer (native, or a plain `transfer` of a curated token) | The payee | Anything else the simulation traces receiving value |
 | Transfer of any other token | The token contract | The payee, and every address the simulation traces receiving value |
-| Contract call (a batch too) | The called contract | Every address the simulation traces receiving value, whoever moved it (shares minted to someone, value the contract forwards, a payout to a beneficiary stored earlier), the recipient of a known bridge call (one no address can stand for is parked), and every spender granted a right (`approve`, `setApprovalForAll`, Permit2, operators) |
+| Contract call (a batch too) | The called contract | Every address the simulation traces receiving value, whoever moved it (shares minted to someone, value the contract forwards, a payout to a beneficiary stored earlier), the recipient of a known bridge call (one no address can stand for is parked), every spender granted a right (`approve`, `setApprovalForAll`, Permit2, operators), and, from 1.12, the addresses the calldata names ("Addresses the calldata names" below) |
 | Approval (`approve(spender, amount)`, `setApprovalForAll`) | The token contract | The spender (parked: nothing moves) |
 | Revoke (`approve(spender, 0)`) | The token contract | None for the revoked spender: a revoke grants nothing, wherever it is in a batch |
 | Permit signed through the firewall (EIP-2612, DAI, Permit2) | The first spender | Every spender the permit names (parked: nothing moves) |
@@ -335,12 +335,37 @@ What the switch binds, besides the counterparty:
 
 `check_policy` (the policy preview) of a swap binds the `parties` it is given: it has no simulation to apply the swap-route rule with, so a preview can be stricter than the real swap.
 
-**A limit: value credited inside a contract.** The switch and the denylist see value that moves: every transfer the
-simulation traces, the recipient of a known bridge call, every spender granted a right. A contract that credits an
-address in its own storage moves the value to the contract only: `depositFor(0xB…, amount)` on an escrow or a staking
-contract that books the deposit to `0xB…` shows no transfer to `0xB…`, so neither the denylist nor the switch checks
-it. The counterparty (the called contract) is checked as always. List only contracts you trust to credit the addresses
-you expect, or have such calls parked for you with a policy-file rule on the contract (`"effect": "needs_approval"`).
+**Addresses the calldata names (1.12).** A contract can credit an address in its own storage and move the value to
+itself only: `depositFor(0xB…, amount)` on an escrow or a staking contract books the deposit to `0xB…`, and no transfer
+names `0xB…`. Since 1.12 both lists read the calldata of every simulated transaction (the agent's calls, also inside a
+multicall, a Safe or a smart account; never the planner's funding pull):
+
+- **The denylist**, whatever the switch: a listed address the calldata names anywhere (an argument, a packed path, a
+  word with dirty upper bytes, nested calldata; every 20 bytes at a byte boundary, as recipient screening reads
+  calldata), or the target of any of the calls, is refused, though nothing moves to it. A plain revoke is left out, so
+  revoking a listed spender's allowance stays possible: `approve(spender, 0)` and the like with no value sent, on a
+  token of Leeway's or the host's token list, or one the simulation shows taking that allowance to zero, and
+  `setApprovalForAll(operator, false)`. The sender, its own accounts and burn addresses are never read.
+- **`LEEWAY_ALLOWLIST_PARTIES=on`**: an address argument the calldata names is a party too.
+  - An address argument of a call Leeway decodes (a known signature such as `depositFor(address,uint256)`,
+    `deposit(uint256,address)` or a router's `to`, an approval-type call, the recipients of the Universal Router
+    commands it decodes, the target of a call a smart account or Safe runs) with no contract code (an EIP-7702 delegation
+    counts as none) binds like a receiver: off the list, refused when value moves, parked when nothing does.
+  - The same argument with contract code (a contract the agent picked, a protocol's own contract) is parked for you
+    when it is not on the list.
+  - An address-shaped word of calldata Leeway does not decode (12 zero bytes, then an address part; a large number can
+    look like one), with no contract code, is parked for you when it is not on the list.
+  - Left out: the sender and its accounts, the called contracts, known tokens and the tokens the transaction moves, burn
+    addresses, `type(uint160).max` (a Permit2 amount), and what a plain revoke names. More than 256 addresses to read
+    the code of: the owner decides. A priced payment within the micro-allowance stays exempt, as for every party.
+  - Leeway's own swap route (`execute_swap`) is left out: the swap-route rule in the table binds it.
+
+**A limit.** An address the calldata carries in another shape is not seen by the switch: inside calldata Leeway does
+not decode, an address that is packed, sits in a word with dirty upper bytes or in nested calldata at another offset,
+a contract (an address with code), an index or a hash that stands for it, or an address a contract stored in an earlier
+transaction. The denylist still sees every listed address that appears as 20 bytes. List only contracts you trust to
+credit the addresses you expect, or have calls to such a contract parked for you with a policy-file rule on the contract
+(`"effect": "needs_approval"`).
 
 A policy-file `not_in` rule and the switch differ in two ways:
 

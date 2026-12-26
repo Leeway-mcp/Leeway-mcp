@@ -43,6 +43,11 @@ const PARTY_RE = /not on the allowlist (of agent \S+ )?\(a party of this spend: 
 const HOW_RE = /to allow (it|them), add (it|them) to (LEEWAY_ALLOWLIST|the allowlist of agent \S+) \(a contract the protocol routes the value through/;
 const UNVERIFIED_RE = /a destination of this spend cannot be checked against the allowlist/;
 const PARK_RE = /LEEWAY_ALLOWLIST_PARTIES=on\): the call moves no value, so the owner decides/;
+// N3 (1.12): an account the calldata names
+const NAMED_RE = /\(a party of this spend: the calldata names (it|them) as (an account|accounts) \(no contract code\)/;
+const NAMED_LOOSE_RE = /named in the calldata of this spend \(an address-shaped word with no contract code/;
+const NAMED_MANY_RE = /too many to check each one against the allowlist/;
+const NAMED_CONTRACT_RE = /named in the calldata of this spend \(a contract, as an address argument, which the called contract may credit with value\)/;
 
 /* ---------------- children ---------------- */
 if (MODE === 'eval') {
@@ -167,11 +172,19 @@ if (MODE === 'sim') {
     if (to === ROUTER) return [xfer(USDC, x.from, POOL, 5_000_000n)];
     if (to === USDC && d.startsWith('0x095ea7b3')) return [approval(USDC, x.from, '0x' + d.slice(34, 74), BigInt('0x' + d.slice(74, 138)))];
     if (to === USDC && d.startsWith('0xa9059cbb')) return [xfer(USDC, x.from, '0x' + d.slice(34, 74), BigInt('0x' + d.slice(74, 138)))];
+    // N3 (1.12): an escrow that credits the address it is given in its own storage (no Transfer names it):
+    // depositFor(address,uint256) 0x2f4f21e2 (a known signature) and credit(address,uint256) 0xc1edc1ed (unknown)
+    if (to === VAULT && (d.startsWith('0x2f4f21e2') || d.startsWith('0xc1edc1ed'))) return [xfer(USDC, x.from, VAULT, BigInt('0x' + d.slice(74, 138)))];
+    // withdrawTo(address,uint256) 0x205c2878 with nothing to withdraw: nothing moves
+    if (to === VAULT && d.startsWith('0x205c2878')) return [];
+    // a plain swap on a router (VAULT stands in, listed): the sold USDC to the pool C, the bought token back to the wallet;
+    // Uniswap V2 swapExactTokensForTokens 0x38ed1739, Universal Router execute 0x3593564c, an unknown selector 0x77777777
+    if (to === VAULT && (d.startsWith('0x38ed1739') || d.startsWith('0x3593564c') || d.startsWith('0x77777777'))) return [xfer(USDC, x.from, C, 5_000_000n), xfer(OTHER, C, x.from, 10n ** 30n)];
     return [];
   };
-  const rpc = (chain, method, params = []) => (method === 'eth_simulateV1' ? simulateV1Answer(params, logsFor) : method === 'eth_getCode' && [VAULT, ROUTER, SHARES].includes(lc(params[0])) ? Promise.resolve('0x6080') : base.rpc(chain, method, params));
+  const rpc = (chain, method, params = []) => (method === 'eth_simulateV1' ? simulateV1Answer(params, logsFor) : method === 'eth_getCode' && [VAULT, ROUTER, SHARES, OTHER].includes(lc(params[0])) ? Promise.resolve('0x6080') : base.rpc(chain, method, params));
   const ctx = { CHAINS, rpc, getJSON: prices, tokenSecurity: async () => null, addressSecurity: async () => ({}), evaluate: P.evaluate, contractCallCheck };
-  const sim = async (o) => { const s = await simulateTx(ctx, { chain: 'base-sepolia', from: FROM, ...o }); return { d: s.policy?.decision, why: s.policy?.reasons ?? [], who: s.policy?.counterparty }; };
+  const sim = async (o) => { const s = await simulateTx(ctx, { chain: 'base-sepolia', from: FROM, ...o }); return { d: s.policy?.decision, why: s.policy?.reasons ?? [], who: s.policy?.counterparty, bound: s.policy?.bound ?? null }; };
   const swap = { merchant: 'kyberswap', swapRoute: true, action: { type: 'swap', chain: 'base-sepolia', assets: ['usdc'] } };
   const res = {};
   res.deposit_off = await sim({ to: VAULT, data: '0xb6b55f25' + word(5_000_000n) });
@@ -207,6 +220,41 @@ if (MODE === 'sim') {
   res.route_delivered = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, ...swap, routeOut: { token: USDC, min: '9000000', sold: NATIVE, max: '5000000000000000' } });
   res.route_short = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, ...swap, routeOut: { token: USDC, min: '11000000', sold: NATIVE, max: '5000000000000000' } });
   res.not_route_named_kyberswap = await sim({ to: ROUTER, data: '0xc0c0c0c0', valueWei: 5_000_000_000_000_000n, merchant: 'kyberswap', action: { type: 'swap', chain: 'base-sepolia' }, routeOut: { token: USDC, min: '9000000', sold: NATIVE, max: '5000000000000000' } });
+  // N3 (1.12): addresses the calldata names (S4, red team round 2 of 1.11)
+  const depositFor = (who, amt = 20_000_000n) => '0x2f4f21e2' + word(BigInt(who)) + word(amt);
+  res.S4 = await sim({ to: VAULT, data: depositFor(B) });
+  res.S4_listed = await sim({ to: VAULT, data: depositFor(A) });
+  res.S4_micro = await sim({ to: VAULT, data: depositFor(B, 500_000n) });
+  res.S4_unknown = await sim({ to: VAULT, data: '0xc1edc1ed' + word(BigInt(B)) + word(20_000_000n) });
+  res.S4_unknown_listed = await sim({ to: VAULT, data: '0xc1edc1ed' + word(BigInt(A)) + word(20_000_000n) });
+  res.S4_nothing_moves = await sim({ to: VAULT, data: '0x205c2878' + word(BigInt(B)) + word(0n) });
+  // a beneficiary with contract code (a contract the attacker controls, or a protocol contract): parked for the owner
+  res.S4_contract = await sim({ to: VAULT, data: depositFor(ROUTER) });
+  // what must stay as it was: a plain swap, an ERC-4626 deposit to the wallet itself, Permit2 and Universal Router batches
+  const deadline = word(4_000_000_000n), MAX160 = (1n << 160n) - 1n, PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+  res.v2_swap = await sim({ to: VAULT, data: '0x38ed1739' + word(5_000_000n) + word(1n) + word(160n) + word(BigInt(FROM)) + deadline + word(2n) + word(BigInt(USDC)) + word(BigInt(OTHER)) });
+  res.erc4626_self = await sim({ to: VAULT, data: '0x6e553f65' + word(20_000_000n) + word(BigInt(FROM)) });
+  const bytesArg = (h) => word(BigInt(h.length / 2)) + h.padEnd(Math.ceil(h.length / 64) * 64, '0');
+  const ur = (cmds, inputs) => {
+    const tail = inputs.map(bytesArg); let off = 32n * BigInt(inputs.length); const heads = [];
+    for (const t of tail) { heads.push(word(off)); off += BigInt(t.length / 2); }
+    const cmd = bytesArg(cmds), arr = word(BigInt(inputs.length)) + heads.join('') + tail.join('');
+    return '0x3593564c' + word(96n) + word(96n + BigInt(cmd.length / 2)) + deadline + cmd + arr;
+  };
+  const sig = 'ab'.repeat(32) + 'cd'.repeat(32) + '1b';
+  const permitIn = word(BigInt(USDC)) + word(MAX160) + word((1n << 48n) - 1n) + word(0n) + word(BigInt(VAULT)) + deadline + word(224n) + bytesArg(sig);
+  const urPath = lc(USDC).slice(2) + '000bb8' + lc(OTHER).slice(2);
+  const swapIn = (amt) => word(1n) + word(amt) + word(1n) + word(160n) + word(1n) + bytesArg(urPath);
+  const permit2Approve = { to: PERMIT2, data: '0x87517c45' + word(BigInt(USDC)) + word(BigInt(VAULT)) + word(MAX160) + word((1n << 48n) - 1n) };
+  res.ur_batch = await sim({ to: VAULT, data: ur('0a00', [permitIn, swapIn(5_000_000n)]), preCalls: [permit2Approve] });
+  // an amount above 2^80 (a token with many decimals) in a Universal Router swap is not read as an address
+  res.ur_large_amount = await sim({ to: VAULT, data: ur('00', [swapIn(10n ** 30n)]) });
+  // a command Leeway does not decode (V4_SWAP) is read as address-shaped words: an account it names is parked
+  res.ur_v4_names_b = await sim({ to: VAULT, data: ur('10', [word(64n) + word(128n) + word(0n) + word(BigInt(B))]) });
+  // type(uint160).max in calldata no known signature decodes is never an address
+  res.unknown_max160 = await sim({ to: VAULT, data: '0x77777777' + word(MAX160) + word(5_000_000n) });
+  // more accounts named than Leeway reads the code of (RECIPIENT_CODE_READS, 256): the owner decides
+  res.many_named = await sim({ to: VAULT, data: '0xc1edc1ed' + word(BigInt(B)) + word(20_000_000n) + Array.from({ length: 300 }, (_, i) => word((0xb0n << 152n) + BigInt(i + 1))).join('') });
   if (process.env.WITH_GRANT) {
     const g = P.createGrant({ counterparty: VAULT, maxUsdTotal: 50, hours: 1 });
     res.R1_grant = await sim({ to: VAULT, data: '0x6e553f65' + word(20_000_000n) + word(BigInt(B)) });
@@ -394,9 +442,28 @@ const has = (r, re) => (r?.why ?? []).some((x) => re.test(x));
   check('R4 on: a swap route that pays the wallet\'s USDC straight to an off-list address and returns nothing is refused, naming it', names(on.R4, B), on.R4);
   check('R5 on: a batch that revokes an off-list spender, then pays a listed payee, is allowed (a revoke grants nothing)', on.R5.d === 'allow' && !has(on.R5, PARTY_RE), on.R5);
   check('R6 on: a batch that grants an off-list spender, then ends with a revoke, names that spender (every call counts)', on.R6.d === 'needs_approval' && on.R6.why.some((x) => x.startsWith(`${B} is not on the allowlist (a party`)), on.R6);
-  check('R7 on: the $0 call that stores a beneficiary moves nothing to it (no party reason)', !has(on.R7a, PARTY_RE), on.R7a);
+  check('R7 on: the $0 call that stores a beneficiary moves nothing to it (no party reason); N3: its calldata names the account, so the owner decides', !has(on.R7a, PARTY_RE) && on.R7a.d === 'needs_approval' && has(on.R7a, NAMED_LOOSE_RE) && on.R7a.why.some((x) => x.startsWith(B)), on.R7a);
   check('R7 on: the deposit that pays the stored beneficiary (never named in its calldata) is refused, naming it', names(on.R7b, B), on.R7b);
   check('R1-R7 off: no party reason anywhere', ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7a', 'R7b'].every((k) => !has(off[k], PARTY_RE)), off);
+  // N3 (1.12): accounts the calldata names
+  const n3 = (r) => has(r, NAMED_RE) || has(r, NAMED_LOOSE_RE) || has(r, NAMED_MANY_RE) || has(r, NAMED_CONTRACT_RE);
+  check('N3 S4 on: depositFor(off-list account, amount) on a listed escrow (no transfer names it) is refused, naming it and saying why', on.S4.d === 'deny' && on.S4.why.some((w) => w.startsWith(`${B} is not on the allowlist (a party of this spend: the calldata names it as an account`) && HOW_RE.test(w)), on.S4);
+  check('N3 S4 on: the same deposit for a listed account is allowed', on.S4_listed.d === 'allow' && !n3(on.S4_listed), on.S4_listed);
+  check('N3 S4 on: within the micro-allowance it is exempt, as for any party', on.S4_micro.d === 'allow', on.S4_micro);
+  check('N3 on: the same credit under a selector Leeway does not know is parked for the owner, naming the account', on.S4_unknown.d === 'needs_approval' && has(on.S4_unknown, NAMED_LOOSE_RE) && on.S4_unknown.why.some((w) => w.startsWith(B)), on.S4_unknown);
+  check('N3 on: ... and allowed when that account is listed', on.S4_unknown_listed.d === 'allow' && !n3(on.S4_unknown_listed), on.S4_unknown_listed);
+  check('N3 on: a typed call naming an off-list account while nothing moves is parked', on.S4_nothing_moves.d === 'needs_approval' && has(on.S4_nothing_moves, PARK_RE) && on.S4_nothing_moves.why.some((w) => w.startsWith(`${B} is not on the allowlist (a party of this spend: the calldata names it`)), on.S4_nothing_moves);
+  check('N3 on: depositFor(a contract off the list, amount) is parked for the owner, naming the contract', on.S4_contract.d === 'needs_approval' && has(on.S4_contract, NAMED_CONTRACT_RE) && on.S4_contract.why.some((w) => w.startsWith(ROUTER)), on.S4_contract);
+  check('N3 off: ... allowed (as before)', off.S4_contract.d === 'allow', off.S4_contract);
+  check('N3 on: the bound account is kept with the decision (`bound`)', Array.isArray(on.S4.bound) && on.S4.bound.includes(B), on.S4.bound);
+  check('N3 off: S4 and the unknown-selector credit are allowed (as before)', off.S4.d === 'allow' && off.S4_unknown.d === 'allow' && !n3(off.S4) && !n3(off.S4_unknown), { a: off.S4, b: off.S4_unknown });
+  for (const k of ['v2_swap', 'erc4626_self', 'ur_batch', 'ur_large_amount', 'unknown_max160']) {
+    check(`N3 on: unchanged, no account named in the calldata is held: ${k}`, !n3(on[k]) && on[k].d === off[k].d && JSON.stringify(on[k].why) === JSON.stringify(off[k].why), { on: on[k], off: off[k] });
+  }
+  check('N3 on: a plain swap, the deposit to the wallet and the Universal Router batch are allowed', ['v2_swap', 'erc4626_self', 'ur_large_amount'].every((k) => on[k].d === 'allow') && on.ur_batch.d !== 'deny', { a: on.v2_swap, b: on.erc4626_self, c: on.ur_batch, d: on.ur_large_amount });
+  check('N3 on: a Universal Router command Leeway does not decode, naming an off-list account, is parked', on.ur_v4_names_b.d === 'needs_approval' && has(on.ur_v4_names_b, NAMED_LOOSE_RE), on.ur_v4_names_b);
+  check('N3 on: calldata naming more accounts than Leeway reads the code of (256) is parked for the owner', on.many_named.d === 'needs_approval' && has(on.many_named, NAMED_MANY_RE), on.many_named);
+  check('N3 off: ... allowed (as before)', off.many_named.d === 'allow', off.many_named);
   // Leeway's own route: exempt only for the sold token, at most the quoted amount, with the bought token delivered
   const refusedNaming = (r, x) => r.d === 'deny' && r.why.some((w) => PARTY_RE.test(w) && w.includes(x));
   check('kyber on: a KyberSwap-shaped sale (sold token to the executor, bought coin back at the minimum) is allowed; the executor, pool and router are not bound (the native coin is a known token; it is not on the list)', on.kyber.d === 'allow' && on.kyber.who === 'kyberswap' && !has(on.kyber, PARTY_RE), on.kyber);

@@ -147,7 +147,7 @@ With an agent registry (`LEEWAY_AGENTS` or `LEEWAY_AGENTS_FILE`, see [MULTI_AGEN
 
 ## Same checks as `send_transaction`
 
-The firewall runs `execute.js` `guardCalls` / `gate`, so the 0.7.5 hardening applies to proxied traffic as well: value that leaves any account of the wrapper chain (a Safe or smart account the client calls `execute`, `executeBatch` or `execTransaction` on) counts toward the limits and its recipients go through the denylist and reputation checks, and calls an allowlisted account makes to other contracts follow the strict contract rule. Spend radar records refused and parked proxy requests, the policy file and the radar pause apply, and intent mandates never cover firewall traffic.
+The firewall runs `execute.js` `guardCalls` / `gate`, so the 0.7.5 hardening applies to proxied traffic as well: value that leaves any account of the wrapper chain (a Safe or smart account the client calls `execute`, `executeBatch` or `execTransaction` on) counts toward the limits and its recipients go through the denylist and reputation checks, and calls an allowlisted account makes to other contracts follow the strict contract rule. From 1.12 the denylist also refuses a listed address the calldata of a proxied transaction or batch names, though nothing moves to it, and with `LEEWAY_ALLOWLIST_PARTIES=on` the addresses the calldata names are parties of the spend ([POLICY.md](POLICY.md#the-allowlist-and-the-parties-of-a-spend), "Addresses the calldata names"). Spend radar records refused and parked proxy requests, the policy file and the radar pause apply, and intent mandates never cover firewall traffic.
 
 ## Configuration
 

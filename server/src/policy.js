@@ -60,6 +60,34 @@ export function deniedBy(who, list = policy.denylist) {
   if (/^0x/.test(w) || w.startsWith('[') || w.includes(':') || /^\d{1,3}(\.\d{1,3}){3}$/.test(w)) return null;
   return list.find((e) => e && !/^0x/.test(e) && !e.startsWith('[') && !e.includes(':') && w.endsWith(`.${e}`)) ?? null;
 }
+// Addresses that are no one's account (onchain.js NOT_A_PAYEE): the zero address, the precompiles (0x01-0x11, 0x100), 0x…dEaD
+const burnAddress = (a) => {
+  const h = String(a).slice(2);
+  if (h === '000000000000000000000000000000000000dead') return true;
+  if (!h.startsWith('0'.repeat(36))) return false;
+  const n = parseInt(h.slice(36), 16);
+  return n <= 0x11 || n === 0x100;
+};
+/**
+ * The LEEWAY_DENYLIST addresses that calldata names (N3, 1.12): `parts` are hex strings without 0x (onchain.js simulateTx
+ * `named`: the agent's calldata, revokes left out, and the targets of its calls), read at every byte boundary, 20 bytes at
+ * a time, whatever precedes them (an ABI word, a packed path, nested calldata, dirty upper bytes), as recipient screening
+ * reads calldata. `skip` (the sender and its measured accounts) and burn addresses never count. One pass over the data,
+ * one Set lookup per window.
+ */
+export function deniedNamedIn(parts, skip = [], list = policy.denylist) {
+  if (!Array.isArray(parts) || !parts.length) return [];
+  const no = new Set((Array.isArray(skip) ? skip : []).map((x) => String(x).toLowerCase()));
+  const listed = new Set(list.filter((e) => /^0x[0-9a-f]{40}$/.test(e) && !no.has(e) && !burnAddress(e)).map((e) => e.slice(2)));
+  if (!listed.size) return [];
+  const hits = new Set();
+  for (const p of parts) {
+    if (typeof p !== 'string' || p.length < 40) continue;
+    const h = p.toLowerCase();
+    for (let i = 0; i + 40 <= h.length; i += 2) { const w = h.slice(i, i + 40); if (listed.has(w)) hits.add('0x' + w); }
+  }
+  return [...hits];
+}
 // `shown`: the name as the reason shows it (a Solana address in its own case, policy.js evaluate shownParty)
 const deniedWhy = (who, e, shown = who) => (e === who ? `${shown} is on the denylist` : `${shown} is on the denylist (a subdomain of ${e})`);
 // "api.example.com=5,0xabc...=20" -> { 'api.example.com': 5, '0xabc...': 20 }. Names are normalised, and a name
@@ -3996,7 +4024,7 @@ export function allowlistPartiesOf({ who = '', parties = [], bind = null } = {})
   return [...new Set(list.filter((x) => typeof x === 'string' && x).map(normCounterparty))].filter((p) => p && p !== who);
 }
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], receivers = null, bind = null, bindExchange = null, bindUnverified = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, movesValue, recipientsIncomplete = false }) {
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], receivers = null, bind = null, bindExchange = null, bindUnverified = [], bindNamed = [], bindNamedContract = [], bindNamedLoose = [], bindNamedUnread = 0, named = null, namedSkip = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, movesValue, recipientsIncomplete = false }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateSeen(c, now, claims);
@@ -4034,7 +4062,11 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // `receivers` (the simulation): every address that receives value in the transaction, value a called contract passes on
   // included (onchain.js); the denylist checks each one
   const received = Array.isArray(receivers) ? receivers.filter((x) => typeof x === 'string' && x) : [];
-  for (const p of new Set([...parties, ...extraScreen, ...received].map(normCounterparty))) { const e = p && p !== who && deniedBy(p); if (e) deny(deniedWhy(p, e, shownParty(p))); }
+  const deniedParty = new Set();
+  for (const p of new Set([...parties, ...extraScreen, ...received].map(normCounterparty))) { const e = p && p !== who && deniedBy(p); if (e) { deniedParty.add(p); deny(deniedWhy(p, e, shownParty(p))); } }
+  // N3 (1.12) `named` (the simulation): the calldata of the agent's calls and their targets; a denylisted address it names
+  // is refused, whatever moves (an escrow's depositFor(0xB…, amount) credits 0xB… inside the contract, with no transfer)
+  for (const p of deniedNamedIn(named, namedSkip)) if (p !== who && !deniedParty.has(p)) deny(`${p} is on the denylist (the calldata of this spend names it)`);
   // recipient screening (sanctions.js, LEEWAY_SANCTIONS): a listed counterparty or recipient is a hard deny, like the
   // denylist; deny is sticky, so no owner approval, grant, session or mandate covers it. `screen` (the simulation) lists the
   // every from and to of every traced transfer and the spenders that receive rights (a plain revoke's spender is left
@@ -4061,21 +4093,36 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   const apOn = Boolean(policy.allowlistParties && who && (policy.allowlist.length || A?.allowlist));
   const exToken = bindExchange && typeof bindExchange === 'object' && Array.isArray(bindExchange.bind) ? normCounterparty(bindExchange.token) : '';
   const exListed = Boolean(exToken && (policy.allowlist.length || A?.allowlist) && (!policy.allowlist.length || policy.allowlist.includes(exToken)) && (!A?.allowlist || A.allowlist.includes(exToken)));
-  const bindIn = exListed ? bindExchange.bind : bind;
+  // N3 (1.12) `bindNamed` (the simulation): accounts the calldata names as typed address arguments, bound like a receiver
+  const namedBind = Array.isArray(bindNamed) ? bindNamed.filter((x) => typeof x === 'string' && x) : [];
+  const bindIn = exListed ? bindExchange.bind : Array.isArray(bind) && namedBind.length ? [...bind, ...namedBind] : bind;
   const apBound = policy.allowlistParties && Array.isArray(bindIn) ? allowlistPartiesOf({ bind: bindIn }) : null;
   const apParties = apOn ? allowlistPartiesOf({ who, parties, bind: bindIn }) : [];
+  const namedOnly = new Set(allowlistPartiesOf({ bind: namedBind }).filter((p) => !(Array.isArray(bind) && allowlistPartiesOf({ bind }).includes(p))));
   const offG = policy.allowlist.length ? apParties.filter((p) => !policy.allowlist.includes(p)) : [];
   const offA = A?.allowlist ? apParties.filter((p) => !A.allowlist.includes(p) && !offG.includes(p)) : [];
   const names = (xs) => `${xs.slice(0, 3).map(shownParty).join(', ')}${xs.length > 3 ? ` (+${xs.length - 3})` : ''}`;
-  const partyWhy = (xs, list) => `${names(xs)} ${xs.length > 1 ? 'are' : 'is'} not on the allowlist${list ? ` of agent ${agentId}` : ''} (a party of this spend: ${xs.length > 1 ? 'they receive' : 'it receives'} value or a right in it; LEEWAY_ALLOWLIST_PARTIES=on)`;
+  const partyWhy = (xs, list) => `${names(xs)} ${xs.length > 1 ? 'are' : 'is'} not on the allowlist${list ? ` of agent ${agentId}` : ''} (a party of this spend: ${xs.every((x) => namedOnly.has(x)) ? `the calldata names ${xs.length > 1 ? 'them as accounts' : 'it as an account'} (no contract code), which the called contract may credit with value` : `${xs.length > 1 ? 'they receive' : 'it receives'} value or a right in it`}; LEEWAY_ALLOWLIST_PARTIES=on)`;
   const partyHow = (xs, list) => `to allow ${xs.length > 1 ? 'them' : 'it'}, add ${xs.length > 1 ? 'them' : 'it'} to ${list ? `the allowlist of agent ${agentId}` : 'LEEWAY_ALLOWLIST'} (a contract the protocol routes the value through, such as a pool, a strategy or a receipt token, counts too)`;
   const partyOff = offG.length ? [partyWhy(offG, false), partyHow(offG, false)] : offA.length ? [partyWhy(offA, true), partyHow(offA, true)] : null;
   const unverifiedDest = apOn && !microExempt && Array.isArray(bindUnverified) ? bindUnverified.filter((x) => typeof x === 'string' && x) : [];
-  const allowlistPark = (Boolean(offList || partyOff) && !microExempt && !valueMoves) || unverifiedDest.length > 0;
+  // N3 (1.12): off the list, the owner decides for `bindNamedContract` (contracts named as typed address arguments) and
+  // `bindNamedLoose` (address-shaped words of calldata no known signature decodes, with no contract code: a large number
+  // can look like one); `bindNamedUnread`: more addresses than could be read
+  const offLists = (p) => Boolean((policy.allowlist.length && !policy.allowlist.includes(p)) || (A?.allowlist && !A.allowlist.includes(p)));
+  const namedOff = (xs) => (apOn && !microExempt && Array.isArray(xs) ? allowlistPartiesOf({ who, bind: xs }).filter((p) => offLists(p) && !apParties.includes(p)) : []);
+  const contractOff = namedOff(bindNamedContract);
+  const looseOff = namedOff(bindNamedLoose).filter((p) => !contractOff.includes(p));
+  const namedUnread = apOn && !microExempt && Number.isSafeInteger(bindNamedUnread) && bindNamedUnread > 0 ? bindNamedUnread : 0;
+  const allowlistPark = (Boolean(offList || partyOff) && !microExempt && !valueMoves) || unverifiedDest.length > 0 || contractOff.length > 0 || looseOff.length > 0 || namedUnread > 0;
   const PARK = 'the call moves no value, so the owner decides (no micro-allowance, grant, session or mandate covers it)';
   if (offList && !microExempt) { if (valueMoves) deny(offList); else ask(`${offList}: ${PARK}`, 'allowlist'); }
   if (partyOff && !microExempt) { if (valueMoves) deny(`${partyOff[0]}; ${partyOff[1]}`); else ask(`${partyOff[0]}: ${PARK}; ${partyOff[1]}`, 'allowlist'); }
   if (unverifiedDest.length) ask(`a destination of this spend cannot be checked against the allowlist (${unverifiedDest.slice(0, 3).join('; ')}; LEEWAY_ALLOWLIST_PARTIES=on): the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'allowlist');
+  const askNamed = (xs, what) => ask(`${names(xs)} ${xs.length > 1 ? 'are' : 'is'} named in the calldata of this spend (${what}, which the called contract may credit with value) and not on the allowlist (LEEWAY_ALLOWLIST_PARTIES=on): the owner decides (no micro-allowance, grant, session or mandate covers it); to allow ${xs.length > 1 ? 'them' : 'it'} without asking, add ${xs.length > 1 ? 'them' : 'it'} to the allowlist`, 'allowlist');
+  if (contractOff.length) askNamed(contractOff, contractOff.length > 1 ? 'contracts, as address arguments' : 'a contract, as an address argument');
+  if (looseOff.length) askNamed(looseOff, looseOff.length > 1 ? 'address-shaped words with no contract code' : 'an address-shaped word with no contract code');
+  if (namedUnread) ask(`the calldata of this spend names ${namedUnread} addresses or more, too many to check each one against the allowlist (LEEWAY_ALLOWLIST_PARTIES=on): the owner decides (no micro-allowance, grant, session or mandate covers it)`, 'allowlist');
   // a spend that names no counterparty cannot be checked against a configured allowlist or denylist: a human decides
   // (never allowed, micro-payments included; grants and sessions need a counterparty, and mandates never waive this)
   if (decision !== 'deny' && !who && (valueUsd > 0 || unpriced) && (policy.allowlist.length || policy.denylist.length || A?.allowlist)) {
