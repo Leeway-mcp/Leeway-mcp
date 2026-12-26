@@ -58,6 +58,7 @@ npx leeway-mcp stop            # 1.9.0: every spend refused at once, in every Le
 npx leeway-mcp resume          # owner only: lifts the stop (owner passphrase)
 npx leeway-mcp watch           # 1.9.0: every decision live in your terminal, read-only
 npx leeway-mcp owner-state acknowledge-setup   # 1.9.0, last step of a new keyed install: after `upstream add` / `agents add` and the first start, sign that those setup records are yours
+npx leeway-mcp owner-state acknowledge-older   # 1.11: after an older version (1.10 or earlier) ran while LEEWAY_ALLOWLIST_PARTIES was on, sign that you reviewed it (stops the start warning for that record)
 npx leeway-mcp ledger acknowledge-rewind   # owner, in a terminal: accept a ledger that went backwards (see the main README)
 npx leeway-mcp http            # remote agents over Streamable HTTP
 npx leeway-mcp proxy --upstream <rpc-url>   # Leeway Firewall: the same policy in front of any wallet (JSON-RPC proxy on 127.0.0.1:8545)

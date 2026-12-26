@@ -403,6 +403,43 @@ its setup records, and acknowledging it hides that trace.
 - It changes no owner setting, limit or trust label. An owner-state reset clears the row and the acknowledgement with
   it.
 
+**After an older version ran: `leeway-mcp owner-state acknowledge-older`** (1.11). An older Leeway (1.10 or earlier)
+that starts on the state folder while `LEEWAY_ALLOWLIST_PARTIES` is on does not enforce the switch, and every 1.11
+start then warns about it, with a `! allowlist parties` row in `doctor` ([POLICY.md](POLICY.md)). The warning lists
+every older-version record not acknowledged yet, the earliest first: its owner state head, its time (shown as "an
+unknown time" when it is not a valid time, is in the future or is earlier than the record before it), and the ledger
+entry that start wrote for it ("no ledger entry records it" for a record that was only appended to the owner state
+file). Review the ledger from the first of those entries. Then, if you have no owner-state change to confirm, start
+1.11 once with the switch on (it records the state again; until then the command refuses), and run
+`leeway-mcp owner-state acknowledge-older` in your own terminal. It lists the same records, asks you to type
+`acknowledge older`, then your owner passphrase, and appends an `owner_state_older_acknowledged` ledger entry signed
+with the owner key in force. The signature covers every record listed (its head and the time shown), the ledger entry
+the acknowledgement follows (its place in the ledger) and the entry's `by` and `reason`. If the records change while
+you type (another older start, or a record appended), nothing is signed and it asks you to run it again. Starts then
+stop warning about those records, and `doctor` shows
+`✓ allowlist parties  an older Leeway version (1.10 or earlier) started on this state folder at … acknowledged by the
+owner on <date> UTC (ledger entry N, owner key …)`. It follows the same rules as `acknowledge-setup`:
+- It names those records only. A later recording start of an older version writes a new record, and the warning and
+  the `!` row come back for it. The old acknowledgement, left in place or copied after the new record, does not
+  cover it. A record the agent appends cannot hide an earlier one: it only adds to the list, and the review starts
+  no later than the ledger entries of the records before it.
+- **The ✓ row is not proof that no older version ran.** Leeway sees an older start only through the record it
+  writes. An older start that records nothing (an older firewall proxy, which follows the state without writing to
+  it) leaves no trace, and an agent with write access to the state folder can make an older start leave none too.
+  Keep older versions off the state folder, and see [Isolation](ISOLATION.md): an agent that cannot write the state
+  folder cannot do this.
+- It is refused without a terminal, and no MCP tool can do it. There is no Telegram path, as for `acknowledge-setup`.
+  Without an owner key, a change you confirm on 1.11 in the Telegram owner chat, or `owner-state reset`, still clears
+  the warning.
+- An entry that is unsigned, badly signed or signed with another key, one that is no longer where it was signed, or a
+  line in the owner state file shaped as one, counts for nothing: the warning stays and names the ledger entries. One
+  signed with an earlier owner key of this owner state (before a rotation) is named as such: run the command again.
+- While the owner key is on probation it is refused (before the passphrase), and a signed entry counts for nothing.
+  With `LEEWAY_OWNER_PUBKEY` set, only the pinned key's acknowledgement counts. On a custom ledger path without the pin
+  it does not count.
+- It is a ledger entry, not an owner state record: the owner state head does not move, and older versions read the
+  ledger as before (they count an `owner_*` entry without a value as an event, not a spend).
+
 **Starting over:** if you deleted the state folder on purpose, or lost the owner key or its passphrase, run
 `leeway-mcp owner-state reset` in your own terminal and type `reset owner state`. It records an `owner_state_reset`
 ledger entry, alerts the owner channels, and the next start anchors again. Anything running as your OS user can run it
