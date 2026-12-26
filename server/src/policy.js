@@ -25,7 +25,7 @@ import { sessionLeftText } from './sessiontext.js';
 import { lookalikeIndex, findLookalike, normAddress, showDiff, lookalikeCharsError, familyOf, normId, ADDRESS_FAMILIES, LOOKALIKE_PREFIX, LOOKALIKE_SUFFIX, LOOKALIKE_MIN_CHARS } from './lookalike-core.js';
 import { loaded as configLoaded } from './configfile.js';
 import { otelEvalStart, otelNoteEvaluation, otelNoteLedger } from './otel.js';
-import { readAnchors, writeHwm, anchorFiles, writeStopCopies, readStopCopies, stopCopyFiles } from './anchorstore.js';
+import { readAnchors, writeHwm, writeEraCopies, anchorFiles, writeStopCopies, readStopCopies, stopCopyFiles } from './anchorstore.js';
 import { forEachLedgerLine } from './ledgerscan.js';
 import { entryHash, badAmount, canonicalLine, MAX_LINE, overlong } from './ledgerhash.js';
 import { createVerifier, PARALLEL_MIN_BYTES } from './ledgerverify.js';
@@ -479,7 +479,7 @@ let cache = null, cacheGen = 0;
 // agent id the ledger cache keeps for an approval_used entry (agent ids are 1-32 characters; LEEWAY_AGENT_ID labels are short)
 const LEDGER_APPROVAL_ID_RE = /^(?:[0-9A-F]{16}|[0-9A-F]{6})$/i;
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, mk: { first: null, open: false, runs: [], resets: [] } });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, mk: { first: null, since: null, open: false, runs: [], resets: [] } });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -1396,6 +1396,7 @@ function sync() {
       // exist or this process rotates (otherwise a rotation seen later is checked against the running digest instead)
       cache.adigest = L.segs.length || ROTATE_BYTES ? createHash('sha256') : null;
       cache.segProblem = L.problem; // kept: later reads reuse this segment list and must report the same problem
+      cache.mk.since = readEra(); // the marker's era as recorded outside the ledger (LEDGER_MARK, lwSince)
       if (L.problem) brokenAt(cache, 1, segmentProblem(L.problem));
     }
     const size = L.size;
@@ -1586,13 +1587,27 @@ const DECISION_KINDS = new Set(['mandate_used', 'policy_denied', 'approval_reque
 export const isDecisionEntry = (e) => Boolean(e) && typeof e === 'object' && ((e.kind == null && typeof e.valueUsd === 'number') || DECISION_KINDS.has(e.kind));
 const MARK_RUNS_MAX = 256; // runs kept per ledger; past it the last one grows (it then spans marked entries too)
 const isoOrNull = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(t) ? t : null);
+// The era also lives outside the ledger (review V1 F3): `lwSince`, the seq of the last entry before it, in ledger.head.json
+// and in the copies outside the state folder (anchorstore.js), written by the first start of this version that records
+// anything (ensureLedgerMarker). An unmarked decision entry after it counts even when no marked entry follows yet, so a
+// line left unended at that start, cut off later, does not keep the era from starting. The lowest value found counts (a
+// lower one only makes more entries warn); older versions rewrite ledger.head.json without it, the copies keep it.
+const sinceOk = (x) => (Number.isSafeInteger(x) && x >= 0 ? x : null);
+const minOf = (...xs) => { const v = xs.map(sinceOk).filter((x) => x != null); return v.length ? Math.min(...v) : null; };
+function readEra() {
+  let a = null, h = null;
+  try { h = readMark()?.lwSince; } catch { h = null; }
+  if (HWM_ON) { try { a = readAnchors(logFile).lwSince; } catch { a = null; } }
+  return minOf(h, a);
+}
 // One verified ledger entry, for the marker: the first marked entry (the era), the runs of decision entries without the
-// marker after it (each {from, to, n, spends, usd, firstAt, lastAt}; a marked entry ends a run), and the owner-state resets
+// marker after it or after the recorded era (each {from, to, n, spends, usd, firstAt, lastAt}; a marked entry ends a run),
+// and the owner-state resets
 function noteMark(c, e) {
   const m = c.mk;
   if (e.kind === 'owner_state_reset' && Number.isSafeInteger(e.seq)) { m.resets.push(e.seq); if (m.resets.length > 64) m.resets.shift(); }
   if (e[LEDGER_MARK] === 1) { if (m.first == null) m.first = e.seq; m.open = false; return; }
-  if (m.first == null || !isDecisionEntry(e)) return;
+  if (!isDecisionEntry(e) || (m.first == null && !(m.since != null && e.seq > m.since))) return;
   let r = m.open || m.runs.length >= MARK_RUNS_MAX ? m.runs.at(-1) : null;
   if (!r) { r = { from: e.seq, to: e.seq, n: 0, spends: 0, usd: 0, firstAt: isoOrNull(e.at), lastAt: null }; m.runs.push(r); }
   r.to = e.seq; r.n++; r.lastAt = isoOrNull(e.at) ?? r.lastAt;
@@ -1605,8 +1620,20 @@ function noteMark(c, e) {
  * [seq] (owner_state_reset entries, the last 64), chainOk}. Copies: nothing the caller does changes the cache.
  */
 export function ledgerMarkState() {
-  const c = sync();
-  return { first: c.mk.first, runs: c.mk.runs.map((r) => ({ ...r })), resets: [...c.mk.resets], chainOk: c.chainOk };
+  let c = sync();
+  // another process recorded the era (or a lower one) since this cache was read: read the ledger again with it
+  const s = readEra();
+  if (s != null && (c.mk.since == null || s < c.mk.since)) { cache = null; c = sync(); if (c.mk.since == null || s < c.mk.since) c.mk.since = s; }
+  return { first: c.mk.first, since: c.mk.since, runs: c.mk.runs.map((r) => ({ ...r })), resets: [...c.mk.resets], chainOk: c.chainOk };
+}
+const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// Records the marker's era (lwSince) in ledger.head.json and the copies outside the state folder, when they do not have
+// it or have a later one; best effort (the other place, and the marked entries themselves, remain)
+function recordEra(since, c) {
+  if (sinceOk(since) == null) return;
+  c.mk.since = minOf(c.mk.since, since);
+  try { const m = readMark(); if (m && !(sinceOk(m.lwSince) != null && m.lwSince <= since)) writeMark({ ...m, lwSince: since }, m); } catch { /* best effort */ }
+  if (HWM_ON) { try { writeEraCopies(logFile, since); } catch { /* best effort */ } }
 }
 /**
  * A start of this version on a ledger with entries and no marked entry yet (an upgrade: the start may write nothing else)
@@ -1616,12 +1643,18 @@ export function ledgerMarkState() {
  */
 export function ensureLedgerMarker(now = Date.now()) {
   return withLock(() => {
-    const c = sync();
-    if (c.mk.first != null) return { seq: c.mk.first, written: false };
-    if (!c.lines || !c.chainOk || c.pend || c.vN !== c.lines || rewindOf(c, readMark()).rewound) return null;
+    let c = sync();
+    // an unended last line under the lock (no writer of this version is mid-line): wait a moment for it, then the marker
+    // entry ends it as appendEntry ends any such line (the chain then fails at it, loudly; review V1 F3)
+    for (let i = 0; c.pend && i < 4; i++) { sleepMs(50); c = sync(); }
+    // the era, recorded outside the ledger too: the last entry before the first marked one, else the ledger's tip now
+    recordEra(c.mk.first != null ? c.mk.first - 1 : (c.tip?.seq ?? 0), c);
+    if (c.mk.first != null) return { seq: c.mk.first, written: false, since: c.mk.since };
+    if (!c.lines || !c.chainOk || c.vN !== c.lines || rewindOf(c, readMark()).rewound) return null;
     const at = new Date(now).toISOString();
+    const ended = c.pend > 0;
     const e = appendEntry({ at, day: dayOf(at), kind: 'ledger_marked', note: 'from here on, every entry leeway-mcp 1.12 or later writes carries lw: 1; a decision entry without it was written by an older version, or by hand' });
-    return { seq: e.seq, written: true };
+    return { seq: e.seq, written: true, ended, since: c.mk.since };
   });
 }
 
@@ -1633,7 +1666,7 @@ export function ensureLedgerMarker(now = Date.now()) {
 // mandate, approval, approvedBy, journaled and rules) are never cut: when the line cannot fit without cutting one, the
 // entry is refused (nothing is written) instead. Callers bound what outside parties control at the source; this is the
 // backstop.
-const ENTRY_KEEP = new Set(['seq', LEDGER_MARK, 'at', 'day', 'kind', 'valueUsd', 'prev','counterparty', 'grant', 'session', 'mandate', 'mandateDigest', 'allowanceUsd', 'approval', 'approvedBy', 'journaled', 'rules', 'agentId', 'reservation', 'reservationFinal', 'usd', 'until']);
+const ENTRY_KEEP = new Set(['seq', LEDGER_MARK, 'at', 'day', 'kind', 'valueUsd', 'prev', 'counterparty', 'grant', 'session', 'mandate', 'mandateDigest', 'allowanceUsd', 'approval', 'approvedBy', 'journaled', 'rules', 'agentId', 'reservation', 'reservationFinal', 'usd', 'until']);
 const ENTRY_CLIP_TEXT = 256, ENTRY_CLIP_ITEMS = 16, ENTRY_CLIP_DEPTH = 4;
 const jsonBytes = (v) => Buffer.byteLength(JSON.stringify(v) ?? '');
 function clipValue(v, depth = 0) {
@@ -1703,7 +1736,7 @@ function appendEntry(body) {
   if (!wasRewound && !(m?.seq >= entry.seq)) {
     // best effort: a marker that could not be written lags behind until the next append writes it; say so once per
     // process (rewind detection only covers entries up to the marker meanwhile; doctor shows the lag; review 1.5.0 P3-10)
-    try { writeMark({ seq: entry.seq, hash: entry.hash, at: entry.at }); } catch (e) {
+    try { writeMark({ seq: entry.seq, hash: entry.hash, at: entry.at }, m); } catch (e) {
       if (!markWarned) { markWarned = true; console.error(`[leeway-mcp] warning: ${headFile} could not be written (${e.code ?? e.message}); the head marker lags behind the ledger until a later write succeeds`); }
     }
     if (HWM_ON) writeHwm(logFile, { seq: entry.seq, hash: entry.hash, at: entry.at });
@@ -1723,7 +1756,12 @@ let markWarned = false;
 // a rename that Windows refuses for a moment (a reader holds the marker open): retried, as approvals.js does. The set was
 // lost when the lock code moved to lockfile.js, so such a rename threw a ReferenceError (hands-on review 1.5.0)
 const MARK_RETRY = new Set(['EPERM', 'EBUSY', 'EACCES']);
-function writeMark(m) {
+function writeMark(m0, prev = undefined) {
+  // the marker's era (lwSince, LEDGER_MARK) is kept on every rewrite: the lowest of the new value, the old file's, and this
+  // process's cache (an older version rewrites the file without it)
+  let keep = null;
+  try { keep = minOf(m0.lwSince, (prev === undefined ? readMark() : prev)?.lwSince, cache?.mk?.since); } catch { keep = null; }
+  const m = keep == null ? m0 : { ...m0, lwSince: keep };
   const tmp = `${headFile}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(m));
   try { renameRetry(tmp, headFile); } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* none */ } throw e; }

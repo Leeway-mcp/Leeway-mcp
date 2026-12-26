@@ -17,10 +17,13 @@
 //     began, or turned on during them, they do;
 //   - what the agent can write: marked lines after the older entries hide nothing; an older entry re-marked in place is a
 //     ledger rewrite (ledgerRewind); unsigned, re-signed, stripped (format 3 to 2) or widened acknowledgements count for
-//     nothing; a range past the acknowledgement's own place is refused; more than 32 ranges are refused before the
-//     passphrase; `expect` of an earlier view signs nothing;
-//   - the clearing rules (unmarkedRunsOf): an owner-state reset the anchoring follows, a change confirmed on this version
-//     that binds the switch, opt-out records, a custom ledger path (by time); a forged reset or confirmation does not clear.
+//     nothing; a range past the acknowledgement's own place is refused; past 32 ranges one acknowledgement signs the
+//     oldest 32 and a second the rest; `expect` of an earlier view signs nothing;
+//   - the clearing rules (unmarkedRunsOf): an owner-state reset accepted while the owner key anchored after it is confirmed, when a new
+//     anchoring follows; without an owner key, a Telegram confirmation of a change held after the range; opt-out records
+//     (by time on a custom ledger path); with an owner key a confirmation clears nothing, nor does a forged reset;
+//   - the hands-on review (section 9): R1 a confirmation after an unseen older decision, R2/R2b a forged or agent-typed
+//     reset, R3b an unended last line at the upgrade start (the era, lwSince, is kept outside the ledger too).
 // Offline; every install has its own scratch HOME, USERPROFILE, APPDATA, LOCALAPPDATA and TEMP; throwaway owner keys only.
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -57,7 +60,8 @@ if (MODE === 'start') {
   if (base === SRC) { const T = await import(SRCURL('ownertrust.js')); T.applyOwnerStateWithTrust(ev); } else O.applyOwnerState(ev);
   const v = ev.olderRecord;
   const w = (ev.warnings ?? []).find((x) => UNMARKED_RE.test(x)) ?? null;
-  out({ unmarkedWarned: Boolean(w), warning: w, warnings: (ev.warnings ?? []).map((x) => x.slice(0, 200)), runs: v?.runs ?? [], allRuns: v?.allRuns ?? [], recs: (v?.recs ?? []).map((r) => r.head), counts: v ? v.counts : true, markFirst: v?.markFirst ?? null, ap: O.flagOn(ev.accepted?.limits, 'allowlistParties') });
+  const resetNamesRuns = (ev.warnings ?? []).some((x) => /^the owner state was reset/.test(x) && /Before the reset, \d+ range\(s\) of decision entries without the ledger marker wait/.test(x));
+  out({ unmarkedWarned: Boolean(w), warning: w, resetNamesRuns, warnings: (ev.warnings ?? []).map((x) => x.slice(0, 200)), runs: v?.runs ?? [], allRuns: v?.allRuns ?? [], recs: (v?.recs ?? []).map((r) => r.head), counts: v ? v.counts : true, markFirst: v?.markFirst ?? null, ap: O.flagOn(ev.accepted?.limits, 'allowlistParties') });
   process.exit(0);
 }
 if (MODE === 'decide') {
@@ -71,6 +75,21 @@ if (MODE === 'decide') {
 if (MODE === 'marks') {
   const P = await import(SRCURL('policy.js'));
   out({ ...P.ledgerMarkState(), rewound: P.ledgerRewind().rewound });
+  process.exit(0);
+}
+if (MODE === 'era') {
+  // the agent (or a test) writes lwSince into the copies outside the state folder
+  const A = await import(SRCURL('anchorstore.js'));
+  out({ n: A.writeEraCopies(process.env.LEDGER_FILE, Number(process.env.SINCE)) });
+  process.exit(0);
+}
+if (MODE === 'tgmsg') {
+  // the Telegram owner chat's message for the first held change, with the start's view of the older ranges
+  const O = await import(SRCURL('ownerstate.js'));
+  const T = await import(SRCURL('telegram.js'));
+  const ev = O.evaluateOwnerState();
+  const h = O.allHeld(ev)[0];
+  out({ text: h ? T.ownerChangeMessage(h, ev.olderRecord).text : null });
   process.exit(0);
 }
 if (MODE === 'ensure') {
@@ -365,19 +384,23 @@ if (OLDER_111) {
   check('upgrade from 1.11: same settings, so the start records nothing in the owner state; it appends `ledger_marked` (the era) and does not warn', !o1.error && Number.isSafeInteger(od.spend) && after.length === n0 + 1 && after.at(-1).kind === 'ledger_marked' && after.at(-1).lw === 1 && !s1.unmarkedWarned, { o1, od, s1, last: after.at(-1) });
   const od2 = child('decide', H.env, { OLDER_SRC: osrc });
   const s2 = child('start', H.env);
-  check('1.11 after 1.12: its decisions carry no marker either and warn (documented: 1.11 enforces the switch but writes no marker)', s2.unmarkedWarned && s2.runs[0]?.from === od2.spend && /1\.11 enforces it but writes no marker/.test(s2.warning), s2);
+  check('1.11 after 1.12: its decisions carry no marker either and warn (documented: 1.11 enforces the switch but writes no marker)', s2.unmarkedWarned && s2.runs[0]?.from === od2.spend && /If the older version was 1\.11, it enforced the switch: review and acknowledge these entries/.test(s2.warning), s2);
   const ov = cliAt(osrc, H.env, 'ledger', 'verify');
   check('1.11 reads and verifies the marked ledger (`ledger verify`)', ov.status === 0, (ov.stdout + ov.stderr).slice(-300));
 } else console.log('- real 1.11 tree: skipped (set LEEWAY_TEST_OLDER_111)');
 
-// 6. more than 32 ranges: refused before the passphrase
+// 6. more than 32 ranges: one acknowledgement names the oldest 32, a second one the rest
 {
   const H = scratch('cap');
   child('key', H.env); child('start', H.env);
   for (let i = 0; i < 33; i++) { olderSpend(H); const at = now(); appendRaw(H.L, { lw: 1, at, day: at.slice(0, 10), valueUsd: 0, counterparty: LIST, memo: 'marked' }); }
   const v = child('fn', H.env, { CALL: 'view' });
   const c = ttyCli(H.env, ACK_INPUT, 'owner-state', 'acknowledge-older');
-  check('cap: 33 ranges are listed and refused before the passphrase; nothing written', v.runs?.length === 33 && /33 ranges of decision entries without the ledger marker wait \(more than 32/.test(String(v.refusal)) && c.status === 1 && /33 ranges/.test(c.stderr) && acks(H).length === 0, { refusal: v.refusal, err: c.stderr.slice(-300) });
+  const s1 = child('start', H.env);
+  check('cap: 33 ranges: the acknowledgement names the oldest 32 and says to run it again; the 33rd still warns', v.runs?.length === 32 && v.refusal == null && c.status === 0 && /names the oldest 32; run the command again for the other 1/.test(c.stderr) && /1 more range\(s\) wait/.test(c.stdout) && acks(H).length === 1 && acks(H)[0].unmarked?.length === 32 && s1.unmarkedWarned && s1.runs.length === 1, { parts: [v.runs?.length, v.refusal, c.status, /names the oldest 32; run the command again for the other 1/.test(c.stderr), /1 more range\(s\) wait/.test(c.stdout), acks(H).length, acks(H)[0]?.unmarked?.length, s1.unmarkedWarned, s1.runs?.length], s1: s1.runs });
+  const c2 = ttyCli(H.env, ACK_INPUT, 'owner-state', 'acknowledge-older');
+  const s2 = child('start', H.env);
+  check('cap: a second acknowledgement names the rest; then nothing warns', c2.status === 0 && acks(H).length === 2 && acks(H)[1].unmarked?.length === 1 && !s2.unmarkedWarned, { out: c2.stdout.slice(-300), err: c2.stderr.slice(-300), s2: s2.runs });
 }
 
 // 7. the clearing rules and the switch rule (unmarkedRunsOf, a pure function)
@@ -390,11 +413,23 @@ if (OLDER_111) {
   const hist = [h('A', 'anchored'), h('B', 'tightened')];
   const keys = (rs) => rs.map((r) => `${r.from}-${r.to}`).join(',');
   check('rules: a run warns while the switch is on', keys(O.unmarkedRunsOf(f(hist), { runs: [run(5, 6)], resets: [] }, Lm([['A', 1], ['B', 3]]))) === '5-6');
-  check('rules: an owner-state reset that the current anchoring follows clears the runs before it; one after the anchoring (forged) does not', keys(O.unmarkedRunsOf(f(hist), { runs: [run(5, 6), run(12, 12)], resets: [8] }, Lm([['A', 10], ['B', 11]]))) === '12-12' && keys(O.unmarkedRunsOf(f(hist), { runs: [run(5, 6)], resets: [20] }, Lm([['A', 1], ['B', 3]]))) === '5-6');
-  check('rules: a change confirmed on this version that binds the switch clears the runs before it, not a later one', keys(O.unmarkedRunsOf(f([...hist, confirmAp('C')]), { runs: [run(5, 6), run(12, 12)], resets: [] }, Lm([['A', 1], ['B', 3], ['C', 9]]))) === '12-12');
-  check('rules: a confirmation that does not bind the switch, or one read as an older version reads it, clears nothing', keys(O.unmarkedRunsOf(f([...hist, h('C', 'confirmed (owner key)', { proves: ['limits.dailyLimitUsd'] }), h('D', 'confirmed (owner key) (read as an older version reads it; kept: limits.allowlistParties)', { proves: ['limits.allowlistParties'] })]), { runs: [run(5, 6)], resets: [] }, Lm([['A', 1], ['B', 3], ['C', 9], ['D', 10]]))) === '5-6');
+  // review V1 F2: a reset clears only once accepted, with the owner key anchored after it confirmed, and only when the anchoring after it
+  // names a head the ledger never named before it (Lever: each head's first entry in the whole ledger)
+  const Lever = (pairs, ever) => { const m = Lm(pairs); m.ever = Lm(ever); return m; };
+  const okReset = { confirmed: true, resetSeen: 8 };
+  const Lr = Lever([['A', 10], ['B', 11]], [['A', 10], ['B', 11]]);
+  check('rules: an accepted reset (the owner key anchored after it confirmed) that a new anchoring follows clears the runs before it', keys(O.unmarkedRunsOf(f(hist), { runs: [run(5, 6), run(12, 12)], resets: [8] }, Lr, okReset)) === '12-12');
+  check('rules: a reset not accepted yet, or accepted while the owner key is not confirmed (probation, or unconfirmed), clears nothing (F2)', keys(O.unmarkedRunsOf(f(hist), { runs: [run(5, 6)], resets: [8] }, Lr, { confirmed: true, resetSeen: 0 })) === '5-6' && keys(O.unmarkedRunsOf(f(hist), { runs: [run(5, 6)], resets: [8] }, Lr, { confirmed: false, resetSeen: 8 })) === '5-6' && keys(O.unmarkedRunsOf(f(hist), { runs: [run(5, 6)], resets: [8] }, Lr)) === '5-6');
+  check('rules: an anchoring after the reset that re-names a head the ledger named before it clears nothing (F2, R2)', keys(O.unmarkedRunsOf(f(hist), { runs: [run(5, 6)], resets: [8] }, Lever([['A', 10], ['B', 11]], [['A', 1], ['B', 3]]), okReset)) === '5-6');
+  check('rules: a reset after the anchoring (forged) clears nothing; without an owner key a reset clears nothing', keys(O.unmarkedRunsOf(f(hist), { runs: [run(5, 6)], resets: [20] }, Lever([['A', 1], ['B', 3]], [['A', 1], ['B', 3]]), { confirmed: true, resetSeen: 20 })) === '5-6' && keys(O.unmarkedRunsOf(f(hist, 'none'), { runs: [run(5, 6)], resets: [8] }, Lr, okReset)) === '5-6');
+  // review V1 F1: with an owner key, a confirmation clears nothing; without one, a Telegram confirmation clears the runs that
+  // ended before the start that held the change it confirms (its owner_change_held entry)
+  const confirmTg = (head, change) => h(head, 'confirmed (Telegram owner chat)', { proves: ['limits.allowlistParties'], change });
+  check('rules: with an owner key, a confirmed change that binds the switch clears nothing (F1)', keys(O.unmarkedRunsOf(f([...hist, { ...confirmAp('C'), change: 'C1234' }]), { runs: [run(5, 6), run(12, 12)], resets: [] }, Lm([['A', 1], ['B', 3], ['C', 9]]), { held: new Map([['C1234', 7]]) })) === '5-6,12-12');
+  check('rules: without an owner key, a Telegram confirmation clears the runs before the entry that held its change, not later ones and not those after the hold', keys(O.unmarkedRunsOf(f([...hist, confirmTg('C', 'C1234')], 'none'), { runs: [run(5, 6), run(8, 8), run(12, 12)], resets: [] }, Lm([['A', 1], ['B', 3], ['C', 13]]), { held: new Map([['C1234', 7]]) })) === '8-8,12-12');
+  check('rules: a confirmation whose change no held entry names, one that does not bind the switch, or one read as an older version reads it, clears nothing', keys(O.unmarkedRunsOf(f([...hist, confirmTg('C', 'C9999'), h('D', 'confirmed (Telegram owner chat)', { proves: ['limits.dailyLimitUsd'], change: 'C1234' }), h('E', 'confirmed (Telegram owner chat) (read as an older version reads it; kept: limits.allowlistParties)', { proves: ['limits.allowlistParties'], change: 'C1234' })], 'none'), { runs: [run(5, 6)], resets: [] }, Lm([['A', 1], ['B', 3], ['C', 9], ['D', 10], ['E', 11]]), { held: new Map([['C1234', 7]]) })) === '5-6');
   check('rules: opt-out: any later record of this version clears; with an owner key a tightening does not', keys(O.unmarkedRunsOf(f([...hist, h('C', 'tightened')], 'opt-out'), { runs: [run(5, 6)], resets: [] }, Lm([['A', 1], ['B', 3], ['C', 9]]))) === '' && keys(O.unmarkedRunsOf(f([...hist, h('C', 'tightened')]), { runs: [run(5, 6)], resets: [] }, Lm([['A', 1], ['B', 3], ['C', 9]]))) === '5-6');
-  check('rules: a custom ledger path (no heads in the ledger): a confirmation counts by its time', keys(O.unmarkedRunsOf(f([...hist, confirmAp('C', '2026-12-26T11:00:00.000Z')]), { runs: [run(5, 6), run(8, 8, '2026-12-26T12:00:00.000Z')], resets: [] }, new Map())) === '8-8');
+  check('rules: opt-out on a custom ledger path (no heads in the ledger): a later record counts by its time', keys(O.unmarkedRunsOf(f([...hist, h('C', 'tightened', { at: '2026-12-26T11:00:00.000Z' })], 'opt-out'), { runs: [run(5, 6), run(8, 8, '2026-12-26T12:00:00.000Z')], resets: [] }, new Map())) === '8-8');
   const off = [h('A', 'anchored', { ap: false }), h('B', 'confirmed (owner key)', { ap: false })];
   check('rules: the switch off from before a run until now: no warning; turned on during the run: it warns; turned on only after it: it does not', keys(O.unmarkedRunsOf(f(off), { runs: [run(5, 6)], resets: [] }, Lm([['A', 1], ['B', 3]]))) === '' && keys(O.unmarkedRunsOf(f([...off, h('C', 'tightened')]), { runs: [run(5, 8)], resets: [] }, Lm([['A', 1], ['B', 3], ['C', 7]]))) === '5-8' && keys(O.unmarkedRunsOf(f([...off, h('C', 'tightened')]), { runs: [run(5, 6)], resets: [] }, Lm([['A', 1], ['B', 3], ['C', 9]]))) === '');
 }
@@ -404,6 +439,95 @@ if (OLDER_111) {
   const p2 = O.olderAckPayload([{ head: 'a'.repeat(64), at: null }], 'K', '2026-12-26T00:00:00.000Z', { ledgerTip: { seq: 1, hash: 'b'.repeat(64) } });
   const p3 = O.olderAckPayload([], 'K', '2026-12-26T00:00:00.000Z', { ledgerTip: { seq: 1, hash: 'b'.repeat(64) }, unmarked: [{ from: 1, to: 1, n: 1 }] });
   check('formats: an acknowledgement without ranges signs format 2 (as 1.11), one with ranges format 3 with the ranges', p2.v === 2 && !('unmarked' in p2) && p3.v === 3 && p3.unmarked.length === 1 && /unmarked ledger range/.test(p3.reason), { p2, p3 });
+}
+
+// 9. hands-on review of V1 (F1-F3): what an owner action clears, and the era outside the ledger
+{
+  // R1 (F1): a change held before an older decision, confirmed after it with the owner key, clears nothing; every place
+  // that shows the change lists the ranges waiting
+  const H = scratch('rv-r1');
+  child('key', H.env); child('start', H.env);
+  const loose = { ...H.env, LEEWAY_DAILY_LIMIT_USD: '80' };
+  child('start', loose);
+  const sp = olderSpend(H);
+  const ch = cli(loose, 'owner-key', 'changes');
+  const id = (ch.stdout.match(/\b(C[0-9A-F]{4,})\b/) || [])[1];
+  const tg = child('tgmsg', loose);
+  const cf = ttyCli(loose, `${PASS}\n`, 'owner-key', 'confirm', id);
+  const s3 = child('start', loose);
+  const doc = cli(loose, 'doctor').stdout;
+  check('review R1: `owner-key changes`, `owner-key confirm` and the Telegram message for the held change list the range waiting, and say confirming does not clear it', /OLDER VERSION: 1 range\(s\) of decision entries without the ledger marker wait/.test(ch.stdout) && /Confirming a change does not clear them/.test(ch.stdout) && /Confirming this change does not clear them/.test(cf.stderr) && /Older version:<\/b> 1 range\(s\)/.test(String(tg.text)) && /Confirming this change does not clear them/.test(String(tg.text)), { id, ch: ch.stdout.slice(-400), cf: cf.stderr.slice(-400), tg: String(tg.text).slice(-400) });
+  check('review R1: after the confirmation (owner key) the range still warns at start and in doctor', cf.status === 0 && s3.unmarkedWarned && s3.runs[0]?.from === sp.seq && /^\s*! allowlist parties\s+an older Leeway version decided/m.test(doc), { cf: cf.status, s3 });
+}
+{
+  // R2 (F2): a forged owner_state_reset line and an owner_state_anchored line re-naming the existing anchor head
+  const H = scratch('rv-r2');
+  child('key', H.env); child('start', H.env);
+  const sp = olderSpend(H, 3);
+  const anchor = readLines(H.L).find((e) => e.kind === 'owner_state_anchored');
+  let at = now();
+  appendRaw(H.L, { lw: 1, at, day: at.slice(0, 10), kind: 'owner_state_reset', by: 'cli', reason: 'owner state reset with leeway-mcp owner-state reset', previousHead: null });
+  at = now();
+  appendRaw(H.L, { lw: 1, at, day: at.slice(0, 10), kind: 'owner_state_anchored', target: anchor.target, reason: 'anchored' });
+  const s = child('start', H.env);
+  check('review R2: a forged reset plus an anchoring line that re-names the existing anchor head clears nothing; the reset warning names the range', s.unmarkedWarned && s.runs[0]?.from === sp.seq && s.resetNamesRuns, s);
+}
+{
+  // R2b (F2): the real `owner-state reset`, which anything running as the OS user can type, then starts and accept-reset
+  const H = scratch('rv-r2b');
+  child('key', H.env); child('start', H.env);
+  const sp = olderSpend(H, 3);
+  const r = ttyCli(H.env, 'reset owner state\n', 'owner-state', 'reset');
+  const s1 = child('start', H.env);
+  const s2 = child('start', H.env);
+  check('review R2b: after `owner-state reset`, the start that anchors anew and the next one still name the older decision, and the reset warning names it', r.status === 0 && s1.unmarkedWarned && s1.resetNamesRuns && s2.unmarkedWarned && s2.runs[0]?.from === sp.seq, { r: r.stdout.slice(0, 200), s1, s2 });
+  const ar = ttyCli(H.env, `accept reset\n${PASS}\n`, 'owner-state', 'accept-reset');
+  const s3 = child('start', H.env);
+  check('review R2b: the accept-reset prompt names it; accepted while the owner key anchored after the reset is unconfirmed, it still warns', ar.status === 0 && /Before the reset, 1 range\(s\) of decision entries without the ledger marker wait/.test(ar.stderr) && s3.unmarkedWarned && s3.runs[0]?.from === sp.seq, { ar: ar.stderr.slice(-500) + ar.stdout.slice(-200), s3 });
+  // an owner state anchored after a reset with the switch off does not decide for the decisions before it
+  const H2 = scratch('rv-r2c');
+  child('key', H2.env); child('start', H2.env);
+  const sp2 = olderSpend(H2, 3);
+  ttyCli(H2.env, 'reset owner state\n', 'owner-state', 'reset');
+  const off = { ...H2.env, LEEWAY_ALLOWLIST_PARTIES: undefined };
+  delete off.LEEWAY_ALLOWLIST_PARTIES;
+  child('start', off);
+  const s4 = child('start', off);
+  check('review R2b: an owner state anchored after the reset with the switch off still names the older decision before the reset (the state in force then is unknown)', s4.ap === false && s4.unmarkedWarned && s4.runs[0]?.from === sp2.seq, s4);
+}
+{
+  // F3: the era is recorded outside the ledger too (lwSince), and the reader uses the lowest value it finds
+  const H = scratch('rv-era');
+  const a = olderSpend(H), b = olderDenial(H);
+  const at = now();
+  appendRaw(H.L, { lw: 1, at, day: at.slice(0, 10), kind: 'ledger_marked', note: 'test' });
+  const c = olderSpend(H);
+  const m1 = child('marks', H.env);
+  const e = child('era', H.env, { LEDGER_FILE: H.L, SINCE: '0' });
+  const m2 = child('marks', H.env);
+  check('review F3: lwSince in the copies outside the state folder starts the era there: unmarked decisions after it count even before the first marked entry', m1.runs.map((r) => `${r.from}-${r.to}`).join(',') === `${c.seq}-${c.seq}` && e.n === 2 && m2.since === 0 && m2.runs.map((r) => `${r.from}-${r.to}`).join(',') === `${a.seq}-${b.seq},${c.seq}-${c.seq}`, { m1: m1.runs, m2 });
+}
+{
+  // R3b (F3): an unended last line at the first start of this version after an upgrade (real older tree)
+  const r3 = OLDER_111 ?? OLDER['1.10'] ?? OLDER['1.9.1'];
+  if (r3) {
+    const osrc = path.join(r3, 'src');
+    const H = scratch('rv-r3b');
+    child('key', H.env); child('start', H.env, { OLDER_SRC: osrc }); child('decide', H.env, { OLDER_SRC: osrc });
+    const n0 = rawLines(H.L).length;
+    fs.appendFileSync(H.L, '{"seq":');
+    const s1 = child('start', H.env);
+    const lines = rawLines(H.L);
+    let head = null;
+    try { head = JSON.parse(fs.readFileSync(path.join(H.d, 'ledger.head.json'), 'utf8')); } catch { head = null; }
+    const copies = ['AppData/Local/leeway-mcp', 'AppData/Roaming/leeway-mcp'].flatMap((d) => { try { return fs.readdirSync(path.join(H.h, d)).filter((f) => /^anchor-/.test(f)).map((f) => JSON.parse(fs.readFileSync(path.join(H.h, d, f), 'utf8'))); } catch { return []; } });
+    check('review R3b: the start that meets an unended last line ends it with the marker entry and warns; lwSince is in ledger.head.json and in both copies outside the state folder', lines.length === n0 + 2 && lines[n0] === '{"seq":' && /"kind":"ledger_marked"/.test(lines[n0 + 1]) && s1.warnings.some((w) => /^the ledger ended in an unended line at this start/.test(w)) && head?.lwSince === n0 && copies.length === 2 && copies.every((x) => x.lwSince === n0), { n0, tail: lines.slice(-2).map((l) => l.slice(0, 80)), warnings: s1.warnings, head, copies: copies.map((x) => x.lwSince) });
+    // the agent cuts the partial line out again (the only way to repair the chain): the marker entry stays
+    fs.writeFileSync(H.L, lines.filter((_, i) => i !== n0).join('\n') + '\n');
+    const d = child('decide', H.env, { OLDER_SRC: osrc });
+    const s2 = child('start', H.env);
+    check('review R3b: with that line cut out again, the marker entry stays, and the older decisions after it warn', Number.isSafeInteger(d.spend) && s2.unmarkedWarned && s2.runs[0]?.from === d.spend, { d, s2 });
+  } else console.log('- review R3b: skipped (set LEEWAY_TEST_OLDER_111, _110 or _191)');
 }
 void v1Home;
 

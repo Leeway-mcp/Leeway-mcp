@@ -139,7 +139,7 @@ import { applyOwnerStateWithTrust, selfDeclared, markSeen, ownerTrust, alertDue,
 import { resumeAdvice } from './stopadvice.js';
 import { onProbation, ownerTrustNow, PROBATION_WHY, PROBATION_HOW, PROBATION_RESUME, probationRosterSignProblem, probationVetoOffProblem, probationGrantProblem } from './probation.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
-import { evaluateOwnerState, configuredStateWithKey, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords, olderAckView, olderAckRefusal, olderAckRecords, olderAckRuns, olderReviewFrom, acknowledgeOlderRecord, fold as foldOwnerState } from './ownerstate.js';
+import { evaluateOwnerState, configuredStateWithKey, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords, olderAckView, olderAckRefusal, olderAckRecords, olderAckRuns, olderReviewFrom, acknowledgeOlderRecord, olderRunsLine, resetRunsText, fold as foldOwnerState } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
@@ -432,7 +432,7 @@ function ownerStateStartup(logRaw) {
     const esc = (t) => String(t).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
     sends.push(notifyOwner({ html: `<b>Leeway · owner settings</b>\n${alerts.map(esc).join('\n\n')}`, webhook: { type: 'owner_alert', alerts } }).catch(() => {}));
   }
-  for (const h of ownerEval.follow ? [] : fresh) sends.push(notifyOwnerChange(h).catch(() => {}));
+  for (const h of ownerEval.follow ? [] : fresh) sends.push(notifyOwnerChange(h, ownerEval.olderRecord).catch(() => {}));
   watchOwnerKeyFile(ownerKeyFile, (t0) => {
     const t = printableText(t0);
     logf(`WARNING: ${t}`);
@@ -1426,6 +1426,8 @@ switch (cmd) {
         const acc = ev.recorded?.accepted;
         console.error(`The owner state was reset at ${String(ev.reset.at ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${ev.reset.seq}${ev.reset.by ? `, by ${ev.reset.by}` : ''}).`);
         console.error(`Anchored after it, and in force: ${acc ? describeOwnerState(acc) : 'nothing yet (start the server first)'}`);
+        const rr = resetRunsText(ev.olderRecord, ev.reset.seq);
+        if (rr) console.error(printableText(rr.slice(2)));
         console.error('If you did not reset it yourself, or these are not your settings, press Ctrl+C: something running as your OS user (the agent?) did it (docs/AGENT_PROOF.md).');
         if (!acc) throw new Error('nothing is anchored since the reset: start the server once with your settings, then run this again');
         const answer = await promptLine('Type "accept reset" to go on: ');
@@ -1498,7 +1500,7 @@ switch (cmd) {
         const view = olderAckView(foldOwnerState(fileRecs), { records: fileRecs });
         if (!view.recs.length && !view.runs.length) {
           const last = view.status?.acks?.at(-1);
-          console.log((view.pending.length || view.allRuns.length) && last ? `Already acknowledged: ledger entry ${last.seq} (${String(last.at).slice(0, 16).replace('T', ' ')} UTC, owner key ${last.fingerprint}) acknowledges the older-version records. Nothing was changed.` : 'The owner state history has no record an older version (1.10 or earlier) wrote while LEEWAY_ALLOWLIST_PARTIES was on, and the ledger no decision entry without the ledger marker, that still warns: nothing to acknowledge. `leeway-mcp doctor` shows the allowlist parties row.');
+          console.log((view.pending.length || view.allRuns.length) && last ? `Already acknowledged: ledger entry ${last.seq} (${String(last.at).slice(0, 16).replace('T', ' ')} UTC, owner key ${last.fingerprint}) acknowledges the older-version records. Nothing was changed.` : 'Nothing to acknowledge: no owner state record of an older version (1.10 or earlier, which does not enforce LEEWAY_ALLOWLIST_PARTIES) and no range of decision entries without the ledger marker (an older version, 1.11 included) still warns. `leeway-mcp doctor` shows the allowlist parties row.');
           break;
         }
         // every check that needs no passphrase, before it is asked (red team N4-ack R6)
@@ -1512,11 +1514,11 @@ switch (cmd) {
         for (const r of view.recs) console.error(clean(`  owner state head ${r.head.slice(0, 12)}…  ${at(r.shownAt)}${!r.shownAt ? ' (its time could not be validated: the ledger entry is what a Leeway start wrote)' : ''}  ${r.ledger ? `ledger entry ${r.ledger.seq}${r.ledger.at ? ` (${at(r.ledger.at)})` : ''}` : 'no ledger entry records it (written without a Leeway start?)'}`));
         // 1.12: decision entries without the ledger marker (every entry 1.12 and later writes carries it), named by range
         if (view.runs.length) {
-          console.error(`OLDER VERSION: ${view.runs.length} range(s) of decision entries without the ledger marker (lw), written after this ledger's first marked entry (${view.markFirst ?? '?'}) while LEEWAY_ALLOWLIST_PARTIES was on, not acknowledged yet: an older Leeway decided them (1.10 and earlier do not enforce the switch; 1.11 enforces it but writes no marker), or something running as your OS user wrote them.`);
-          for (const r of view.runs) console.error(clean(`  ledger entr${r.from === r.to ? `y ${r.from}` : `ies ${r.from}-${r.to}`}  ${r.n} decision(s)${r.spends ? `, ${r.spends} spend(s) for ${Number(Number(r.usd).toFixed(6))}` : ''}  ${r.firstAt ? at(r.firstAt) : 'an unknown time'}${r.lastAt && r.lastAt !== r.firstAt ? ` to ${at(r.lastAt)}` : ''}`));
+          console.error(`OLDER VERSION: ${view.runs.length} range(s) of decision entries without the ledger marker (lw; this ledger's entries carry it from entry ${view.markFrom ?? view.markFirst ?? '?'} on), written while LEEWAY_ALLOWLIST_PARTIES was on, not acknowledged yet: an older Leeway decided them, or something running as your OS user wrote them. Leeway 1.10 and earlier do not enforce the switch; if the older version was 1.11, it enforced the switch: review and acknowledge these entries.${view.runs.length > shownRuns.length ? ` This acknowledgement names the oldest ${shownRuns.length}; run the command again for the other ${view.runs.length - shownRuns.length}.` : ''}`);
+          for (const r of view.runs.slice(0, shownRuns.length)) console.error(clean(`  ledger entr${r.from === r.to ? `y ${r.from}` : `ies ${r.from}-${r.to}`}  ${r.n} decision(s)${r.spends ? `, ${r.spends} spend(s) for ${Number(Number(r.usd).toFixed(6))}` : ''}  ${r.firstAt ? at(r.firstAt) : 'an unknown time'}${r.lastAt && r.lastAt !== r.firstAt ? ` to ${at(r.lastAt)}` : ''}`));
         }
         console.error(clean(`Review the ledger from ${olderReviewFrom(view)} first (the ledger file, \`leeway-mcp ledger export\`, or the owner dashboard). If you did not start an older version, something running as your OS user (the agent?) did: press Ctrl+C and see docs/AGENT_PROOF.md.`));
-        console.error(`The acknowledgement is signed with the owner key in force (${ownerKeyFingerprint(key).slice(0, 23)}) and names ${[view.recs.length && `these ${view.recs.length} record(s)`, view.runs.length && `these ${view.runs.length} ledger range(s)`].filter(Boolean).join(' and ')} only: a later recording start of an older version writes a new record, and a later decision of an older version writes an entry without the marker; both warn again. An older start that decides nothing leaves no trace, and only a rewrite of the ledger itself could remove an unmarked entry (docs/AGENT_PROOF.md).`);
+        console.error(`The acknowledgement is signed with the owner key in force (${ownerKeyFingerprint(key).slice(0, 23)}) and names ${[view.recs.length && `these ${view.recs.length} record(s)`, view.runs.length && `these ${view.runs.length} ledger range(s)`].filter(Boolean).join(' and ')} only: a later recording start of an older version writes a new record, and a later decision of an older version writes an entry without the marker; both warn again. An older start that decides nothing leaves no trace; what the marker does not prove: docs/AGENT_PROOF.md.`);
         if (!view.status.pin && ['LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG'].some((k) => String(process.env[k] ?? '').trim())) console.error('This is a custom ledger path and LEEWAY_OWNER_PUBKEY is not set: the acknowledgement does not count (the owner key in force comes from the owner state file, which nothing checks there) until you set LEEWAY_OWNER_PUBKEY to your key.');
         const answer = await promptLine('Type "acknowledge older" to go on: ');
         if (answer.trim().toLowerCase() !== 'acknowledge older') throw new Error('not acknowledged: nothing was changed');
@@ -1529,10 +1531,10 @@ switch (cmd) {
         const ranges = r.runs.map((x) => (x.from === x.to ? String(x.from) : `${x.from}-${x.to}`)).join(', ');
         const text = `${[r.records.length && `${r.records.length} older-version record(s) (owner state heads ${heads}; an older Leeway started while LEEWAY_ALLOWLIST_PARTIES was on)`, r.runs.length && `${r.runs.length} range(s) of ledger entries without the ledger marker (entries ${ranges}; an older Leeway decided while LEEWAY_ALLOWLIST_PARTIES was on)`].filter(Boolean).join(' and ')} were acknowledged with \`leeway-mcp owner-state acknowledge-older\` (ledger entry ${r.seq}, owner key ${r.fingerprint}). If you did not do this, something running as your OS user (the agent?) has your owner passphrase: see docs/AGENT_PROOF.md`;
         await Promise.race([notifyOwner({ html: `<b>Leeway · older-version start acknowledged</b>\n${text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [text] } }).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
-        console.log(`Acknowledged: ledger entry ${r.seq} (owner_state_older_acknowledged, signed with owner key ${r.fingerprint}) names ${[r.records.length && `${r.records.length} older-version record(s): ${r.records.map((x) => `${x.head.slice(0, 12)}… ${at(x.at)}`).join('; ')}`, r.runs.length && `${r.runs.length} range(s) of unmarked ledger entries: ${ranges}`].filter(Boolean).join(', and ')}. Starts no longer warn about them, and \`leeway-mcp doctor\` shows the allowlist parties row for them as ✓.`);
+        console.log(`Acknowledged: ledger entry ${r.seq} (owner_state_older_acknowledged, signed with owner key ${r.fingerprint}) names ${[r.records.length && `${r.records.length} older-version record(s): ${r.records.map((x) => `${x.head.slice(0, 12)}… ${at(x.at)}`).join('; ')}`, r.runs.length && `${r.runs.length} range(s) of unmarked ledger entries: ${ranges}`].filter(Boolean).join(', and ')}. Starts no longer warn about them${view.runs.length > r.runs.length ? ` (${view.runs.length - r.runs.length} more range(s) wait: run \`leeway-mcp owner-state acknowledge-older\` again)` : ', and \`leeway-mcp doctor\` shows the allowlist parties row for them as ✓'}.`);
         break;
       }
-      if (argv[1] !== 'reset') throw new Error('usage: leeway-mcp owner-state reset | accept-reset [--key-file <file>] | acknowledge-setup [--key-file <file>] | acknowledge-older [--key-file <file>]   (reset: start over, the next server start anchors the settings it starts with; accept-reset: stop the start warning about a reset you made; acknowledge-setup: the last step of a new keyed install, it signs that the setup records before the first start were yours; acknowledge-older: stop the start warning about an older version (1.10 or earlier) that ran while LEEWAY_ALLOWLIST_PARTIES was on, once you reviewed what it decided; `owner-key changes` shows the owner state)');
+      if (argv[1] !== 'reset') throw new Error('usage: leeway-mcp owner-state reset | accept-reset [--key-file <file>] | acknowledge-setup [--key-file <file>] | acknowledge-older [--key-file <file>]   (reset: start over, the next server start anchors the settings it starts with; accept-reset: stop the start warning about a reset you made; acknowledge-setup: the last step of a new keyed install, it signs that the setup records before the first start were yours; acknowledge-older: stop the start warning about an older version that ran while LEEWAY_ALLOWLIST_PARTIES was on (an owner state record of 1.10 or earlier, or ledger ranges of decision entries without the ledger marker, 1.11 included), once you reviewed what it decided; `owner-key changes` shows the owner state)');
       if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('owner-state reset is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
       console.error(`This resets the owner state: ${ownerStateFile} is moved aside, and its copies outside the state folder (with the ledger head they keep) are cleared.`);
       console.error('The next server start anchors the settings it starts with (owner key, Telegram owner chat, limits, chains), with a WARNING. A held owner change is dropped, not applied.');
@@ -1595,6 +1597,9 @@ switch (cmd) {
         const ev = evaluateOwnerState();
         const h = heldChange(ev, id);
         console.error(`owner change ${h.change} (held since ${String(h.at).slice(0, 16).replace('T', ' ')} UTC):\n  ${h.items.join('\n  ')}\nafter it: ${describeOwnerState(h.state)}`);
+        // the ledger-marker ranges waiting (review V1 F1): confirming with the owner key does not clear them
+        const olderLine = olderRunsLine(ev.olderRecord);
+        if (olderLine) console.error(printableText(`OLDER VERSION: ${olderLine}. Confirming this change does not clear them: review them and run \`leeway-mcp owner-state acknowledge-older\` in your own terminal.`));
         // probation (1.9.0): an unconfirmed owner key confirms only a new Telegram owner chat or another key, never a loosening
         // (decideChange checks it again, against the owner state as it is then)
         if (onProbation() && !probationMayConfirm(h)) throw new Error(`not confirmed: ${PROBATION_WHY}. A loosening is never confirmed with this key while it is on probation${ownerTrustNow()?.confirm_in === 'telegram' ? ': confirm it with the button in the Telegram owner chat (anchored before the key appeared), or press Confirm on the key message there first' : ''}. The change stays held; to undo it, set the old value back and restart. ${PROBATION_HOW}`);
@@ -1610,6 +1615,7 @@ switch (cmd) {
         console.log(`  owner: ${tr ? tr.text : 'unknown (the owner trust cannot be read)'}`);
         for (const w of ev.warnings) console.log(`  WARNING: ${w}`);
         for (const x of ev.history.slice(1)) console.log(`  ${String(x.at).slice(0, 16).replace('T', ' ')} UTC ${x.how}${x.change ? ` (${x.change})` : ''}`);
+        { const ol = olderRunsLine(ev.olderRecord); if (ol) console.log(`  OLDER VERSION: ${printableText(ol)}. ${ev.olderRecord.keyed ? 'Confirming a change does not clear them: `leeway-mcp owner-state acknowledge-older`' : ev.olderRecord.optOut ? 'A later change this version records clears them (nothing is owner-protected)' : 'A change you confirm in the Telegram owner chat clears the ranges that ended before the start that held it: review them first'}.`); }
         for (const h of allHeld(ev)) console.log(`  HELD ${heldLine(h)}`);
         if (!allHeld(ev).length) console.log('  nothing is held: the settings this command sees match the anchored ones (the server compares its own settings at start)');
       } else if (argv[1] === 'show') {
