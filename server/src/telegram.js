@@ -20,7 +20,7 @@ import { teamEnabled, approverByTelegram } from './team.js';
 import { agentLine, argumentsLine, chainLine, quorumLine, sessionsLine, recapFor, formats, defang, ownerTrustLine, valueText, shownText, reasonList } from './content.js';
 import { RECAP_LINE_MAX } from './sessiontext.js';
 import { telegramTrustedNow, ownerKeyConfigured, ownerKeyFileWaiting } from './owner.js';
-import { evaluateOwnerState, decideChange, changeTag, describe as describeOwnerState } from './ownerstate.js';
+import { evaluateOwnerState, decideChange, changeTag, describe as describeOwnerState, olderRunsLine, olderRunsConfirmNote } from './ownerstate.js';
 import { applyOwnerStateWithTrust, decideKeyByTelegram, keyConfirmMessage } from './ownertrust.js';
 import { onProbation } from './probation.js';
 
@@ -219,10 +219,10 @@ export function onRevokePress(fn) { revokePress = typeof fn === 'function' ? fn 
  * A held owner change (ownerstate.js): what changed, what stays in force, and Confirm / Keep buttons bound to it. Sent only
  * to the anchored owner chat (a held Telegram change sends nothing: the anchored bot is not this one).
  */
-export async function notifyOwnerChange(h) {
+export async function notifyOwnerChange(h, older = null) {
   if (!telegramEnabled || !telegramTrustedNow() || !h?.change) return false;
   try {
-    const r = await api('sendMessage', { chat_id: chatId, ...ownerChangeMessage(h) });
+    const r = await api('sendMessage', { chat_id: chatId, ...ownerChangeMessage(h, older) });
     return Boolean(r?.ok);
   } catch { return false; }
 }
@@ -230,29 +230,33 @@ export async function notifyOwnerChange(h) {
  * The owner chat's message for a held owner change: {text, parse_mode, reply_markup}. A change that removes the owner key
  * (keyDowngrade: no key, or the opt-out, after an anchored owner key) gets no Confirm button (1.5.3, N3): it says how to
  * fix the client that started without the key settings (the exact LEEWAY_OWNER_PUBKEY), and that a removal on purpose is
- * confirmed with `leeway-mcp owner-key confirm <id>` and the anchored owner key. Keep stays.
+ * confirmed with `leeway-mcp owner-key confirm <id>` and the anchored owner key. Keep stays. `older` (the start's
+ * olderAckView): the ranges of decision entries without the ledger marker waiting are listed under the change (review V1
+ * F1): without an owner key, confirming clears them.
  */
-export function ownerChangeMessage(h) {
+export function ownerChangeMessage(h, older = null) {
   const keep = [{ text: '✕ Keep the current settings', callback_data: `ox:${h.change}:${changeTag(h)}` }];
+  const ol = olderRunsLine(older);
+  const olderLines = ol ? ['', `<b>Older version:</b> ${esc(ol)}. ${esc(olderRunsConfirmNote(older))}`] : [];
   if (h.keyDowngrade) {
     const text = [`<b>Leeway · owner key missing in a client</b>  <code>${esc(h.change)}</code>`, 'A server started without your owner key settings. The change is <b>held</b>: your anchored owner key stays in force.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '',
       '<b>To fix it:</b> give that client or service (another MCP client, the Docker firewall service, a terminal) the same owner key settings as the others and restart it:', h.ownerKey ? `<code>LEEWAY_OWNER_PUBKEY=${esc(h.ownerKey)}</code>` : '<code>LEEWAY_OWNER_PUBKEY</code> (the anchored owner key)', 'Its next start with these settings withdraws this change.', '',
-      `To remove the owner key on purpose, run <code>leeway-mcp owner-key confirm ${esc(h.change)}</code> in your own terminal with the anchored owner key. There is no Confirm button for this.`, '', 'If you did not start such a client, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md.'].join('\n');
+      `To remove the owner key on purpose, run <code>leeway-mcp owner-key confirm ${esc(h.change)}</code> in your own terminal with the anchored owner key. There is no Confirm button for this.`, ...olderLines, '', 'If you did not start such a client, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md.'].join('\n');
     return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [keep] } };
   }
   // loosening the circuit breaker while an owner key is anchored (1.11): confirmed with the owner key only, no button
   if (h.breakerKey) {
     const text = [`<b>Leeway · circuit breaker loosened in a client</b>  <code>${esc(h.change)}</code>`, 'A server started with settings that turn the circuit breaker off or loosen it. The change is <b>held</b>: the anchored settings stay in force.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '',
-      `With an owner key, only the owner key confirms this: run <code>leeway-mcp owner-key confirm ${esc(h.change)}</code> in your own terminal. There is no Confirm button for it.`, 'To undo it, set the old value back and restart: that withdraws it.', '', 'If you did not change the breaker settings, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
+      `With an owner key, only the owner key confirms this: run <code>leeway-mcp owner-key confirm ${esc(h.change)}</code> in your own terminal. There is no Confirm button for it.`, 'To undo it, set the old value back and restart: that withdraws it.', ...olderLines, '', 'If you did not change the breaker settings, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
     return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [keep] } };
   }
   // turning LEEWAY_ALLOWLIST_PARTIES off while an owner key is anchored (1.11, G-2): the owner key only, no button
   if (h.flagKey) {
     const text = [`<b>Leeway · allowlist parties turned off in a client</b>  <code>${esc(h.change)}</code>`, 'A server started with settings that turn LEEWAY_ALLOWLIST_PARTIES off. The change is <b>held</b>: the anchored settings stay in force.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '',
-      `With an owner key, only the owner key confirms this: run <code>leeway-mcp owner-key confirm ${esc(h.change)}</code> in your own terminal. There is no Confirm button for it.`, 'To undo it, set the old value back and restart: that withdraws it.', '', 'If you did not change it, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
+      `With an owner key, only the owner key confirms this: run <code>leeway-mcp owner-key confirm ${esc(h.change)}</code> in your own terminal. There is no Confirm button for it.`, 'To undo it, set the old value back and restart: that withdraws it.', ...olderLines, '', 'If you did not change it, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
     return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [keep] } };
   }
-  const text = [`<b>Leeway · owner settings changed</b>  <code>${esc(h.change)}</code>`, 'The server started with settings that loosen what you set up. They are <b>held</b>: the anchored settings stay in force until you confirm.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '', `After confirming: ${esc(describeOwnerState(h.state))}`, '', 'If you did not change this, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
+  const text = [`<b>Leeway · owner settings changed</b>  <code>${esc(h.change)}</code>`, 'The server started with settings that loosen what you set up. They are <b>held</b>: the anchored settings stay in force until you confirm.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '', `After confirming: ${esc(describeOwnerState(h.state))}`, ...olderLines, '', 'If you did not change this, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
   return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '✅ Confirm the change', callback_data: `oc:${h.change}:${changeTag(h)}` }], keep] } };
 }
 // A press on a held owner change's button: recorded with the Telegram attestation; a confirmation applies at once here

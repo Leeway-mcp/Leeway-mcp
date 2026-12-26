@@ -36,10 +36,13 @@ function readOne(f) {
  * What the anchor copies of `ledgerFile` say, merged: `hwm` the highest {seq, hash, at} any copy holds (null when none),
  * `owner` the owner state copy of the copy with the most records (null when none), `owners` every copy's owner state (the
  * caller tries each: one copy padded with junk must not hide a good one, hands-on re-review P3-1), `resetSeen` the lowest
- * owner-reset ledger seq the copies say was accepted (0 when a copy has none), `files` the copies found.
+ * owner-reset ledger seq the copies say was accepted (0 when a copy has none), `eras` each copy's record of the ledger
+ * marker's era ({lwSince: the last entry before it, entry1: the hash of ledger entry 1 it was written for}; policy.js
+ * LEDGER_MARK, 1.12; the caller uses only those of its own ledger), `files` the copies found.
  */
 export function readAnchors(ledgerFile) {
   let hwm = null, owner = null, resetSeen = null;
+  const eras = [];
   const files = [], owners = [];
   for (const f of anchorFiles(ledgerFile)) {
     const d = readOne(f);
@@ -55,8 +58,9 @@ export function readAnchors(ledgerFile) {
     }
     const seen = Number.isSafeInteger(d.resetSeen) && d.resetSeen > 0 ? d.resetSeen : 0;
     resetSeen = resetSeen == null ? seen : Math.min(resetSeen, seen);
+    if (Number.isSafeInteger(d.lwSince) && d.lwSince >= 0) eras.push({ lwSince: d.lwSince, entry1: typeof d.lwEntry1 === 'string' ? d.lwEntry1 : null });
   }
-  return { hwm, owner, owners, resetSeen: resetSeen ?? 0, files };
+  return { hwm, owner, owners, resetSeen: resetSeen ?? 0, eras, files };
 }
 // one copy, replaced in one step (temp file + rename); best effort
 function writeOne(f, update) {
@@ -85,6 +89,21 @@ export function writeHwm(ledgerFile, { seq, hash, at }, { force = false } = {}) 
   }
   return n;
 }
+/**
+ * Records the ledger marker's era (`lwSince`: the seq of the last entry before it, policy.js LEDGER_MARK) in every copy
+ * that has none for this ledger (`entry1`: the hash of its entry 1, review V1 F8) or a later one. Older versions keep
+ * the fields when they rewrite a copy with its other fields (their owner-state reset drops them). Best effort.
+ */
+export function writeEraCopies(ledgerFile, since, entry1) {
+  let n = 0;
+  for (const f of anchorFiles(ledgerFile)) {
+    try {
+      writeOne(f, (cur) => (cur.lwEntry1 === entry1 && Number.isSafeInteger(cur.lwSince) && cur.lwSince >= 0 && cur.lwSince <= since ? null : { ...cur, v: 1, ledger: ledgerFile, lwSince: since, lwEntry1: entry1 }));
+      n++;
+    } catch { /* best effort */ }
+  }
+  return n;
+}
 /** Records the owner state records (ownerstate.js) in every copy. */
 export function writeOwnerCopy(ledgerFile, records) {
   for (const f of anchorFiles(ledgerFile)) {
@@ -104,18 +123,44 @@ export function acceptResetCopies(ledgerFile, seq) {
 }
 /**
  * The owner's reset (`leeway-mcp owner-state reset`): drops the owner state (and the accepted reset) from every copy and sets the head they hold to
- * `hwm` (the ledger as it is now, the reset entry included). Returns the copies written.
+ * `hwm` (the ledger as it is now, the reset entry included). The ledger marker's era (`lwSince`) is kept: a reset starts
+ * the owner state over, not the ledger. Returns the copies written.
  */
 export function resetAnchorCopies(ledgerFile, hwm) {
   const out = [];
   for (const f of anchorFiles(ledgerFile)) {
-    try { writeOne(f, () => ({ v: 1, ledger: ledgerFile, hwm })); out.push(f); } catch { /* best effort */ }
+    try { writeOne(f, (cur) => ({ v: 1, ledger: ledgerFile, hwm, ...(Number.isSafeInteger(cur.lwSince) && cur.lwSince >= 0 && { lwSince: cur.lwSince, ...(typeof cur.lwEntry1 === 'string' && { lwEntry1: cur.lwEntry1 }) }) })); out.push(f); } catch { /* best effort */ }
   }
   return out;
 }
 /** Copies of `ledgerFile` that exist but cannot be read or parsed (doctor: a copy made unreadable hides nothing silently). */
 export function unreadableAnchors(ledgerFile) {
   return anchorFiles(ledgerFile).filter((f) => { try { fs.statSync(f); } catch { return false; } return readOne(f) == null; });
+}
+
+/* the ledger marker's era (policy.js LEDGER_MARK, review V1 F7): `lwSince` also in files of its own next to the copies,
+ * which no older version writes, rewrites or deletes (its owner-state reset rewrites the anchor copies without the field).
+ * Each is bound to its ledger by the hash of ledger entry 1 (`entry1`, review V1 F8: a state folder deleted and started over
+ * leaves these files behind; one written for another ledger is not used, and is replaced). Written once: a file that
+ * holds a well-formed value for this ledger is never changed; the reader takes the lowest value of all places */
+const eraNameOf = (ledgerFile) => nameOf(ledgerFile).replace(/^anchor-/, 'era-');
+/** The era files of one ledger, outside the state folder. */
+export const eraCopyFiles = (ledgerFile) => anchorDirs().map((d) => path.join(d, eraNameOf(ledgerFile)));
+const eraOf = (d, entry1) => (d && typeof entry1 === 'string' && d.entry1 === entry1 && Number.isSafeInteger(d.lwSince) && d.lwSince >= 0 ? d.lwSince : null);
+/** The lowest `lwSince` the era files written for this ledger (`entry1`) hold (null when none). */
+export function readEraCopies(ledgerFile, entry1) {
+  let low = null;
+  for (const f of eraCopyFiles(ledgerFile)) { const v = eraOf(readOne(f), entry1); if (v != null && (low == null || v < low)) low = v; }
+  return low;
+}
+/** Records `since` in every era file that has no well-formed value for this ledger yet (never rewrites one that has). */
+export function writeEraFiles(ledgerFile, since, entry1, at = new Date().toISOString()) {
+  let n = 0;
+  if (typeof entry1 !== 'string') return n;
+  for (const f of eraCopyFiles(ledgerFile)) {
+    try { writeOne(f, (cur) => (eraOf(cur, entry1) != null ? null : { v: 1, ledger: ledgerFile, lwSince: since, entry1, at })); n++; } catch { /* best effort */ }
+  }
+  return n;
 }
 
 /* the stop switch (policy.js stopSpending): the stop in force, copied outside the state folder in files of their own, so an

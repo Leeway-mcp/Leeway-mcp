@@ -418,16 +418,74 @@ the acknowledgement follows (its place in the ledger) and the entry's `by` and `
 you type (another older start, or a record appended), nothing is signed and it asks you to run it again. Starts then
 stop warning about those records, and `doctor` shows
 `✓ allowlist parties  an older Leeway version (1.10 or earlier) started on this state folder at … acknowledged by the
-owner on <date> UTC (ledger entry N, owner key …)`. It follows the same rules as `acknowledge-setup`:
+owner on <date> UTC (ledger entry N, owner key …). A later decision of an older version warns again: …`. Since 1.12
+the same command also lists and signs the ranges of ledger entries an older version decided (below). It follows the
+same rules as `acknowledge-setup`:
 - It names those records only. A later recording start of an older version writes a new record, and the warning and
   the `!` row come back for it. The old acknowledgement, left in place or copied after the new record, does not
   cover it. A record the agent appends cannot hide an earlier one: it only adds to the list, and the review starts
   no later than the ledger entries of the records before it.
-- **The ✓ row is not proof that no older version ran.** Leeway sees an older start only through the record it
-  writes. An older start that records nothing (an older firewall proxy, which follows the state without writing to
-  it) leaves no trace, and an agent with write access to the state folder can make an older start leave none too.
-  Keep older versions off the state folder, and see [Isolation](ISOLATION.md): an agent that cannot write the state
-  folder cannot do this.
+- **What an older version decided is seen in the ledger too (1.12).** Up to 1.11, Leeway saw an older version only
+  through the owner state record its start writes, so a start that records nothing (an older firewall proxy, which
+  follows the state without writing to it, or an older start after something running as your OS user put an
+  older-shaped record in the owner state file and took it out again) left no trace. Since 1.12 every ledger entry
+  Leeway writes carries a marker, `"lw":1` right after its `seq` (team entries excepted); 1.11 and earlier never write
+  it. A decision entry without the marker (a spend, a refusal, an approval asked or used, a hold, a Safe proposal, a
+  paid MCP or x402 refusal) written after the marker's era began, while the switch was on, is an older version's
+  decision, whatever that version recorded in the owner state. Every start then warns, naming the ledger entries (`an
+  older Leeway version decided on this state folder while LEEWAY_ALLOWLIST_PARTIES was on: decision entries without the
+  ledger marker …: ledger entries 12–14 (3 decisions, 2 spends for $1.20, from …)`), and `doctor` shows the `!` row.
+  The era begins at the first 1.12 start that records anything: it notes the last entry before it as `lwSince` in
+  `ledger.head.json`, in the head copies outside the state folder, and once in files of its own that no older version
+  writes, rewrites or deletes (`ledger.era.json` in the state folder, `era-<id>.json` next to each head copy). The
+  lowest value of all of them counts, so cutting a line off the ledger cannot move it, and neither can an older
+  version's `owner-state reset`, which rewrites `ledger.head.json` and the head copies without `lwSince`. The start
+  also appends a `ledger_marked` entry if it writes nothing else. A last line left unended at that start (a
+  crash, another process mid-line, or something else) is left as 1.11 leaves it: that start writes no marker entry
+  (the next start or the next entry does), but records `lwSince` anyway, so whatever an older version decides after
+  it counts, whether the line stays (an older version's append then ends it, and the chain fails there, as in 1.11) or
+  is cut off again. Unmarked decision entries after a line that breaks the chain count too: they only add warnings.
+  An `owner_state_reset` entry without the marker after the era began (an older version's `owner-state reset`) is
+  counted in the range like a decision: it does not end the era and clears no range (the reset warning shows too).
+  Entries written before the era never warn.
+  `acknowledge-older` lists these ranges next to the records and signs both (format 3: each range's first and last
+  entry and its count; past 32 ranges it signs the oldest 32, and you run it again for the rest). A later decision of
+  an older version is a new range, which warns again; an acknowledgement copied after it, or with its ranges rewritten,
+  does not cover it. 1.11 enforces the switch but writes no marker either: running 1.11 on the state folder after 1.12
+  shows the same warning (if it was 1.11, review and acknowledge the entries).
+- **What clears these ranges.** With an owner key: only an acknowledgement signed with it, or an owner-state reset of 1.12 or later
+  that you accept (`owner-state accept-reset`) while the owner key anchored after it is confirmed (not on probation), and only when
+  that anchoring names an owner state no ledger entry named before the reset. Confirming a held change does not clear
+  them: `owner-key changes` and `owner-key confirm` list the ranges waiting, as the reset warning and the
+  `accept-reset` prompt list those before a reset. Without an owner key (the Telegram owner chat confirms), a change
+  you confirm there clears the ranges that ended before the start that held that change: that start warned about them,
+  and the Telegram message for the change lists them. Anything that can read the bot token can press that button too
+  (the `!` rows say so): set an owner key. With `LEEWAY_UNKEYED_OWNER=agent-can-approve` nothing is owner-protected,
+  and a later change this version records clears them.
+- **What the marker does not prove.** It is not a secret: anything running as your OS user can append a marked line
+  with a valid chain hash. That only adds entries. Removing an older version's unmarked entry, or marking it, means
+  rewriting the ledger from that entry on, which Leeway reads as a ledger that went backwards (the head marker, the
+  copies of the head outside the state folder and the head pinned in the Telegram owner chat), unless the agent also
+  rewrites the head copies outside the state folder and no Telegram pin names a later entry: the same limit as any
+  other ledger rewrite (see "What 1.5.2 adds on a shared machine"). The same goes for the era (`lwSince`): it lives in
+  `ledger.head.json`, `ledger.era.json`, the head copies and the era files outside the state folder, and the lowest
+  value counts (an agent that lowers it only makes more entries warn). Older versions rewrite `ledger.head.json`
+  without `lwSince`, and their `owner-state reset` rewrites the head copies without it; they never touch the era
+  files. Until the first marked entry exists (a start that met an unended last line writes none), an agent that deletes
+  or raises `lwSince` in all of these, the files outside the state folder included, hides what an older version decides
+  next: the same limit as rewriting the head copies. After an older version's `owner-state reset`, only the three era
+  files still hold the era start, so changing those three is enough. Creating them with a high value before the first
+  1.12 start (bound to this ledger, see below) counts as raising them (they are written once). The era files and the copies' `lwSince` are bound to the
+  ledger by the hash of its entry 1: one written for another ledger (a state folder deleted and started over leaves the
+  files outside it behind) is not used and is replaced, so it neither hides nor adds anything. Breaking that binding on
+  purpose means changing those files or rewriting the ledger from entry 1, the limits above. On a custom ledger path (`LEEWAY_LEDGER`) there are no files
+  outside the state folder: there the era is the first marked entry, or `ledger.era.json`, which anything that can
+  write the state folder can delete. The marker is read
+  at start and by `doctor`, not while a server runs: an older version deciding next to a running 1.12 server is named
+  at the next start. An older start that decides nothing leaves no trace, and needs none. An older version pointed at another state folder (another `LEEWAY_LEDGER`, `HOME` or
+  `USERPROFILE`) writes to that folder's ledger, not this one: the "other owner states" warning covers that. Keep older
+  versions off the state folder, and see [Isolation](ISOLATION.md): an agent that cannot write the state folder can do
+  none of this.
 - It is refused without a terminal, and no MCP tool can do it. There is no Telegram path, as for `acknowledge-setup`.
   Without an owner key, a change you confirm on 1.11 in the Telegram owner chat, or `owner-state reset`, still clears
   the warning.
