@@ -388,8 +388,10 @@ multicall, a Safe or a smart account; never the planner's funding pull):
 
 **A limit.** An address the calldata carries in another shape is not seen by the switch: inside calldata Leeway does
 not decode, an address that is packed, sits in a word with dirty upper bytes or in nested calldata at another offset,
-a contract (an address with code), an index or a hash that stands for it, or an address a contract stored in an earlier
-transaction. The other way round, calldata Leeway does not decode can park a legitimate call: a router, aggregator or
+a contract (an address with code), an index or a hash that stands for it, an address a contract stored in an earlier
+transaction, or a word equal to an amount a token reports moving to or from the wallet in the same transaction (it is
+left out as an amount). A contract Leeway does not know can emit a revoke event itself: a $0 revoke-shaped call to it
+is not refused for the address it names (one that moves value still is). The other way round, calldata Leeway does not decode can park a legitimate call: a router, aggregator or
 protocol call outside the list above that carries an amount above 2^80 base units the simulation does not trace
 exactly (a minimum output, for example) reads as an address-shaped word and is parked for you. The denylist still sees every listed address that appears as 20 bytes. List only contracts you trust to
 credit the addresses you expect, or have calls to such a contract parked for you with a policy-file rule on the contract
