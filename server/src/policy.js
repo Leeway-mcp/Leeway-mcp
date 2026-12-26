@@ -4024,7 +4024,7 @@ export function allowlistPartiesOf({ who = '', parties = [], bind = null } = {})
   return [...new Set(list.filter((x) => typeof x === 'string' && x).map(normCounterparty))].filter((p) => p && p !== who);
 }
 
-function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], receivers = null, bind = null, bindExchange = null, bindUnverified = [], bindNamed = [], bindNamedContract = [], bindNamedLoose = [], bindNamedUnread = 0, named = null, namedRevoke = null, namedSkip = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, movesValue, recipientsIncomplete = false }) {
+function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false, reputationUnavailable = false, grants = true, grantScope = '', parties = [], receivers = null, bind = null, bindExchange = null, bindUnverified = [], bindNamed = [], bindNamedContract = [], bindNamedLoose = [], bindNamedUnread = 0, named = null, namedRevoke = null, namedSkip = [], screen = null, alsoScreen = [], lookalike = null, lookalikeIncomplete = false, x402 = false, x402Host = '', x402Via = '', sessions = true, agent = null, now = Date.now(), kindsOut = null, ledgerLocked = false, recipients = null, recipientStatus = false, action = null, called = null, unpriced = false, partyValueUsd = null, partyUnpriced = null, movesValue, recipientsIncomplete = false }) {
   const c = readLog();
   const claims = readClaims();
   const l = stateSeen(c, now, claims);
@@ -4084,8 +4084,14 @@ function evaluateEnv({ valueUsd, recipient = '', merchant = '', flagged = false,
   // unpriced token) is refused. A call that moves no value at all (a revoke, a $0 call, a $0 permit) is parked: the
   // owner decides, and no micro-allowance, grant, session or mandate covers it. The same rule for the agent's own
   // allowlist (multi-agent mode). `movesValue` comes from the simulation (raw outflows, gas left out); callers without
-  // one fall back to the value they name.
-  const microExempt = !unpriced && valueUsd > 0 && valueUsd <= policy.microAllowanceUsd;
+  // one fall back to the value they name. The exemption is judged on the value the parties receive: `partyValueUsd` /
+  // `partyUnpriced` (the simulation, when the client set network fee fields) leave the network fee out, which no party
+  // receives, so a request decides the same with fee fields (the firewall) as without (send_transaction); the limits
+  // below still count the fee in `valueUsd`.
+  const fromParty = typeof partyValueUsd === 'number' && partyValueUsd >= 0 && partyValueUsd <= valueUsd && typeof partyUnpriced === 'boolean';
+  const exemptUsd = fromParty ? partyValueUsd : valueUsd;
+  const exemptUnpriced = fromParty ? partyUnpriced : unpriced;
+  const microExempt = !exemptUnpriced && exemptUsd > 0 && exemptUsd <= policy.microAllowanceUsd;
   const valueMoves = typeof movesValue === 'boolean' ? movesValue : (valueUsd > 0 || unpriced === true);
   const offList = policy.allowlist.length && who && !policy.allowlist.includes(who) ? `${who} is not on the allowlist`
     : A?.allowlist && who && !A.allowlist.includes(who) ? `${who} is not on the allowlist of agent ${agentId}` : null;
