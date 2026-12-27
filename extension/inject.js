@@ -3,7 +3,13 @@
 // checked before the wallet popup opens. Providers are patched in place, so dApps that grabbed a
 // reference early are covered too. No page data leaves the browser except the request being checked.
 (() => {
-  if (window.__leewayGuard) return;
+  // No global marker: up to 0.4.5 a window.__leewayGuard global named Guard and its version to every page. Guard still
+  // does not hide: a page can notice that its provider was wrapped (the shared TAG below, the replaced request
+  // function, the window.ethereum accessor), and Guard's checks do not rely on being hidden. The manifest runs this
+  // file once per document, and a provider is never wrapped twice (TAG, shared by every copy and version of Guard, so
+  // two installs do not both wrap). Only leeway.icu gets an answer to "is Guard installed?": content.js answers its
+  // 'leeway-guard:ping' there, and nowhere else.
+
   // eth_signTransaction is checked like a send (the signed bytes can be broadcast by anyone); every typed-data method
   // (the unversioned eth_signTypedData and _v1 too: wallets map them to v1 or to v4); ERC-7715 permission requests
   // and any wallet method that signs an EIP-7702 authorization (non-standard names such as wallet_signAuthorization)
@@ -246,6 +252,4 @@
 
   /* ---------- EIP-6963: patch announced providers before the dApp sees them ---------- */
   window.addEventListener('eip6963:announceProvider', (e) => wrap(e?.detail?.provider), true);
-
-  Object.defineProperty(window, '__leewayGuard', { value: { version: '0.4.2' } });
 })();

@@ -112,6 +112,7 @@
 .sod-why h4 { margin: 0 0 6px; font: 600 11px/1.4 var(--f-mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--gold-2); }
 .sod-why p { margin: 0 0 10px; font-size: 14.5px; line-height: 1.6; color: #d6d6df; }
 .sod-tell b { color: var(--gold-1); }
+.sod-tell a { color: var(--gold-1); border-bottom: 1px solid rgba(231, 185, 79, 0.4); }
 .sod-src { margin: 0 !important; font-size: 12.5px !important; color: var(--dim) !important; }
 .sod-src code { color: #b5b5c4; overflow-wrap: anywhere; }
 .sod-next { justify-self: start; }
