@@ -95,8 +95,9 @@ origin's current pay-tos for `pay_to_changed_days`. The burn and zero addresses 
 signs for a low address and a contract address is a hash, so what lives there is a precompile such as `ecrecover` at
 `0x…0001` or a chain's system address such as ArbOS on Arbitrum), `0x000000000000000000000000000000000000dEaD`, and on Solana the system program id
 (`11111111111111111111111111111111`) and the incinerator (`1nc1nerator11111111111111111111111111111111`). The EVM part
-is the set the transaction firewall leaves out of the recipients it reads and binds. Only x402 and MPP payments refuse
-these addresses: a plain transfer or an MCP gateway spend to `0x…dEaD` is decided by the limits like any other, because
+is a wider set than the one the transaction firewall leaves out of the recipients it reads and binds. Only x402 and MPP
+payments and (1.12) the Firewall's EIP-3009 `TransferWithAuthorization` and x402 upto witness transfer (`witness.to`)
+refuse these addresses: a plain transfer or an MCP gateway spend to `0x…dEaD` is decided by the limits like any other, because
 an owner may burn tokens there on purpose. Addresses compare case-insensitively, the `0x` prefix included.
 
 - `x402_pay`, `x402_quote` and `x402_authorize` refuse an EVM pay-to that is one of these addresses outright, with or
@@ -134,9 +135,10 @@ payment. In detail:
   facts are unknown (fail closed); `x402_quote` and `x402_pay` compare the live option.
 - An index older than 2.3.0 (2.1.x, 2.2.x) is read as before: (network, pay-to), with the filter above. Its entries
   have no scheme or asset to compare.
-- The first 2.3.0 build from a 2.2.x index types each older entry from the current options that name its network and
-  pay-to under a paid scheme, keeping its first observation. An older entry no current option names is dropped: what
-  it was observed for is not known. A retired pay-to served again then reads as never observed, a change now (`0`,
+- The first 2.3.0 build from a 2.2.x index types each older entry from the previous index's own current options (what
+  it last saw offered) that name its network and pay-to under a paid scheme, keeping its first observation, before the
+  new probe is merged: a (scheme, asset) first offered at that probe gets that probe's first observation. An older
+  entry no such option names is dropped: what it was observed for is not known. A retired pay-to served again then reads as never observed, a change now (`0`,
   exact), as a new pay-to does.
 
 **1.12: addresses that are never a payee.** The burn set above gains the whole low range `0x0` to `0xffff` and the

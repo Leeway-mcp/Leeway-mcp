@@ -111,7 +111,7 @@ export function mergePrices(prev, accepts, at, max = DEFAULTS.observationsMax) {
  * (network, pay-to) only), with its first and last observation. Never a burn or zero address, and never an option under
  * another scheme: it says nothing about where a paid option's money goes (x402 follow-up D2). An option for another
  * asset is its own entry: a pay-to observed for one token says nothing about a payment in another (red team D2 R5).
- * `current`: the endpoint's latest options. An entry carried from an index built before 2.3.0 has no scheme and no
+ * `current`: the endpoint's latest options (build() passes the previous index's first, then the new probe's). An entry carried from an index built before 2.3.0 has no scheme and no
  * asset: it becomes one entry per current option under a paid scheme that names its (network, pay-to), keeping its
  * first observation; when no such option exists it is dropped (what it was observed for is not known), which also
  * drops an older entry the current options name only under schemes Leeway does not pay.
@@ -232,6 +232,9 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
     const seeded = !Array.isArray(p?.prices) && acceptsAt;
     let prices = Array.isArray(p?.prices) ? p.prices : seeded ? mergePrices(null, accepts, acceptsAt) : null;
     let payToSeen = Array.isArray(p?.pay_to_seen) ? p.pay_to_seen : seeded ? mergePayTo(null, accepts, acceptsAt) : null;
+    // (2.3.0) older entries (no scheme, no asset) are typed first from the previous index's own accepts, what it last saw
+    // the pay-to offered for, so a (scheme, asset) first offered at this probe gets this probe's date, not the older entry's
+    if (payToSeen) payToSeen = mergePayTo(payToSeen, [], null, DEFAULTS.observationsMax, accepts);
     let tls = p?.tls ?? null;
     let statement = normStatement(p?.statement);
     const readable = history.filter((e) => e.p != null).map((e) => e.at).sort();

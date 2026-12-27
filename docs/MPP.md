@@ -79,9 +79,11 @@ Every row ends in `blocked` with a reason, nothing signed; `x402_quote` shows th
   anything but `authorization`. `evm`: `splits`, `credentialTypes` without `authorization`, `decimals` present and not 6, a malformed
   `permit2Address`. `chainId` not an integer or not a pinned USDC network; `currency` not Circle's native USDC on that chain; mainnets
   outside `LEEWAY_EXECUTION_CHAINS`.
-- `amount` not a positive integer string without leading zeros; `recipient` not a valid EIP-55 address, or an address no one can
-  spend from (the zero address, the precompiles `0x…0001` to `0x…0011` and `0x…0100`, `0x…dEaD`; since 1.11, as for x402), or the USDC
-  contract itself.
+- `amount` not a positive integer string without leading zeros; `recipient` not a valid EIP-55 address, the USDC contract itself,
+  or an address that is never a payee, as for x402 (since 1.11; the set since 1.12): every low address `0x0` to `0xffff` (the zero
+  address, precompiles and chain system addresses), `0x…dEaD`, the exact vanity burn `0xdead000000000000000042069420694206942069`,
+  Permit2, the x402 upto proxy, Circle's GatewayWallet and every pinned stablecoin contract, on every chain
+  ([the list](POLICY.md#pay-tos-that-are-never-paid)).
 - `expires` absent (stricter than the spec's SHOULD), malformed, past or within 10 s; `expires` further than 300 s ahead is paid with
   `validBefore = now + 300` and a note (Leeway never widens its window).
 - `id` or `realm` missing or empty, `method` not lowercase ASCII, duplicate auth-params, `header` present and not `Payment-Authorization`,

@@ -35,7 +35,7 @@ import crypto from 'node:crypto';
 import { parseTransaction, recoverTransactionAddress, keccak256, isAddress, getAddress } from 'viem';
 import { CHAINS } from './data.js';
 import { TOKENS } from './onchain.js';
-import { neverAPayee } from './payees.js';
+import { neverAPayee, X402_UPTO_PROXY } from './payees.js';
 import { configErrors, numEnv } from './config.js';
 import { screenCallsDetail, screenPayloadDetail } from './sanctions.js';
 import { isHexBytes } from './hex.js';
@@ -169,6 +169,7 @@ const SYMBOLS = (() => {
 })();
 const big = (v) => { try { return v == null || v === '' ? null : BigInt(typeof v === 'number' ? Math.trunc(v) : v); } catch { return null; } };
 const addrOf = (v) => (typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v) ? lc(v) : null);
+const UPTO_PROXY_LC = X402_UPTO_PROXY.toLowerCase();
 const utcOf = (t) => new Date(Number(t) * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 const spanOf = (s) => { const n = Number(s); return n >= 86400 * 2 ? `${Math.floor(n / 86400)} days` : n >= 7200 ? `${Math.floor(n / 3600)} hours` : n >= 120 ? `${Math.floor(n / 60)} min` : `${n} s`; };
 /**
@@ -191,7 +192,7 @@ export function authWindow({ validAfter: va, validBefore: vb }, now, maxSeconds 
  * What a typed-data signature would authorise. `kind`: permit2 | permit | order | transfer | other.
  * grants: [{ standard, token, spender, amount (bigint|null), transfer? }] (an amount that cannot be read is null: a grant).
  * transfer: EIP-3009 { token, to, from, value (atomic units), validAfter, validBefore (unix seconds) }. chainMismatch: the domain
- * names another chain.
+ * names another chain. witnessTo (1.12): a Permit2 witness transfer's witness.to (the x402 upto proxy pays it).
  */
 export function classifyTypedData(typed, chainId) {
   const t = typed && typeof typed === 'object' && !Array.isArray(typed) ? typed : {};
@@ -210,6 +211,8 @@ export function classifyTypedData(typed, chainId) {
     if (pt === 'PermitSingle') g(m.details, { until: big(m.details?.expiration), sigDeadline: big(m.sigDeadline) });
     else if (pt === 'PermitBatch' && Array.isArray(m.details)) m.details.forEach((d) => g(d, { until: big(d?.expiration), sigDeadline: big(m.sigDeadline) }));
     else if (/^Permit(Batch)?(Witness)?TransferFrom$/.test(pt)) (Array.isArray(m.permitted) ? m.permitted : [m.permitted]).forEach((d) => g(d, { transfer: true, sigDeadline: big(m.deadline) }));
+    // (1.12) a witness transfer's witness.to (the x402 upto proxy pays it: the payee of an x402 upto payment)
+    if (/Witness/.test(pt) && m.witness && typeof m.witness === 'object' && addrOf(m.witness.to)) out.witnessTo = addrOf(m.witness.to);
     if (!out.grants.length) out.grants.push({ standard: `Permit2 ${pt || '(no primaryType)'}`, token: null, spender: addrOf(m.spender), amount: null, malformed: true });
     return out;
   }
@@ -589,13 +592,22 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       if (c.kind === 'permit' || c.kind === 'permit2') {
         for (const g of c.grants) if (g.spender) parties.push(g.spender);
         counterparty = c.grants.find((g) => g.spender)?.spender ?? '';
+        // (1.12) an x402 upto payment: a Permit2 witness transfer to the x402 upto proxy, which pays witness.to. A witness.to
+        // that is never a payee (payees.js neverAPayee) is refused outright, as for a TransferWithAuthorization `to` and as
+        // x402_pay refuses it; any other is a party (deny lists and rules apply) and the owner sees it named as the recipient
+        const payee = c.witnessTo && c.grants.some((g) => g.spender === UPTO_PROXY_LC) ? c.witnessTo : null;
+        if (payee) {
+          const never = neverAPayee(actChain, payee);
+          if (never) throw refuse(`x402 upto payment (Permit2 witness transfer through the x402 upto proxy) to ${never.what}: never a payee (${never.hint})`);
+          parties.push(payee);
+        }
         // every permit needs a human, whatever its amount (0 too: what a signed permit is later used for is not judged here)
         forced.push(`signature grants a token allowance (${[...new Set(c.grants.map((g) => g.standard))].join(', ')}): the spender could move funds later; a human decides`);
         // the approval message shows the amount ("unlimited" for a maximal one) and how long the right or the signature lasts
         const when = (t) => (t == null ? null : t === 0n ? 'no expiry' : t < 10n ** 11n ? new Date(Number(t) * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : null);
         const lasts = (g) => { const u = when(g.until), d = when(g.sigDeadline); return u ? ` (allowance until ${u})` : d ? ` (signature valid until ${d})` : ''; };
-        details = { approvals: c.grants.map((g) => `${g.amount == null ? 'unknown amount of' : g.amount >= 2n ** 159n ? 'unlimited' : g.amount.toString()} ${g.token ?? '?'} → ${g.spender ?? '?'}${g.transfer ? ' (one transfer)' : ''}${lasts(g)}`) };
-        summary = `sign ${label}: allowance to ${counterparty ? short(counterparty) : 'an unknown spender'}`;
+        details = { approvals: c.grants.map((g) => `${g.amount == null ? 'unknown amount of' : g.amount >= 2n ** 159n ? 'unlimited' : g.amount.toString()} ${g.token ?? '?'} → ${g.spender ?? '?'}${g.transfer ? ` (one transfer${payee && g.spender === UPTO_PROXY_LC ? ` to ${payee}` : ''})` : ''}${lasts(g)}`), ...(payee && { risk: `x402 upto payment: the x402 upto proxy pays the recipient ${payee} (witness.to)` }) };
+        summary = `sign ${label}: allowance to ${counterparty ? short(counterparty) : 'an unknown spender'}${payee ? `, paying ${short(payee)} (x402 upto recipient)` : ''}`;
         const tokens = c.grants.map((g) => g.token).filter(Boolean);
         action = { type: 'permit', chain: actChain, assets: [...tokens, ...tokens.map((t) => SYMBOLS.get(`${actChain}:${t}`)).filter(Boolean)], ...(c.verifyingContract && { contract: c.verifyingContract }) };
       } else if (c.kind === 'order') {

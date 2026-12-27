@@ -33,6 +33,7 @@ const GW_MAIN = '0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE';
 const VANITY = '0xdead000000000000000042069420694206942069';
 const TOKEN = '0x82B9519671C05e39f12b67197a6A4F14eAD3116D'; // a token Leeway does not pay (XFLOP in the 12-25 data)
 const REAL = '0x2222222222222222222222222222222222222222';
+const DEAD = '0x000000000000000000000000000000000000dEaD';
 const X = '0x4444444444444444444444444444444444444444'; // observed only for TOKEN
 const Y = '0x5555555555555555555555555555555555555555'; // observed for USDC
 
@@ -275,6 +276,22 @@ section('R5: the builder records pay_to_seen per (scheme, asset) and carries a 2
   check('rebuilding a 2.2.0 index: each older entry is typed from the current options that name it, keeping its first observation', s2.length === 2 && s2.every((e) => e.scheme === 'exact' && e.asset && e.first_seen_at === iso(90 * DAY) && e.last_seen_at === t2), JSON.stringify(s2));
   check('… an older entry no current option names (what it was observed for is unknown) is dropped', !s2.some((e) => e.pay_to === RETIRED.toLowerCase()));
   check('… and the rebuilt index is 2.3.0, read typed', d2.method_version === '2.3.0' && parsed(d2).typed === true && PAY_FACTS.every((k) => facts(parsed(d2), { payTo: X, url: K }).policy[k] === false));
+  // F3: the older entries are typed from the previous index's accepts (what 1.11 last saw), not from the new probe's: a
+  // (scheme, asset) first offered at the migration probe gets that probe's date
+  const tokOnly = [{ scheme: 'exact', network: NET, asset: TOKEN, amount: '5', pay_to: X }];
+  const both = [...tokOnly, { scheme: 'exact', network: NET, asset: USDC_SEPOLIA, amount: '10000', pay_to: X }];
+  const t0 = iso(30 * DAY), t3 = iso(3600_000);
+  const p1 = JSON.parse(JSON.stringify(B.build({ crawlDoc: crawl, probeDoc: probe(t1, tokOnly), now: new Date(Date.parse(t1)), exclude: ex })));
+  p1.method_version = '2.2.0';
+  p1.endpoints[0].pay_to_seen = [{ network: NET, pay_to: X.toLowerCase(), first_seen_at: t0, last_seen_at: t1 }];
+  const d3 = B.build({ crawlDoc: crawl, probeDoc: probe(t3, both), prevIndex: p1, now: new Date(Date.parse(t3)), exclude: ex });
+  const s3 = d3.endpoints[0].pay_to_seen, at3 = (asset) => s3.find((e) => e.asset === asset.toLowerCase() && e.pay_to === X.toLowerCase());
+  check('rebuilding a 2.2.0 index: a (scheme, asset) first offered at the new probe gets that probe\'s first_seen_at; the one the older index offered keeps its date', s3.length === 2 && at3(USDC_SEPOLIA)?.first_seen_at === t3 && at3(TOKEN)?.first_seen_at === t0 && at3(TOKEN)?.last_seen_at === t3, JSON.stringify(s3));
+  const p1n = JSON.parse(JSON.stringify(p1)); p1n.endpoints[0].pay_to_seen = [];
+  const d3n = B.build({ crawlDoc: crawl, probeDoc: probe(t3, both), prevIndex: p1n, now: new Date(Date.parse(t3)), exclude: ex });
+  const ALL = [...PAY_FACTS, 'pay_to_changed_days', 'pay_to_changed_days_exact'];
+  const pick = (d, o) => { const f = facts(parsed(d), { url: K, ...o }).policy; return JSON.stringify(ALL.map((k) => f[k])); };
+  check('… and Leeway\'s facts are the same as with no carried entry (USDC to X, the token to X, upto USDC to X)', [{ payTo: X }, { payTo: X, asset: TOKEN }, { payTo: X, scheme: 'upto' }].every((o) => pick(d3, o) === pick(d3n, o)), JSON.stringify([pick(d3, { payTo: X }), pick(d3n, { payTo: X })]));
   const m = B.mergePayTo([{ network: NET, pay_to: X.toLowerCase(), first_seen_at: t1, last_seen_at: t1 }], [], null, 20, [{ scheme: 'flopx-transfer', network: NET, asset: USDC_SEPOLIA, pay_to: X }]);
   check('mergePayTo: an older entry the current options name only under another scheme is dropped (as in 1.11)', m.length === 0, JSON.stringify(m));
   const m2 = B.mergePayTo(null, [{ scheme: 'exact', network: 'base', asset: USDC_BASE, pay_to: Y }, { scheme: 'exact', network: 'eip155:8453', asset: USDC_BASE.toLowerCase(), pay_to: Y.toLowerCase() }, { scheme: 'exact', network: 'base', pay_to: Y }, { scheme: 'exact', network: 'base', asset: USDC_BASE, pay_to: VANITY }], t1);
@@ -331,6 +348,30 @@ section('R2: the Firewall refuses an EIP-3009 TransferWithAuthorization to a nev
     }
     const rw = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, auth(UPTO, { primaryType: 'ReceiveWithAuthorization' })]);
     check('a ReceiveWithAuthorization (its `to` is the contract that submits it) is not given this refusal', !/never a payee/.test(JSON.stringify(rw.error ?? '')), JSON.stringify(rw.error ?? rw.result).slice(0, 200));
+
+    // F4: an x402 upto payment through the proxy is a Permit2 PermitWitnessTransferFrom to the x402 upto proxy, which
+    // pays witness.to
+    const witness = (to, { spender = UPTO } = {}) => ({
+      types: {
+        EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }],
+        PermitWitnessTransferFrom: [{ name: 'permitted', type: 'TokenPermissions' }, { name: 'spender', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }, { name: 'witness', type: 'Witness' }],
+        TokenPermissions: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint256' }],
+        Witness: [{ name: 'to', type: 'address' }, { name: 'facilitator', type: 'address' }, { name: 'validAfter', type: 'uint256' }],
+      },
+      primaryType: 'PermitWitnessTransferFrom', domain: { name: 'Permit2', chainId: 84532, verifyingContract: PERMIT2 },
+      message: { permitted: { token: USDC_SEPOLIA, amount: '10000' }, spender, nonce: String(++nonce), deadline: String(nowS + 300), witness: { to, facilitator: '0x3333333333333333333333333333333333333333', validAfter: String(nowS - 30) } },
+    });
+    const held = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, witness(REAL)]);
+    const card = A.approvals().find((x) => x.id && held.error?.message?.includes(x.id));
+    const named = card && card.summary?.includes(`${REAL.slice(0, 6)}`) && card.details?.risk?.toLowerCase().includes(REAL.toLowerCase()) && card.details?.approvals?.some((l) => l.toLowerCase().includes(`to ${REAL.toLowerCase()}`));
+    check('upto witness transfer to a real address: held for the owner (-32040), and the hold card names witness.to as the recipient', held.error?.code === -32040 && Boolean(named), JSON.stringify({ e: held.error, s: card?.summary, d: card?.details }).slice(0, 500));
+    for (const [to, re] of [[DEAD, /to the burn address 0x0+dead/i], [PERMIT2, /to Permit2 .*never a payee/], [USDC_SEPOLIA, /USDC token contract on base-sepolia/], [UPTO, /x402 upto proxy .*never a payee/], [low(0x64), /reserved low address 0x0+64 /]]) {
+      const sent = h.seen.filter((m) => m === 'eth_signTypedData_v4').length;
+      const r = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, witness(to)]);
+      check(`upto witness transfer to ${to}: refused (-32041), not forwarded`, r.error?.code === -32041 && /x402 upto payment/.test(r.error.message) && re.test(r.error.message) && h.seen.filter((m) => m === 'eth_signTypedData_v4').length === sent, JSON.stringify(r.error ?? r.result).slice(0, 300));
+    }
+    const other = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, witness(DEAD, { spender: '0x4444444444444444444444444444444444444444' })]);
+    check('a witness transfer to another spender (witness.to means what that app says) is held, not given this refusal', other.error?.code === -32040 && !/never a payee/.test(other.error.message), JSON.stringify(other.error ?? other.result).slice(0, 200));
   } finally { await h.close(); }
 }
 

@@ -511,7 +511,8 @@ carry a time zone and may not be more than five minutes in the future.
 
 Before any limit, rule, grant, session, mandate or approval, `x402_pay`, `x402_quote`, `x402_authorize` and paid MCP
 calls (they all pay through `x402_pay`), MPP (`request.recipient`) and the Firewall (an EIP-3009
-`TransferWithAuthorization`, the way an x402 client pays through the proxy) refuse a pay-to that is never a payee. A
+`TransferWithAuthorization`, the way an x402 client pays through the proxy, and the `witness.to` of an x402 upto
+payment, a Permit2 witness transfer to the x402 upto proxy) refuse a pay-to that is never a payee. A
 payment there is lost: no one can spend from the address, or it is a contract that credits a plain token transfer to no
 one. Nothing is signed, reserved or recorded, the refusal names the address, and no approval can allow it. When the
 merchant also offers an option with a real pay-to, that one is paid. `policy_explain` gives the same refusal for the
