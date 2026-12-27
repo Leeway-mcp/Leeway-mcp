@@ -5232,24 +5232,32 @@ export function claimsStatus(now = Date.now()) {
 // A hold stamped far ahead of the clock (more than NEAR_CLOCK_MS: made before a large backwards step of the clock, or by
 // a process whose clock is ahead) counts for decisions about now (pendingOf), but its `until` is on that clock too: left
 // open by a process that stopped, it held its amount for the whole step plus its time to live (1.12 review F3). It lapses
-// one time to live after this process first sees it stamped ahead: min(until, seen + (until - at)). `seen` is kept in
-// this process only (the stamps are never rewritten: a caller's own `now` still reads them as they are), so a process
+// one time to live after this process first sees it stamped ahead, or at its `until` if that comes first. `seen` is kept
+// in this process only (the stamps are never rewritten: a caller's own `now` still reads them as they are), so a process
 // started later counts it one time to live from its start, never past `until`. A hold marked sent keeps its rule (it
 // counts until it is recorded or its `until`), and a question about another time than now (stateAt of the past, a caller's own `now`) reads the stamps as they are.
+// 1.13 (approvals-hardening review I6): a hold seen ahead keeps that end once the clock gets within NEAR_CLOCK_MS of its
+// stamp (it used to count again, from about `at` - 30 s until its `until`). The time since it was first seen is measured
+// on the monotonic clock (performance.now), not the wall clock, so no step of the wall clock after that (forward: the
+// catch-up itself, or a correction past the stamp) ends it before one real time to live has passed since it was seen,
+// which is after it was made. A step back after it was seen does not make it count again for longer either.
 const aheadSeen = new Map();
+const monoNow = () => performance.now();
 function holdLive(x, live, keep = false) {
   if (!(x.until > live)) return false;
   const at = Number(x.at);
   // (an `until` not after `at` was not set on the clock that stamped `at`: it is read as it is)
-  if (keep || !Number.isFinite(at) || !(at > live + NEAR_CLOCK_MS) || !(x.until > at) || Math.abs(live - Date.now()) > NEAR_CLOCK_MS) return true;
+  if (keep || !Number.isFinite(at) || !(x.until > at) || Math.abs(live - Date.now()) > NEAR_CLOCK_MS) return true;
   const key = `${x.id}|${at}`;
-  let seen = aheadSeen.get(key)?.seen;
+  let seen = aheadSeen.get(key)?.mono;
   if (seen === undefined) {
+    // not seen stamped ahead yet: a hold stamped near or before the clock reads as it is
+    if (!(at > live + NEAR_CLOCK_MS)) return true;
     // kept until its stamped `until` has passed (forgetting it sooner would count it again from the next read)
     if (aheadSeen.size >= 4096) for (const [k, v] of aheadSeen) if (!(v.until > live)) aheadSeen.delete(k);
-    seen = live; aheadSeen.set(key, { seen, until: x.until });
+    seen = monoNow(); aheadSeen.set(key, { mono: seen, until: x.until });
   }
-  return seen + (x.until - at) > live;
+  return monoNow() - seen < x.until - at;
 }
 // Journalled spends (journalSpend) count here too, in place of the claim each was made under, until the ledger has them.
 // A reservations file that cannot be read gives none here: every decision is stopped by claimsProblem meanwhile.

@@ -2,6 +2,18 @@
 
 ## Server
 
+### Unreleased (1.13.0)
+
+Not on npm yet. Built on the 1.12.0 candidate.
+
+#### In-flight spends after a clock step ([docs/design/authorized-max-budget.md](docs/design/authorized-max-budget.md))
+
+**Changed**
+- **A hold stamped far ahead of the clock does not count again when the clock catches up to its stamp.** Since 1.12 such a hold lapses one time to live after this process first sees it stamped ahead. Once the clock got within 30 s of its stamp, 1.12 counted it again until its stamped `until`. It now keeps the end it had (approvals-hardening review I6).
+- **The time since such a hold was first seen is measured on the monotonic clock** (`performance.now()`), not the wall clock. A step of the wall clock after it was seen no longer ends it before one real time to live: neither a step forward to its stamp or part of the way (1.12 ended it at once), nor a step back (which no longer makes it count for longer).
+
+Tests: `test/pending-clock-step.js` S5 (the clock catches up to the stamps of holds already lapsed, and steps back again) and S6 (a correction forward to the stamps, a step forward part of the way, a step back after the hold was seen).
+
 ### Unreleased (1.12.0)
 
 Not on npm yet. Built on the 1.11.0 candidate.

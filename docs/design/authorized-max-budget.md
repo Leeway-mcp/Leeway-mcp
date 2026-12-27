@@ -51,7 +51,13 @@ up, so a backwards step freed its amount for that time. A question about a time 
 another day, `stateAt(t)` for a past `t`) still counts only what was in flight at or before `t`.
 
 A hold's `until` is on the clock it was stamped with. A hold stamped more than 30 s ahead lapses one time to live after
-this process first sees it so: its end is `min(until, seen + (until - at))`, where `seen` is that first read. Without
+this process first sees it so: its end is `min(until, seen + (until - at))`, where `seen` is that first read. Since 1.13
+the time since `seen` is measured on the monotonic clock (`performance.now()`), not the wall clock, and a hold seen
+ahead keeps that end once the clock gets within 30 s of its stamp. So a later step of the wall clock does not end it
+before one real time to live has passed since it was seen. That step can be forward (a correction back to the right
+time, or part of the way). A step back does not make it count for longer, and a hold already lapsed this way does not
+count again when the clock catches up to its stamp (1.12 counted it again from about `at - 30 s` to its `until`).
+Without
 this, a hold left open by a process that stopped before a large step back (days) would hold its amount for the whole step
 plus its time to live, with nothing to release it. `seen` is kept in each process (the stamps are never rewritten), so
 a process started later counts such a hold one time to live from its start, and never past its `until`. The same end
