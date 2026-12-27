@@ -12,6 +12,8 @@ import { SLUG_RE, fetchProfile, verifyBadge, NO_PROFILE } from './lib/badge.js';
 import { analyzeDelegation, preimageOf, typedDelegation, analyzePermissions } from './lib/delegation.js';
 import { isSetCodeType } from './lib/eip7702-core.js';
 import { allowedFrom, fromExtensionPage } from './lib/sender.js';
+import { namedTargets } from './lib/agentperms.js';
+import { payeeCheck } from './lib/eip3009.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 // storage.local holds the settings and the look-alike memory. Content scripts never use it; they ask this worker, and the
@@ -684,14 +686,18 @@ async function analyzeRequest(p) {
       r = { ...r, verdict: worst(r.verdict, dlg.verdict), method: dlg.method + app, warnings: [...dlg.warnings, ...r.warnings.filter((w) => !/^unrecognised signature type/.test(w.message))] };
       if (dlg.delegate) r = withRecipientCheck(r, checkRecipient(await recipients(), dlg.delegate));
     }
-    // look-alike check on permit spenders and clearly named recipients; spenders are remembered on Continue
+    // look-alike check on permit spenders and clearly named recipients, and on the pay-to of a payment signature (EIP-3009
+    // `to`, x402 upto witness.to) and the spender of a SpendPermission (lib/agentperms.js namedTargets); spenders and
+    // payees are remembered on Continue
     const mem = await recipients();
-    const targets = signatureTargets(typed).filter((t) => t.address !== lc(p.from)).map((t) => ({ ...t, check: checkRecipient(mem, t.address) }));
+    const named = new Map(signatureTargets(typed).map((t) => [t.address, t]));
+    for (const t of namedTargets(typed)) named.set(t.address, t);
+    const targets = [...named.values()].filter((t) => t.address !== lc(p.from)).map((t) => ({ ...t, check: checkRecipient(mem, t.address) }));
     r = withRecipientCheck(r, worstCheck(targets.map((t) => t.check)));
     // screening as the server's Firewall screens typed data: the spenders and recipients found above, and the whole
     // payload (strings with or without 0x at any offset, uint fields, 48 levels deep)
     r = withScreening(r, [...new Map([...screenAddresses(targets.map((t) => t.address)), ...(screenPayload({ domain: typed?.domain, message: typed?.message })?.sanctioned ?? [])].map((h) => [h.address, h])).values()], listStatus(), p.from);
-    const keep = targets.filter((t) => t.role === 'spender' && t.check?.level !== 'lookalike' && !isListed(t.address)).map((t) => t.address);
+    const keep = targets.filter((t) => (t.role === 'spender' || (t.role === 'payee' && !payeeCheck(chain, t.address))) && t.check?.level !== 'lookalike' && !isListed(t.address)).map((t) => t.address);
     return keep.length ? { ...r, counterparties: keep } : r;
   }
   if (p.kind === 'message') {
