@@ -115,7 +115,9 @@ export function startOlderWatch({ log = () => {}, notify = null, baseline = null
   const off = onLedgerMarkChange(() => { check(); });
   st.timer = setInterval(() => { check(); }, Math.max(10, Math.min(every, OLDER_CHECK_EVERY_MS)));
   st.timer.unref?.();
+  // the first look does not start a gap: an older decision right after the start is looked at at once, not held back
   check();
+  st.lastCheck = -Infinity;
   return {
     check,
     state: st,

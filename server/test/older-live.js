@@ -347,6 +347,15 @@ let l3 = null;
   watch = W.startOlderWatch({ log: (l) => logs.push(l), notify: (t, fresh) => { alerts.push({ t, fresh }); return Promise.resolve(['test']); }, baseline: base, gap: 0 });
   check('L12 an older decision after the start\'s view, before the watch starts: the watch\'s first look alerts for it', alerts.length === n0 + 1 && (alerts.at(-1).fresh ?? []).some((r) => r.from <= q && q <= r.to), { alerts: alerts.length - n0, q, fresh: alerts.at(-1)?.fresh });
   watch.stop();
+  // the server's own gap (2 s): the first look does not start it, so a decision right after the start is looked at at once
+  P.record({ valueUsd: 0.1, counterparty: LIST, memo: 'own, before L12b' });
+  const base2 = O.evaluateOwnerState().olderRecord ?? null;
+  watch = W.startOlderWatch({ log: (l) => logs.push(l), notify: (t, fresh) => { alerts.push({ t, fresh }); return Promise.resolve(['test']); }, baseline: base2 });
+  const at2 = nowIso();
+  const q2 = appendRaw(H.L, { at: at2, day: at2.slice(0, 10), valueUsd: 0.25, counterparty: LIST, memo: 'simulated older decision' }).seq;
+  P.agentBudget(); await tick(); await tick();
+  check('L12 with the server\'s 2 s gap: an older decision right after the watch starts is alerted at the next read, not after the gap', alerts.length === n0 + 2 && (alerts.at(-1).fresh ?? []).some((r) => r.from <= q2 && q2 <= r.to), { alerts: alerts.length - n0, q2 });
+  watch.stop();
 }
 
 /* ---------- L9: an older version deciding at agent pace next to an idle server ---------- */
