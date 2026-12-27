@@ -119,7 +119,9 @@ check('Scan with Leeway: a clean address is not flagged by the list', scanClean.
 const src = (id) => MALICIOUS.sources.find((x) => x.id === id);
 const FBI = src('fbi-ic3-i-022625'), MEW = src('mew-darklist');
 const MAL = MALICIOUS.addresses[FBI.id][0], MAL2 = MALICIOUS.addresses[MEW.id][MALICIOUS.addresses[MEW.id].length - 1];
-const named = (s) => `flagged as malicious (${s.name}, ${s.published})`;
+// a source whose reports span years is named with them and the list's last update (never as the date of the flag)
+const label = (s) => (s.reports ? `${s.name}, reports from ${s.reports}, list last updated ${s.published}` : `${s.name}, ${s.published}`);
+const named = (s) => `flagged as malicious (${label(s)})`;
 const malHigh = (r, s) => (r.warnings || []).some((w) => w.severity === 'high' && w.message.toLowerCase().includes(named(s).toLowerCase()));
 check('the malicious list is bundled: 703 addresses from 2 sources, each named with its date, kind "malicious"', MALICIOUS.count === 703 && FBI && MEW && FBI.count + MEW.count === 703 && listedKind(MAL) === 'malicious' && listedKind(MAL2) === 'malicious' && isListed(MAL) && !isSanctioned(MAL) && listedKind(LISTED) === 'sanctions' && !isListed(CLEAN), `${FBI?.count} + ${MEW?.count}`);
 a = await send(tx({ to: MAL, value: '0x1', data: '0x' }));
@@ -137,7 +139,7 @@ check('a call naming both a sanctioned and a malicious address → DO_NOT_SIGN, 
 const sl2 = await send({ type: 'sanctions' });
 check('listStatus keeps the OFAC line fields and adds both lists (the malicious one with its sources, never stale)', sl2.list === 'OFAC SDN' && sl2.count === SANCTIONS.count && sl2.lists?.length === 2 && sl2.lists[0].kind === 'sanctions' && sl2.lists[0].list === 'OFAC SDN' && sl2.lists[1].kind === 'malicious' && sl2.lists[1].count === 703 && sl2.lists[1].stale === false && sl2.lists[1].sources.length === 2 && sl2.lists.every((l) => l.ok) && sl2.broken === false, JSON.stringify(sl2.lists?.map((l) => [l.kind, l.count, l.ok])));
 const scanMal = await send({ type: 'scan', text: `look at ${MAL2}` });
-check('Scan with Leeway: a malicious-listed address is flagged with its source and date even with GoPlus unreachable', scanMal.flagged === true && scanMal.flags[0] === `flagged as malicious (${MEW.name}, ${MEW.published}) on Guard's bundled list`, JSON.stringify(scanMal.flags));
+check('Scan with Leeway: a malicious-listed address is flagged with its source and date even with GoPlus unreachable', scanMal.flagged === true && scanMal.flags[0] === `flagged as malicious (MyEtherWallet darklist, reports from 2017–2020, list last updated 2020-11-17) on Guard's bundled list` && MEW.reports === '2017–2020' && !FBI.reports, JSON.stringify(scanMal.flags));
 const msg = withScreening(safe, screenAddresses([MAL]), fresh).warnings[0].message;
 check('the malicious line claims no more than the list says (no "scam confirmed", no "blocked"; it says how to judge the flag)', /public sources name for stolen funds or scams/.test(msg) && /check the source/i.test(msg) && !/\b(blocked|confirmed|guarantee|protect)/i.test(msg), msg);
 

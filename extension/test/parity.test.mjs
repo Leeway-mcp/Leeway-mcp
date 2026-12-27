@@ -90,6 +90,8 @@ const PAYLOADS = [
   ['decimal uint whose low 160 bits are listed', { message: { n: BigInt(LISTED).toString() } }],
   ['decimal uint with high bits set', { message: { n: ((1n << 200n) | BigInt(LISTED)).toString() } }],
   ['bigint field', { message: { n: BigInt(LISTED) } }],
+  ['uint as short hex (no leading zeros)', { message: { n: '0x' + BigInt(LISTED).toString(16) } }],
+  ['uint as upper-case hex with 0X', { message: { n: '0X' + BigInt(LISTED).toString(16).toUpperCase() } }],
   ['number field (a small number, never an address)', { message: { n: 12345 } }],
   ['string without 0x', { message: { s: LISTED.slice(2) } }],
   ['upper-case string without 0x', { message: { s: LISTED.slice(2).toUpperCase() } }],
@@ -120,6 +122,11 @@ for (const id of Object.keys(MALICIOUS.addresses)) {
   LISTED = malOf(id)[0]; LISTED2 = malOf(id)[malOf(id).length - 1];
   corpus(`[malicious ${id}]`);
 }
+// every listed address whose first nibble is 0, as a short-hex uint: the same hit on both sides (review S3a)
+const zero = [...LIST.map.keys()].filter((a) => a.startsWith('0x0'));
+const zeroDiff = zero.filter((a) => { const p = { message: { receiver: '0x' + BigInt(a).toString(16) } }; const sv = addrs(server.screenPayloadDetail(p)), ev = addrs(screenPayload(p)); return sv !== ev || !ev.startsWith(a); });
+check(`short-hex uint for all ${zero.length} zero-nibble listed addresses: a hit, identical on both sides`, zero.length === 57 && zeroDiff.length === 0, zeroDiff.slice(0, 3).join(','));
+check('the sources digest is the same on both sides', server.sanctions.malicious?.sources_sha256 === MALICIOUS.sources_sha256);
 // one of each list in the same call: both hits, each with its own kind, on both sides
 LISTED = SANCTIONS.addresses[0]; LISTED2 = malOf('mew-darklist')[0];
 corpus('[OFAC + malicious]');

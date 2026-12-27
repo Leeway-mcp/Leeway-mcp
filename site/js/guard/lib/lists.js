@@ -2,12 +2,15 @@
 // Leeway Guard's two bundled screening lists, checked before they are used: the OFAC SDN list (lib/sanctions-list.js)
 // and the malicious-address list (lib/malicious-list.js), both generated from the server's pinned files by
 // scripts/sync-core.mjs. On load every list is checked the way server/src/sanctions.js checks its bundled files: the
-// count, the SHA-256 of the addresses (lower case, sorted, one per line) and, for the malicious list, the SHA-256 of its
-// address-to-source pairs and the pin the server carries (MALICIOUS_PIN). A list that fails its check is not used and
+// count, the SHA-256 of the addresses (lower case, sorted, one per line) and the pin the server carries (BUNDLED_PIN as
+// SANCTIONS_PIN, MALICIOUS_PIN); for the malicious list also the SHA-256 of its address-to-source pairs and of its
+// sources (names, dates, years of reports, URLs, licences: what a card shows, sanctions-core.js sourcesCanonical). A list that fails its check is not used and
 // the screening reports it (`integrity`): lib/screen.js then keeps every card at "Review carefully" or worse and says
 // why (fail closed: a broken list never lets a card read "Looks safe", and it never names a source for an address it
 // cannot verify). One entry per address: an address on both lists keeps its OFAC entry (the server's rule).
 // Pure: no browser APIs, no network. Tests: test/lists.test.mjs.
+
+import { sourcesCanonical } from './sanctions-core.js';
 
 const ADDR = /^0x[0-9a-f]{40}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -56,11 +59,15 @@ export function sha256Hex(text) {
 /** SHA-256 of addresses: lower case, deduplicated, sorted, one per line (the server's addressesDigest). */
 export const addressesDigest = (addresses) => sha256Hex([...new Set(addresses.map(lc))].sort().join('\n'));
 
+/** True for a real calendar date as YYYY-MM-DD, at most two days ahead of `now` (the server's rule). */
+const realDate = (x, now = Date.now()) => { const t = DATE.test(String(x ?? '')) ? Date.parse(`${x}T00:00:00Z`) : NaN; return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === x && t <= now + 2 * 86_400_000; };
+
 /**
- * Checks the bundled OFAC list (lib/sanctions-list.js SANCTIONS): its addresses are well-formed and unique, and its
- * count and addresses digest match them. @returns {{ok: boolean, errors: string[]}}
+ * Checks the bundled OFAC list (lib/sanctions-list.js SANCTIONS): its addresses are well-formed and unique, its count
+ * and addresses digest match them, and it is the list `pin` (SANCTIONS_PIN: list_date, count, sha256,
+ * addresses_sha256) names. @returns {{ok: boolean, errors: string[]}}
  */
-export function checkSanctions(list) {
+export function checkSanctions(list, pin) {
   const errors = [];
   const xs = Array.isArray(list?.addresses) ? list.addresses : null;
   if (!xs || !xs.length) return { ok: false, errors: ['the list has no addresses'] };
@@ -69,6 +76,8 @@ export function checkSanctions(list) {
   if (new Set(xs).size !== xs.length) errors.push('an address is listed twice');
   if (list.count !== xs.length) errors.push(`"count" says ${list.count}, the list has ${xs.length} addresses (truncated or edited)`);
   if (list.addresses_sha256 !== addressesDigest(xs)) errors.push('the addresses do not match their digest (edited or truncated)');
+  if (!pin) errors.push('no pin to check the list against');
+  else for (const k of ['list_date', 'count', 'sha256', 'addresses_sha256']) if (list[k] !== pin[k]) errors.push(`"${k}" is not the pinned value (the list was edited or replaced)`);
   return { ok: !errors.length, errors };
 }
 
@@ -77,15 +86,18 @@ export function checkSanctions(list) {
  * parseMaliciousList does, and against `pin` (MALICIOUS_PIN: list_date, count and both digests).
  * @returns {{ok: boolean, errors: string[], entries: Map<string, {kind: 'malicious', list: string, list_date: string, source: string}>}}
  */
-export function checkMalicious(m, pin) {
+export function checkMalicious(m, pin, now = Date.now()) {
   const errors = [], entries = new Map(), pairs = [];
   const fail = (why) => ({ ok: false, errors: [why], entries: new Map() });
   if (!m || typeof m !== 'object') return fail('the list is missing');
   if (m.format !== 'leeway-malicious/v1') return fail('the list has the wrong format');
-  if (!DATE.test(String(m.list_date ?? ''))) errors.push('the list has no snapshot date');
+  if (!realDate(m.list_date, now)) errors.push('the list has no snapshot date');
   const sources = new Map();
   for (const s of Array.isArray(m.sources) ? m.sources : []) {
-    if (!/^[a-z0-9-]{1,40}$/.test(String(s?.id ?? '')) || sources.has(s.id) || typeof s.name !== 'string' || !s.name || !DATE.test(String(s.published ?? ''))) { errors.push('a source is malformed'); continue; }
+    if (!/^[a-z0-9-]{1,40}$/.test(String(s?.id ?? '')) || sources.has(s.id) || typeof s.name !== 'string' || !s.name || !realDate(s.published, now)) { errors.push('a source is malformed'); continue; }
+    if (typeof s.url !== 'string' || !/^https:\/\/[^\s]+$/.test(s.url)) errors.push(`${s.name}: the source URL is not an https URL`);
+    if (s.reports != null && !/^\d{4}(–\d{4})?$/.test(String(s.reports))) errors.push(`${s.name}: "reports" is not a year or a range of years`);
+    if (!Array.isArray(m.addresses?.[s.id])) errors.push(`${s.name}: the source has no addresses`);
     sources.set(s.id, s);
   }
   if (!sources.size) errors.push('the list names no source');
@@ -96,7 +108,7 @@ export function checkMalicious(m, pin) {
     for (const a of xs) {
       if (!ADDR.test(a)) { errors.push(`addresses.${id} holds something that is not a lower-case 0x address`); continue; }
       if (entries.has(a)) { errors.push(`${a} is listed twice`); continue; }
-      entries.set(a, { kind: 'malicious', list: src.name, list_date: src.published, source: id });
+      entries.set(a, { kind: 'malicious', list: src.name, list_date: src.published, source: id, ...(src.reports != null && { reports: String(src.reports) }) });
       pairs.push(`${a} ${id}`);
       n++;
     }
@@ -107,8 +119,9 @@ export function checkMalicious(m, pin) {
   const addrSha = addressesDigest([...entries.keys()]), entriesSha = sha256Hex(pairs.sort().join('\n'));
   if (m.addresses_sha256 !== addrSha) errors.push('the addresses do not match their digest (edited or truncated)');
   if (m.entries_sha256 !== entriesSha) errors.push('the addresses and their sources do not match their digest (edited)');
+  if (m.sources_sha256 !== sha256Hex(sourcesCanonical(m.sources))) errors.push('the sources do not match their digest (a source name, date, URL or licence was edited)');
   if (!pin) errors.push('no pin to check the list against');
-  else for (const k of ['list_date', 'count', 'addresses_sha256', 'entries_sha256']) if (m[k] !== pin[k]) errors.push(`"${k}" is not the pinned value (the list was edited or replaced)`);
+  else for (const k of ['list_date', 'count', 'addresses_sha256', 'entries_sha256', 'sources_sha256']) if (m[k] !== pin[k]) errors.push(`"${k}" is not the pinned value (the list was edited or replaced)`);
   return errors.length ? { ok: false, errors: [...new Set(errors)].slice(0, 5), entries: new Map() } : { ok: true, errors: [], entries };
 }
 
@@ -118,9 +131,9 @@ export function checkMalicious(m, pin) {
  * on purpose: the core would then drop every hit, the OFAC ones included; lib/screen.js applies the fail-closed rule
  * from `integrity` instead.
  */
-export function buildScreening({ sanctions, malicious, pin }) {
-  const ofac = checkSanctions(sanctions);
-  const mal = checkMalicious(malicious, pin);
+export function buildScreening({ sanctions, sanctionsPin, malicious, pin, now = Date.now() }) {
+  const ofac = checkSanctions(sanctions, sanctionsPin);
+  const mal = checkMalicious(malicious, pin, now);
   const map = new Map();
   if (ofac.ok) for (const a of sanctions.addresses) map.set(a, { address: a, list: sanctions.list, list_date: sanctions.list_date });
   // an address on the OFAC list keeps its sanctions entry (the stronger reason), as in server/src/sanctions.js

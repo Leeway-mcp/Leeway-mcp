@@ -14,7 +14,8 @@
 //                                                                             MyEtherWallet darklist), checked here with the
 //                                                                             server's own parser against its MALICIOUS_PIN
 // Both lists are checked against the server's pins (BUNDLED_PIN, MALICIOUS_PIN in server/src/sanctions.js) before they
-// are written: a source file that does not match its pin stops the sync. lib/lists.js checks them again on load.
+// are written: a source file that does not match its pin stops the sync. Both pins are written into the modules
+// (SANCTIONS_PIN, MALICIOUS_PIN), and lib/lists.js checks the lists against them again on load.
 // `node scripts/sync-core.mjs --check` fails if any copy has drifted.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,7 +43,9 @@ async function sanctionsModule() {
   if (d.count != null && d.count !== addresses.length) throw new Error(`sanctions list: "count" says ${d.count}, the file lists ${addresses.length} addresses`);
   if (d.addresses_sha256 && d.addresses_sha256 !== digest) throw new Error('sanctions list: "addresses_sha256" does not match the addresses');
   const list = { format: d.format, list: d.list, list_date: d.list_date, url: d.url ?? null, sha256: d.sha256 ?? null, count: addresses.length, addresses_sha256: digest, addresses };
-  return `${header('sanctions-ofac-sdn.json')}// ${d.list} digital currency addresses (0x form), list dated ${d.list_date}; ${addresses.length} addresses. Same pin as server/src/sanctions.js.\nexport const SANCTIONS = ${JSON.stringify(list, null, 1)};\n// The server's known ERC-20 contracts: approve(x, 0) on one of them is a plain revoke; on any other contract the spender is screened.\nexport const KNOWN_ERC20 = ${JSON.stringify(await knownErc20(), null, 1)};\n`;
+  const { BUNDLED_PIN } = await serverPins();
+  const pin = { list_date: BUNDLED_PIN.list_date, count: BUNDLED_PIN.count, sha256: BUNDLED_PIN.sha256, addresses_sha256: BUNDLED_PIN.addresses_sha256 };
+  return `${header('sanctions-ofac-sdn.json')}// ${d.list} digital currency addresses (0x form), list dated ${d.list_date}; ${addresses.length} addresses. Same pin as server/src/sanctions.js.\n// The server's BUNDLED_PIN: lib/lists.js checks the list against it on load.\nexport const SANCTIONS_PIN = ${JSON.stringify(pin, null, 1)};\nexport const SANCTIONS = ${JSON.stringify(list, null, 1)};\n// The server's known ERC-20 contracts: approve(x, 0) on one of them is a plain revoke; on any other contract the spender is screened.\nexport const KNOWN_ERC20 = ${JSON.stringify(await knownErc20(), null, 1)};\n`;
 }
 
 /** The server's pinned list checks (server/src/sanctions.js): the same parser and pins the server loads its bundled lists with. */
@@ -71,9 +74,9 @@ async function maliciousModule() {
   const d = JSON.parse(text);
   const addresses = Object.fromEntries(r.list.sources.map((s) => [s.id, [...r.list.entries].filter(([, e]) => e.source === s.id).map(([a]) => a).sort()]));
   const raw = new Map(d.sources.map((s) => [s.id, s]));
-  const sources = r.list.sources.map((s) => ({ id: s.id, name: s.name, published: s.published, url: s.url, description: raw.get(s.id)?.description ?? null, license: s.license, ...(raw.get(s.id)?.license_text && { license_text: raw.get(s.id).license_text }), count: s.count }));
-  const list = { format: d.format, list: r.list.list, list_date: r.list.list_date, count: r.list.count, addresses_sha256: r.list.addresses_sha256, entries_sha256: r.list.entries_sha256, sources, addresses };
-  const pin = { list_date: MALICIOUS_PIN.list_date, count: MALICIOUS_PIN.count, addresses_sha256: MALICIOUS_PIN.addresses_sha256, entries_sha256: MALICIOUS_PIN.entries_sha256 };
+  const sources = r.list.sources.map((s) => ({ id: s.id, name: s.name, published: s.published, ...(raw.get(s.id)?.reports != null && { reports: raw.get(s.id).reports }), url: s.url, description: raw.get(s.id)?.description ?? null, license: s.license, ...(raw.get(s.id)?.license_text && { license_text: raw.get(s.id).license_text }), count: s.count }));
+  const list = { format: d.format, list: r.list.list, list_date: r.list.list_date, count: r.list.count, addresses_sha256: r.list.addresses_sha256, entries_sha256: r.list.entries_sha256, sources_sha256: r.list.sources_sha256, sources, addresses };
+  const pin = { list_date: MALICIOUS_PIN.list_date, count: MALICIOUS_PIN.count, addresses_sha256: MALICIOUS_PIN.addresses_sha256, entries_sha256: MALICIOUS_PIN.entries_sha256, sources_sha256: MALICIOUS_PIN.sources_sha256 };
   return `${header('malicious-addresses.json')}// ${list.list}, snapshot dated ${list.list_date}; ${list.count} addresses from ${sources.length} public sources (${sources.map((s) => `${s.name}, ${s.published}: ${s.count}`).join('; ')}).\n// Same file and pin as server/src/sanctions.js (MALICIOUS_PIN); lib/lists.js checks both again on load.\nexport const MALICIOUS_PIN = ${JSON.stringify(pin, null, 1)};\nexport const MALICIOUS = ${JSON.stringify(list, null, 1)};\n`;
 }
 

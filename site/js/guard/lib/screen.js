@@ -13,7 +13,7 @@
 // load is not used, and every card stays at "Review carefully" or worse with a line saying so (fail closed). Pure: no
 // browser APIs, no network. Parity with the server: test/parity.test.mjs. Tests: test/screening.test.mjs, lists.test.mjs.
 import { screenCallsDetail, screenPayloadDetail, screenReasonsDetail, revokesConfirmed, sanctionsReason, ADDR } from './sanctions-core.js';
-import { SANCTIONS, KNOWN_ERC20 } from './sanctions-list.js';
+import { SANCTIONS, SANCTIONS_PIN, KNOWN_ERC20 } from './sanctions-list.js';
 import { MALICIOUS, MALICIOUS_PIN } from './malicious-list.js';
 import { buildScreening } from './lists.js';
 
@@ -21,7 +21,7 @@ export const STALE_DAYS = 30; // same as the server's doctor warning
 const lc = (s) => String(s ?? '').toLowerCase();
 const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
-const loaded = buildScreening({ sanctions: SANCTIONS, malicious: MALICIOUS, pin: MALICIOUS_PIN });
+const loaded = buildScreening({ sanctions: SANCTIONS, sanctionsPin: SANCTIONS_PIN, malicious: MALICIOUS, pin: MALICIOUS_PIN });
 /** The loaded screening in the shape the core expects (server: sanctions.js loadSanctions): both lists, OFAC first. */
 export const LIST = loaded.list;
 /** Each bundled list's load check: { sanctions: {ok, errors}, malicious: {ok, errors} } (lib/lists.js). */
@@ -86,11 +86,30 @@ export function policyEvaluate({ recipient = '', merchant = '', screen = null, p
   return { decision: 'allow', reasons: ['you decide'], remainingTodayUsd: null };
 }
 
-/** The card line for a hit: a sanctions line, or for the malicious list a line that names the source and its date. */
-export const sanctionsMessage = (hit, status) => (hit?.kind === 'malicious'
-  ? maliciousMessage(hit)
-  : `Sanctioned address: ${short(hit.address)} is on the ${status.list} list (dated ${status.list_date}). Sending to it, approving it or signing for it is a hard no, whatever the simulation shows.`);
-export const maliciousMessage = (hit) => `Flagged as malicious (${hit.list}, ${hit.list_date}): ${short(hit.address)} is on Guard's bundled list of addresses that public sources name for stolen funds or scams. Do not send to it, approve it or sign for it, whatever the simulation shows. If you think the flag is wrong, check the source.`;
+/**
+ * How a card names a malicious-list source: its name and date ("FBI IC3 PSA I-022625-PSA, 2025-02-26"), or, for a
+ * source whose reports span years, those years and the date the list last changed ("MyEtherWallet darklist, reports from
+ * 2017–2020, list last updated 2020-11-17"), so the list's date is never read as the date of the flag. A hit from the
+ * core carries no years: they come from the loaded entry.
+ */
+export function sourceLabel(hit) {
+  const e = { ...(LIST.map.get(lc(hit?.address)) || {}), ...hit };
+  const reports = e.reports ?? LIST.map.get(lc(hit?.address))?.reports;
+  return reports ? `${e.list}, reports from ${reports}, list last updated ${e.list_date}` : `${e.list}, ${e.list_date}`;
+}
+const isSelf = (hit, self) => Boolean(self) && lc(hit?.address) === lc(self);
+/**
+ * The card line for a hit: a sanctions line, or for the malicious list a line that names the source and its date.
+ * `self`: the account the request is for; when the hit is that account, the line says so (the verdict is the same).
+ */
+export const sanctionsMessage = (hit, status, self = null) => (hit?.kind === 'malicious'
+  ? maliciousMessage(hit, self)
+  : isSelf(hit, self)
+    ? `Your account ${short(hit.address)} is on the ${status.list} list (dated ${status.list_date}). Guard keeps every request that names it at Do not sign, whatever the simulation shows.`
+    : `Sanctioned address: ${short(hit.address)} is on the ${status.list} list (dated ${status.list_date}). Sending to it, approving it or signing for it is a hard no, whatever the simulation shows.`);
+export const maliciousMessage = (hit, self = null) => (isSelf(hit, self)
+  ? `Your account ${short(hit.address)} is flagged as malicious (${sourceLabel(hit)}): it is on Guard's bundled list of addresses that public sources name for stolen funds or scams, so Guard keeps every request that names it at Do not sign. If you think the flag is wrong, check the source.`
+  : `Flagged as malicious (${sourceLabel(hit)}): ${short(hit.address)} is on Guard's bundled list of addresses that public sources name for stolen funds or scams. Do not send to it, approve it or sign for it, whatever the simulation shows. If you think the flag is wrong, check the source.`);
 /** The card line when a bundled list failed its load check (it was not used). */
 export const brokenListMessage = (l) => `Guard's ${l.kind === 'malicious' ? 'malicious-address list' : `${l.list} sanctions list`} failed its integrity check on load (${l.error}), so it was not used: Guard cannot tell whether this request names an address on it. Reinstall Leeway Guard.`;
 export const staleMessage = (status) => `Guard's sanctions list (${status.list}, dated ${status.list_date}) is ${status.ageDays} days old: update Leeway Guard to screen against the current list.`;
@@ -102,23 +121,29 @@ const RANK = { SAFE_TO_SIGN: 0, UNSUPPORTED: 0, REVIEW: 1, ERROR: 1, WILL_REVERT
  * malicious ones) and a summary (a sanctions hit names the OFAC list; otherwise the malicious source and its date); a
  * stale OFAC list → an information line (the verdict is unchanged); a list that failed its load check → at least
  * REVIEW with a high line saying so. `sanctioned` lists the OFAC hits and `malicious` the malicious-list hits.
- * Returns the result itself when there is nothing to say.
+ * `self`: the account the request is for (a hit on it is worded as "your account"). Returns the result itself when
+ * there is nothing to say.
  */
-export function withScreening(result, hits, status = listStatus()) {
+export function withScreening(result, hits, status = listStatus(), self = null) {
   const broken = (status.lists || []).filter((l) => l.ok === false);
   if (!hits?.length && !status.stale && !broken.length) return result;
   const warnings = [...(result.warnings || [])];
   let verdict = result.verdict, summary = result.summary;
   const ofac = (hits || []).filter((h) => h?.kind !== 'malicious'), flagged = (hits || []).filter((h) => h?.kind === 'malicious');
   if (hits?.length) {
-    warnings.unshift(...[...ofac, ...flagged].map((h) => ({ severity: 'high', message: sanctionsMessage(h, status) })));
+    warnings.unshift(...[...ofac, ...flagged].map((h) => ({ severity: 'high', message: sanctionsMessage(h, status, self) })));
     verdict = 'DO_NOT_SIGN';
-    summary = ofac.length ? `This request names a sanctioned address (${status.list}). Do not sign.` : `This request names an address flagged as malicious (${flagged[0].list}, ${flagged[0].list_date}). Do not sign.`;
+    const onlySelf = [...ofac, ...flagged].every((h) => isSelf(h, self));
+    summary = onlySelf
+      ? `Your account is on ${ofac.length ? `the ${status.list} list` : `a list of addresses flagged as malicious (${sourceLabel(flagged[0])})`}. Do not sign.`
+      : ofac.some((h) => !isSelf(h, self)) ? `This request names a sanctioned address (${status.list}). Do not sign.`
+        : `This request names an address flagged as malicious (${sourceLabel(flagged.find((h) => !isSelf(h, self)))}). Do not sign.`;
   }
   if (broken.length) {
     warnings.splice(hits?.length ?? 0, 0, ...broken.map((l) => ({ severity: 'high', message: brokenListMessage(l) }))); // after the hit lines
     if (!(RANK[verdict] >= RANK.REVIEW)) { verdict = 'REVIEW'; summary = 'A screening list Guard ships failed its integrity check, so this request was not fully screened. Review carefully.'; }
   }
   if (status.stale) warnings.push({ severity: 'info', message: staleMessage(status) });
-  return { ...result, verdict, warnings, ...(summary && { summary }), ...(ofac.length && { sanctioned: ofac.map((h) => h.address) }), ...(flagged.length && { malicious: flagged.map((h) => h.address) }) };
+  // a failed simulation raised to Review or Do not sign is still a card without a simulation
+  return { ...result, verdict, warnings, ...(summary && { summary }), ...(result.verdict === 'ERROR' && verdict !== 'ERROR' && { simulated: false }), ...(ofac.length && { sanctioned: ofac.map((h) => h.address) }), ...(flagged.length && { malicious: flagged.map((h) => h.address) }) };
 }

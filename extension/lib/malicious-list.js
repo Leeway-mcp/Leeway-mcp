@@ -5,7 +5,8 @@ export const MALICIOUS_PIN = {
  "list_date": "2026-12-16",
  "count": 703,
  "addresses_sha256": "612ec8fa689708de2b53c830f1bf1e0c302a1a9f9d444215f66063d95a8bcdc2",
- "entries_sha256": "5ecee82c7c9c3ee28489edc25899e5cd6d069c3f8791bdbbb353c8d8c3856ab4"
+ "entries_sha256": "5ecee82c7c9c3ee28489edc25899e5cd6d069c3f8791bdbbb353c8d8c3856ab4",
+ "sources_sha256": "bc5f62bc65e7fd104f428cb588c18713f02b8e1bc0409a9096b8ffa9f9a57dc0"
 };
 export const MALICIOUS = {
  "format": "leeway-malicious/v1",
@@ -14,6 +15,7 @@ export const MALICIOUS = {
  "count": 703,
  "addresses_sha256": "612ec8fa689708de2b53c830f1bf1e0c302a1a9f9d444215f66063d95a8bcdc2",
  "entries_sha256": "5ecee82c7c9c3ee28489edc25899e5cd6d069c3f8791bdbbb353c8d8c3856ab4",
+ "sources_sha256": "bc5f62bc65e7fd104f428cb588c18713f02b8e1bc0409a9096b8ffa9f9a57dc0",
  "sources": [
   {
    "id": "fbi-ic3-i-022625",
@@ -28,6 +30,7 @@ export const MALICIOUS = {
    "id": "mew-darklist",
    "name": "MyEtherWallet darklist",
    "published": "2020-11-17",
+   "reports": "2017–2020",
    "url": "https://github.com/MyEtherWallet/ethereum-lists/blob/8f86cba9b58db79608ece8fa784775b3c41e2e26/src/addresses/addresses-darklist.json",
    "description": "Addresses MyEtherWallet marks for a warning: phishing, scam and stolen-funds reports, 2017-2020 (MyEtherWallet says it may occasionally get one wrong; last changed upstream on the published date)",
    "license": "MIT",

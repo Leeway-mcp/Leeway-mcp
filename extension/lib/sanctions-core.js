@@ -19,6 +19,14 @@ const lc = (s) => String(s ?? '').toLowerCase();
 export const sanctionsReason = (h) => (h.kind === 'malicious'
   ? `counterparty is flagged as malicious (${h.list}, ${h.list_date}): ${h.address} is on the bundled malicious-address list; deny: no approval, grant, session or mandate covers it`
   : `sanctioned address (${h.list}, list dated ${h.list_date}): ${h.address} is on the list; hard deny: no approval, grant, session or mandate covers it`);
+/**
+ * The text the malicious-address list's `sources_sha256` is the SHA-256 of: one JSON line per source with what a hit
+ * shows or relies on (id, name, published, reports, url, license, license_text), sorted. Both sides hash it (the server
+ * with node:crypto, Leeway Guard with lib/lists.js), so a renamed, re-dated or swapped source fails the pin.
+ */
+export const sourcesCanonical = (sources) => (Array.isArray(sources) ? sources : [])
+  .map((x) => JSON.stringify([x?.id ?? null, x?.name ?? null, x?.published ?? null, x?.reports ?? null, x?.url ?? null, x?.license ?? null, x?.license_text ?? null]))
+  .sort().join('\n');
 /** Why everything is refused while the list cannot be used (the first error, up to 400 characters: a pin mismatch names a path and two hashes). */
 export const brokenReason = (s) => `recipient screening is on but its list cannot be used (${(s.errors?.[0] ?? 'unknown error').slice(0, 400)}): every spend is refused until the list is fixed or refreshed (fail closed)`;
 /** The structured record of the hits a refusal carries (ledger `sanctioned`, radar): [{address, list, list_date, kind?}]. */
@@ -155,7 +163,9 @@ function payloadHits(v, s, hits, depth = 0) {
   if (typeof v === 'string') {
     // a 0x address, or one without 0x, anywhere in the string, at any byte offset and either nibble alignment
     for (const m of lc(v).matchAll(/[0-9a-f]{40,}/g)) { for (const a of namedIn(m[0], s)) hits.add(a); for (const a of namedIn(m[0].slice(1), s)) hits.add(a); }
-    if (/^\d{1,78}$/.test(v)) lowBits(BigInt(v), s, hits);
+    // a uint written as a number: decimal, or hex of any length (a wallet accepts "0x…" for uint fields, and an address
+    // whose first nibbles are 0 is shorter than 40 hex characters then)
+    if (/^\d{1,78}$/.test(v) || /^0[xX][0-9a-fA-F]{1,64}$/.test(v)) lowBits(BigInt(v), s, hits);
     return;
   }
   if (typeof v === 'bigint') { lowBits(v, s, hits); return; }
@@ -170,7 +180,7 @@ function lowBits(n, s, hits) {
 }
 /**
  * Listed addresses anywhere in a typed-data payload or message: any string that is or holds one (with or without 0x,
- * at any offset), and any uint field whose low 160 bits are one (decimal strings, numbers, bigints).
+ * at any offset), and any uint field whose low 160 bits are one (decimal or 0x hex strings of any length, numbers, bigints).
  * @returns {{reason: string, sanctioned: object[]}|null}
  */
 export function screenPayloadDetail(payload, s) {

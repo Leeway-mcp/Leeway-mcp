@@ -145,7 +145,8 @@ r = await tx7702([{ address: METAMASK, chainId: '0x2105', nonce: '0x0' }, { addr
 check('tx: one known and one unknown delegate → Do not sign', r.verdict === 'DO_NOT_SIGN', r.verdict);
 r = await tx7702([{ address: LISTED, chainId: '0x2105', nonce: '0x0' }]);
 check('tx: a sanctioned delegate → Do not sign with the sanctions warning first', r.verdict === 'DO_NOT_SIGN' && /^Sanctioned address/.test(r.warnings[0].message) && r.sanctioned?.includes(LISTED), r.warnings?.[0]?.message);
-await send({ type: 'decision', decision: 'continue', counterparties: [METAMASK.slice(0, 6) + '9'.repeat(32) + METAMASK.slice(-4)] });
+// an address you used before, as if remembered on an earlier Continue (a decision message cannot name addresses: lib/sender.js, test/lists.test.mjs)
+store.recipients = [{ address: (METAMASK.slice(0, 6) + '9'.repeat(32) + METAMASK.slice(-4)).toLowerCase(), lastUsed: Date.now(), count: 1 }];
 r = await tx7702([{ address: METAMASK, chainId: '0x2105', nonce: '0x0' }]);
 check('tx: a delegate that looks like an address you used before → Do not sign (look-alike), even a known implementation', r.verdict === 'DO_NOT_SIGN' && /Look-alike address/.test(r.warnings[0].message), `${r.verdict} · ${r.warnings?.[0]?.message}`);
 await new Promise((res) => onMessage({ type: 'forget-recipients' }, { id: 'guard-test', url: 'chrome-extension://guard-test/popup.html' }, res)); // from the popup (lib/sender.js)
