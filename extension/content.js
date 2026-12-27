@@ -87,7 +87,8 @@
       return answer(id, 'continue');
     }
     const decision = await ui.show(result);
-    api.runtime.sendMessage({ type: 'decision', decision, verdict: result.verdict, counterparties: result.counterparties }).catch(() => {});
+    // only the id the background gave this request: it keeps what the request named and acts on that alone
+    if (result.request_id) api.runtime.sendMessage({ type: 'decision', decision, request_id: result.request_id }).catch(() => {});
     answer(id, decision);
   }
 
@@ -273,7 +274,12 @@
     }
     if (r.message) rows.push(h('div', { class: 'row msg' }, h('pre', null, r.message)));
     for (const d of r.details || []) rows.push(h('div', { class: 'row det' }, h('code', null, d)));
-    if (!rows.length && r.kind === 'tx' && r.verdict !== 'ERROR') rows.push(h('div', { class: 'row det' }, h('span', null, 'No assets leave or enter your wallet')));
+    // "no assets move" only when a complete, traced simulation showed none; a card without one (simulated: false, set by
+    // the worker) says the asset changes are unknown
+    if (!rows.length && r.kind === 'tx' && r.verdict !== 'ERROR') {
+      const unknown = r.simulated === false || r.traced === false;
+      rows.push(h('div', { class: 'row det' }, h('span', null, unknown ? 'Asset changes unknown: Guard could not fully simulate this request' : 'No assets leave or enter your wallet')));
+    }
     return rows.length ? h('div', { class: 'rows' }, rows) : null;
   }
 

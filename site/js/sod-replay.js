@@ -113,7 +113,10 @@ export async function bootGuard(load = () => import('./guard/background.js')) {
     if (recipients.length) store.recipients = recipients.map((address, i) => ({ address: lc(address), lastUsed: Date.now() - (i + 1) * 86_400_000, count: 3 }));
     tape = t || {};
     // globalThis.fetch = replayFetch(...) for this analysis only (another copy of background.js may have been booted since)
-    return withReplay(() => tape, () => new Promise((res) => stub.onMessage({ type: 'analyze', payload }, {}, res)));
+    // the verdict only: Guard also hands back a fresh random request id for the card's decision, which a replay never sends
+    const r = await withReplay(() => tape, () => new Promise((res) => stub.onMessage({ type: 'analyze', payload }, {}, res)));
+    if (r && typeof r === 'object') delete r.request_id;
+    return r;
   };
   return { analyze: (built) => (queue = queue.then(() => run(built), () => run(built))) };
 }

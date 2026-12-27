@@ -118,11 +118,13 @@ export function makeTab({ order = 'content-first', lateMs = 150, ports = true, v
   vm.createContext(main);
   // the extension world (content.js) with a stub background
   const sent = [];
+  let ids = 0;
   const runtime = {
     async sendMessage(msg) {
       sent.push(msg);
       if (msg.type === 'state') return typeof state === 'function' ? state() : state;
-      if (msg.type === 'analyze') return verdict ? verdict(msg.payload) : { verdict: 'SAFE_TO_SIGN', kind: msg.payload.kind, method: msg.payload.method };
+      // like background.js: every checked request gets an id that its decision message carries back
+      if (msg.type === 'analyze') return { request_id: (++ids).toString(16).padStart(32, '0'), ...(await (verdict ? verdict(msg.payload) : { verdict: 'SAFE_TO_SIGN', kind: msg.payload.kind, method: msg.payload.method })) };
       if (msg.type === 'badge' && badge) return badge(msg.slug);
       return {};
     },

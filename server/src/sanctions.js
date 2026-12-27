@@ -67,7 +67,8 @@ export const MALICIOUS_FILE = fileURLToPath(new URL('./malicious-addresses.json'
 export const MALICIOUS_FORMAT = 'leeway-malicious/v1';
 /**
  * What the bundled malicious-address list must say about itself: its snapshot date, address count, the digest of its
- * addresses and of its address-to-source pairs. Rewritten by scripts/build-malicious-list.mjs together with the file; a
+ * addresses, of its address-to-source pairs and of its sources (names, dates, URLs, licences: sanctions-core.js
+ * sourcesCanonical). Rewritten by scripts/build-malicious-list.mjs together with the file; a
  * file that says anything else was edited, truncated or replaced, and screening fails closed.
  */
 export const MALICIOUS_PIN = {
@@ -75,6 +76,7 @@ export const MALICIOUS_PIN = {
   count: 703,
   addresses_sha256: '612ec8fa689708de2b53c830f1bf1e0c302a1a9f9d444215f66063d95a8bcdc2',
   entries_sha256: '5ecee82c7c9c3ee28489edc25899e5cd6d069c3f8791bdbbb353c8d8c3856ab4',
+  sources_sha256: 'f0c35fc38b4e5cc2a0361c1dcafbc4b169fa011911590d3f97edbc25d4905e9d',
 };
 const MAX_BYTES = 8 * 1024 * 1024;
 const ADDR = /^0x[0-9a-f]{40}$/;
@@ -139,9 +141,10 @@ export function parseList(text, file = 'list', { now = Date.now(), required = fa
 
 /**
  * Parses and checks the bundled malicious-address list: { format: "leeway-malicious/v1", list, list_date, count,
- * addresses_sha256, entries_sha256, sources: [{id, name, published, url, license, …}], addresses: {<source id>: ["0x…"]} }.
- * Every address belongs to exactly one source; count and both digests are required and must match; `pin` (MALICIOUS_PIN):
- * list_date, count and both digests must equal it. Each entry carries kind 'malicious', its source's name and date.
+ * addresses_sha256, entries_sha256, sources_sha256, sources: [{id, name, published, reports?, url, license, license_text?, …}],
+ * addresses: {<source id>: ["0x…"]} }. Every address belongs to exactly one source; count and the three digests are
+ * required and must match (sources_sha256 covers each source's name, description, dates, URL and licence text); `pin`
+ * (MALICIOUS_PIN): list_date, count and the three digests must equal it. Each entry carries kind 'malicious', its source's name and date.
  * @returns {{list: object|null, errors: string[]}}
  */
 export function parseMaliciousList(text, file = 'list', { now = Date.now(), pin = null } = {}) {
@@ -165,9 +168,10 @@ export function parseMaliciousList(text, file = 'list', { now = Date.now(), pin 
     if (!dateOk(x?.published)) errors.push(`sources[${i}].published must be a date as YYYY-MM-DD`);
     if (typeof x?.url !== 'string' || !/^https:\/\/[^\s]+$/.test(x.url)) errors.push(`sources[${i}].url must be an https URL`);
     if (typeof x?.license !== 'string' || !x.license.trim()) errors.push(`sources[${i}].license must say under what terms the addresses are used`);
-    sources.set(id, { id, name: sn, published: String(x?.published ?? ''), url: x?.url ?? null, license: String(x?.license ?? '').slice(0, 200) });
+    if (x?.reports != null && !/^\d{4}(–\d{4})?$/.test(String(x.reports))) errors.push(`sources[${i}].reports must be a year or a range of years (e.g. 2017–2020)`);
+    sources.set(id, { id, name: sn, published: String(x?.published ?? ''), ...(x?.reports != null && { reports: String(x.reports) }), url: x?.url ?? null, license: String(x?.license ?? '').slice(0, 200) });
   }
-  for (const k of ['count', 'addresses_sha256', 'entries_sha256']) if (d[k] == null) errors.push(`"${k}" is missing (the bundled list must carry it)`);
+  for (const k of ['count', 'addresses_sha256', 'entries_sha256', 'sources_sha256']) if (d[k] == null) errors.push(`"${k}" is missing (the bundled list must carry it)`);
   if (!d.addresses || typeof d.addresses !== 'object' || Array.isArray(d.addresses)) return fail('"addresses" must map each source id to its addresses');
   const entries = new Map(), pairs = [];
   for (const [id, xs] of Object.entries(d.addresses)) {
@@ -187,12 +191,14 @@ export function parseMaliciousList(text, file = 'list', { now = Date.now(), pin 
   if (d.addresses_sha256 != null && d.addresses_sha256 !== addressesDigest([...entries.keys()])) errors.push('"addresses_sha256" does not match the addresses (the file was edited or truncated)');
   const entriesSha = createHash('sha256').update(pairs.sort().join('\n')).digest('hex');
   if (d.entries_sha256 != null && d.entries_sha256 !== entriesSha) errors.push('"entries_sha256" does not match the addresses and their sources (the file was edited)');
-  if (pin) for (const k of ['list_date', 'count', 'addresses_sha256', 'entries_sha256']) if (d[k] !== pin[k]) errors.push(`"${k}" is ${JSON.stringify(d[k] ?? null)}, the pinned bundled list has ${JSON.stringify(pin[k])} (the file was edited or replaced: reinstall the package)`);
+  const sourcesSha = createHash('sha256').update(core.sourcesCanonical(d.sources)).digest('hex');
+  if (d.sources_sha256 != null && d.sources_sha256 !== sourcesSha) errors.push('"sources_sha256" does not match the sources (a source\'s name, description, date, URL or licence was edited)');
+  if (pin) for (const k of ['list_date', 'count', 'addresses_sha256', 'entries_sha256', 'sources_sha256']) if (d[k] !== pin[k]) errors.push(`"${k}" is ${JSON.stringify(d[k] ?? null)}, the pinned bundled list has ${JSON.stringify(pin[k])} (the file was edited or replaced: reinstall the package)`);
   if (errors.length) return { list: null, errors: errors.map((e) => `${file}: ${e}`) };
   const counts = {};
   for (const e of entries.values()) counts[e.source] = (counts[e.source] ?? 0) + 1;
   return {
-    list: { list: name, list_date: String(d.list_date), count: entries.size, addresses_sha256: d.addresses_sha256, entries_sha256: entriesSha, sources: [...sources.values()].map((x) => ({ ...x, count: counts[x.id] ?? 0 })), entries },
+    list: { list: name, list_date: String(d.list_date), count: entries.size, addresses_sha256: d.addresses_sha256, entries_sha256: entriesSha, sources_sha256: sourcesSha, sources: [...sources.values()].map((x) => ({ ...x, count: counts[x.id] ?? 0 })), entries },
     errors: [],
   };
 }
