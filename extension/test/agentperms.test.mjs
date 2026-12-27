@@ -219,7 +219,7 @@ check('N5: domain.chainId "8453n" → a card (not an error), the chain id named 
 
 /* ---------- 1c. the review's round 2 SpendPermission repros (R2-S1), with the balance and the RPC varied ---------- */
 const M1 = '1000000000000'; // 1,000,000 USDC
-check('R2: the absolute limits are one named constant ($10,000 a period, $50,000 over the horizon)', SP_USD_LIMITS.plainWalletPerPeriod === 10_000 && SP_USD_LIMITS.plainWalletHorizon === 50_000 && Object.isFrozen(SP_USD_LIMITS));
+check('R2/R3: the absolute limits are one named constant ($10,000 a period, $50,000 over the horizon, a $500 floor for the balance rule)', SP_USD_LIMITS.plainWalletPerPeriod === 10_000 && SP_USD_LIMITS.plainWalletHorizon === 50_000 && SP_USD_LIMITS.balanceRuleFloor === 500 && Object.isFrozen(SP_USD_LIMITS));
 // (a) a zero or unreadable balance never relaxes the verdict
 for (const [name, bal] of [['1 USDC', 1_000_000n], ['0', 0n], ['unreadable', 'fail']]) {
   setBal(USDC, bal);
@@ -237,7 +237,7 @@ r = await sign(raw({ spender: APP, allowance: M1, end: U48.toString() }));
 check('R2 a: 1M USDC a day to a contract, balance 1 USDC → Do not sign (one period empties the account)', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /at least the account's whole balance \(1 USDC\) in one period, whoever the spender is/), show(r));
 setBal(USDC, 0n);
 r = await sign(raw({ spender: APP, allowance: M1, end: U48.toString() }));
-check('R2 a: … the same to a contract, balance 0 → never Looks safe, "balance is 0" said (contract spenders: only the supply and balance rules)', r.verdict !== 'SAFE_TO_SIGN' && has(r, 'medium', /^the account's balance is 0 USDC/), show(r));
+check('R3: … the same to a contract, balance 0 → Do not sign (the USD limits apply to every spender), "balance is 0" said', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^0x3333…3333 is a contract, and it could take 1000000 USDC in a single period: \$10,000 or more, without asking you again/) && has(r, 'medium', /^the account's balance is 0 USDC/), show(r));
 // (b) one horizon for every permission: "no end" never reads better than an end
 setBal(USDC, 1000n * 10n ** 6n);
 const pair = async (o) => [await sign(raw({ ...o, end: U48.toString() })), await sign(raw({ ...o, end: START + 5 * 365 * DAY }))];
@@ -261,7 +261,20 @@ r = await sign(leeway());
 check('R2 c: … at balance 200 the 350 USDC total is a line ("more than the account\'s balance"), not Do not sign', r.verdict === 'REVIEW' && has(r, 'medium', /^it adds up to more than the account's balance \(200 USDC\)$/), show(r));
 setBal(USDC, 49n * 10n ** 6n);
 r = await sign(leeway());
-check('R2 c: Leeway\'s flow with a balance below one day\'s allowance (49 USDC) → Do not sign: one period empties the account (the rule as decided)', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /at least the account's whole balance \(49 USDC\) in one period/), show(r));
+check('R3: Leeway\'s flow with a balance below one day\'s allowance (49 USDC) → Review carefully (below the $500 floor), with "one period can take the whole balance"', r.verdict === 'REVIEW' && has(r, 'medium', /^one period can take the whole balance \(49 USDC\): 50 USDC per day is at least everything in this account now$/), show(r));
+setBal(USDC, 500n * 10n ** 6n);
+r = await sign(raw({ spender: APP, allowance: '600000000' }));
+check('R3: 600 USDC a day to a contract, balance 500 → Do not sign (one period empties the account, at or above the $500 floor)', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /at least the account's whole balance \(500 USDC\) in one period/), show(r));
+setBal(USDC, 400n * 10n ** 6n);
+r = await sign(raw({ spender: APP, allowance: '499000000' }));
+check('R3: 499 USDC a day to a contract, balance 400 → Review carefully (below the floor), the strong line', r.verdict === 'REVIEW' && has(r, 'medium', /^one period can take the whole balance \(400 USDC\)/), show(r));
+setBal(FOO, 1n);
+r = await sign(raw({ token: FOO, spender: APP }));
+check('R3: an unknown token, balance 1 base unit, one period above it → Do not sign (no floor for tokens Guard cannot price)', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /at least the account's whole balance \(1 base units of unverified token 0x7777…7777\) in one period/), show(r));
+delete BAL[FOO];
+setBal(WETH, 5n * 10n ** 15n);
+r = await sign(raw({ token: WETH, spender: APP, allowance: (10n ** 16n).toString() }));
+check('R3: WETH (known, not priced) 0.01 a day, balance 0.005 → Do not sign (no floor)', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /at least the account's whole balance \(0\.005 WETH\) in one period/), show(r));
 // the absolute limits, pinned stablecoin, plain wallet, a balance that would not trigger anything
 setBal(USDC, 10n ** 6n * 10n ** 6n);
 r = await sign(raw({ allowance: '10000000000', period: 30 * DAY, end: START + 60 * DAY }));
@@ -269,7 +282,9 @@ check('R2: 10000 USDC per 30 days to a plain wallet → Do not sign (one period 
 r = await sign(raw({ allowance: '3000000000', period: 30 * DAY, end: U48.toString() }));
 check('R2: 3000 USDC per 30 days, no end, plain wallet (39000 USDC in the first year) → Review carefully', r.verdict === 'REVIEW', show(r));
 r = await sign(raw({ spender: APP, allowance: '20000000000' }));
-check('R2: 20000 USDC a day to a contract, balance 1M → Review carefully (the absolute limits are for plain wallets)', r.verdict === 'REVIEW', show(r));
+check('R3: 20000 USDC a day to a contract, balance 1M → Do not sign (the absolute limits apply to every spender)', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^0x3333…3333 is a contract, and it could take 20000 USDC in a single period/), show(r));
+r = await sign(raw({ spender: APP, allowance: '200000000', end: U48.toString() }));
+check('R3: 200 USDC a day to a contract, no end (73200 USDC in the first year) → Do not sign at the $50,000 horizon limit', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /could take 73200 USDC in total within its first year: \$50,000 or more, without asking you again/), show(r));
 // expired or refused permissions limit nothing
 setBal(USDC, 1000n * 10n ** 6n);
 r = await sign(raw({ allowance: U160.toString(), start: START - 30 * DAY, end: START - DAY }));

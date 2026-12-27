@@ -25,11 +25,16 @@ const UNLIMITED = 2n ** 159n; // as Permit2 grants: at or above this an allowanc
 const LONG_DAYS = 30; // as permits: longer than this is a line of its own
 const HORIZON = 365n * 86_400n; // every permission is added up over min(its end, one year from now or its start)
 /**
- * Absolute limits for a spend permission in a pinned stablecoin (1 unit = $1) to a plain wallet, an EIP-7702 account or
- * a spender of unknown kind: Do not sign at or above them, whatever the balance reads (a balance of 0 or one Guard
- * could not read never relaxes the verdict). Defaults chosen for the coordinator's WP-2 round 2; the owner may tune them.
+ * Absolute limits for a spend permission in a pinned stablecoin (1 unit = $1), for any spender. Defaults set by the
+ * coordinator in WP-2 review round 2; the owner may tune them.
+ *   - plainWalletPerPeriod / plainWalletHorizon: Do not sign at or above them (one period's allowance, or the total over
+ *     the horizon), whatever the balance reads: a balance of 0 or one Guard could not read never relaxes the verdict.
+ *     (The names are kept from round 2; since round 3 they apply to every spender, contracts included.)
+ *   - balanceRuleFloor: "one period can empty the balance" is Do not sign only when that period's allowance (one day's,
+ *     for shorter periods) is at least this much; below it, a medium line. So Leeway's own 50 USDC a day flow is Review at
+ *     any balance. Tokens Guard cannot price keep the balance rule with no floor.
  */
-export const SP_USD_LIMITS = Object.freeze({ plainWalletPerPeriod: 10_000, plainWalletHorizon: 50_000 });
+export const SP_USD_LIMITS = Object.freeze({ plainWalletPerPeriod: 10_000, plainWalletHorizon: 50_000, balanceRuleFloor: 500 });
 const word = (hex) => (typeof hex === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(hex) ? BigInt(hex) : null);
 
 /* ---------------- the x402 upto proxy ---------------- */
@@ -217,14 +222,16 @@ export async function analyzeSpendPermission(ctx, { chainId, from, typed, chain:
   // what can go at once: one period's allowance, or one day's when periods are shorter than a day
   const burst = p.allowance != null && p.period ? (p.period < BigInt(DAY) ? (p.allowance * BigInt(DAY)) / p.period : p.allowance) : null;
   const burstSpan = p.period != null && p.period < BigInt(DAY) ? 'one day' : 'one period';
+  // one period (one day, for shorter periods) could take the whole balance read, when it is above 0
+  const empties = !dead && balance != null && balance > 0n && burst != null && burst >= balance;
   const days = !noEnd && p.end != null ? Number(p.end - (p.start != null && p.start > NOW ? p.start : NOW)) / DAY : null;
   const why = dead ? null
     : p.allowance == null ? null
       : p.allowance >= UNLIMITED ? 'unlimited'
         : supply != null && supply > 0n && p.allowance > supply ? 'supply'
-          : balance != null && balance > 0n && burst != null && burst >= balance ? 'burst'
-            : plain && pin && p.allowance >= units(SP_USD_LIMITS.plainWalletPerPeriod) ? 'usd-period'
-              : plain && pin && total && total.value >= units(SP_USD_LIMITS.plainWalletHorizon) ? 'usd-total'
+          : empties && (!pin || burst >= units(SP_USD_LIMITS.balanceRuleFloor)) ? 'burst'
+            : pin && p.allowance >= units(SP_USD_LIMITS.plainWalletPerPeriod) ? 'usd-period'
+              : pin && total && total.value >= units(SP_USD_LIMITS.plainWalletHorizon) ? 'usd-total'
                 : plain && !known && (balance == null || balance === 0n) ? 'unknown-token' : null;
   const unlimited = why === 'unlimited';
   const how = p.period ? per(p.period) : 'per period';
@@ -243,8 +250,10 @@ export async function analyzeSpendPermission(ctx, { chainId, from, typed, chain:
   } else if (why === 'usd-period' || why === 'usd-total') {
     const amount = why === 'usd-period' ? `${fmt(p.allowance)} ${symbol} in a single period` : `${fmt(total.value)} ${symbol} in total${total.capped ? ' within its first year' : ''}`;
     const limit = why === 'usd-period' ? SP_USD_LIMITS.plainWalletPerPeriod : SP_USD_LIMITS.plainWalletHorizon;
-    warn('high', `${who} is ${kindText}, and it could take ${amount}: $${limit.toLocaleString('en-US')} or more to a single key. Whoever holds that key could take it without asking you again`);
-    highSummary = `An agent spend permission to ${kindText}: ${who} could take ${amount}.`;
+    warn('high', plain
+      ? `${who} is ${kindText}, and it could take ${amount}: $${limit.toLocaleString('en-US')} or more to a single key. Whoever holds that key could take it without asking you again`
+      : `${who} is a contract, and it could take ${amount}: $${limit.toLocaleString('en-US')} or more, without asking you again. Guard cannot tell who controls that contract`);
+    highSummary = `An agent spend permission to ${plain ? kindText : 'a contract'}: ${who} could take ${amount}.`;
   } else if (why === 'unknown-token') {
     warn('high', `${who} is ${kindText}, ${symbol} is a token Guard does not know, and ${balance === 0n ? "the account's balance is 0" : 'Guard could not read the balance'}, so nothing bounds what it is worth: whoever holds that key could take up to ${totalText || what}`);
     highSummary = `An agent spend permission to ${kindText}, in a token Guard does not know: you cannot check what it could take.`;
@@ -257,6 +266,7 @@ export async function analyzeSpendPermission(ctx, { chainId, from, typed, chain:
       ...(unread.includes('balance') ? ["Guard could not read the account's balance, so nothing here is compared with it"] : []),
     ].join('; ')}`);
   }
+  if (empties && why !== 'burst') warn('medium', `one period can take the whole balance (${balanceText}): ${burstSpan === 'one day' ? `${fmt(burst)} ${symbol} a day` : `${fmt(p.allowance)} ${symbol} ${how}`} is at least everything in this account now`);
   if (balance === 0n && why !== 'unknown-token') warn('medium', `the account's balance is 0 ${symbol}: that does not make this permission any safer, it can spend whatever arrives later`);
   if (!why && !dead && balance != null && balance > 0n && total && total.value >= balance) warn('medium', `it adds up to more than the account's balance (${balanceText})${total.capped ? ' within its first year' : ''}`);
   if (!why && !dead && (kind === 'wallet' || kind === 'delegated')) warn('info', `the spender ${who} is ${kind === 'wallet' ? "a plain wallet (an agent's key, for example)" : 'an EIP-7702 delegated account (its own key still signs)'}: whoever holds that key can spend within these limits`);
