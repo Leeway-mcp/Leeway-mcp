@@ -13,8 +13,9 @@
 // Observations (method 2.1.0), carried over from the previous index so they outlive the 60-day history:
 //   first_seen_at / last_seen_at  first and last probe that read the endpoint's payment requirements (a readable 402)
 //   prices            per (scheme, network, asset): the lowest and highest advertised amount observed (atomic units)
-//   pay_to_seen       every (network, pay-to) the endpoint advertised under a scheme Leeway pays (exact, upto), with
-//                     first and last observation; never a burn or zero address (lib.mjs isBurnPayTo)
+//   pay_to_seen       every (scheme, network, asset, pay-to) the endpoint advertised under a scheme Leeway pays (exact,
+//                     upto), with first and last observation; never a burn or zero address (lib.mjs isBurnPayTo). Method
+//                     2.3.0: before it, entries had no scheme and no asset (see mergePayTo for how they carry over)
 //   pay_to_last_changed_at  the probe at which the advertised pay-to set last differed from the one before it (null:
 //                     no change observed; absent: no pay-to observed)
 //   tls               the latest probe's TLS protocol and leaf certificate (fingerprint, issuer, validity), when the
@@ -106,28 +107,37 @@ export function mergePrices(prev, accepts, at, max = DEFAULTS.observationsMax) {
 }
 
 /**
- * Every (network, pay-to) the endpoint advertised (method 2.1.0) under a scheme Leeway pays, with its first and last
- * observation. Never a burn or zero address, and never an option under another scheme: it says nothing about where a
- * paid option's money goes (x402 follow-up D2). `current`: the endpoint's latest options; an entry carried from the
- * previous index (it has no scheme) is dropped when they name its (network, pay-to) only under schemes Leeway does not
- * pay, which also cleans an index built before this rule.
+ * Every (scheme, network, asset, pay-to) the endpoint advertised under a scheme Leeway pays (method 2.3.0; 2.1.0 kept
+ * (network, pay-to) only), with its first and last observation. Never a burn or zero address, and never an option under
+ * another scheme: it says nothing about where a paid option's money goes (x402 follow-up D2). An option for another
+ * asset is its own entry: a pay-to observed for one token says nothing about a payment in another (red team D2 R5).
+ * `current`: the endpoint's latest options. An entry carried from an index built before 2.3.0 has no scheme and no
+ * asset: it becomes one entry per current option under a paid scheme that names its (network, pay-to), keeping its
+ * first observation; when no such option exists it is dropped (what it was observed for is not known), which also
+ * drops an older entry the current options name only under schemes Leeway does not pay.
  */
 export function mergePayTo(prev, accepts, at, max = DEFAULTS.observationsMax, current = []) {
   const m = new Map();
-  const key = (x) => `${netKey(x.network)}|${canonId(x.pay_to)}`;
-  const cur = (Array.isArray(current) ? current : []).filter((o) => o?.network && o?.pay_to);
-  const paidNow = new Set(cur.filter((o) => isPaidScheme(o.scheme)).map(key));
-  const unpaidOnly = new Set(cur.filter((o) => !isPaidScheme(o.scheme)).map(key).filter((k) => !paidNow.has(k)));
+  const typed = (x) => isPaidScheme(x?.scheme) && typeof x.asset === 'string' && x.asset !== '';
+  const key = (x) => `${x.scheme}|${netKey(x.network)}|${canonId(x.asset)}|${canonId(x.pay_to)}`;
+  const pair = (x) => `${netKey(x.network)}|${canonId(x.pay_to)}`;
+  const entry = (x, first, last) => ({ scheme: x.scheme, network: x.network, asset: canonId(x.asset), pay_to: canonId(x.pay_to), first_seen_at: first, last_seen_at: last });
+  const cur = (Array.isArray(current) ? current : []).filter((o) => o?.network && o?.pay_to && typed(o) && !isBurnPayTo(o.pay_to));
+  const add = (e) => {
+    const k = key(e), old = m.get(k);
+    if (!old) m.set(k, e);
+    else { old.first_seen_at = earlier(old.first_seen_at, e.first_seen_at); old.last_seen_at = later(old.last_seen_at, e.last_seen_at); }
+  };
   for (const x of Array.isArray(prev) ? prev : []) {
-    if (!x || !x.network || typeof x.pay_to !== 'string' || !x.pay_to || isBurnPayTo(x.pay_to) || unpaidOnly.has(key(x))) continue;
-    const e = { network: x.network, pay_to: canonId(x.pay_to), first_seen_at: isoOk(x.first_seen_at), last_seen_at: isoOk(x.last_seen_at) };
-    if (!m.has(key(e))) m.set(key(e), e);
+    if (!x || !x.network || typeof x.pay_to !== 'string' || !x.pay_to || isBurnPayTo(x.pay_to)) continue;
+    if (typed(x)) { if (!m.has(key(x))) m.set(key(x), entry(x, isoOk(x.first_seen_at), isoOk(x.last_seen_at))); continue; }
+    if (x.scheme != null || x.asset != null) continue; // a scheme Leeway does not pay, or a part that is not valid
+    // older than 2.3.0: typed from the current options that name it
+    for (const o of cur) if (pair(o) === pair(x)) add(entry(o, isoOk(x.first_seen_at), isoOk(x.last_seen_at)));
   }
   for (const o of at ? accepts ?? [] : []) {
-    if (!o?.network || !o?.pay_to || !isPaidScheme(o.scheme) || isBurnPayTo(o.pay_to)) continue;
-    const e = m.get(key(o));
-    if (!e) m.set(key(o), { network: o.network, pay_to: canonId(o.pay_to), first_seen_at: at, last_seen_at: at });
-    else { e.first_seen_at = earlier(e.first_seen_at, at); e.last_seen_at = later(e.last_seen_at, at); }
+    if (!o?.network || !o?.pay_to || !typed(o) || isBurnPayTo(o.pay_to)) continue;
+    add(entry(o, at, at));
   }
   return [...m.values()].sort((a, b) => String(b.last_seen_at).localeCompare(String(a.last_seen_at)) || key(a).localeCompare(key(b))).slice(0, max)
     .sort((a, b) => key(a).localeCompare(key(b)));
@@ -233,7 +243,7 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
       if (isNew) history.push({ at: r.at, up: r.up ? 1 : 0, s: r.http_status ?? null, ms: r.ms ?? null, p: sig.p, t: sig.t });
       if (isNew && r.readable_402) {
         const opts = normOptions(r.accepts);
-        prices = mergePrices(prices, opts, r.at); payToSeen = mergePayTo(payToSeen, opts, r.at);
+        prices = mergePrices(prices, opts, r.at); payToSeen = mergePayTo(payToSeen, opts, r.at, DEFAULTS.observationsMax, opts);
         firstSeen = earlier(firstSeen, r.at); lastSeen = later(lastSeen, r.at);
       }
       if (isNew && r.tls) tls = mergeTls(tls, r.tls, r.at);
@@ -329,7 +339,7 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
         first_seen_at: 'first probe that read the endpoint\'s payment requirements (a readable 402)',
         last_seen_at: 'latest probe that read the endpoint\'s payment requirements',
         prices: 'per scheme, network and asset: the lowest (min) and highest (max) amount advertised in any readable 402 the probes saw, in the asset\'s atomic units, with first and last observation; observed prices, not what a payment is charged',
-        pay_to_seen: 'every network and pay-to address the endpoint advertised in a readable 402 under a scheme Leeway pays (exact, upto), with first and last observation; never a burn or zero address (the zero address, the EVM precompiles, 0x…dEaD, the Solana system program and incinerator)',
+        pay_to_seen: 'method 2.3.0: every scheme, network, asset and pay-to address the endpoint advertised in a readable 402 under a scheme Leeway pays (exact, upto), with first and last observation; never a burn or zero address (the zero address, the EVM precompiles, 0x…dEaD and the listed vanity burns, the Solana system program and incinerator). A buyer compares a payment with the entries of its own scheme and asset only',
         pay_to_last_changed_at: 'the probe at which the advertised pay-to addresses last differed from the previous readable 402 (null: no change observed; absent: no pay-to observed)',
         statement: 'method 2.2.0: the merchant statement facts for the options this endpoint advertised, against /.well-known/leeway-merchant.json of its origin: status valid, mismatch, none, invalid or unavailable; statement_valid, pay_to_in_statement, price_within_statement (null: unknown). What the merchant signed, not that it is honest; not a certification',
         merchants: 'method 2.2.0: per origin, the latest statement check, the served document when valid (buyers verify it again), and the merchant key fingerprint with when it was first seen and last changed',

@@ -21,6 +21,7 @@ import { CHAINS, X402_USDC, pinSymbol } from './data.js';
 import { configErrors } from './config.js';
 import { x402LoopbackAllowed, isLoopbackName, isLoopbackIp, X402_LOOPBACK_HINT } from './outbound.js';
 import { burnPayToName, BURN_PAY_TO_HINT } from './x402index.js';
+import { neverAPayee } from './payees.js';
 
 const lc = (s) => String(s).toLowerCase();
 
@@ -263,6 +264,10 @@ export function checkChallenge(c, { now = Date.now() } = {}) {
   const pin = X402_USDC[chain];
   if (typeof req.currency !== 'string' || lc(req.currency) !== pin.address) return no(`request.currency ${shown(req.currency, 48)} is not Circle's native USDC on ${chain} (${pin.address}): refused`, { priceable });
   if (lc(req.recipient) === pin.address) return no('request.recipient is the USDC token contract itself: refused', { priceable });
+  // (1.12) never a payee on this chain (payees.js neverAPayee): an ArbOS precompile on arbitrum, Permit2, the x402 upto
+  // proxy, Circle's GatewayWallet, a pinned stablecoin contract on any chain. Burn addresses were refused above
+  const never = neverAPayee(chain, req.recipient);
+  if (never) return no(`request.recipient is ${never.what}: never a payee, refused (${never.hint})`, { priceable });
   // expires: required by Leeway (stricter than the spec's SHOULD, and than mppx, which sets none by default): an open-ended
   // challenge would let the merchant settle later than the owner saw; validBefore is capped at 300 s anyway
   if (p.expires == null) return no('challenge has no expires: Leeway signs no authorization against an open-ended challenge (stricter than the spec, which says SHOULD; mppx merchants set no expires by default and are refused in this preview)', { priceable });

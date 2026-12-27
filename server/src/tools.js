@@ -28,6 +28,7 @@ import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, prepareCard, register
 import { BUDGET_TOOLS, withBudgetCard } from './budgetcard.js';
 import { elicitSetting, ELICIT_TOOLS, maybeElicit, prepareElicit } from './elicit.js';
 import { x402IndexFacts, burnPayToName, BURN_PAY_TO_HINT } from './x402index.js';
+import { neverAPayee } from './payees.js';
 import { ledgerExportTool } from './ledgerexport.js';
 import { mppOn } from './mpp.js';
 import { x402PostOn, POST_BODY_MAX_BYTES, POST_CONTENT_TYPES } from './x402-post.js';
@@ -403,8 +404,12 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     const { policy_file: info, ...decision } = full;
     // x402_pay (and MPP) refuse a pay-to no one can spend from before any limit or rule (execute.js optionProblem, mpp.js
     // checkChallenge): the dry run gives that refusal, not the policy's answer, which stays in policy_decision
+    // (1.12) and the first party as the pay-to on `chain` (payees.js neverAPayee: an ArbOS precompile on arbitrum, Permit2,
+    // the x402 upto proxy, Circle's GatewayWallet, a pinned stablecoin contract); later parties may be a spender
     const burn = action === 'x402' ? parties.map(burnPayToName).find(Boolean) : null;
-    const refusal = burn ? `x402_pay refuses this payment before any limit or policy rule: the pay-to is ${burn} (${BURN_PAY_TO_HINT})` : null;
+    const never = action === 'x402' && !burn && parties.length ? neverAPayee(chain ?? null, parties[0]) : null;
+    const refusal = burn ? `x402_pay refuses this payment before any limit or policy rule: the pay-to is ${burn} (${BURN_PAY_TO_HINT})`
+      : never ? `x402_pay refuses this payment before any limit or policy rule: the pay-to is ${never.what}, never a payee (${never.hint})` : null;
     return {
       ...decision,
       ...(refusal && { decision: 'deny', reasons: [refusal], refused_before_policy: true, policy_decision: { decision: decision.decision, reasons: decision.reasons } }),

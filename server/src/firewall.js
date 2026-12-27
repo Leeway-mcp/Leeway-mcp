@@ -35,6 +35,7 @@ import crypto from 'node:crypto';
 import { parseTransaction, recoverTransactionAddress, keccak256, isAddress, getAddress } from 'viem';
 import { CHAINS } from './data.js';
 import { TOKENS } from './onchain.js';
+import { neverAPayee } from './payees.js';
 import { configErrors, numEnv } from './config.js';
 import { screenCallsDetail, screenPayloadDetail } from './sanctions.js';
 import { isHexBytes } from './hex.js';
@@ -605,6 +606,12 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         action = { type: 'signature', chain: actChain, ...(c.verifyingContract && { contract: c.verifyingContract }) };
       } else if (c.kind === 'transfer') {
         const t = c.transfer, dec = t.token && actChain ? STABLES.get(`${actChain}:${t.token}`) : undefined;
+        // (1.12) a TransferWithAuthorization (how an x402 client pays through the proxy) to an address that is never a
+        // payee (payees.js neverAPayee: a burn or zero address, an ArbOS precompile on Arbitrum or an Orbit chain,
+        // Permit2, the x402 upto proxy, Circle's GatewayWallet, a pinned stablecoin contract) is refused outright, as
+        // x402_pay refuses it. ReceiveWithAuthorization is not: there `to` is the contract that submits it
+        const never = c.primaryType === 'TransferWithAuthorization' && t.to ? neverAPayee(actChain, t.to) : null;
+        if (never) throw refuse(`EIP-3009 transfer authorization to ${never.what}: never a payee (${never.hint})`);
         if (t.to) { counterparty = t.to; parties.push(t.to); }
         if (t.from && t.from !== lc(from)) forced.push('the authorization moves funds of another account than the signer');
         if (dec != null && t.value != null) { valueUsd = Number(t.value) / 10 ** dec; pricedTransfer = true; }
