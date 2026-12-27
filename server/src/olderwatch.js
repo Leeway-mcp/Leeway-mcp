@@ -60,7 +60,11 @@ export function startOlderWatch({ log = () => {}, notify = null, baseline = null
     try { v = view(); st.views++; } catch { return null; } // looked at again on the next change or tick
     lastSig = sig;
     const runs = v?.runs ?? [];
-    if (!runs.length) { st.incident = null; return null; }
+    // the incident ends when none of the ranges it alerted or logged still waits (the owner acknowledged, reset or
+    // confirmed them): an acknowledgement changes no range, so this is first seen at the next change, and that change is
+    // a new incident
+    if (st.incident && !runs.some((r) => st.incident.froms.has(r.from))) st.incident = null;
+    if (!runs.length) return null;
     const fresh = runs.filter((r) => !(known.get(r.from) >= r.to));
     learn([...(v.allRuns ?? []), ...runs]);
     if (!fresh.length) return null;
@@ -68,8 +72,8 @@ export function startOlderWatch({ log = () => {}, notify = null, baseline = null
     const text = olderLiveWarning(v, fresh);
     log(`WARNING: ${text}`);
     try { recordOlderSeenLive(fresh, t); } catch { /* doctor names the ranges anyway */ }
-    if (st.incident && t - st.incident.at < INCIDENT_MS) { st.incident.more += fresh.length; return { fresh, sent: false }; }
-    st.incident = { at: t, more: 0 };
+    if (st.incident && t - st.incident.at < INCIDENT_MS) { for (const r of fresh) st.incident.froms.add(r.from); st.incident.more += fresh.length; return { fresh, sent: false }; }
+    st.incident = { at: t, more: 0, froms: new Set(fresh.map((r) => r.from)) };
     st.alerts++;
     if (notify) { try { Promise.resolve(notify(text, fresh)).catch(() => {}); } catch { /* a channel's own problem */ } }
     return { fresh, sent: true };

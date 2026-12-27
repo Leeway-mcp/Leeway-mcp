@@ -7,10 +7,11 @@
 //      read of this process raises the start's older-version warning once, logged and sent, with the new ranges named;
 //      an older_seen_live ledger entry records it; doctor marks it; every limit is still enforced;
 //   L4 more older decisions in the same incident are logged and recorded, not sent again;
-//   L5 after the owner acknowledges them (the incident ends), an older version (LEEWAY_TEST_OLDER_153, or simulated)
-//      deciding while nothing calls the server is seen by the timer and alerts again, once;
+//   L5 after the owner acknowledges them, the same running watch (no restart) ends the incident: an older version
+//      (LEEWAY_TEST_OLDER_153, or simulated) deciding within 24 hours of the first alert alerts again, once;
 //   L6 a rotation, a `ledger join`, a full re-read and a rewritten era file count the same ranges again: no alert;
-//   L8 a range the start warned about that grows while the server runs alerts (its new entries are new);
+//   L8 a range the start warned about that grows while nothing calls the server: the timer sees it and alerts (its new
+//      entries are new);
 //   L7 the real server (stdio, this tree's index.js) with a webhook: an older decision while it runs reaches the webhook
 //      as an owner_alert (event older_version_live) after the next tool call, and the log says it.
 // Offline; every process has its own scratch HOME, USERPROFILE, APPDATA, LOCALAPPDATA and TEMP; throwaway owner keys only.
@@ -184,11 +185,15 @@ let l3 = null;
   check('L3 the next read raises the alert at once (the timer is a minute)', seen && watch.state.checks <= 60, { alerts: alerts.length, checks: watch.state.checks });
   const a = alerts[0];
   check('L3 one alert: the start\'s older-version warning, naming the new range(s) seen while it ran', alerts.length === 1 && UNMARKED_RE.test(a?.t) && /Seen while this server was running: ledger entr/.test(a?.t) && /keeps enforcing every limit/.test(a?.t), a?.t?.slice(0, 400));
-  const covered = (a?.fresh ?? []).flatMap((r) => Array.from({ length: r.to - r.from + 1 }, (_, i) => r.from + i));
-  check('L3 the ranges named are the older version\'s entries', l3.seqs.every((s) => covered.includes(s)) && (a?.fresh ?? []).every((r) => r.from >= l3.seqs[0]), { fresh: a?.fresh, seqs: l3.seqs });
+  // the alert can come between two of the older version's entries (this process reads while it decides): the rest are
+  // logged in the same incident. Every older entry is in a waiting range, and every range the alert names is the older one's
+  watch.check(); await tick();
+  const waitingNow = O.evaluateOwnerState().olderRecord?.runs ?? [];
+  check('L3 the ranges named are the older version\'s entries', (a?.fresh ?? []).length > 0 && (a?.fresh ?? []).every((r) => l3.seqs.includes(r.from) && l3.seqs.includes(r.to)) && l3.seqs.every((s) => waitingNow.some((r) => r.from <= s && s <= r.to)), { fresh: a?.fresh, seqs: l3.seqs, waitingNow });
   check('L3 logged as a WARNING with the same text', logs.length >= 1 && logs[0] === `WARNING: ${a?.t}`, logs.map((l) => l.slice(0, 80)));
   const le = liveEntries();
-  check('L3 an older_seen_live ledger entry (marked) records the ranges', le.length === 1 && le[0].lw === 1 && le[0].runs.every((r) => (a?.fresh ?? []).some((f) => f.from === r.from)), le);
+  const named = new Set(P.ledgerMarkState().live.map((x) => x.from));
+  check('L3 an older_seen_live ledger entry (marked) records the ranges', le.length >= 1 && le.every((e) => e.lw === 1) && le[0].runs.every((r) => (a?.fresh ?? []).some((f) => f.from === r.from)) && (a?.fresh ?? []).every((r) => named.has(r.from)), le);
   const lim = enforcing();
   check('L3 still enforcing every limit (an off-list payee, a payment over the per-transaction limit: not allowed; the limits unchanged)', JSON.stringify(lim) === JSON.stringify(limits0), { lim, limits0 });
   const d = cli(H.env, 'doctor').stdout;
@@ -204,7 +209,9 @@ let l3 = null;
   P.agentBudget();
   await waitFor(() => logs.length > before, 2000);
   check('L4 more older decisions in the same incident: logged, not sent again', !r.childError && logs.length > before && alerts.length === 1, { logs: logs.length, before, alerts: alerts.length, r });
-  check('L4 ... and recorded for doctor (a second older_seen_live entry)', liveEntries().length === 2, liveEntries().map((e) => e.runs));
+  const named = new Set(P.ledgerMarkState().live.map((x) => x.from));
+  const waiting = O.evaluateOwnerState().olderRecord?.runs ?? [];
+  check('L4 ... and recorded for doctor (every waiting range is named by an older_seen_live entry; a range that grew keeps its entry)', waiting.length > 0 && waiting.every((r) => named.has(r.from)) && r.seqs.every((q) => waiting.some((x) => x.from <= q && q <= x.to)), { waiting, live: [...named], entries: liveEntries().map((e) => e.runs) });
   const views = watch.state.views;
   for (let i = 0; i < 10; i++) { P.record({ valueUsd: 0.1, counterparty: LIST, memo: 'own after' }); P.agentBudget(); }
   await tick(); await tick(); watch.check();
@@ -215,17 +222,18 @@ let l3 = null;
 {
   const ack = ttyCli(H.env, ACK_INPUT, 'owner-state', 'acknowledge-older');
   check('L5 the owner acknowledges the ranges (`owner-state acknowledge-older`)', ack.status === 0, `${ack.stdout?.slice(-300)} ${ack.stderr?.slice(-600)}`);
-  watch.stop();
-  // a server whose timer is short (servers use one minute): nothing calls it from here on
+  // the same watch keeps running (a server is not restarted by an acknowledgement); nothing calls it from here on, and
+  // its timer ticks are check() calls (servers tick once a minute; the timer itself is tested in L8)
   const ev2 = O.evaluateOwnerState();
   check('L5 nothing waits after the acknowledgement', !(ev2.olderRecord?.runs?.length), ev2.olderRecord?.runs);
-  watch = W.startOlderWatch({ log: (l) => logs.push(l), notify: (t, fresh) => { alerts.push({ t, fresh }); return Promise.resolve(['test']); }, baseline: ev2.olderRecord ?? null, every: 300, gap: 0 });
+  watch.check(); await tick();
   const n0 = alerts.length;
+  check('L5 the acknowledgement itself sends nothing', n0 === 1, n0);
   const r = await olderDecides('1.5.3', H, 1);
-  const seen = await waitFor(() => alerts.length > n0, 4000);
-  check(`L5 an older version (1.5.3, ${r.real ? 'real' : 'simulated'}) decides while nothing calls the server: the timer sees it and alerts once (a new incident)`, !r.childError && seen && alerts.length === n0 + 1 && UNMARKED_RE.test(alerts.at(-1).t), { r, alerts: alerts.length, n0 });
+  watch.check(); await tick();
+  check(`L5 an older version (1.5.3, ${r.real ? 'real' : 'simulated'}) decides after the acknowledgement, within 24 hours of the first alert, while nothing calls the server: the same running watch alerts again (the acknowledgement ended the incident)`, !r.childError && alerts.length === n0 + 1 && UNMARKED_RE.test(alerts.at(-1).t) && (alerts.at(-1).fresh ?? []).some((x) => r.seqs.includes(x.to)), { r, alerts: alerts.length, n0, incident: watch.state.incident });
   const v0 = watch.state.views, c0 = watch.state.checks;
-  await sleep(1000);
+  for (let i = 0; i < 5; i++) { watch.check(); await tick(); }
   check('L5 ... once: the next ticks send nothing more and, with nothing changed, compute no owner-state view (a tail compare and the era files only)', alerts.length === n0 + 1 && watch.state.checks > c0 && watch.state.views === v0, { alerts: alerts.length, checks: [c0, watch.state.checks], views: [v0, watch.state.views] });
 }
 
@@ -274,14 +282,15 @@ let l3 = null;
   const open = ev3.olderRecord?.runs?.at(-1);
   check('L8 the start sees the waiting range, open at the ledger tip', !a.childError && open && open.to === a.seqs.at(-1), { a, open });
   const n0 = alerts.length;
-  watch = W.startOlderWatch({ log: (l) => logs.push(l), notify: (t, fresh) => { alerts.push({ t, fresh }); return Promise.resolve(['test']); }, baseline: ev3.olderRecord ?? null, gap: 0 });
+  // a server whose timer is short (servers use one minute)
+  watch = W.startOlderWatch({ log: (l) => logs.push(l), notify: (t, fresh) => { alerts.push({ t, fresh }); return Promise.resolve(['test']); }, baseline: ev3.olderRecord ?? null, every: 300, gap: 0 });
   P.agentBudget(); await tick(); await tick(); watch.check();
   check('L8 the range the start already said: no live alert for it', alerts.length === n0, alerts.length);
   const b = await olderDecides('1.5.2', H, 1);
-  P.agentBudget();
-  const seen = await waitFor(() => alerts.length > n0, 2000);
+  // nothing calls the server from here on: the timer sees it
+  const seen = await waitFor(() => alerts.length > n0, 4000);
   const f = alerts.at(-1)?.fresh ?? [];
-  check('L8 the older version decides again, the same range grows: alerted (its new entries were not there at start)', !b.childError && seen && alerts.length === n0 + 1 && f.some((r) => r.from === open.from && r.to === b.seqs.at(-1)), { b, f, open });
+  check('L8 the older version decides again while nothing calls the server, the same range grows: the timer sees it and alerts (its new entries were not there at start)', !b.childError && seen && alerts.length === n0 + 1 && f.some((r) => r.from === open.from && r.to === b.seqs.at(-1)), { b, f, open });
   watch.stop();
 }
 
