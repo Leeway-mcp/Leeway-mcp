@@ -6,7 +6,7 @@ export const MALICIOUS_PIN = {
  "count": 703,
  "addresses_sha256": "612ec8fa689708de2b53c830f1bf1e0c302a1a9f9d444215f66063d95a8bcdc2",
  "entries_sha256": "5ecee82c7c9c3ee28489edc25899e5cd6d069c3f8791bdbbb353c8d8c3856ab4",
- "sources_sha256": "bc5f62bc65e7fd104f428cb588c18713f02b8e1bc0409a9096b8ffa9f9a57dc0"
+ "sources_sha256": "f0c35fc38b4e5cc2a0361c1dcafbc4b169fa011911590d3f97edbc25d4905e9d"
 };
 export const MALICIOUS = {
  "format": "leeway-malicious/v1",
@@ -15,7 +15,7 @@ export const MALICIOUS = {
  "count": 703,
  "addresses_sha256": "612ec8fa689708de2b53c830f1bf1e0c302a1a9f9d444215f66063d95a8bcdc2",
  "entries_sha256": "5ecee82c7c9c3ee28489edc25899e5cd6d069c3f8791bdbbb353c8d8c3856ab4",
- "sources_sha256": "bc5f62bc65e7fd104f428cb588c18713f02b8e1bc0409a9096b8ffa9f9a57dc0",
+ "sources_sha256": "f0c35fc38b4e5cc2a0361c1dcafbc4b169fa011911590d3f97edbc25d4905e9d",
  "sources": [
   {
    "id": "fbi-ic3-i-022625",

@@ -149,6 +149,7 @@ const srcEdits = [
   ['a source date moved', (d) => { d.sources[1].published = '2026-12-01'; }],
   ['a source URL changed', (d) => { d.sources[0].url = 'https://evil.example/psa'; }],
   ['the MIT licence text removed', (d) => { delete d.sources[1].license_text; }],
+  ['a source description rewritten', (d) => { d.sources[0].description = 'Confirmed scam wallets'; }],
   ['the years of the reports changed', (d) => { d.sources[1].reports = '2024–2026'; }],
   ['an extra source with no addresses', (d) => { d.sources.push({ id: 'extra', name: 'Extra', published: '2026-01-01', url: 'https://x.example', license: 'MIT' }); d.addresses.extra = []; }],
 ];

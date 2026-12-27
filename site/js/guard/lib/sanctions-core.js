@@ -22,11 +22,12 @@ export const sanctionsReason = (h) => (h.kind === 'malicious'
   : `sanctioned address (${h.list}, list dated ${h.list_date}): ${h.address} is on the list; hard deny: no approval, grant, session or mandate covers it`);
 /**
  * The text the malicious-address list's `sources_sha256` is the SHA-256 of: one JSON line per source with what a hit
- * shows or relies on (id, name, published, reports, url, license, license_text), sorted. Both sides hash it (the server
- * with node:crypto, Leeway Guard with lib/lists.js), so a renamed, re-dated or swapped source fails the pin.
+ * shows or relies on (id, name, description, published, reports, url, license, license_text), sorted. Both sides hash
+ * it (the server with node:crypto, Leeway Guard with lib/lists.js), so a renamed, re-described, re-dated or swapped
+ * source fails the pin.
  */
 export const sourcesCanonical = (sources) => (Array.isArray(sources) ? sources : [])
-  .map((x) => JSON.stringify([x?.id ?? null, x?.name ?? null, x?.published ?? null, x?.reports ?? null, x?.url ?? null, x?.license ?? null, x?.license_text ?? null]))
+  .map((x) => JSON.stringify([x?.id ?? null, x?.name ?? null, x?.description ?? null, x?.published ?? null, x?.reports ?? null, x?.url ?? null, x?.license ?? null, x?.license_text ?? null]))
   .sort().join('\n');
 /** Why everything is refused while the list cannot be used (the first error, up to 400 characters: a pin mismatch names a path and two hashes). */
 export const brokenReason = (s) => `recipient screening is on but its list cannot be used (${(s.errors?.[0] ?? 'unknown error').slice(0, 400)}): every spend is refused until the list is fixed or refreshed (fail closed)`;
