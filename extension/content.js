@@ -44,9 +44,10 @@
   /* ---------------- leeway.icu only: "is Guard installed?" ----------------
      The live demo page (leeway.icu/guard/try/) dispatches 'leeway-guard:ping' and gets 'leeway-guard:pong' back, its
      detail a JSON string { guard: true, version, active } (active is false while Guard is switched off or paused for
-     this site, so the page can say that no card will appear). On every other site there is no answer and nothing to
-     read: up to 0.4.x inject.js set window.__leewayGuard on every page, which told any site that Guard was there. Nothing
-     is stored or sent anywhere; the answer is only this event, on this page. */
+     this site, so the page can say that no card will appear). On every other site the ping gets no answer. That only
+     means Guard does not announce itself by name (up to 0.4.5 inject.js set a window.__leewayGuard global on every
+     page): a page can still notice that its wallet provider is wrapped (see inject.js). Nothing is stored or sent
+     anywhere; the answer is only this event, on this page. */
   if (location.hostname === 'leeway.icu') {
     window.addEventListener('leeway-guard:ping', async () => {
       let st = {};

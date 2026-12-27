@@ -3,9 +3,11 @@
 // checked before the wallet popup opens. Providers are patched in place, so dApps that grabbed a
 // reference early are covered too. No page data leaves the browser except the request being checked.
 (() => {
-  // No page-readable marker: up to 0.4.x a window.__leewayGuard global told every page that Guard was installed, and
-  // which version, so a drainer could adapt to it. The manifest runs this file once per document, and a provider is
-  // never wrapped twice (TAG). Only leeway.icu can ask whether Guard is installed: content.js answers its
+  // No global marker: up to 0.4.5 a window.__leewayGuard global named Guard and its version to every page. Guard still
+  // does not hide: a page can notice that its provider was wrapped (the shared TAG below, the replaced request
+  // function, the window.ethereum accessor), and Guard's checks do not rely on being hidden. The manifest runs this
+  // file once per document, and a provider is never wrapped twice (TAG, shared by every copy and version of Guard, so
+  // two installs do not both wrap). Only leeway.icu gets an answer to "is Guard installed?": content.js answers its
   // 'leeway-guard:ping' there, and nowhere else.
 
   // eth_signTransaction is checked like a send (the signed bytes can be broadcast by anyone); every typed-data method

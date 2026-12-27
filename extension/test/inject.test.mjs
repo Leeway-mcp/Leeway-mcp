@@ -7,7 +7,8 @@
 //      both load orders, replaced built-in getters)
 //   3. timeouts: a request made before Guard connected gets the connected rules once it connects
 //   4. the legacy send() forms and JSON-RPC batches are checked too
-//   5. no page-readable marker (no window.__leewayGuard); the demo ping is answered on leeway.icu only (Guard WP-4)
+//   5. no global marker (no window.__leewayGuard; a page can still notice that its provider was wrapped); the demo
+//      ping is answered on leeway.icu only (Guard WP-4)
 // Usage: node test/inject.test.mjs
 import { makeTab, sleep, until, settle } from './fake-page.mjs';
 
@@ -294,7 +295,7 @@ const metamaskLike = (t, extra = {}) => t.install({
   t.stop();
 }
 
-console.log('5. no marker for pages; the "is Guard installed?" ping answers on leeway.icu only (the live demo)');
+console.log('5. no global marker (a page can still notice a wrapped provider); the "is Guard installed?" ping answers on leeway.icu only');
 {
   // a page asks the way the demo page does, and records every answer
   const ping = async (t) => {
@@ -308,7 +309,7 @@ console.log('5. no marker for pages; the "is Guard installed?" ping answers on l
   t.install();
   const names = t.run('Object.getOwnPropertyNames(window).filter((k) => /leeway|guard/i.test(k))');
   const syms = t.run('Object.getOwnPropertySymbols(window).map(String)');
-  check('a dApp page sees no Guard marker: no window.__leewayGuard, no property or symbol on window that names Guard', t.run('typeof window.__leewayGuard') === 'undefined' && names.length === 0 && syms.length === 0, JSON.stringify({ names, syms }));
+  check('no global marker: no window.__leewayGuard, no property or symbol on window that names Guard (the wrapped provider itself stays detectable)', t.run('typeof window.__leewayGuard') === 'undefined' && names.length === 0 && syms.length === 0, JSON.stringify({ names, syms }));
   const off = await ping(t);
   check('on a dApp (dapp.example) the ping gets no answer', off.length === 0, JSON.stringify(off));
   t.stop();
