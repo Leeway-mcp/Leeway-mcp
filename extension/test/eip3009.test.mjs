@@ -228,7 +228,8 @@ check('N6: a 3009 on a "Permit2"-named domain keeps the "claims to be for Permit
 /* ---------- memory: the pay-to is remembered on Continue, a never-a-payee is not ---------- */
 r = await sign(pay({ to: '0x' + '5'.repeat(40) }));
 check('the pay-to is offered to the memory of counterparties', JSON.stringify(r.counterparties) === JSON.stringify(['0x' + '5'.repeat(40)]), JSON.stringify(r.counterparties));
-await send({ type: 'decision', decision: 'continue', verdict: r.verdict, counterparties: r.counterparties });
+// the decision carries only the request id; the worker keeps the counterparties itself (WP-1, lib/sender.js)
+await send({ type: 'decision', decision: 'continue', request_id: r.request_id });
 check('… and remembered on Continue, so a later look-alike of it is caught', store.recipients.some((e) => e.address === '0x' + '5'.repeat(40)));
 r = await sign(pay({ to: '0x000000000000000000000000000000000000dEaD' }));
 check('a never-a-payee pay-to is not offered to the memory', !r.counterparties, JSON.stringify(r.counterparties));
