@@ -274,8 +274,12 @@
     }
     if (r.message) rows.push(h('div', { class: 'row msg' }, h('pre', null, r.message)));
     for (const d of r.details || []) rows.push(h('div', { class: 'row det' }, h('code', null, d)));
-    // "no assets move" only when a simulation ran and showed none (never on a card Guard could only screen)
-    if (!rows.length && r.kind === 'tx' && r.verdict !== 'ERROR' && r.simulated !== false) rows.push(h('div', { class: 'row det' }, h('span', null, 'No assets leave or enter your wallet')));
+    // "no assets move" only when a complete, traced simulation showed none; a card without one (simulated: false, set by
+    // the worker) says the asset changes are unknown
+    if (!rows.length && r.kind === 'tx' && r.verdict !== 'ERROR') {
+      const unknown = r.simulated === false || r.traced === false;
+      rows.push(h('div', { class: 'row det' }, h('span', null, unknown ? 'Asset changes unknown: Guard could not fully simulate this request' : 'No assets leave or enter your wallet')));
+    }
     return rows.length ? h('div', { class: 'rows' }, rows) : null;
   }
 

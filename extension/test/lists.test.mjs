@@ -56,6 +56,7 @@ const variants = [
   ['a source date in the future', (m) => { m.sources[0].published = '2099-01-01'; }],
   ['a source URL set to http', (m) => { m.sources[0].url = 'http://evil.example'; }],
   ['the MIT licence text removed', (m) => { delete m.sources[1].license_text; m.sources[1].license = ''; }],
+  ['a source description rewritten', (m) => { m.sources[0].description = 'Confirmed scam wallets'; }],
   ['the years of the reports changed', (m) => { m.sources[1].reports = '2024–2026'; }],
   ['an extra source without addresses', (m) => { m.sources.push({ id: 'extra', name: 'Extra', published: '2026-01-01', url: 'https://x.example', license: 'MIT', count: 5 }); }],
   ['an extra source with [] addresses and count 0', (m) => { m.sources.push({ id: 'extra', name: 'Extra', published: '2026-01-01', url: 'https://x.example', license: 'MIT', count: 0 }); m.addresses.extra = []; }],
@@ -140,7 +141,7 @@ const fx = { id: 'guard-test', getURL: (p = '') => `moz-extension://1b2c3d4e-000
 const popup = { id: 'guard-test', url: 'chrome-extension://guard-test/popup.html' };
 const extTab = { id: 'guard-test', url: 'chrome-extension://guard-test/welcome.html', tab: { id: 7 } };
 const content = { id: 'guard-test', url: 'https://evil.example/drain', tab: { id: 7 }, frameId: 0 };
-check('the privileged types are "set" and "forget-recipients"', PRIVILEGED.size === 2 && PRIVILEGED.has('set') && PRIVILEGED.has('forget-recipients'));
+check('"set" and "forget-recipients" are privileged; state, analyze and decision are not', PRIVILEGED.has('set') && PRIVILEGED.has('forget-recipients') && !['state', 'analyze', 'decision'].some((t) => PRIVILEGED.has(t)));
 check('the popup and a Guard page open in a tab are extension pages (Chrome and Firefox URLs)', fromExtensionPage(popup, runtime) && fromExtensionPage(extTab, runtime) && fromExtensionPage({ id: 'guard-test', url: 'moz-extension://1b2c3d4e-0000-4000-8000-000000000000/popup.html' }, fx));
 check('a content script (web page URL) is not, with or without a tab', !fromExtensionPage(content, runtime) && !fromExtensionPage({ ...content, tab: undefined }, runtime));
 check('look-alike URLs, another extension id, a missing URL or a runtime without getURL are refused', !fromExtensionPage({ id: 'guard-test', url: 'chrome-extension://guard-test.evil/popup.html' }, runtime) && !fromExtensionPage({ id: 'guard-test', url: 'https://x.example/?chrome-extension://guard-test/' }, runtime) && !fromExtensionPage({ ...popup, id: 'other' }, runtime) && !fromExtensionPage({ id: 'guard-test' }, runtime) && !fromExtensionPage(popup, { id: 'guard-test' }) && !fromExtensionPage(popup, undefined) && !fromExtensionPage(popup, { id: 'guard-test', getURL: () => 'https://leeway.icu/' }) && !fromExtensionPage(popup, { id: 'guard-test', getURL: () => { throw new Error('x'); } }));
@@ -203,27 +204,68 @@ check('a replayed id and decisions without an id are ignored: one Reject counted
 const fresh1 = '0x' + '6'.repeat(38) + '01';
 const ot = await send(permitTo(fresh1), content);
 r = await send({ type: 'decision', decision: 'continue', request_id: ot.request_id }, { ...content, tab: { id: 8 } });
-check('an id used from another tab is ignored (and spent)', r?.ok === false && !remembered().includes(fresh1) && (await send({ type: 'decision', decision: 'continue', request_id: ot.request_id }, content))?.ok === false);
+check('an id used from another tab is ignored and left for its own tab (not spent by the other tab)', r?.ok === false && !remembered().includes(fresh1) && (await send({ type: 'decision', decision: 'reject', request_id: ot.request_id }, content))?.ok === true);
 const ok1 = await send(permitTo(fresh1), content);
 r = await send({ type: 'decision', decision: 'continue', request_id: ok1.request_id }, content);
 check('the normal flow still works: Continue on a clean permit remembers its spender', r?.ok === true && remembered().includes(fresh1) && Array.isArray(ok1.counterparties) && ok1.counterparties.includes(fresh1), JSON.stringify(ok1.counterparties));
 const ids = [];
 for (let i = 0; i < 51; i++) ids.push((await send(permitTo('0x' + (0x5000 + i).toString(16).padStart(40, '5')), content)).request_id);
-check('at most 50 open requests: the oldest id is dropped, the newest still works', (await send({ type: 'decision', decision: 'continue', request_id: ids[0] }, content))?.ok === false && (await send({ type: 'decision', decision: 'reject', request_id: ids[50] }, content))?.ok === true);
+check('at most 8 open requests per tab: that tab\'s oldest id is dropped, its newest still works', (await send({ type: 'decision', decision: 'continue', request_id: ids[0] }, content))?.ok === false && (await send({ type: 'decision', decision: 'continue', request_id: ids[42] }, content))?.ok === false && (await send({ type: 'decision', decision: 'reject', request_id: ids[50] }, content))?.ok === true);
 // a page that sends many requests and continues each: at most 40 new addresses per hour, the old memory survives
 store.recipients = [{ address: USED, lastUsed: Date.now() - 1000, count: 3 }]; delete store.recipientAdds;
 for (let i = 0; i < 60; i++) { const x = await send(permitTo('0x' + (0x9000 + i).toString(16).padStart(40, '8')), content); await send({ type: 'decision', decision: 'continue', request_id: x.request_id }, content); }
-check('flush through real requests: 60 continued permits to new spenders add at most 40 new addresses an hour; the real address stays', remembered().length === 41 && remembered().includes(USED), String(remembered().length));
+check('flush through real requests: 60 continued permits to new spenders from one site add at most 10 new addresses an hour; the real address stays', remembered().length === 11 && remembered().includes(USED), String(remembered().length));
 store.paused = ['evil.example', 'other.example']; store.history = [{ site: 'https://bank.example', verdict: 'SAFE_TO_SIGN' }];
 const cs = await send({ type: 'state' }, content), pp = await send({ type: 'state' }, popup);
 check('"state" to a content script: on/off and its own site\'s pause only (no history, no counters, no other sites); the popup gets all', cs.enabled === true && JSON.stringify(cs.paused) === '["evil.example"]' && !('history' in cs) && !('stats' in cs) && pp.history?.length === 1 && pp.paused.length === 2, JSON.stringify(cs));
 store.paused = []; store.history = [];
 
+/* ---------- 7b. budgets per tab and per site; memory eviction (review round 2, R2-S2) ---------- */
+const realNow = Date.now;
+let skew = 0;
+Date.now = () => realNow() + skew;
+const tabSender = (id, host) => ({ id: 'guard-test', url: `https://${host}/app`, tab: { id }, frameId: 0 });
+const signHi = { type: 'analyze', payload: { kind: 'message', method: 'personal_sign', chainId: '0x2105', origin: 'https://evil.example', from: OWNER, message: '0x6869' } };
+const addr = (n, fill) => '0x' + n.toString(16).padStart(40, fill);
+store.recipients = []; delete store.recipientAdds;
+const realCard = await send(permitTo(addr(0xa11ce, '2')), tabSender(17, 'app.example'));
+for (let i = 0; i < 50; i++) await send(signHi, tabSender(3, 'evil.example'));
+r = await send({ type: 'decision', decision: 'continue', request_id: realCard.request_id }, tabSender(17, 'app.example'));
+check('repro (pending store): 50 cheap requests from tab 3 do not drop the card open in tab 17; its Continue still remembers the spender', r?.ok === true && remembered().includes(addr(0xa11ce, '2')), JSON.stringify(r));
+const cards = [await send(permitTo(addr(0xb0b, '2')), tabSender(18, 'app.example'))];
+for (let t = 0; t < 7; t++) for (let i = 0; i < 8; i++) await send(signHi, tabSender(30 + t, 'evil.example'));
+r = await send({ type: 'decision', decision: 'reject', request_id: cards[0].request_id }, tabSender(18, 'app.example'));
+check('… nor do 7 tabs filling the store to its cap of 50: the tabs holding the most give up their oldest, tab 18\'s one card stays', r?.ok === true, JSON.stringify(r));
+store.recipients = [{ address: USED, lastUsed: Date.now() - 1000, count: 3 }]; delete store.recipientAdds;
+for (let i = 0; i < 40; i++) { const x = await send(permitTo(addr(0xc000 + i, '3')), tabSender(3, 'evil.example')); await send({ type: 'decision', decision: 'continue', request_id: x.request_id }, tabSender(3, 'evil.example')); }
+const evilAdded = remembered().filter((x) => x.startsWith('0x3333')).length;
+const mine = await send(permitTo(addr(0xd00d, '2')), tabSender(9, 'bank.example'));
+await send({ type: 'decision', decision: 'continue', request_id: mine.request_id }, tabSender(9, 'bank.example'));
+check('repro (remember budget): a page that continues 40 new spenders in an hour gets 10 remembered; your own new counterparty on another site that hour is still remembered', evilAdded === 10 && remembered().includes(addr(0xd00d, '2')), `${evilAdded} · ${remembered().includes(addr(0xd00d, '2'))}`);
+// the memory full (200): your address used 3 times, and 199 addresses used once a week ago on other sites
+const WEEK = 7 * 86_400_000;
+store.recipients = [{ address: USED, lastUsed: Date.now() - 2 * WEEK, count: 3 }, ...Array.from({ length: 199 }, (_, i) => ({ address: addr(0xe0000 + i, '1'), lastUsed: Date.now() - WEEK - i, count: 1, site: 'app.example', since: Date.now() - WEEK - i }))];
+delete store.recipientAdds;
+let n = 0;
+for (let h = 0; h < 5; h++, skew += 60 * 60_000) for (let i = 0; i < 12; i++) { const x = await send(permitTo(addr(0xf000 + n++, '3')), tabSender(3, 'evil.example')); await send({ type: 'decision', decision: 'continue', request_id: x.request_id }, tabSender(3, 'evil.example')); }
+const kept = remembered();
+check('repro (memory flush): a page open 5 hours, continuing 60 new spenders, keeps at most one entry; your address used 3 times and 198 of the 199 others stay', kept.length === 200 && kept.includes(USED) && kept.filter((x) => x.startsWith('0x3333')).length === 1 && kept.filter((x) => x.startsWith('0x1111')).length === 198, `${kept.length} · ${kept.includes(USED)} · ${kept.filter((x) => x.startsWith('0x3333')).length}`);
+const ent = (store.recipients || []).find((e) => e.address === kept.find((x) => x.startsWith('0x3333')));
+check('… entries keep the host they were first used on and when (on this device only)', ent?.site === 'evil.example' && Number.isFinite(ent?.since));
+// your own use later the same day protects what you confirm: a second use a day later makes an entry established
+skew += 86_400_000;
+const again = await send(permitTo(addr(0xe0000, '1')), tabSender(9, 'app.example'));
+await send({ type: 'decision', decision: 'continue', request_id: again.request_id }, tabSender(9, 'app.example'));
+const e2 = (store.recipients || []).find((e) => e.address === addr(0xe0000, '1'));
+check('an address used again a day later counts twice and is established (evicted only after unestablished ones)', e2?.count === 2 && e2.lastUsed - e2.since >= 86_400_000, JSON.stringify(e2));
+Date.now = realNow; skew = 0;
+store.recipients = []; delete store.recipientAdds;
+
 /* ---------- 8. local screening before every early return (review S2, S3b) ---------- */
 const tx = (t, chainId = '0x2105') => ({ type: 'analyze', payload: { kind: 'tx', chainId, origin: 'https://evil.example', from: OWNER, tx: { from: OWNER, ...t } } });
 a = await send(tx({ to: MAL, value: '0x1' }, '0x7a69'), content);
 check('a transaction to a listed address on a chain Guard does not support → a Do not sign card naming the source, not "not checked"', a.verdict === 'DO_NOT_SIGN' && a.malicious?.[0] === MAL && /chain 31337/.test(a.method) && /does not support chain 31337/.test(a.warnings.map((w) => w.message).join(' ')), `${a.verdict} · ${a.method}`);
-check('… and the card says it was not simulated (no "No assets leave or enter your wallet" line)', a.simulated === false && /r\.simulated !== false/.test(fs.readFileSync(new URL('../content.js', import.meta.url), 'utf8')));
+check('… and the card says it was not simulated (no "No assets leave or enter your wallet" line)', a.simulated === false && /const unknown = r\.simulated === false \|\| r\.traced === false;/.test(fs.readFileSync(new URL('../content.js', import.meta.url), 'utf8')));
 a = await send(tx({ to: OFAC, value: '0x1' }, '0x7a69'), content);
 check('… an OFAC address too', a.verdict === 'DO_NOT_SIGN' && a.sanctioned?.[0] === OFAC);
 a = await send({ type: 'analyze', payload: { kind: 'batch', chainId: '0x7a69', origin: 'https://evil.example', from: OWNER, calls: [{ to: USDC, data: '0xa9059cbb' + pad(CLEAN) + num(1) }, { to: USDC, data: '0xa9059cbb' + pad(MAL) + num(1) }] } }, content);
@@ -270,6 +312,52 @@ const manifest = JSON.parse(fs.readFileSync(path.join(here, '..', 'manifest.json
 const war = (manifest.web_accessible_resources || []).flatMap((x) => (typeof x === 'string' ? [x] : x.resources || []));
 check('no Guard page (.html) and no wildcard is in web_accessible_resources', !war.some((x) => /\.html?$|\*/.test(x)), JSON.stringify(war));
 check('and no externally_connectable (no web page or other extension can message the worker)', !('externally_connectable' in manifest));
+
+/* ---------- 11. no card without a complete simulation says "No assets leave or enter your wallet" (R2-S1) ---------- */
+const tr = (to) => '0xa9059cbb' + pad(to) + num(1);
+const noAssetsLine = (x) => !(x.asset_changes?.length || x.approvals?.length || x.calls?.length || x.message || x.details?.length || x.grants?.length) && x.kind === 'tx' && x.verdict !== 'ERROR' && x.simulated !== false && x.traced !== false;
+const offline = async () => { throw new TypeError('Failed to fetch'); };
+const jsonRes = (b) => new Response(JSON.stringify(b), { headers: { 'content-type': 'application/json' } });
+// a node without eth_simulateV1 (as on HyperEVM): every other method answers
+const nosim = async (url, init = {}) => {
+  if (!/publicnode|hyperliquid/.test(String(url))) throw new TypeError('Failed to fetch');
+  const body = JSON.parse(init.body);
+  const one = (q) => (q.method === 'eth_simulateV1' ? { jsonrpc: '2.0', id: q.id, error: { code: -32601, message: 'the method eth_simulateV1 does not exist' } } : { jsonrpc: '2.0', id: q.id, result: q.method === 'eth_getCode' ? '0x6080' : '0x1' });
+  return jsonRes(Array.isArray(body) ? body.map(one) : one(body));
+};
+const txOn = (tx, chainId = '0x2105') => ({ type: 'analyze', payload: { kind: 'tx', chainId, origin: 'https://evil.example', from: OWNER, tx: { from: OWNER, ...tx } } });
+const paths = [
+  ['offline: a token transfer to a listed address (Do not sign without a simulation)', offline, txOn({ to: USDC, data: tr(MAL) }), (x) => x.verdict === 'DO_NOT_SIGN'],
+  ['offline: a native send to a listed address', offline, txOn({ to: MAL, value: '0x1' }), (x) => x.verdict === 'DO_NOT_SIGN'],
+  ['offline: a batch of a deployment and a clean call (the fallback card)', offline, { type: 'analyze', payload: { kind: 'batch', chainId: '0x2105', origin: 'https://evil.example', from: OWNER, calls: [{ data: '0x6080' }, { to: USDC, data: tr(CLEAN) }] } }, (x) => x.verdict === 'REVIEW'],
+  ['offline: a batch of a deployment and a call to a listed address', offline, { type: 'analyze', payload: { kind: 'batch', chainId: '0x2105', origin: 'https://evil.example', from: OWNER, calls: [{ data: '0x6080' }, { to: USDC, data: tr(MAL) }] } }, (x) => x.verdict === 'DO_NOT_SIGN'],
+  ['offline: an EIP-7702 transaction whose call names a listed address (a delegation card, which never shows the line)', offline, txOn({ to: USDC, data: tr(MAL), type: '0x4', authorizationList: [{ address: '0x63c0c19a282a1b52b07dd5a65b58948a07dae32b', chainId: '0x2105', nonce: '0x0' }] }), (x) => x.verdict === 'DO_NOT_SIGN'],
+  ['a node without eth_simulateV1: a clean transfer', nosim, txOn({ to: USDC, data: tr(CLEAN) }), (x) => x.warnings.some((w) => /not traced/.test(w.message))],
+  ['a node without eth_simulateV1: a transfer to a listed address', nosim, txOn({ to: USDC, data: tr(MAL) }), (x) => x.verdict === 'DO_NOT_SIGN'],
+  ['HyperEVM without eth_simulateV1: a clean native send', nosim, txOn({ to: CLEAN, value: '0x1' }, '0x3e7'), () => true],
+];
+for (const [name, f, msg, ok] of paths) {
+  globalThis.fetch = f;
+  const x = await send(msg, content);
+  check(`${name} → simulated: false, so the card shows "Asset changes unknown", never "No assets leave or enter your wallet"`, (x.kind === 'tx' ? x.simulated === false : x.kind === 'delegation') && !noAssetsLine(x) && ok(x), `${x.verdict} simulated=${x.simulated} traced=${x.traced} · ${(x.warnings || []).map((w) => w.message).join(' | ').slice(0, 300)}`);
+}
+globalThis.fetch = offline;
+{
+  const x = await send(txOn({ to: null, data: '0x', type: '0x4', authorizationList: [{ address: '0x63c0c19a282a1b52b07dd5a65b58948a07dae32b', chainId: '0x2105', nonce: '0x0' }] }), content);
+  check('an EIP-7702 delegation with no call is not marked as simulated either', x.kind !== 'tx' || x.simulated === false, `${x.kind} ${x.simulated}`);
+}
+const cjs = fs.readFileSync(new URL('../content.js', import.meta.url), 'utf8');
+check('content.js: the "no assets" line only without simulated: false or traced: false, else "Asset changes unknown"', /const unknown = r\.simulated === false \|\| r\.traced === false;/.test(cjs) && /unknown \? 'Asset changes unknown: Guard could not fully simulate this request' : 'No assets leave or enter your wallet'/.test(cjs));
+const sjs = fs.readFileSync(new URL('../../site/js/sign-or-dont.js', import.meta.url), 'utf8');
+check('the site\'s demo card follows the same rule', /r\.simulated === false \|\| r\.traced === false \? 'Asset changes unknown/.test(sjs));
+
+/* ---------- 12. mixed hits: the summary never names an undefined source (N2-2) ---------- */
+{
+  const x = withScreening({ verdict: 'SAFE_TO_SIGN', kind: 'tx', asset_changes: [], approvals: [], warnings: [] }, [{ address: lc(MAL), kind: 'malicious', list: 'FBI IC3 PSA I-022625-PSA', list_date: '2025-02-26' }, { address: lc(OFAC), list: 'OFAC SDN', list_date: SANCTIONS.list_date }], listStatus(), MAL);
+  check('your own account flagged as malicious plus someone else on the OFAC list: the summary names the sanctioned address, no "undefined"', /names a sanctioned address/.test(x.summary) && !/undefined/.test(x.summary + x.warnings.map((w) => w.message).join(' ')), x.summary);
+  const y = withScreening({ verdict: 'SAFE_TO_SIGN', kind: 'tx', asset_changes: [], approvals: [], warnings: [] }, [{ address: lc(MAL), kind: 'malicious', list: 'FBI IC3 PSA I-022625-PSA', list_date: '2025-02-26' }], listStatus(), MAL);
+  check('… only your own account flagged: "Your account is on a list of addresses flagged as malicious (…)"', /^Your account is on a list of addresses flagged as malicious \(FBI/.test(y.summary), y.summary);
+}
 
 console.log(failed ? `\n${failed} check(s) failed` : `\nall ${passed} list checks passed`);
 process.exit(failed ? 1 : 0);

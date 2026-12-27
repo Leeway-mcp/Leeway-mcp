@@ -133,11 +133,11 @@ export function withScreening(result, hits, status = listStatus(), self = null) 
   if (hits?.length) {
     warnings.unshift(...[...ofac, ...flagged].map((h) => ({ severity: 'high', message: sanctionsMessage(h, status, self) })));
     verdict = 'DO_NOT_SIGN';
-    const onlySelf = [...ofac, ...flagged].every((h) => isSelf(h, self));
-    summary = onlySelf
-      ? `Your account is on ${ofac.length ? `the ${status.list} list` : `a list of addresses flagged as malicious (${sourceLabel(flagged[0])})`}. Do not sign.`
-      : ofac.some((h) => !isSelf(h, self)) ? `This request names a sanctioned address (${status.list}). Do not sign.`
-        : `This request names an address flagged as malicious (${sourceLabel(flagged.find((h) => !isSelf(h, self)))}). Do not sign.`;
+    // the summary names a hit on someone else first (OFAC before malicious), else the user's own account
+    const otherOfac = ofac.find((h) => !isSelf(h, self)), otherFlagged = flagged.find((h) => !isSelf(h, self));
+    summary = otherOfac ? `This request names a sanctioned address (${status.list}). Do not sign.`
+      : otherFlagged ? `This request names an address flagged as malicious (${sourceLabel(otherFlagged)}). Do not sign.`
+        : `Your account is on ${ofac.length ? `the ${status.list} list` : `a list of addresses flagged as malicious (${sourceLabel(flagged[0])})`}. Do not sign.`;
   }
   if (broken.length) {
     warnings.splice(hits?.length ?? 0, 0, ...broken.map((l) => ({ severity: 'high', message: brokenListMessage(l) }))); // after the hit lines
