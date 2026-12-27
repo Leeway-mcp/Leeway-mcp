@@ -43,10 +43,7 @@ async function recipients() { return (await api.storage.local.get('recipients'))
  */
 async function rememberRecipients(addresses, self = null, site = '', now = Date.now()) {
   let list = await recipients();
-  const got = await api.storage.local.get('recipientAdds');
-  // older entries were bare timestamps (no site)
-  const adds = (got.recipientAdds || []).map((x) => (typeof x === 'number' ? { t: x, site: '' } : x))
-    .filter((x) => x && Number.isFinite(x.t) && now - x.t < HOUR_MS && x.t <= now);
+  const adds = await addsLog(now);
   const added = new Set();
   for (const a of addresses) {
     const x = lc(a);
@@ -62,6 +59,44 @@ async function rememberRecipients(addresses, self = null, site = '', now = Date.
   await api.storage.local.set({ recipients: trimMemory(list, site, added, now), recipientAdds: adds });
 }
 const HOUR_MS = 60 * 60_000, DAY_MS = 24 * HOUR_MS, NEW_PER_HOUR = 40, NEW_PER_SITE_HOUR = 10;
+/**
+ * The log of new addresses remembered in the last hour ({t, site}), the remember budget's only state. Pruned whenever it
+ * is read (here, when the worker starts, when the popup reads the memory, on Continue), so no site or time outlives an
+ * hour; the popup's Clear removes it with the memory.
+ */
+async function addsLog(now = Date.now()) {
+  const raw = (await api.storage.local.get('recipientAdds')).recipientAdds;
+  if (raw === undefined) return [];
+  // older entries were bare timestamps (no site)
+  const adds = (Array.isArray(raw) ? raw : []).map((x) => (typeof x === 'number' ? { t: x, site: '' } : x))
+    .filter((x) => x && Number.isFinite(x.t) && now - x.t < HOUR_MS && x.t <= now);
+  if (!adds.length) await api.storage.local.remove('recipientAdds');
+  else if (adds.length !== raw.length) await api.storage.local.set({ recipientAdds: adds });
+  return adds;
+}
+addsLog().catch(() => {});
+// Multi-part public suffixes (a site's registrable domain is one label more): a small, conservative subset. A suffix not
+// listed counts as one label, so subdomains of such a site share one budget (never more budgets than sites).
+const MULTI_SUFFIX = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'ltd.uk', 'plc.uk', 'net.uk', 'com.au', 'net.au', 'org.au',
+  'edu.au', 'gov.au', 'co.nz', 'org.nz', 'net.nz', 'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'co.kr', 'or.kr', 'com.br',
+  'net.br', 'org.br', 'com.cn', 'net.cn', 'org.cn', 'com.hk', 'com.sg', 'com.tw', 'co.in', 'net.in', 'org.in',
+  'co.za', 'com.mx', 'com.ar', 'com.tr', 'co.il', 'com.ua', 'co.id', 'com.my', 'com.ph', 'com.vn', 'com.pl', 'co.th',
+]);
+/**
+ * The site a remember budget is kept for: the registrable domain of a host (eTLD+1) by a conservative rule, the last two
+ * labels, or three when the last two are a multi-part suffix above (app.example.co.uk → example.co.uk). An IP address,
+ * a single-label host or a bracketed IPv6 address is kept whole. Hosting suffixes (github.io, vercel.app, …) are not
+ * treated as public suffixes: every site under one of them shares one budget, which only lowers that budget.
+ */
+function siteKey(host) {
+  const h = String(host || '').toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+  if (!h || h.startsWith('[') || /^\d+(\.\d+){3}$/.test(h)) return h;
+  const labels = h.split('.');
+  if (labels.length <= 2) return h;
+  const n = MULTI_SUFFIX.has(labels.slice(-2).join('.')) ? 3 : 2;
+  return labels.slice(-n).join('.');
+}
 /** Used on two occasions at least a day apart (entries from before `since` was kept count by their uses alone). */
 const established = (e) => (e.count || 1) >= 2 && (e.lastUsed || 0) - (e.since ?? 0) >= DAY_MS;
 /**
@@ -103,22 +138,33 @@ function withPending(fn) {
 }
 const newId = () => [...globalThis.crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const tabOf = (sender) => (Number.isInteger(sender?.tab?.id) ? sender.tab.id : null);
-/** The host of the tab a content script runs in (its top page), else of its frame: the site a remember budget is kept for. */
+/** The registrable domain of the tab a content script runs in (its top page), else of its frame (siteKey). */
 function siteOf(sender) {
-  for (const u of [sender?.tab?.url, sender?.url]) { try { const h = new URL(String(u ?? '')).host; if (h) return h.toLowerCase(); } catch { /* next */ } }
+  for (const u of [sender?.tab?.url, sender?.url]) { try { const h = new URL(String(u ?? '')).hostname; if (h) return siteKey(h); } catch { /* next */ } }
   return '';
 }
 async function holdForDecision(r, sender, payload) {
   const id = newId(), tab = tabOf(sender);
   await withPending((all, now) => {
     for (const [k, v] of Object.entries(all)) if (!(now - v.at < PENDING_MS)) delete all[k];
-    const byTab = (t) => Object.keys(all).filter((k) => all[k].tab === t).sort((a, b) => all[a].at - all[b].at);
+    // `seq` orders entries made in the same millisecond
+    const order = (k) => all[k].seq ?? all[k].at;
+    const byTab = (t) => Object.keys(all).filter((k) => all[k].tab === t).sort((a, b) => order(a) - order(b));
     for (let mine = byTab(tab); mine.length >= PENDING_PER_TAB;) delete all[mine.shift()];
+    // the store is full: the tab holding the most open requests gives up its oldest. Among tabs holding as many, the one
+    // whose site holds the most open requests, then the newest: an older card that is a tab's only one is never the
+    // first to go while another tab holds more than one
     while (Object.keys(all).length >= PENDING_MAX) {
-      const tabs = [...new Set(Object.values(all).map((v) => v.tab))].map(byTab).sort((a, b) => b.length - a.length || all[a[0]].at - all[b[0]].at);
-      delete all[tabs[0][0]];
+      const perSite = {};
+      for (const v of Object.values(all)) perSite[v.site] = (perSite[v.site] || 0) + 1;
+      const newest = (ks) => Math.max(...ks.map(order));
+      const tabs = [...new Set(Object.values(all).map((v) => v.tab))].map(byTab)
+        .sort((a, b) => b.length - a.length || perSite[all[b[0]].site] - perSite[all[a[0]].site] || newest(b) - newest(a));
+      const [victim] = tabs;
+      delete all[victim.length > 1 ? victim[0] : victim[victim.length - 1]];
     }
-    all[id] = { at: now, tab, site: siteOf(sender), from: lc(r.sender || payload?.from || payload?.tx?.from || ''), counterparties: Array.isArray(r.counterparties) ? r.counterparties.slice(0, 25) : [] };
+    const seq = Math.max(0, ...Object.values(all).map((v) => v.seq || 0)) + 1;
+    all[id] = { at: now, seq, tab, site: siteOf(sender), from: lc(r.sender || payload?.from || payload?.tx?.from || ''), counterparties: Array.isArray(r.counterparties) ? r.counterparties.slice(0, 25) : [] };
   });
   return id;
 }
@@ -696,8 +742,13 @@ api.runtime.onMessage.addListener((msg, sender, reply) => {
       else if (msg.decision === 'continue' && held.counterparties.length) await rememberRecipients(held.counterparties, held.from, held.site || '');
       return { ok: true };
     }
-    if (msg?.type === 'recipients') return { count: (await recipients()).length };
-    if (msg?.type === 'forget-recipients') { await api.storage.local.remove('recipients'); return { count: 0 }; }
+    if (msg?.type === 'recipients') { await addsLog(); return { count: (await recipients()).length }; }
+    if (msg?.type === 'forget-recipients') {
+      // Clear: the memory, the log of when and on which site new addresses were added, and what open cards would remember
+      for (const k of ['recipients', 'recipientAdds']) await api.storage.local.remove(k);
+      await withPending((all) => { for (const k of Object.keys(all)) all[k].counterparties = []; });
+      return { count: 0 };
+    }
     if (msg?.type === 'sanctions') return listStatus();
     if (msg?.type === 'badge') return badge(msg.slug);
     if (msg?.type === 'scan') return scan(msg.text); // also used as a test hook

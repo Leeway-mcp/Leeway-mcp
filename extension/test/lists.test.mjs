@@ -155,7 +155,7 @@ globalThis.chrome = {
   storage: { local: {
     get: async (keys) => { const ks = keys == null ? Object.keys(store) : Array.isArray(keys) ? keys : [keys]; return Object.fromEntries(ks.filter((k) => k in store).map((k) => [k, structuredClone(store[k])])); },
     set: async (o) => { Object.assign(store, structuredClone(o)); },
-    remove: async (k) => { delete store[k]; },
+    remove: async (k) => { for (const x of [k].flat()) delete store[x]; },
   } },
   runtime: { ...runtime, onMessage: { addListener: (f) => { onMessage = f; } }, onInstalled: { addListener: () => {} }, onStartup: { addListener: () => {} } },
   contextMenus: { onClicked: { addListener: () => {} }, removeAll: async () => {}, create: () => {} },
@@ -258,6 +258,56 @@ const again = await send(permitTo(addr(0xe0000, '1')), tabSender(9, 'app.example
 await send({ type: 'decision', decision: 'continue', request_id: again.request_id }, tabSender(9, 'app.example'));
 const e2 = (store.recipients || []).find((e) => e.address === addr(0xe0000, '1'));
 check('an address used again a day later counts twice and is established (evicted only after unestablished ones)', e2?.count === 2 && e2.lastUsed - e2.since >= 86_400_000, JSON.stringify(e2));
+Date.now = realNow; skew = 0;
+store.recipients = []; delete store.recipientAdds;
+
+/* ---------- 7c. Clear, the hourly log, registrable domains, eviction ties (review round 3) ---------- */
+Date.now = () => realNow() + skew;
+store.recipients = []; delete store.recipientAdds;
+for (let i = 0; i < 3; i++) { const x = await send(permitTo(addr(0x7100 + i, '3')), tabSender(41, 'shop.example')); await send({ type: 'decision', decision: 'continue', request_id: x.request_id }, tabSender(41, 'shop.example')); }
+const openCard = await send(permitTo(addr(0x7200, '3')), tabSender(41, 'shop.example'));
+check('before Clear: remembered addresses and an add log with the site and time', remembered().length === 3 && store.recipientAdds?.length === 3 && store.recipientAdds.every((x) => x.site === 'shop.example' && Number.isFinite(x.t)));
+await send({ type: 'forget-recipients' }, popup);
+await send({ type: 'decision', decision: 'continue', request_id: openCard.request_id }, tabSender(41, 'shop.example'));
+check('Clear (popup) leaves no address, site or time behind: no recipients, no add log, and a card opened before it remembers nothing', !('recipientAdds' in store) && !(store.recipients || []).length, JSON.stringify([store.recipients, store.recipientAdds]));
+const privacyMd = fs.readFileSync(path.join(here, '..', '..', 'PRIVACY.md'), 'utf8').replace(/\s+/g, ' ');
+const privacyHtml = fs.readFileSync(path.join(here, '..', '..', 'site', 'privacy.html'), 'utf8').replace(/\s+/g, ' ');
+const promise = 'the addresses you sent to or approved through the extension (up to 200, each with the site where you first used it and when, used only to spot look-alike addresses and to keep one site from filling the list)';
+check('the privacy text (PRIVACY.md and privacy.html) says what is kept, and that the popup clears it', privacyMd.includes(promise) && privacyHtml.includes(promise) && /You can clear them from the extension popup/.test(privacyMd));
+store.recipientAdds = [realNow() + skew - 2 * 60 * 60_000, { t: realNow() + skew - 90 * 60_000, site: 'old.example' }, { t: realNow() + skew - 60_000, site: 'new.example' }];
+await send({ type: 'recipients' }, popup);
+check('the add log is pruned when read: entries older than an hour are gone', store.recipientAdds?.length === 1 && store.recipientAdds[0].site === 'new.example', JSON.stringify(store.recipientAdds));
+skew += 60 * 60_000;
+await send({ type: 'recipients' }, popup);
+check('… and once all are older, the log is removed entirely', !('recipientAdds' in store), JSON.stringify(store.recipientAdds));
+skew += 60 * 60_000;
+// six subdomains of one site share its budget (the registrable domain), so the user's own budget is left
+store.recipients = []; delete store.recipientAdds;
+let k = 0;
+for (let d = 0; d < 6; d++) for (let i = 0; i < 10; i++) { const host = `x${d}.evil.example`; const x = await send(permitTo(addr(0x7300 + k++, '3')), tabSender(50 + d, host)); await send({ type: 'decision', decision: 'continue', request_id: x.request_id }, tabSender(50 + d, host)); }
+const subAdded = remembered().length;
+const mine2 = await send(permitTo(addr(0xbeef, '2')), tabSender(60, 'bank.example'));
+await send({ type: 'decision', decision: 'continue', request_id: mine2.request_id }, tabSender(60, 'bank.example'));
+check('repro (subdomains): six subdomains of evil.example, 10 new spenders each, get 10 remembered in all; your own new counterparty on another site that hour is still remembered', subAdded === 10 && remembered().includes(addr(0xbeef, '2')) && store.recipientAdds.filter((x) => x.site === 'evil.example').length === 10, `${subAdded}`);
+store.recipients = []; delete store.recipientAdds;
+const uk = async (host, n, base) => { for (let i = 0; i < n; i++) { const x = await send(permitTo(addr(base + i, '3')), tabSender(61, host)); await send({ type: 'decision', decision: 'continue', request_id: x.request_id }, tabSender(61, host)); } };
+await uk('a.shop.co.uk', 10, 0x7500); await uk('b.shop.co.uk', 1, 0x7600); await uk('www.other.co.uk', 1, 0x7700);
+check('a multi-part suffix (co.uk): a.shop.co.uk and b.shop.co.uk share shop.co.uk\'s budget, other.co.uk has its own', remembered().length === 11 && !remembered().includes(addr(0x7600, '3')) && remembered().includes(addr(0x7700, '3')), String(remembered().length));
+store.recipients = []; delete store.recipientAdds;
+// 60 attacker tabs with one open request each, opened after the real card: the real card is never the one dropped
+const realOne = await send(permitTo(addr(0xcafe, '2')), tabSender(170, 'real.example'));
+for (let t = 0; t < 60; t++) await send(signHi, tabSender(200 + t, 'evil.example'));
+r = await send({ type: 'decision', decision: 'continue', request_id: realOne.request_id }, tabSender(170, 'real.example'));
+check('repro (eviction tie): 60 attacker tabs with one open request each do not drop the real card, its tab\'s only one', r?.ok === true && remembered().includes(addr(0xcafe, '2')), JSON.stringify(r));
+// the store is full of single-request tabs; tab 300 then holds two: the next request takes tab 300's oldest, not a
+// tab's only card
+const cardA = await send(permitTo(addr(0xa001, '2')), tabSender(300, 'other.example'));
+const cardB = await send(permitTo(addr(0xa002, '2')), tabSender(300, 'other.example'));
+const solo = await send(permitTo(addr(0xcaff, '2')), tabSender(171, 'evil.example'));
+const ra = await send({ type: 'decision', decision: 'reject', request_id: cardA.request_id }, tabSender(300, 'other.example'));
+const rb = await send({ type: 'decision', decision: 'reject', request_id: cardB.request_id }, tabSender(300, 'other.example'));
+const rs = await send({ type: 'decision', decision: 'reject', request_id: solo.request_id }, tabSender(171, 'evil.example'));
+check('… while a tab holds more than one open request, a new request takes that tab\'s oldest, never another tab\'s only card', ra?.ok === false && rb?.ok === true && rs?.ok === true, JSON.stringify([ra, rb, rs]));
 Date.now = realNow; skew = 0;
 store.recipients = []; delete store.recipientAdds;
 

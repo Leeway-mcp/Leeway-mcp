@@ -118,7 +118,7 @@ export function checkMalicious(m, pin, now = Date.now()) {
   const addrSha = addressesDigest([...entries.keys()]), entriesSha = sha256Hex(pairs.sort().join('\n'));
   if (m.addresses_sha256 !== addrSha) errors.push('the addresses do not match their digest (edited or truncated)');
   if (m.entries_sha256 !== entriesSha) errors.push('the addresses and their sources do not match their digest (edited)');
-  if (m.sources_sha256 !== sha256Hex(sourcesCanonical(m.sources))) errors.push('the sources do not match their digest (a source name, date, URL or licence was edited)');
+  if (m.sources_sha256 !== sha256Hex(sourcesCanonical(m.sources))) errors.push('the sources do not match their digest (a source name, description, date, URL or licence was edited)');
   if (!pin) errors.push('no pin to check the list against');
   else for (const k of ['list_date', 'count', 'addresses_sha256', 'entries_sha256', 'sources_sha256']) if (m[k] !== pin[k]) errors.push(`"${k}" is not the pinned value (the list was edited or replaced)`);
   return errors.length ? { ok: false, errors: [...new Set(errors)].slice(0, 5), entries: new Map() } : { ok: true, errors: [], entries };
