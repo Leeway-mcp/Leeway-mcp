@@ -5,13 +5,16 @@
 //   2. each request's payload is what Guard's inject.js hands the background for it (inject.js itself, in a VM)
 //   3. each case through extension/background.js with its recorded tape gives the verdict the page shows, and the site
 //      copy (site/js/guard/) gives the same result field for field. x402: Do not sign once Guard decodes EIP-3009
-//      payment signatures (extension/lib/eip3009.js, Guard WP-2), Review carefully before
+//      payment signatures (extension/lib/eip3009.js, Guard WP-2), Review carefully before. The label the page shows
+//      (expectFor) is the replay's own verdict without Guard, `expect` for a build that answers the ping, and Review
+//      carefully for an older build; recorded prices, so no card says it could not price
 //   4. the demo page: CSP (connect-src 'self'), no third-party script or style, the fake wallet never touches
 //      window.ethereum, never asks other wallets to announce, makes no request; text set with textContent only; every
-//      element the script uses exists; the "is Guard installed?" ping is answered on leeway.icu only (content.js) and
-//      inject.js sets no page-readable marker
+//      element the script uses exists; the "is Guard installed?" ping is answered on leeway.icu only (content.js),
+//      inject.js sets no global marker, and the copy says plainly that a site can still tell a wallet is wrapped; the
+//      replay is labelled as one
 //   5. both pages: claims words (no "blocks", "protects", "guarantees"; "safe" only as the verdict "Looks safe"), no
-//      version numbers to go stale, store links the same as the homepage's, every local link and image exists, the
+//      version numbers to go stale (except the one that says which build answers the ping), store links the same as the homepage's, every local link and image exists, the
 //      sitemap and the links from the homepages and Sign or Don't?
 // The browser run with the extension loaded is extension/test/demo-page.test.mjs.
 import { webcrypto } from 'node:crypto';
@@ -56,7 +59,12 @@ check(`the listed address is on the OFAC SDN list Guard bundles (${SANCTIONS.lis
 check('no other address of the demo is listed', [D.DEMO_ACCOUNT, D.FRIEND, D.LOOKALIKE, D.SPENDER, D.BURN].every((a) => !listed.has(lc(a))));
 check('the look-alike shares the first 4 and last 4 hex characters with the friend, and is a different address', lc(D.LOOKALIKE).slice(2, 6) === lc(D.FRIEND).slice(2, 6) && lc(D.LOOKALIKE).slice(-4) === lc(D.FRIEND).slice(-4) && lc(D.LOOKALIKE) !== lc(D.FRIEND));
 check('the x402 payment pays 0x…dEaD (a burn address in the payee checks Guard WP-2 ports) and the look-alike case says to run the transfer first', lc(D.BURN) === '0x000000000000000000000000000000000000dead' && CASES.find((c) => c.id === 'lookalike').needs === 'transfer');
-check('the x402 case states the verdict of a Guard build without EIP-3009 decoding too (Review carefully), and never Looks safe', CASES.find((c) => c.id === 'x402').expectWithoutX402 === 'REVIEW' && /Review carefully/.test(CASES.find((c) => c.id === 'x402').older) && /Never Looks safe/.test(CASES.find((c) => c.id === 'x402').older));
+{
+  const x = CASES.find((c) => c.id === 'x402');
+  check('the x402 case has the text of a Guard build without EIP-3009 decoding too (Review carefully, never Looks safe) and the line that newer builds say Do not sign', x.expectWithoutX402 === 'REVIEW' && /^Review carefully/.test(x.showsOlder) && /never Looks safe/.test(x.showsOlder) && /Newer Guard builds say Do not sign/.test(x.older));
+  const t = CASES.find((c) => c.id === 'transfer');
+  check('the transfer says "live Base state" only live; its replay text says recorded Base state', /live Base state/.test(t.shows) && /recorded Base state/.test(t.showsReplay) && !/live/.test(t.showsReplay));
+}
 
 /* 2. payloads, against inject.js */
 group('2. the payload is what inject.js sends');
@@ -122,7 +130,30 @@ for (const c of CASES) {
   check('the look-alike: Do not sign with the look-alike warning first', l.verdict === 'DO_NOT_SIGN' && /^Look-alike address/.test(l.warnings?.[0]?.message ?? ''));
   const unknown = await ext.analyze({ ...built.lookalike, recipients: [] });
   check('… and without the remembered friend there is nothing to compare: no look-alike line (why the page asks to run the transfer first)', !unknown.warnings?.some((w) => /^Look-alike/.test(w.message)));
+  const priced = [];
+  for (const c of CASES) { const r = await ext.analyze(built[c.id]); if (r.warnings?.some((w) => /could not price/i.test(w.message))) priced.push(c.id); }
+  check('recorded prices: no card says it could not price', priced.length === 0, priced.join(', '));
   console.log(`  note: x402 ${has3009 ? 'is decoded by this Guard (extension/lib/eip3009.js)' : 'is not decoded by this Guard yet (no extension/lib/eip3009.js, Guard WP-2): checked against Review carefully'}; the site copy ${siteHas3009 ? 'decodes it' : 'does not yet'}`);
+}
+
+/* 3b. the label the page shows before a case runs (expectFor) never disagrees with the card */
+group('3b. the label on each case');
+{
+  const bad = [];
+  for (const c of CASES) {
+    const s = (await site.analyze(built[c.id])).verdict;
+    const e = D.expectFor(c, { replay: c.expectWithoutX402 ? s : null });
+    if (e.verdict !== s) bad.push(`${c.id}: label ${e.verdict}, replay card ${s}`);
+    if (![c.expect, c.expectWithoutX402].includes(s)) bad.push(`${c.id}: the site copy says ${s}, neither label the page has`);
+  }
+  check('without Guard: every label is the verdict of the replay card below it (site/js/guard/)', bad.length === 0, bad.join('; '));
+  const x = CASES.find((c) => c.id === 'x402');
+  check('an older Guard build (wraps the demo wallet, no ping): the x402 label is Review carefully, with the line that newer builds say Do not sign', D.expectFor(x, { via: 'wrap' }).verdict === 'REVIEW' && /Newer Guard builds/.test(D.expectFor(x, { via: 'wrap' }).older));
+  check('every other case has the same label for every Guard build and for the replay', CASES.filter((c) => !c.expectWithoutX402).every((c) => ['ping', 'wrap'].every((via) => D.expectFor(c, { via }).verdict === c.expect) && D.expectFor(c, {}).verdict === c.expect));
+  const ping = D.expectFor(x, { via: 'ping' }).verdict;
+  const extX = (await ext.analyze(built.x402)).verdict;
+  if (has3009) check('a Guard build that answers the ping (this extension/): the x402 label is the verdict its card shows', ping === extX, `${ping} vs ${extX}`);
+  else console.log(`  note: the x402 label for a build that answers the ping is ${ping}; this extension/ has the ping but no x402 check yet (${extX}): merge Guard WP-2 before WP-4 and ship them in one build`);
 }
 
 /* 4. the demo page */
@@ -161,15 +192,22 @@ check('the page shows the demo account the cases use', tryHtml.includes(`id="dem
   check('verdict labels and lines are the overlay\'s (extension/content.js VERDICT)', canon(labels(js)) === canon(labels(content)) && Object.keys(labels(js)).length === 5, canon(labels(js)));
   check('content.js answers the ping only when location.hostname is exactly leeway.icu', /if \(location\.hostname === 'leeway\.icu'\) \{\s*window\.addEventListener\('leeway-guard:ping'/.test(content) && (content.match(/leeway-guard:ping/g) || []).length === 2);
   const inject = read(extDir, 'inject.js');
-  check('inject.js sets no page-readable marker (no __leewayGuard property)', !/defineProperty\(window, '__leewayGuard'|window\.__leewayGuard\s*=/.test(inject));
+  check('inject.js sets no global marker (no __leewayGuard property)', !/defineProperty\(window, '__leewayGuard'|window\.__leewayGuard\s*=/.test(inject));
+  check('the code comments do not claim Guard is invisible: inject.js and content.js say a page can still notice the wrapped provider', /page can notice that its provider was wrapped/.test(inject) && /a page can still notice that its wallet provider is wrapped/.test(content) && !/No page-readable marker|nothing to\s+read/.test(inject + content));
 }
+check('the demo page says the ping only means Guard does not announce itself, that a site can tell its wallet is wrapped, and which build answers it', /Guard does not announce itself/.test(tryHtml) && /a page can tell that its wallet connection is wrapped/.test(tryHtml) && /From the next Guard build \(after 0\.4\.5\)/.test(tryHtml) && !/Only leeway\.icu can ask|Guard answers no other site/.test(tryHtml));
+check('the landing lists that Guard does not hide from sites and does not run inside iframes', /It does not hide from sites/.test(landing) && /It does not run inside iframes/.test(landing));
+check('the demo page names where Guard sends the requests ("The page sends nothing"; PublicNode and GoPlus)', /The page sends nothing/.test(tryHtml) && /PublicNode/.test(tryHtml) && /GoPlus/.test(tryHtml) && !/Nothing leaves the page/.test(tryHtml));
+check('Clear is described as it behaves: it deletes the remembered addresses; removing the extension deletes everything', /<em>Clear<\/em> next to Remembered addresses in the popup deletes that list; removing the extension deletes everything/.test(landing));
+check('the replay is labelled as one: status lines, the note, the card header tag and footer, and each case\'s tag', (js.match(/Replay: Leeway Guard is/g) || []).length === 2 && /text: 'Replay' \}/.test(js) && /'Replay: Guard\\'s own code/.test(js) && /`Replay: Guard's code says/.test(js) && /'Replay · recorded network answers'/.test(js) && /shows a replay/.test(tryHtml));
+check('no overreach in the copy: no "on any site", no "sees the request first", no "each transaction and signature request"', ![landing, tryHtml].some((h) => /provider, on any site|sees the request first|each transaction and signature request|checks each wallet request/.test(h)));
 
 /* 5. both pages: claims and links */
 group('5. claims and links');
 const textOf = (html) => html.replace(/<head>[\s\S]*?<\/head>/, '').replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;/g, ' ').replace(/\s+/g, ' ');
 const metaOf = (html) => [...html.matchAll(/<meta\b[^>]*(?:name|property)="(?:description|og:[a-z]+)"[^>]*content="([^"]*)"/g)].map((m) => m[1]).join(' ') + ' ' + (html.match(/<title>([^<]*)/)?.[1] ?? '');
 const copy = (html) => `${textOf(html)} ${metaOf(html)} ${[...html.matchAll(/\balt="([^"]*)"/g)].map((m) => m[1]).join(' ')}`;
-const caseText = CASES.map((c) => [c.title, c.short, c.ask, c.shows, c.older, c.after].filter(Boolean).join(' ')).join(' ');
+const caseText = CASES.map((c) => [c.title, c.short, c.ask, c.shows, c.showsReplay, c.showsOlder, c.older, c.after].filter(Boolean).join(' ')).join(' ');
 const jsText = [...js.matchAll(/'([^'\n]{12,})'|`([^`\n]{12,})`/g)].map((m) => m[1] || m[2]).join(' ');
 for (const [name, text] of [['guard/index.html', copy(landing)], ['guard/try/index.html', copy(tryHtml)], ['the demo cases and page script', `${caseText} ${jsText}`]]) {
   const bad = [];
@@ -182,7 +220,9 @@ for (const [name, text] of [['guard/index.html', copy(landing)], ['guard/try/ind
   if (safe.length) bad.push(`"safe" outside the verdict "Looks safe": "${text.slice(Math.max(0, safe[0].index - 30), safe[0].index + 30)}"`);
   check(`${name}: claims words (no "blocks", "protects", "guarantees", "certified", "audited", "partner", "secures", "stops"; "safe" only as "Looks safe")`, bad.length === 0, bad.join(' | '));
 }
-check('neither page names a version number (they go stale; the store listings carry the version)', ![landing, tryHtml].some((h) => /(?<![\d.])\d+\.\d+\.\d+(?![\d.])/.test(textOf(h))));
+check('neither page names a version number (they go stale; the store listings carry the version), except "(after 0.4.5)" for the build that answers the ping', ![landing, tryHtml].some((h) => /(?<![\d.])\d+\.\d+\.\d+(?![\d.])/.test(textOf(h).replace('(after 0.4.5)', ''))));
+check('both pages have an og:image and twitter card that exist in site/assets', [landing, tryHtml].every((h) => /<meta property="og:image" content="https:\/\/leeway\.icu\/assets\/og-guard\.png" \/>/.test(h) && /twitter:card" content="summary_large_image"/.test(h)) && fs.existsSync(path.join(siteDir, 'assets', 'og-guard.png')));
+check('llms.txt lists the Guard page and the demo', /\(https:\/\/leeway\.icu\/guard\/\)/.test(read(siteDir, 'llms.txt')) && /\(https:\/\/leeway\.icu\/guard\/try\/\)/.test(read(siteDir, 'llms.txt')));
 check('"not a guarantee" is said on both pages (footer), and the landing lists what Guard does not do', [landing, tryHtml].every((h) => /second opinion, not a guarantee/.test(h)) && /What Guard does not do/.test(landing) && /It does not decide for you/.test(landing));
 check('Edge: no link to an Edge Add-ons listing (none is live); both pages say how Edge installs it', ![landing, tryHtml].some((h) => /microsoftedge\.microsoft\.com/.test(h)) && [landing, tryHtml].every((h) => /Edge Add-ons listing is not live yet/.test(h)));
 const home = read(siteDir, 'index.html');
@@ -209,7 +249,7 @@ const guardSection = home.split('<!-- ============ LEEWAY GUARD')[1]?.split('</s
 check('the homepage\'s Guard section links the Guard page and the demo', /href="guard\/"/.test(guardSection) && /href="guard\/try\/"/.test(guardSection));
 check('the Chinese and Korean homepages link the demo', ['zh', 'ko'].every((l) => read(siteDir, l, 'index.html').includes('href="../guard/try/"')));
 const sod = read(siteDir, 'sign-or-dont.html');
-check('Sign or Don\'t? links the Guard page in its nav and the demo next to each verdict', /href="guard\/" class="legal-back"/.test(sod) && /<b>Live:<\/b>[^\n]*href="guard\/try\/"/.test(sod));
+check('Sign or Don\'t? links the Guard page in its nav and the demo next to each verdict, without calling its replay "Live"', /href="guard\/" class="legal-back"/.test(sod) && /<b>Try it live:<\/b> this verdict is a replay[^\n]*href="guard\/try\/"/.test(sod) && !/<b>Live:<\/b>/.test(sod));
 check('the landing links the demo and the demo links the landing', /href="\/guard\/try\/"/.test(landing) && /href="\/guard\/"/.test(tryHtml));
 
 fs.rmSync(tmp, { recursive: true, force: true });

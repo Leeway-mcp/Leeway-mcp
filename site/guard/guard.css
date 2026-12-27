@@ -77,8 +77,8 @@
 /* ---------- demo: the fake wallet ---------- */
 .gp-wallet { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; margin-top: 14px; padding: 14px 22px; border: 1px dashed rgba(231, 185, 79, 0.35); border-radius: 14px; font-size: 13.5px; color: #bfbfcb; }
 .gp-wallet b { font: 600 14px var(--f-head); color: var(--gold-1); }
-.gp-wallet code { color: #e6e6ee; }
-.gp-wallet span { white-space: nowrap; }
+.gp-wallet code { color: #e6e6ee; overflow-wrap: anywhere; }
+.gp-wallet span { min-width: 0; }
 
 /* ---------- demo: the cases ---------- */
 .gp-cases { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 26px; }
@@ -91,6 +91,11 @@
 .gp-case__expect { display: grid; gap: 8px; padding: 12px 14px; border-radius: 12px; background: rgba(255, 255, 255, 0.03); }
 .gp-case__expect .gp-chip { justify-self: start; }
 .gp-case__expect p { margin: 0; font-size: 13.5px; line-height: 1.6; color: #d2d2dc; }
+.gp-case__expect .gp-case__mode { margin: 0; justify-self: start; font: 500 10.5px var(--f-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
+.gp-case__expect .gp-case__mode:empty { display: none; }
+/* the Continue tips are for an installed Guard; the replay starts each case with its own memory */
+body[data-mode="page"] .gp-case__after { display: none; }
+.gc__tag { margin-left: auto; padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px; font: 500 10px var(--f-mono); font-style: normal; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
 .gp-case__older, .gp-case__after { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--dim); }
 .gp-run { align-self: flex-start; margin-top: auto; }
 .gp-run[disabled] { opacity: 0.55; cursor: progress; }

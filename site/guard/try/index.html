@@ -16,6 +16,14 @@
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Leeway" />
   <meta property="og:url" content="https://leeway.icu/guard/try/" />
+  <meta property="og:image" content="https://leeway.icu/assets/og-guard.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Leeway Guard: see what you sign. A Guard card for an unlimited USDC approval to a plain wallet, Do not sign." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@Leewayicu" />
+  <meta name="twitter:image" content="https://leeway.icu/assets/og-guard.png" />
+  <meta name="twitter:image:alt" content="Leeway Guard: see what you sign. A Guard card for an unlimited USDC approval to a plain wallet, Do not sign." />
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/sign-or-dont.css" />
@@ -46,14 +54,14 @@
       <div>
         <p class="label">[ Leeway Guard · live demo ]</p>
         <h1 id="title">Try Guard on a <span class="sod-gold">fake wallet</span></h1>
-        <p class="gp-lede">This page is its own wallet: the Leeway demo wallet, with no funds and no keys. Each button below sends it one test request. With Leeway Guard installed, Guard's real card opens over the page before the wallet answers, exactly as it does on a dApp. Without it, the page runs Guard's own code and shows the card here.</p>
+        <p class="gp-lede">This page is its own wallet: the Leeway demo wallet, with no funds and no keys. Each button below sends it one test request. With Leeway Guard installed, Guard's real card opens over the page before the wallet answers, as it does on a dApp. Without it, the page shows a replay: Guard's own code, run in this page on recorded network answers.</p>
       </div>
     </section>
 
     <section class="gp-status" id="status" data-state="checking" role="status" aria-live="polite">
       <i class="gp-status__dot" aria-hidden="true"></i>
       <b id="statusTitle">Looking for Leeway Guard…</b>
-      <span id="statusText">One moment: the page asks whether the extension is installed in this browser. Only leeway.icu can ask; Guard answers no other site.</span>
+      <span id="statusText">One moment: the page asks whether the extension is installed in this browser.</span>
       <div class="gp-install" id="install" hidden>
         <a href="https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon" target="_blank" rel="noopener" class="btn btn--gold btn--sm">Add to Chrome <i aria-hidden="true">↗</i></a>
         <a href="https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/" target="_blank" rel="noopener" class="btn btn--ghost btn--sm">Add to Firefox <i aria-hidden="true">↗</i></a>
@@ -77,11 +85,11 @@
       <div class="gp-grid">
         <div class="gp-feat">
           <h3>A fake wallet, announced the standard way</h3>
-          <p>The demo wallet is an EIP-1193 provider that the page announces with EIP-6963, the way browser wallets announce themselves. Guard checks announced wallets on every site, so it checks this one too. The page never touches <code>window.ethereum</code>: a wallet you have installed is never asked anything.</p>
+          <p>The demo wallet is an EIP-1193 provider that the page announces with EIP-6963, the way browser wallets announce themselves. Guard checks announced wallets as well as <code>window.ethereum</code>, so it checks this one too. The page never touches <code>window.ethereum</code>: a wallet you have installed is never asked anything.</p>
         </div>
         <div class="gp-feat">
-          <h3>Nothing leaves the page</h3>
-          <p>The test requests stay between this page, its fake wallet and Guard; the page sends them nowhere. Its Content-Security-Policy allows connections to this site only (the opt-in page count and the feedback form). Guard's own checks run as on any dApp: it simulates transactions with a public RPC node and reads token and address facts, then shows its card. No Leeway server sees the requests.</p>
+          <h3>The page sends nothing</h3>
+          <p>The page itself sends the test requests nowhere: its Content-Security-Policy allows connections to this site only (the opt-in page count and the feedback form). With Guard installed, Guard checks them as on any dApp: the request goes to PublicNode for the simulation, its addresses and tokens to GoPlus Security, and token prices come from DefiLlama or CoinGecko. No Leeway server sees the requests.</p>
         </div>
         <div class="gp-feat">
           <h3>Two answers, both harmless</h3>
@@ -93,11 +101,11 @@
         </div>
         <div class="gp-feat">
           <h3>Without the extension</h3>
-          <p>The page loads Guard's own code, copied from the extension into <a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/site/js/guard" target="_blank" rel="noopener"><code>site/js/guard/</code></a>, and runs each request with recorded network answers. A test checks that every case gives the verdict shown above, through the extension's code.</p>
+          <p>The page shows a replay, labelled as one: it loads Guard's own code, copied from the extension into <a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/site/js/guard" target="_blank" rel="noopener"><code>site/js/guard/</code></a>, and runs each request on recorded network answers, not on the live chain. A test checks that every case gives the verdict shown above, through the extension's code.</p>
         </div>
         <div class="gp-feat">
-          <h3>Only this site can ask</h3>
-          <p>"Is Guard installed?" is one event that Guard answers on leeway.icu only, with its version and whether it is on. Other sites get no answer.</p>
+          <h3>Guard does not announce itself</h3>
+          <p>From the next Guard build (after 0.4.5), "Is Guard installed?" is one event, answered on leeway.icu only, with the version and whether Guard is on; other sites get no answer to it, and Guard sets no global marker for them to read. Earlier builds do not answer it: the page then sees that its demo wallet is wrapped. That is also true on any site: a page can tell that its wallet connection is wrapped by an extension, so Guard's checks do not rely on being hidden.</p>
         </div>
       </div>
     </section>
@@ -105,7 +113,7 @@
     <section class="gp-band" aria-labelledby="ctaTitle">
       <div>
         <h2 id="ctaTitle">Get this check before every signature</h2>
-        <p>Leeway Guard reads each transaction and signature request a site sends your browser wallet, before the wallet opens. Free, open source, no account, no telemetry. <a href="/guard/">What it does, and what it does not</a>.</p>
+        <p>Leeway Guard reads the transaction and signature requests a site sends your browser wallet, before the wallet opens. Free, open source, no account, no telemetry. <a href="/guard/">What it does, and what it does not</a>.</p>
       </div>
       <div class="gp-cta">
         <a href="https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon" target="_blank" rel="noopener" class="btn btn--gold">Add to Chrome <i aria-hidden="true">↗</i></a>

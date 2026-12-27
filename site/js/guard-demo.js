@@ -7,13 +7,17 @@
 //     this browser is never involved;
 //   - the fake wallet has no key and no network: it answers with the demo account, the Base chain id and made-up
 //     hashes and signatures (random bytes), and nothing else;
-//   - the page sends nothing anywhere (CSP connect-src 'self'; this file makes no request at all). An installed Guard
-//     runs its own checks as it does on any dApp;
-//   - "is Guard installed?" is one 'leeway-guard:ping' event, which Guard answers on leeway.icu only;
-//   - without Guard, the verdict comes from Guard's own code copied into site/js/guard/ (sod-replay.js), run with the
-//     case's recorded network answers, and the page offers the store links.
+//   - the page itself sends nothing anywhere (CSP connect-src 'self'; this file makes no request at all). An installed
+//     Guard runs its own checks as it does on any dApp (PublicNode, GoPlus, price APIs);
+//   - "is Guard installed?" is one 'leeway-guard:ping' event, which Guard builds after 0.4.5 answer on leeway.icu only.
+//     That only means Guard does not announce itself by name: any page can still notice that its provider was wrapped
+//     (this page does, to find older builds);
+//   - without Guard, the page shows a replay: Guard's own code copied into site/js/guard/ (sod-replay.js), run with the
+//     case's recorded network answers and labelled as a replay; the page offers the store links;
+//   - a case's label never disagrees with the card: expectFor() picks it from the Guard build found, or from the
+//     replay's own verdict.
 // Text is set with textContent only.
-import { CASES, DEMO_ACCOUNT, CHAIN_ID, buildCase } from './guard-demo-cases.js';
+import { CASES, DEMO_ACCOUNT, CHAIN_ID, buildCase, expectFor } from './guard-demo-cases.js';
 
 const $ = (id) => document.getElementById(id);
 function h(tag, attrs, ...kids) {
@@ -57,8 +61,9 @@ const wrapped = () => Boolean(provider[Symbol.for('leeway.guard.wrapped')]);
 
 /* ---------- is Guard here? ---------- */
 // Guard answers 'leeway-guard:ping' on leeway.icu only, with { guard, version, active }. A Guard build from before the
-// ping still wraps the provider above, which the page can see: then the demo runs live without a version.
-function detect(ms = 800) {
+// ping still wraps the provider above, which the page can see: then the demo runs live without a version, and cannot
+// know whether that build is paused here. 1.5 s leaves time for a service worker that has to start first.
+function detect(ms = 1500) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (r) => { if (done) return; done = true; window.removeEventListener('leeway-guard:pong', onPong); resolve(r); };
@@ -110,12 +115,12 @@ function guardCard(r, origin) {
   for (const d of r.details || []) rows.push(h('div', { class: 'gc__row gc__det' }, h('code', { text: d })));
   const warns = r.warnings || [];
   return h('div', { class: `gc t-${tone}`, 'data-verdict': r.verdict, role: 'group', 'aria-label': `Leeway Guard's verdict: ${title}` },
-    h('header', { class: 'gc__head' }, h('b', { text: 'Leeway Guard' }), h('span', { text: origin })),
+    h('header', { class: 'gc__head' }, h('b', { text: 'Leeway Guard' }), h('em', { class: 'gc__tag', text: 'Replay' }), h('span', { text: origin })),
     h('div', { class: 'gc__verdict' }, h('i', { class: 'gc__dot', 'aria-hidden': 'true' }), h('div', null, h('b', { class: 'gc__title', text: title }), h('span', { text: r.error || r.summary || sub }))),
     h('p', { class: 'gc__meta', text: [r.method, r.chain].filter(Boolean).join(' · ') }),
     rows.length ? h('div', { class: 'gc__rows' }, rows) : null,
     warns.length ? h('ul', { class: 'gc__warns' }, warns.map((w) => h('li', { class: w.severity === 'high' ? 'hi' : w.severity === 'info' ? 'ok' : 'md', text: w.message }))) : null,
-    h('small', { class: 'gc__foot', text: 'Guard\'s own code (site/js/guard/), run in this page with recorded network answers. With the extension installed, the same check runs live and its card opens before your wallet does.' }),
+    h('small', { class: 'gc__foot', text: 'Replay: Guard\'s own code (site/js/guard/), run in this page on recorded network answers. Not a live check of the chain. With the extension installed, Guard checks live and its own card opens before your wallet does.' }),
   );
 }
 
@@ -128,18 +133,35 @@ function renderCases() {
   $('cases').replaceChildren(...CASES.map((c, i) => {
     const out = h('div', { class: 'gp-case__out', id: `out-${c.id}`, role: 'status', 'aria-live': 'polite' });
     const btn = h('button', { type: 'button', class: 'btn btn--gold btn--sm gp-run', id: `run-${c.id}`, 'data-case': c.id, disabled: true }, 'Send to the demo wallet');
+    // filled in by showExpect() once the page knows which Guard will check the request
+    const chip = h('span', { class: 'gp-chip', id: `expect-${c.id}`, text: '…' });
+    const shows = h('p', { id: `shows-${c.id}` });
+    const older = h('p', { class: 'gp-case__older', id: `older-${c.id}`, hidden: true });
+    const tag = h('p', { class: 'gp-case__mode', id: `mode-${c.id}` });
     const card = h('article', { class: 'gp-case', id: `case-${c.id}`, 'data-case': c.id, 'aria-labelledby': `t-${c.id}` },
       h('p', { class: 'gp-case__no', text: `${String(i + 1).padStart(2, '0')} · ${c.short}` }),
       h('h3', { id: `t-${c.id}`, text: c.title }),
       h('p', { class: 'gp-case__ask', text: c.ask }),
-      h('div', { class: 'gp-case__expect' }, h('span', { class: `gp-chip v-${(VERDICT[c.expect] || VERDICT.REVIEW)[0]}`, text: label(c.expect) }), h('p', { text: c.shows })),
-      c.older ? h('p', { class: 'gp-case__older', text: c.older }) : null,
+      h('div', { class: 'gp-case__expect' }, tag, chip, shows),
+      older,
       c.after ? h('p', { class: 'gp-case__after', id: `after-${c.id}`, text: c.after }) : null,
       btn, out);
     btn.addEventListener('click', () => run(c));
-    cards.set(c.id, { card, btn, out });
+    cards.set(c.id, { card, btn, out, chip, shows, older, tag });
     return card;
   }));
+}
+
+/** The label, its text and the live/replay tag, once the page knows which Guard will check the request. */
+function showExpect(c, e) {
+  const { card, chip, shows, older, tag } = cards.get(c.id);
+  card.dataset.expect = e.verdict;
+  chip.className = `gp-chip v-${(VERDICT[e.verdict] || VERDICT.REVIEW)[0]}`;
+  chip.textContent = label(e.verdict);
+  shows.textContent = e.shows;
+  older.textContent = e.older || '';
+  older.hidden = !e.older;
+  tag.textContent = mode === 'live' ? 'Live · Guard\'s card opens over the page' : 'Replay · recorded network answers';
 }
 
 function setOutcome(c, state, nodes) {
@@ -171,13 +193,18 @@ async function runLive(c) {
   }
 }
 
-async function runPage(c) {
-  setOutcome(c, 'waiting', h('p', { class: 'gp-note', text: 'Running Guard\'s code in this page…' }));
+async function replay(c) {
   let r;
   try { r = await (await guardCode()).analyze(buildCase(c)); } catch (e) { r = { verdict: 'ERROR', error: `Guard's code could not run in this browser: ${e?.message || e}` }; }
   if (r?.error && !r.verdict) r = { verdict: 'ERROR', error: r.error };
+  return r;
+}
+
+async function runPage(c) {
+  setOutcome(c, 'waiting', h('p', { class: 'gp-note', text: 'Replaying Guard\'s code in this page…' }));
+  const r = await replay(c);
   setOutcome(c, 'shown', [
-    h('p', { class: 'gp-note', text: `Guard says: ${label(r.verdict)}. This is the card its code builds for the request; with the extension installed it opens over the page before your wallet does.` }),
+    h('p', { class: 'gp-note', text: `Replay: Guard's code says ${label(r.verdict)} on recorded network answers. The page draws this card from Guard's verdict; with the extension installed, Guard's own card opens over the page before your wallet does.` }),
     guardCard(r, 'leeway.icu'),
   ]);
 }
@@ -195,13 +222,17 @@ async function start() {
   const g = await detect();
   if (g.installed && g.active) {
     mode = 'live';
-    status('live', g.version ? `Leeway Guard ${g.version} is on in this browser` : 'Leeway Guard is on in this browser',
-      'Each button sends a request to the demo wallet. Guard\'s own card opens over the page before the wallet answers. Reject or Continue: either way, nothing reaches a chain.');
+    const how = 'Each button sends a request to the demo wallet. Guard\'s own card opens over the page before the wallet answers. Reject or Continue: either way, nothing reaches a chain.';
+    if (g.via === 'ping') status('live', g.version ? `Leeway Guard ${g.version} is on in this browser` : 'Leeway Guard is on in this browser', how);
+    else status('live', 'An older Leeway Guard build is in this browser', `${how} This build cannot tell the page whether it is paused on leeway.icu: if no card opens, check Guard's popup.`);
+    for (const c of CASES) showExpect(c, expectFor(c, { via: g.via }));
   } else {
     mode = 'page';
-    if (g.installed) status('paused', 'Leeway Guard is switched off or paused on leeway.icu', 'No card will open while it is off. Turn it on in Guard\'s popup and reload this page. Until then, each button runs Guard\'s own code in this page and shows its card here.');
-    else status('missing', 'Leeway Guard is not installed in this browser', 'Each button runs Guard\'s own code in this page and shows the card it would open. Install the extension to see the real card open over the page, before your wallet does.');
+    if (g.installed) status('paused', 'Replay: Leeway Guard is switched off or paused on leeway.icu', 'No card will open while it is off: turn it on in Guard\'s popup and reload this page. Until then each button shows a replay: Guard\'s own code, run in this page on recorded network answers, not a live check of the chain.');
+    else status('missing', 'Replay: Leeway Guard is not installed in this browser', 'Each button shows a replay: Guard\'s own code, run in this page on recorded network answers, not a live check of the chain. Install the extension to see its own card open over the page, before your wallet does.');
     $('install').hidden = false;
+    // a label that depends on the Guard build (x402) comes from this page's own replay of the case
+    for (const c of CASES) showExpect(c, expectFor(c, { replay: c.expectWithoutX402 ? (await replay(c)).verdict : null }));
   }
   document.body.dataset.mode = mode;
   for (const { btn } of cards.values()) btn.disabled = false;

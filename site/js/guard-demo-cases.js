@@ -61,11 +61,13 @@ const transferWithAuthorization = ({ to, value, validBefore }) => ({
 /* ---------- the recorded network ---------- */
 // The demo account holds nothing on any chain (unfunded: a simulation that sends value fails with "insufficient funds",
 // as a live node answers); the invented people and spenders have no code; USDC total supply as Base reports it, order of
-// magnitude (permit2.test.mjs's figure), and a zero USDC balance for the demo account.
+// magnitude (permit2.test.mjs's figure), and a zero USDC balance for the demo account. USD prices are fixed recorded
+// figures (DefiLlama's answer shape), so a card shows a dollar value as a live check does; they are not quotes.
 const tape = (extra = {}) => ({
   eoas: [DEMO_ACCOUNT, FRIEND, LOOKALIKE, SPENDER, SANCTIONED],
   unfunded: [DEMO_ACCOUNT],
   calls: { [USDC]: { '0x18160ddd': String(10n ** 15n), ['0x70a08231' + pad(DEMO_ACCOUNT)]: '0' } },
+  prices: { 'coingecko:ethereum': 3000, [`base:${USDC.toLowerCase()}`]: 1 },
   ...extra,
 });
 const sends = (to) => [{ token: NATIVE, from: DEMO_ACCOUNT, to, amount: String(CENT_ETH) }];
@@ -74,14 +76,17 @@ const sends = (to) => [{ token: NATIVE, from: DEMO_ACCOUNT, to, amount: String(C
  * The cases, in the order the page shows them. build(now) gives { origin, request, tape, recipients }: the request is
  * what the page sends its fake wallet (EIP-1193), `recipients` what Guard remembers you using before (the page's
  * replay only; an installed Guard has its own memory), `tape` the recorded network. `expect` is Guard's verdict;
- * `expectWithoutX402` (x402 only) is the verdict of a Guard build that does not decode EIP-3009 payment signatures yet.
- * `needs` names a case to run first with Continue, so an installed Guard remembers its recipient.
+ * `expectWithoutX402` (x402 only) is the verdict of a Guard build that does not decode EIP-3009 payment signatures yet,
+ * with `showsOlder` and `older` as its text (expectFor() picks one). `shows` is the live text, `showsReplay` the text
+ * when the page replays Guard's code on recorded answers (where the two differ). `needs` names a case to run first
+ * with Continue, so an installed Guard remembers its recipient.
  */
 export const CASES = [
   {
     id: 'transfer', title: 'Send 0.01 ETH to a friend', short: 'Normal transfer', expect: 'WILL_REVERT',
     ask: 'A plain ETH transfer to an address you know, the most ordinary request there is.',
     shows: 'Guard simulates it on live Base state. The demo account holds no ETH, so the card says Will fail, and still shows what would leave the account: 0.01 ETH.',
+    showsReplay: 'Guard simulates it, here on recorded Base state. The demo account holds no ETH, so the card says Will fail, and still shows what would leave the account: 0.01 ETH.',
     after: 'Press Continue on this card: Guard then remembers 0x7c3a…d4b2 as an address you used, on this device only. The look-alike case needs that.',
     build: () => ({ origin: 'leeway.icu', request: tx(FRIEND, { value: CENT_ETH }), tape: tape({ logs: sends(FRIEND) }), recipients: [] }),
   },
@@ -114,10 +119,28 @@ export const CASES = [
     id: 'x402', title: 'Sign an x402 payment', short: 'x402 payment signature', expect: 'DO_NOT_SIGN', expectWithoutX402: 'REVIEW',
     ask: 'An EIP-3009 TransferWithAuthorization for 0.10 USDC, the signature an x402 payment asks a browser wallet for.',
     shows: 'Do not sign: the payment goes to 0x…dEaD, a burn address that can never be a payee. Guard reads the payment in plain words: amount, pay-to and how long the signature is valid.',
-    older: 'Guard builds without the x402 payment check show it as Review carefully: an unrecognised signature type, with its fields listed. Never Looks safe.',
+    showsOlder: 'Review carefully: this Guard build does not read x402 payment signatures yet. It shows an unrecognised signature type with its fields listed, never Looks safe.',
+    older: 'Newer Guard builds say Do not sign here: the payment goes to 0x…dEaD, a burn address that can never be a payee.',
     build: (now) => ({ origin: 'leeway.icu', request: typed(transferWithAuthorization({ to: BURN, value: 10n ** 5n, validBefore: now + 600 })), tape: tape(), recipients: [] }),
   },
 ];
+
+/**
+ * What the page shows for a case before it runs, so that its label never disagrees with the card that opens.
+ *   via 'ping':  a Guard build that answers the page's ping. The ping and the x402 payment check ship in the same
+ *                build, so it shows `expect`.
+ *   via 'wrap':  an older Guard build (it wraps the demo wallet but does not answer the ping): `expectWithoutX402`.
+ *   replay:      no extension: the verdict this page's copy of Guard's code gave for the case (the label is that
+ *                verdict, whatever it is).
+ * Returns { verdict, shows, older } (older: the extra line, or null).
+ */
+export function expectFor(c, { via = null, replay = null } = {}) {
+  if (via) return c.expectWithoutX402 && via !== 'ping' ? { verdict: c.expectWithoutX402, shows: c.showsOlder, older: c.older } : { verdict: c.expect, shows: c.shows, older: null };
+  const verdict = replay || c.expect;
+  if (verdict === c.expect) return { verdict, shows: c.showsReplay || c.shows, older: null };
+  if (verdict === c.expectWithoutX402) return { verdict, shows: c.showsOlder, older: c.older };
+  return { verdict, shows: 'Guard\'s code did not finish this check in this browser: the card below says why.', older: null };
+}
 
 /** Everything one case needs: its request, its tape and the payload Guard's inject.js would hand the background. */
 export function buildCase(c, now = Math.floor(Date.now() / 1000)) {

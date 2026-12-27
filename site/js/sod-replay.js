@@ -5,7 +5,8 @@
 //     listener background.js registers; analyze() sends it the same { type: 'analyze', payload } the overlay sends.
 //   - fetch: answers from the case's recorded tape (which addresses have code, what GoPlus flags, the simulation's logs,
 //     token reads), shaped exactly like the test mocks. Anything else gets the tests' empty answer; nothing is sent.
-// The page's Content-Security-Policy (connect-src 'none') blocks real requests anyway.
+// The pages' Content-Security-Policy (connect-src 'none' on Sign or Don't?, 'self' on the Guard demo) blocks real
+// requests to other hosts anyway.
 // Works in the browser and in Node 18+ (the drift test loads this same file).
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -27,6 +28,8 @@ const FLAG = { phishing_activities: '1', stealing_attack: '1', contract_address:
  *             funds", unless the request overrides that sender's balance (the Guard live demo's empty demo account)
  *   calls:    { '<token>': { '<calldata>': '<uint256 as decimal string>' } } eth_call answers (permit2.test.mjs supply,
  *             balance); a key ending in '*' matches calldata that starts with it
+ *   prices:   { '<DefiLlama coin key>': usd } fixed recorded USD prices ('coingecko:ethereum', 'base:0x…'), answered
+ *             in DefiLlama's shape; without it a price lookup gets the empty answer (the card says it could not price)
  */
 export function replayFetch(getTape) {
   return async (url, init = {}) => {
@@ -36,6 +39,11 @@ export function replayFetch(getTape) {
       const m = /address_security\/(0x[0-9a-fA-F]{40})/.exec(s);
       const flagged = new Set((tape.flagged || []).map(lc));
       return json({ code: 1, result: m && flagged.has(lc(m[1])) ? { ...FLAG } : {} });
+    }
+    if (s.includes('coins.llama.fi/prices/current/')) {
+      const keys = decodeURIComponent(s.split('/prices/current/')[1].split('?')[0]).split(',');
+      const prices = Object.fromEntries(Object.entries(tape.prices || {}).map(([k, v]) => [lc(k), v]));
+      return json({ coins: Object.fromEntries(keys.filter((k) => lc(k) in prices).map((k) => [k, { price: prices[lc(k)], confidence: 0.99 }])) });
     }
     if (!s.includes('publicnode.com')) return json({});
     const { method, params } = JSON.parse(init.body);
