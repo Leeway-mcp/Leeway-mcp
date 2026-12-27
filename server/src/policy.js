@@ -506,8 +506,24 @@ let cache = null, cacheGen = 0;
 // the ids an approval can have (approvals.js APPROVAL_ID_RE, not imported: approvals.js imports this module) and the longest
 // agent id the ledger cache keeps for an approval_used entry (agent ids are 1-32 characters; LEEWAY_AGENT_ID labels are short)
 const LEDGER_APPROVAL_ID_RE = /^(?:[0-9A-F]{16}|[0-9A-F]{6})$/i;
+// A paid MCP request as the ledger records it with its approval_requested entry (1.12, F3b and red team RT-F3 round 2 N1):
+// `terms` the hash of the payment terms without the pins (the agent included, execute.js gate), `server` and `price` the
+// pin keys (paidmcp.js: scope|host and scope|host|tool|chain|asset; price null when no price was read) and `pins` the pay-to
+// and price values it was asked against (null where nothing was pinned). Normalised one way for the entry, its reader and
+// the approved parameters, so the hash the owner signs can be recomputed from the ledger alone; anything else is null.
+const PM_KEY_MAX = 600;
+const pmKey = (v) => typeof v === 'string' && v.length > 0 && v.length <= PM_KEY_MAX && !/[\u0000-\u001f\u007f]/.test(v);
+const pmPin = (v, re) => v === null || (typeof v === 'string' && re.test(v));
+export function paidMcpRecord(x) {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
+  const pins = x.pins;
+  if (typeof x.terms !== 'string' || !/^[0-9a-f]{64}$/.test(x.terms) || !pmKey(x.server) || !(x.price === null || pmKey(x.price))) return null;
+  if (!pins || typeof pins !== 'object' || Array.isArray(pins) || !pmPin(pins.payTo ?? null, /^[\x21-\x7e]{1,128}$/) || !pmPin(pins.price ?? null, /^\d{1,78}$/)) return null;
+  if (x.price !== null && !x.price.startsWith(`${x.server}|`)) return null;
+  return Object.freeze({ terms: x.terms, server: x.server, price: x.price, pins: Object.freeze({ payTo: pins.payTo ?? null, price: pins.price ?? null }) });
+}
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, mk: { first: null, since: null, open: false, runs: [], resets: [] } });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), paidMcpBy: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, mk: { first: null, since: null, open: false, runs: [], resets: [] } });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -1004,7 +1020,7 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
       // pending-spend journal drain compares a journalled spend with it: approvalUsedBy)
       // 1.9.0: the same first entry also says whether the value could be priced (`unpriced`: usd 0 stands for an unknown
       // value) and for whom: an approval on probation is bounded by this record, never by approvals.json (ledgerApprovalRequest)
-      else if (e.kind === 'approval_requested' && typeof e.approval === 'string' && LEDGER_APPROVAL_ID_RE.test(e.approval) && typeof e.usd === 'number' && Number.isFinite(e.usd) && e.usd >= 0 && !c.requested.has(e.approval)) { c.requested.set(e.approval, e.usd); c.requestedOf.set(e.approval, Object.freeze({ unpriced: e.unpriced === true, counterparty: typeof e.counterparty === 'string' ? e.counterparty : '', ...(typeof e.termsHash === 'string' && /^[0-9a-f]{64}$/.test(e.termsHash) && { termsHash: e.termsHash }) })); }
+      else if (e.kind === 'approval_requested' && typeof e.approval === 'string' && LEDGER_APPROVAL_ID_RE.test(e.approval) && typeof e.usd === 'number' && Number.isFinite(e.usd) && e.usd >= 0 && !c.requested.has(e.approval)) { c.requested.set(e.approval, e.usd); const pm = paidMcpRecord(e.paidMcp); c.requestedOf.set(e.approval, Object.freeze({ unpriced: e.unpriced === true, counterparty: typeof e.counterparty === 'string' ? e.counterparty : '', ...(typeof e.termsHash === 'string' && /^[0-9a-f]{64}$/.test(e.termsHash) && { termsHash: e.termsHash }), ...(pm && { paidMcp: pm, ...(typeof e.expiresAt === 'string' && Number.isFinite(Date.parse(e.expiresAt)) && { expiresAt: e.expiresAt }) }) })); if (pm) { const ids = c.paidMcpBy.get(pm.server); if (ids) ids.push(e.approval); else c.paidMcpBy.set(pm.server, [e.approval]); } }
       // owner trust facts (1.9.0, ownertrust.js): read from verified lines only, so a line appended by hand without a
       // valid chain hash never counts
       else if (OWNER_TRUST_KINDS.has(e.kind)) noteOwnerTrust(c, e);
@@ -2657,6 +2673,11 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     // a paid MCP request (approval_requested, 1.11): the hash of its terms without the pins, the agent included (execute.js
     // gate). approvals.js voidApproval settles an approval only for these recorded terms; older versions ignore the field
     if (kind === 'approval_requested' && typeof body.termsHash === 'string' && /^[0-9a-f]{64}$/.test(body.termsHash)) e.termsHash = body.termsHash;
+    // a paid MCP request (1.12): its terms hash, the server and price pin keys and the pins it was asked against
+    // (paidMcpRecord), which the owner-approved parameters are the hash of (execute.js paidMcpApprovalParams): approvals.js
+    // settles it when an approved payment moves those pins (voidMovedPins) or when it is refused for other pins
+    // (voidApproval). Older versions ignore the field (1.11 reads only a top-level termsHash, never written with it)
+    if (kind === 'approval_requested' && body.paidMcp) { const pm = paidMcpRecord(body.paidMcp); if (pm) e.paidMcp = pm; }
     if (Array.isArray(body.reasons)) e.reasons = ledgerReasons(body.reasons).map((r) => String(r).replace(/[\u0000-\u001f]/g, ' ').slice(0, 160));
     // x402 Trust Index: the facts the decision saw, with the index's status and, when it could not be read, why
     // (normalised like a spend entry's action.x402Index), so a refusal or an approval request records every use
@@ -3324,7 +3345,7 @@ export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = nul
     const jp = journalProblem() ?? claimsProblem();
     if (jp) return `${jp.replace(/^the /, 'approvals are refused: the ')}`;
     if (sync().consumed.has(String(id))) return `approval ${id} was already used`;
-    if (sync().voided.has(String(id))) return APPROVAL_VOIDED_TEXT(id);
+    if (sync().voided.has(String(id))) return APPROVAL_VOIDED_TEXT(id, sync().voided.get(String(id))?.reason);
     if (!stopExempt) { const s = stopIn(sync(), now); if (s) return `${stopReason(s)}. Approval ${id} was not used: it still holds after the resume, until its use-by time`; }
     const at = new Date(now).toISOString();
     appendEntry({ at, day: dayOf(at), kind: 'approval_used', approval: String(id), paramsHash: String(paramsHash), ...agentTag(agentId) });
@@ -3332,7 +3353,11 @@ export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = nul
   });
 }
 /** Why a voided approval is refused (approvals.js and markApprovalUsed say the same). */
-export const APPROVAL_VOIDED_TEXT = (id) => `approval ${id} no longer applies: it was refused for other pins than it was asked against and is settled, so it is never used. Ask the owner for a new approval`;
+// `reason` the ledger's: "pins moved" (1.12, voidMovedPins: an approved or policy payment moved the pins it was asked
+// against) says so; any other ("stale pins", 1.11) keeps the 1.11 text
+export const APPROVAL_VOIDED_TEXT = (id, reason = null) => `approval ${id} no longer applies: ${reason === PINS_MOVED ? 'a payment moved the pay-to or price pins it was asked against: it is settled' : 'it was refused for other pins than it was asked against and is settled'}, so it is never used. Ask the owner for a new approval`;
+/** The approval_voided reason of a paid MCP approval settled because a payment moved its pins (1.12). */
+export const PINS_MOVED = 'pins moved';
 /**
  * Settles owner approval `id` unused (1.11, paid MCP): it was refused because the pay-to or price pins it was asked against
  * changed, and it must not pay if they return to those values within its use-by time. One `approval_voided` entry
@@ -3871,6 +3896,24 @@ export function ledgerApprovalRequest(id) {
   if (!c.requested.has(k)) return null;
   return { usd: c.requested.get(k), ...(c.requestedOf.get(k) ?? { unpriced: false, counterparty: '' }) };
 }
+/**
+ * Paid MCP (1.12): the first verified approval_requested entries that record a paid MCP request for pin key `server`
+ * (scope|host, paidmcp.js), in ledger order: [{ id, paidMcp, expiresAt }]. approvals.js voidMovedPins settles the open
+ * ones whose pins a payment moved. sync(), not readLog(): called under the ledger lock.
+ */
+export function ledgerPaidMcpRequests(server) {
+  const c = sync();
+  return (c.paidMcpBy.get(String(server)) ?? []).map((id) => { const r = c.requestedOf.get(id); return { id, paidMcp: r.paidMcp, expiresAt: r.expiresAt ?? null }; });
+}
+/**
+ * One read of the ledger's approval records, for a whole approvals.js read() (red team RT-F3 round 2, N2): each lookup
+ * below would otherwise sync() again. `use(id)` and `void(id)` as ledgerApprovalUse / ledgerApprovalVoid, `voided` as
+ * ledgerApprovalsVoided. Throws as readLog() does (a ledger that cannot be read).
+ */
+export function ledgerApprovalState() {
+  const c = readLog();
+  return Object.freeze({ use: (id) => c.consumed.get(String(id)) ?? null, used: (id) => c.consumed.has(String(id)), void: (id) => c.voided.get(String(id)) ?? null, voided: c.voided });
+}
 /** True when the ledger already records a decision (approve or deny) on approval `id`: decision links refuse a second one. */
 export const approvalDecidedInLedger = (id) => readLog().decided.has(String(id));
 
@@ -3899,7 +3942,16 @@ function readLog() {
 // called, which is after now, so an open hold is a spend of today whatever day it was asked on (1.5.3 review r2, F1): a
 // hold asked before 00:00 UTC and decided after it, or decided before it and recorded after it, counts in today's totals.
 // A journalled spend keeps its own time in the ledger (journalSpend), so it counts on its own day.
-const pendingOf = (claims, t, agent = undefined) => claims.filter((x) => typeof x.at === 'number' && x.at <= t && (agent === undefined || sameAgent({ agentId: x.agent }, agent))).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }), ...(x.agent != null && { agentId: String(x.agent) }), ...(!x.journal && { open: true }) }));
+// A decision about now (`t` no more than NEAR_CLOCK_MS before the clock, or later: what reserveSpend, evaluate and the
+// views ask) counts every in-flight spend, whatever its stamp: a hold stamped after `t` was made before a backwards step
+// of the clock (a manual change, a large NTP correction) or by a process whose clock is ahead, and it is in flight now. It
+// counts as made at `t` (its day and the last hour), so the step never frees budget until the clock catches up (red team
+// r1-midnight, 1.12). A question about a time well before the clock (a replay, a test of another day) keeps the stamps:
+// only what was in flight at or before `t` counts.
+const pendingOf = (claims, t, agent = undefined) => {
+  const live = t >= Date.now() - NEAR_CLOCK_MS;
+  return claims.filter((x) => typeof x.at === 'number' && (x.at <= t || (live && Number.isFinite(x.at))) && (agent === undefined || sameAgent({ agentId: x.agent }, agent))).map((x) => { const at = Math.min(x.at, t); return { at: new Date(at).toISOString(), day: dayOf(at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }), ...(x.agent != null && { agentId: String(x.agent) }), ...(!x.journal && { open: true }) }; });
+};
 // The in-flight spends that count on UTC day `day`: the open holds, and the journalled spends of that day
 const pendingOn = (pending, day) => pending.filter((e) => e.open || e.day === day);
 
@@ -5177,10 +5229,32 @@ export function claimsStatus(now = Date.now()) {
     return { problem: null, sent, file: claimsFile };
   } catch (e) { if (e?.code === 'ELEEWAYCLAIMS') return { problem: e.message, sent: [], file: claimsFile }; throw e; }
 }
+// A hold stamped far ahead of the clock (more than NEAR_CLOCK_MS: made before a large backwards step of the clock, or by
+// a process whose clock is ahead) counts for decisions about now (pendingOf), but its `until` is on that clock too: left
+// open by a process that stopped, it held its amount for the whole step plus its time to live (1.12 review F3). It lapses
+// one time to live after this process first sees it stamped ahead: min(until, seen + (until - at)). `seen` is kept in
+// this process only (the stamps are never rewritten: a caller's own `now` still reads them as they are), so a process
+// started later counts it one time to live from its start, never past `until`. A hold marked sent keeps its rule (it
+// counts until it is recorded or its `until`), and a question about another time than now (stateAt of the past, a caller's own `now`) reads the stamps as they are.
+const aheadSeen = new Map();
+function holdLive(x, live, keep = false) {
+  if (!(x.until > live)) return false;
+  const at = Number(x.at);
+  // (an `until` not after `at` was not set on the clock that stamped `at`: it is read as it is)
+  if (keep || !Number.isFinite(at) || !(at > live + NEAR_CLOCK_MS) || !(x.until > at) || Math.abs(live - Date.now()) > NEAR_CLOCK_MS) return true;
+  const key = `${x.id}|${at}`;
+  let seen = aheadSeen.get(key)?.seen;
+  if (seen === undefined) {
+    // kept until its stamped `until` has passed (forgetting it sooner would count it again from the next read)
+    if (aheadSeen.size >= 4096) for (const [k, v] of aheadSeen) if (!(v.until > live)) aheadSeen.delete(k);
+    seen = live; aheadSeen.set(key, { seen, until: x.until });
+  }
+  return seen + (x.until - at) > live;
+}
 // Journalled spends (journalSpend) count here too, in place of the claim each was made under, until the ledger has them.
 // A reservations file that cannot be read gives none here: every decision is stopped by claimsProblem meanwhile.
 function fileClaims(live = Date.now()) {
-  try { return claimsDoc().claims.filter((x) => x.until > live); } catch (e) { if (e?.code === 'ELEEWAYCLAIMS') return []; throw e; }
+  try { return claimsDoc().claims.filter((x) => holdLive(x, live, Boolean(x.sent))); } catch (e) { if (e?.code === 'ELEEWAYCLAIMS') return []; throw e; }
 }
 function readClaims(live = Date.now()) {
   // the cache as the caller just synced it (every caller reads the ledger first; under the lock, sync() ran): a second
@@ -5189,7 +5263,7 @@ function readClaims(live = Date.now()) {
   // be read: every decision stops on it meanwhile, claimsProblem, and every held maximum keeps counting)
   let doc = null;
   try { doc = claimsDoc(); } catch (e) { if (e?.code !== 'ELEEWAYCLAIMS') throw e; }
-  const file = doc ? doc.claims.filter((x) => x.until > live) : [];
+  const file = doc ? doc.claims.filter((x) => holdLive(x, live, Boolean(x.sent))) : [];
   const claims = [...file, ...reservationClaims(cache ?? sync(), live, doc ? new Map(doc.sentReservations.map((x) => [x.id, x])) : null)];
   const j = journalClaims();
   if (!j.length) return claims;
@@ -5206,7 +5280,7 @@ function reservationClaims(c, live = Date.now(), sent = sentReservationIds()) {
   const out = [];
   for (const id of c.openRes) {
     const r = c.reservations.get(id);
-    if (!r || r.closed || (!(r.until > live) && !lapseIsSpend(r, sent, true))) continue;
+    if (!r || r.closed || (!holdLive(r, live) && !lapseIsSpend(r, sent, true))) continue;
     const left = round(Math.max(0, r.usd - r.settledUsd));
     if (!(left > 0)) continue;
     out.push({ id, reservation: true, protocol: r.protocol, ...(r.grant && { grant: r.grant }), ...(r.session && { session: r.session }), ...(r.mandate && { mandate: r.mandate }), ...(r.agentId != null && { agent: String(r.agentId) }), usd: left, maxUsd: r.usd, settledUsd: round(r.settledUsd), who: r.counterparty, ...(r.action && { action: r.action }), at: r.at, pid: null, until: r.until, seq: r.seq });
@@ -5467,11 +5541,11 @@ export function markSent(args) {
       // an authorized maximum held in the ledger: marked sent (see above); a reservation that is no longer open (settled,
       // released, or past its `until`, when it could be released as expired) is never sent under
       const r = sync().reservations.get(spec.claim);
-      if (!r || r.closed || !(r.until > now)) throw new Error(`reservation ${spec.claim} is no longer open (it lapsed or was closed before the payment left): nothing was sent`);
+      if (!r || r.closed || !holdLive(r, now)) throw new Error(`reservation ${spec.claim} is no longer open (it lapsed or was closed before the payment left): nothing was sent`);
       writeClaims(doc.claims, doc.converted, [...doc.sentReservations.filter((x) => x.id !== spec.claim), { id: spec.claim, sentAt: now, memo: memoText(spec.memo) }]);
       return spec.claim;
     }
-    const claims = doc.claims.filter((x) => x.until > now);
+    const claims = doc.claims.filter((x) => holdLive(x, now, Boolean(x.sent)));
     const i = spec.claim ? claims.findIndex((x) => x.id === spec.claim) : -1;
     const id = i >= 0 ? claims[i].id : 'C' + randomBytes(6).toString('hex');
     const base = i >= 0 ? claims[i] : { id, ...(spec.grant && { grant: String(spec.grant) }), ...(spec.session && { session: String(spec.session) }), ...(spec.mandate && { mandate: String(spec.mandate) }), ...(spec.agentId != null && { agent: String(spec.agentId) }), usd: spec.valueUsd, who: cpText(spec.counterparty), ...(spec.action && { action: spec.action }), at: now, pid: process.pid };
@@ -5781,7 +5855,7 @@ export function settleVoucher(id, cumulativeUsd, { memo = '', meta = null, appro
   return withLock(() => {
     const r = sync().reservations.get(id);
     if (r.closed) return { ok: false, refused: `reservation ${id} is closed (${r.closed.reason}): no voucher is signed under it` };
-    if (!(r.until > Date.now())) return { ok: false, refused: `reservation ${id} expired at ${new Date(r.until).toISOString()}: no voucher is signed under it` };
+    if (!holdLive(r, Date.now())) return { ok: false, refused: `reservation ${id} expired at ${new Date(r.until).toISOString()}: no voucher is signed under it` };
     const EPS = 1e-9;
     if (total > r.usd + EPS) return { ok: false, refused: `voucher total $${total} is above the reserved maximum $${r.usd}: refused, nothing signed` };
     if (total + EPS < r.settledUsd) return { ok: false, refused: `voucher total $${total} is below the $${round(r.settledUsd)} already settled: cumulative vouchers only grow; refused, nothing signed` };

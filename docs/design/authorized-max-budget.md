@@ -43,6 +43,21 @@ reads. So a reservation counts against:
 - the grant, budget session or intent mandate it was made under (their remaining room),
 - the policy file's budgets (`policyHistory`).
 
+A hold counts from the time it is stamped with (`at`). A decision about now (a `now` no more than 30 s before the clock,
+or later: what `reserveSpend`, `evaluate` and the budget views ask) counts every open hold and claim, also one stamped
+after `now`, as made at `now`: such a hold was made before the clock stepped back (a manual change, a large NTP
+correction) or by a process whose clock is ahead, and it is in flight. Before 1.12 it was left out until the clock caught
+up, so a backwards step freed its amount for that time. A question about a time well before the clock (a replay of
+another day, `stateAt(t)` for a past `t`) still counts only what was in flight at or before `t`.
+
+A hold's `until` is on the clock it was stamped with. A hold stamped more than 30 s ahead lapses one time to live after
+this process first sees it so: its end is `min(until, seen + (until - at))`, where `seen` is that first read. Without
+this, a hold left open by a process that stopped before a large step back (days) would hold its amount for the whole step
+plus its time to live, with nothing to release it. `seen` is kept in each process (the stamps are never rewritten), so
+a process started later counts such a hold one time to live from its start, and never past its `until`. The same end
+applies to marking it sent and to signing a voucher under it. A hold marked sent keeps its rule: it counts until it is
+recorded or released, past its `until` too.
+
 Settlements are ordinary spend entries, so every existing aggregate (day totals, sessions, grants, mandates, radar,
 Verified attestations, export totals) counts what settled, once.
 

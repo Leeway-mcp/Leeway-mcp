@@ -679,7 +679,7 @@ switch (cmd) {
       try { a = getApproval(argv[1]); } catch (e) { failCli(e.message); }
       if (!a) { console.error(`no approval with id ${argv[1]}`); process.exit(1); }
       say(`${a.id}  ${a.effective_status === 'used' ? 'used' : a.voided ? 'voided' : a.status}  ${valueText(a)}  ${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}`);
-      if (a.voided) say(`  voided ${a.voided.at ?? ''}: refused for other pins than it was asked against (${a.voided.reason}), settled unused`);
+      if (a.voided) say(`  voided ${a.voided.at ?? ''}: ${a.voided.reason === 'pins moved' ? 'a payment moved the pins it was asked against' : 'refused for other pins than it was asked against'} (${a.voided.reason}), settled unused`);
       for (const l of requestLines(a).filter((x) => !x.startsWith('Arguments: '))) say(`  ${l}`);
       const d = a.details || {};
       if (typeof d.arguments === 'string') {

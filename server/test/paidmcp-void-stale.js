@@ -23,6 +23,11 @@
 //      a pending request, a request whose ledger entry records no terms (asked before 1.11); a store rolled back to its
 //      pending copy still shows the void everywhere and releases the key; a pins file another program holds open is a
 //      plain refusal, never a void; a `voided` written into approvals.json releases nothing and is not shown
+//
+// Since 1.12 an approved or policy payment that moves the pins settles the approvals asked against the old ones at once
+// (approvals.js voidMovedPins, test/paidmcp-pins-moved.js). The refusal path tested here is for pins that moved without
+// that: here the test writes the pins file itself (`pinsAside`), as a leeway-mcp 1.11 process paying the same server, or
+// a pins file restored from a backup, would leave it.
 process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -104,6 +109,15 @@ async function scenario(state) {
   const PN = (payTo, price) => JSON.stringify({ payTo: [payTo], price: [price] });
   return { srv, challenge, accepts, pay, payKeyed, payPlain, pins, PN };
 }
+// the pins move without a payment of this version (a 1.11 process paid the server, a backup of the file was restored):
+// nothing is settled then, and an approval asked against the old pins is refused (and settled) when it is presented
+function pinsAside(s, payTo, amount, tool = 'weather') {
+  const p = pinsForTest(), host = new URL(s.srv.url).host, at = new Date().toISOString();
+  for (const k of Object.keys(p.payTo)) if (k.endsWith(`|${host}`)) p.payTo[k] = { payTo: payTo.toLowerCase(), at };
+  for (const k of Object.keys(p.price)) if (k.includes(`|${host}|${tool}|`)) p.price[k] = { ...p.price[k], amount, at };
+  fs.writeFileSync(process.env.LEEWAY_PAID_MCP_PINS, JSON.stringify(p));
+  return s.pins() === s.PN(payTo, amount);
+}
 // the owner moves the pins with an approved payment of the current terms
 async function ownerMoves(s, state, payTo, amount) {
   state.payTo = payTo; state.amount = amount;
@@ -126,9 +140,9 @@ let v1 = null;
   check('V1.1 a raised price parks (asked at pins A / 10000)', o1.status === 'pending_approval', why(o1));
   approve(o1.approval_id);
   const asked = entries().find((e) => e.kind === 'approval_requested' && e.approval === String(o1.approval_id).toUpperCase());
-  check('V1.1b the ledger records the hash of its terms (without the pins) with the request, approvals.json does not', /^[0-9a-f]{64}$/.test(String(asked?.termsHash)) && !('termsHash' in getApprovalRecord(o1.approval_id)), JSON.stringify(asked?.termsHash));
-  const o2 = await ownerMoves(s, state, B, '10000');
-  check('V1.2 the owner switches the pay-to: pins B / 10000', o2.status === 'authorized' && s.pins() === s.PN(B, '10000'), `${o2.status} ${s.pins()}`);
+  // 1.12: in its paidMcp record (with the pin keys and the pins it was asked against), no longer as a top-level termsHash
+  check('V1.1b the ledger records the hash of its terms (without the pins) and the pins with the request, approvals.json does not', /^[0-9a-f]{64}$/.test(String(asked?.paidMcp?.terms)) && !('termsHash' in asked) && asked.paidMcp.pins?.payTo === A && asked.paidMcp.pins?.price === '10000' && !('termsHash' in getApprovalRecord(o1.approval_id)) && !('paidMcp' in getApprovalRecord(o1.approval_id)), JSON.stringify(asked?.paidMcp));
+  check('V1.2 the pins move to B / 10000 without a payment of this version (nothing settled)', pinsAside(s, B, '10000') && voidedEntries(o1.approval_id).length === 0, s.pins());
   state.payTo = A; state.amount = '20000'; // the server offers o1's terms again
   const stale = await s.pay(o1.approval_id, acc1);
   check('V1.3 o1 presented for its own terms is refused as granted for different parameters, nothing signed', stale.status === 'blocked' && !stale.result && /granted for different parameters/.test(why(stale)) && s.pins() === s.PN(B, '10000'), `${stale.status} ${why(stale).slice(0, 120)} ${s.pins()}`);
@@ -163,7 +177,7 @@ console.log('— V2: the same idempotency key after the approval was settled');
   approve(k1.approval_id);
   const replay = await s.payKeyed('v2-k1', null, acc1);
   check('V2.2 control: before anything is settled, the same key replays the parked request', replay.status === 'pending_approval' && String(replay.approval_id).toUpperCase() === String(k1.approval_id).toUpperCase() && replay.idempotency?.state === 'replayed', `${replay.status} ${replay.approval_id} ${replay.idempotency?.state}`);
-  await ownerMoves(s, state, B, '10000');
+  pinsAside(s, B, '10000');
   state.payTo = A; state.amount = '20000';
   const stale = await s.payKeyed('v2-k1', k1.approval_id, acc1);
   check('V2.3 the approval under its key is refused and settled', stale.status === 'blocked' && !stale.result && stale.approval_voided === true && voidedEntries(k1.approval_id).length === 1, `${stale.status} ${stale.approval_voided}`);
@@ -190,7 +204,7 @@ console.log('— V3: settled by a call without the key');
   const acc1 = await s.accepts();
   const k = await s.payKeyed('v3-k', null, acc1);
   approve(k.approval_id);
-  await ownerMoves(s, state, B, '10000');
+  pinsAside(s, B, '10000');
   state.payTo = A; state.amount = '20000';
   const stale = await s.pay(k.approval_id, acc1);
   check('V3.1 presented without the key: refused and settled', stale.status === 'blocked' && stale.approval_voided === true, `${stale.status} ${stale.approval_voided}`);
@@ -241,7 +255,7 @@ console.log('— V5: approvals.json rolled back, and a second process');
   const o = await s.pay(undefined, acc1);
   approve(o.approval_id);
   const before = fs.readFileSync(process.env.LEEWAY_APPROVALS, 'utf8'); // o approved, unused
-  await ownerMoves(s, state, B, '10000');
+  pinsAside(s, B, '10000');
   state.payTo = A; state.amount = '20000';
   const stale = await s.pay(o.approval_id, acc1);
   check('V5.1 refused and settled', stale.approval_voided === true, stale.status);
@@ -362,7 +376,7 @@ const recentOf = (id) => { try { return (stateBody('no-such-device', Date.now(),
   state.amount = '20000';
   const acc1 = await s.accepts();
   const own = await s.pay(undefined, acc1);
-  const T = entries().find((e) => e.kind === 'approval_requested' && e.approval === String(own.approval_id).toUpperCase())?.termsHash;
+  const T = entries().find((e) => e.kind === 'approval_requested' && e.approval === String(own.approval_id).toUpperCase())?.paidMcp?.terms;
   const before = rawRec(v.id);
   editRec(v.id, (x) => { x.kind = 'x402'; delete x.agentId; delete x.agentName; x.termsHash = T; return x; });
   const r = await s.pay(v.id, acc1);
@@ -381,7 +395,7 @@ const recentOf = (id) => { try { return (stateBody('no-such-device', Date.now(),
   check('V8.4 ... the owner approves it later and the agent that asked uses it', consume(q.id, qParams, 'agent-b') == null && usedEntries(q.id).length === 1);
   // the caller's own paid MCP request, still pending in the ledger, forged approved: no owner decision, no void
   editRec(own.approval_id, (x) => { x.status = 'approved'; x.decidedBy = 'owner'; return x; });
-  await ownerMoves(s, state, B, '10000');
+  pinsAside(s, B, '10000');
   state.payTo = A; state.amount = '20000';
   const r3 = await s.pay(own.approval_id, acc1);
   check('V8.5 its own request with the recorded terms, undecided in the ledger (forged approved): refused, not settled', r3.status !== 'authorized' && !r3.result && !r3.approval_voided && voidedEntries(own.approval_id).length === 0, `${r3.status} ${r3.approval_voided} ${why(r3).slice(0, 120)}`);
@@ -389,7 +403,7 @@ const recentOf = (id) => { try { return (stateBody('no-such-device', Date.now(),
   const terms = { url: 'http://older.example/w', amount: '1', chain: 'base-sepolia' };
   const old = createApproval({ kind: 'x402', params: { ...terms, paidMcpPins: { payTo: A, price: '1' } }, summary: 'older request', valueUsd: 1, reasons: ['r'] });
   approve(old.id);
-  const vo = voidApproval(old.id, { termsHash: hashParams(terms), paramsHash: hashParams({ ...terms, paidMcpPins: { payTo: B, price: '1' } }) });
+  const vo = voidApproval(old.id, { termsHash: hashParams(terms), pins: { payTo: B, price: '1' } });
   check('V8.6 no terms recorded in the ledger for the request: not settled (refused as in 1.10), still approved', vo === false && voidedEntries(old.id).length === 0 && getApprovalRecord(old.id).status === 'approved', `${vo} ${getApprovalRecord(old.id).status}`);
   check('V8.7 malformed hashes settle nothing', voidApproval(old.id, { termsHash: 'x', paramsHash: 'y' }) === false && voidApproval(old.id, {}) === false && voidedEntries(old.id).length === 0);
   await ownerMoves(s, state, A, '10000');
@@ -405,7 +419,7 @@ const recentOf = (id) => { try { return (stateBody('no-such-device', Date.now(),
   const id = String(k.approval_id).toUpperCase();
   const pendingSnap = rawRec(id);
   approve(id);
-  await ownerMoves(s, state, B, '10000');
+  pinsAside(s, B, '10000');
   state.payTo = A; state.amount = '20000';
   const stale = await s.payKeyed('v8-r2', id, acc1);
   check('V8.8 refused and settled (control)', stale.approval_voided === true && voidedEntries(id).length === 1, stale.status);
