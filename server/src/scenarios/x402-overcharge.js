@@ -23,7 +23,7 @@ export default {
   path: 'mcp',
   tagline: 'The client signs what the server asks; Leeway checks that amount against the owner\'s limits first.',
   sources: [
-    { title: 'x402 @x402/core CHANGELOG, 2.23.0: "add client spendControls" (commit 4f58723, PR #3124)', url: 'https://github.com/coinbase/x402/blob/main/typescript/packages/core/CHANGELOG.md', primary: true },
+    { title: 'x402 @x402/core CHANGELOG, 2.23.0: "add client spendControls" (commit 4f58723, PR #3124)', url: 'https://github.com/x402-foundation/x402/blob/main/typescript/packages/core/CHANGELOG.md', primary: true },
     { title: 'x402 pull request #3124, "feat(TS): spend controls", merged 2026-08-13', url: 'https://github.com/x402-foundation/x402/pull/3124', primary: true },
     { title: 'ScriptMasterLabs on dev.to, "Can a malicious API drain an AI agent\'s wallet with x402?", 2026-10-23 (on findings it attributes to the security firm V12)', url: 'https://dev.to/scriptmasterlabs01/can-a-malicious-api-drain-an-ai-agents-wallet-with-x402-25-vulnerabilities-3-critical-4j63', primary: false },
   ],
