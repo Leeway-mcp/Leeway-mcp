@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { htmlRemote, cssRemote, pageScriptRemote } from './remote-check.mjs';
+import { htmlRemote, cssRemote, pageScriptRemote, PAGE_CSP, pageCsp } from './remote-check.mjs';
 
 const ext = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'), 'utf8'));
@@ -34,13 +34,16 @@ for (const f of runtimeJs) {
   if (/\beval\s*\(|new\s+Function\s*\(|importScripts\s*\(/.test(src)) fail(`${f} uses eval / new Function / importScripts`);
   if (/\.innerHTML\s*=|insertAdjacentHTML|document\.write\s*\(/.test(src)) fail(`${f} writes raw HTML; build DOM nodes instead`);
 }
-// extension pages: nothing loads from the network (scripts/remote-check.mjs: loading attributes on any element but <a>,
+// extension pages: each carries the CSP meta tag (the browser enforces it), and as a second layer nothing loads from the network (scripts/remote-check.mjs: loading attributes on any element but <a>,
 // <style> and style="", url() / @import / image-set() in the stylesheets, network calls in the page-side scripts), and
 // every local file a page loads is packed
 for (const page of ['popup.html', 'welcome.html']) {
   const html = fs.readFileSync(path.join(ext, page), 'utf8');
   const found = htmlRemote(html, page);
   if (found.length) fail(`${page} loads remote resources: ${found.join('; ')}`);
+  const csp = pageCsp(html);
+  if (csp.length !== 1 || csp[0] !== PAGE_CSP) fail(`${page} must carry exactly one CSP meta tag with: ${PAGE_CSP} (found ${JSON.stringify(csp)})`);
+  if (html.indexOf('http-equiv="Content-Security-Policy"') > html.search(/<(?:link|script|style|img)\b/i)) fail(`${page}: the CSP meta tag must come before anything that loads`);
   for (const [, ref] of html.matchAll(/<(?:script|link)[^>]+(?:src|href)=["']([^"'#]+)["']/gi)) if (!fs.existsSync(path.join(ext, ref))) fail(`${page} loads missing ${ref}`);
 }
 for (const css of ['popup.css', 'welcome.css', 'fonts/fonts.css']) { const found = cssRemote(fs.readFileSync(path.join(ext, css), 'utf8'), css); if (found.length) fail(`${css} loads remote resources: ${found.join('; ')}`); }

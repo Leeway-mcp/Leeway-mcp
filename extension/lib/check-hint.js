@@ -4,7 +4,10 @@
 import { classify, shortAddr } from './check-input.js';
 
 const LABEL = { ethereum: 'Ethereum', base: 'Base', arbitrum: 'Arbitrum', optimism: 'Optimism', polygon: 'Polygon', bsc: 'BNB Chain', avalanche: 'Avalanche', hyperevm: 'HyperEVM', elysium: 'Elysium', 'base-sepolia': 'Base Sepolia', sepolia: 'Sepolia', 'elysium-testnet': 'Elysium testnet', robinhood: 'Robinhood Chain', gnosis: 'Gnosis', celo: 'Celo', mode: 'Mode', 'polygon-amoy': 'Polygon Amoy' };
-export const chainLabel = (chain, chainId = null) => (chain ? LABEL[chain] ?? chain : chainId != null ? `chain ${chainId}` : 'no chain named');
+/** Chains Guard reads that the vendored parser (check-input.js, kept byte-identical) does not name: `hyperevm:0x…` → CAIP-10. */
+const EXTRA_PREFIX = { hyperevm: 999, elysium: 99901 };
+const EXTRA_ID = Object.fromEntries(Object.entries(EXTRA_PREFIX).map(([k, v]) => [v, k]));
+export const chainLabel = (chain, chainId = null) => (chain ? LABEL[chain] ?? chain : chainId != null ? LABEL[EXTRA_ID[chainId]] ?? `chain ${chainId}` : 'no chain named');
 const short = shortAddr;
 export const CHECK_WHY = {
   empty: 'Paste an address or a payment link first.',
@@ -15,9 +18,17 @@ export const CHECK_WHY = {
   link_function: 'This payment link calls a function other than transfer: Guard reads plain payments and ERC-20 transfers only.',
 };
 
+export function withChainPrefix(text) {
+  const m = /^\s*([a-z]+):(0x[0-9a-fA-F]{40})\s*$/i.exec(String(text ?? ''));
+  const id = m && EXTRA_PREFIX[m[1].toLowerCase()];
+  return id ? `eip155:${id}:${m[2]}` : text;
+}
+/** classify() with the extra chain names. */
+export const classifyInput = (text) => classify(withChainPrefix(text));
+
 /** What the pasted text is, for the hint under the box while typing. Pure: no network. -> { tone, text } */
 export function hint(text) {
-  const c = classify(text);
+  const c = classifyInput(text);
   if (c.kind === 'unknown') return c.why === 'empty' ? { tone: 'neutral', text: '' } : { tone: 'warn', text: CHECK_WHY[c.why] ?? CHECK_WHY.unrecognised };
   if (c.kind === 'url') return { tone: 'neutral', text: `A link to ${c.host}. Guard checks addresses and payment links; paid URLs (x402) can be checked in the Leeway Mini App.` };
   if (c.kind === 'address') return { tone: 'neutral', text: `Address ${short(c.address)}${c.chain || c.chainId != null ? ` on ${chainLabel(c.chain, c.chainId)}` : ''} · press Check` };

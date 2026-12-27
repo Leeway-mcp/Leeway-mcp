@@ -9,8 +9,8 @@
 //                      decimals()), and GoPlus reputation (lib/analyze.js scanAddress, as "Scan with Leeway").
 // Every row names where its fact comes from. Nothing here says "safe": the best result is "No flags found". A network
 // failure is shown as such, never as a clean result. No browser APIs: the background passes ctx and the memory in.
-import { classify, shortAddr } from './check-input.js';
-import { chainLabel, CHECK_WHY } from './check-hint.js';
+import { shortAddr } from './check-input.js';
+import { chainLabel, CHECK_WHY, classifyInput } from './check-hint.js';
 import { screenAddresses, listStatus, brokenListMessage } from './screen.js';
 import { checkRecipient } from './poison.js';
 import { tokenMeta, formatUnits, cleanTokenText, scoreToken } from './onchain.js';
@@ -99,7 +99,7 @@ export function linkNumber(v) {
  * answer included) makes it "Partly checked".
  */
 export async function checkAddress(ctx, text, { memory = [], status = listStatus() } = {}) {
-  const input = classify(text);
+  const input = classifyInput(text);
   if (input.kind === 'unknown') return { ok: false, input, error: WHY[input.why] ?? WHY.unrecognised };
   if (input.kind === 'url') return { ok: false, input, error: `A link to ${input.host}. Guard checks addresses and payment links; to check a paid URL (x402) before paying, use Check in the Leeway Mini App.` };
   const address = input.kind === 'address' ? input.address : input.recipient;
@@ -129,7 +129,9 @@ export async function checkAddress(ctx, text, { memory = [], status = listStatus
   const lists = Array.isArray(status?.lists) && status.lists.length ? status.lists : [status];
   const broken = lists.filter((l) => l?.ok === false);
   const used = lists.filter((l) => l?.ok !== false);
-  for (const l of broken) rows.push({ key: 'lists', tone: 'neutral', label: 'Screening', text: brokenListMessage(l) });
+  // the background's wording is about a request; here the user pasted an address
+  const brokenRow = (l) => brokenListMessage(l).replace(/whether this request names an address on it/, 'whether this address is on it');
+  for (const l of broken) rows.push({ key: 'lists', tone: 'neutral', label: 'Screening', text: brokenRow(l) });
   if (!hits.length && used.length) {
     rows.push({ key: 'lists', tone: 'good', label: 'Screening', text: `Not on ${listNames({ lists: used })}, bundled with Guard.${status?.stale ? ' The list is old: update Guard.' : ''}` });
   }
