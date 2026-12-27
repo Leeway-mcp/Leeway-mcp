@@ -146,7 +146,7 @@ exact vanity burn `0xdead000000000000000042069420694206942069` (an exact list, n
 like a burn is never guessed); the builder's copy (`lib.mjs`) is the same, so such an address is never an observed
 pay-to and gets no chain facts. On the pay side, `x402_pay`, `x402_quote`, `x402_authorize`, MPP and the Firewall's
 EIP-3009 signing also refuse a pay-to that is never a payee, though it is not a burn address and the index facts treat
-it as any other address: Leeway's own pinned contracts and the pinned stablecoins
+it as any other address: Leeway's own pinned contracts, the pinned stablecoins and the public executor contracts
 ([docs/POLICY.md](POLICY.md#pay-tos-that-are-never-paid)).
 
 The three example rules:
