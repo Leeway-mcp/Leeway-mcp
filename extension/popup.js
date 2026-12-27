@@ -67,6 +67,7 @@ async function render() {
 const DEFAULT_HINT = 'Lists and look-alikes are checked on this device. Code and reputation are read only when you press Check.';
 function showHint() {
   const v = $('checkInput').value;
+  $('checkResult').hidden = true; // a result belongs to the text that was checked, not to what is typed now
   const x = v.trim() ? hint(v) : { tone: 'neutral', text: DEFAULT_HINT };
   $('checkHint').textContent = x.text;
   $('checkHint').className = `check__hint t-${x.tone}`;

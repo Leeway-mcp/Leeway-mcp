@@ -577,11 +577,17 @@ async function menus() {
   api.contextMenus.create({ id: 'leeway-scan', title: 'Scan with Leeway', contexts: ['selection'] });
 }
 api.runtime.onInstalled.addListener(menus);
-// First run: the welcome page (what Guard does and never does, how to try it safely), opened once on a fresh install,
-// never on an update or a browser update. tabs.create needs no permission.
-api.runtime.onInstalled.addListener((details) => {
+// First run: the welcome page (what Guard does and never does, how to try it safely), opened once per profile: on a
+// fresh install only (never on an update or a browser update), and only if storage.local has no `welcomeShown` yet.
+// An unpacked build (--load-extension, a Firefox temporary add-on) reports "install" on every browser start; the flag
+// keeps that to one tab. tabs.create needs no permission.
+api.runtime.onInstalled.addListener(async (details) => {
   if (details?.reason !== 'install') return;
-  Promise.resolve(api.tabs.create({ url: api.runtime.getURL('welcome.html') })).catch(() => {});
+  try {
+    if ((await api.storage.local.get('welcomeShown'))?.welcomeShown) return;
+    await api.storage.local.set({ welcomeShown: Date.now() });
+    await api.tabs.create({ url: api.runtime.getURL('welcome.html') });
+  } catch { /* no welcome page: Guard works the same */ }
 });
 api.runtime.onStartup?.addListener(menus);
 api.contextMenus.onClicked.addListener(async (info, tab) => {

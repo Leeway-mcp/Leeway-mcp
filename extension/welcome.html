@@ -22,13 +22,13 @@
         <h1 id="heroTitle">See what you sign, <em>before</em> your wallet opens.</h1>
         <p class="lead">When a site asks your wallet to sign or send something, Guard reads the request first, checks it on this device and shows you what it would do, in plain words. Then you decide: Reject, or continue to your wallet.</p>
         <div class="cta">
-          <a class="btn btn--gold" id="tryLive" href="https://leeway.icu/guard/try.html" target="_blank" rel="noopener noreferrer">Try it live · no wallet needed</a>
+          <a class="btn btn--gold" id="tryLive" href="https://leeway.icu/guard/try/" target="_blank" rel="noopener noreferrer">Try it live · no wallet needed</a>
           <a class="btn btn--ghost" href="#pin">Pin Guard to your toolbar</a>
         </div>
         <p class="fine">The live demo uses a built-in demo wallet with no funds and no keys. Nothing it does reaches a real wallet.</p>
       </div>
 
-      <div class="cards" aria-label="Three example cards, as Guard shows them">
+      <div class="cards" aria-label="Three example cards, as Guard shows them" aria-describedby="cardsNote">
         <figure class="card t-bad" aria-label="Example: Do not sign">
           <figcaption class="card__tag">Example</figcaption>
           <header class="card__top"><span class="card__brand">Leeway Guard</span><span class="card__site">app.swapzone.example</span></header>
@@ -48,6 +48,7 @@
           <div class="verdict"><i class="dot" aria-hidden="true"></i><div><b>Looks safe</b><span>Sends 0.05 ETH to an address you have used 3 times before.</span></div></div>
           <div class="row out"><i aria-hidden="true">−</i><b>0.05 ETH</b><span>to <code>0x1a2b…9f0e</code> · used 3 times</span></div>
         </figure>
+        <p class="cards__note" id="cardsNote">Examples drawn in Guard's real card style. "Looks safe" is the label Guard shows when none of its checks found a problem: it is not a guarantee, and you still decide.</p>
       </div>
     </section>
 
@@ -79,7 +80,7 @@
         <li><b>No account</b><span>Nothing to sign up for, no login, no email.</span></li>
         <li><b>Never signs or sends</b><span>It holds no keys. <i>Reject</i> returns the standard "user rejected" error to the site; <i>Continue</i> passes the request to your wallet unchanged.</span></li>
         <li><b>No tracking</b><span>No analytics, no IDs. Counters, the last checks and the addresses you used stay in this browser's storage. <i>Clear</i> in the popup deletes them.</span></li>
-        <li><b>No Leeway server</b><span>Checks run here. To check a request, only what is needed goes to public, keyless services: the transaction to PublicNode (simulation), addresses to GoPlus (risk), tokens to DefiLlama and CoinGecko (prices).</span></li>
+        <li><b>Checks run here</b><span>Guard has no account server. To check a request, only what is needed goes to public, keyless services: the transaction to a public RPC node (PublicNode; Hyperliquid's and Kinetiq's for HyperEVM and Elysium), addresses and tokens to GoPlus (risk), tokens to DefiLlama and CoinGecko (prices). When a page links a Leeway agent profile, Guard fetches that profile's public file from leeway.icu to verify its badge. Nothing about you is sent.</span></li>
       </ul>
     </section>
 
@@ -91,7 +92,7 @@
         <li><b>Reject, or continue.</b><span>Continue only returns a fake result inside the demo. Nothing is signed.</span></li>
       </ol>
       <div class="cta">
-        <a class="btn btn--gold" href="https://leeway.icu/guard/try.html" target="_blank" rel="noopener noreferrer">Open the live demo</a>
+        <a class="btn btn--gold" href="https://leeway.icu/guard/try/" target="_blank" rel="noopener noreferrer">Open the live demo</a>
         <a class="btn btn--ghost" href="https://leeway.icu/sign-or-dont.html" target="_blank" rel="noopener noreferrer">Play "Sign or Don't?"</a>
       </div>
       <p class="fine">Never connect a real wallet to a page just to test Guard, and never sign something only to see what happens.</p>

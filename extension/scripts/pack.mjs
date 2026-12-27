@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { htmlRemote, cssRemote, pageScriptRemote } from './remote-check.mjs';
 
 const ext = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'), 'utf8'));
@@ -33,13 +34,17 @@ for (const f of runtimeJs) {
   if (/\beval\s*\(|new\s+Function\s*\(|importScripts\s*\(/.test(src)) fail(`${f} uses eval / new Function / importScripts`);
   if (/\.innerHTML\s*=|insertAdjacentHTML|document\.write\s*\(/.test(src)) fail(`${f} writes raw HTML; build DOM nodes instead`);
 }
-// extension pages: no remote scripts, stylesheets or fonts, and every local file they load is packed
+// extension pages: nothing loads from the network (scripts/remote-check.mjs: loading attributes on any element but <a>,
+// <style> and style="", url() / @import / image-set() in the stylesheets, network calls in the page-side scripts), and
+// every local file a page loads is packed
 for (const page of ['popup.html', 'welcome.html']) {
   const html = fs.readFileSync(path.join(ext, page), 'utf8');
-  if (/<script[^>]+src=["']https?:/i.test(html) || /<link[^>]+href=["']https?:[^>]+stylesheet/i.test(html)) fail(`${page} loads remote resources`);
-  for (const [, ref] of html.matchAll(/<(?:script|link)[^>]+(?:src|href)=["']([^"'#]+)["']/gi)) if (!/^https?:/i.test(ref) && !fs.existsSync(path.join(ext, ref))) fail(`${page} loads missing ${ref}`);
+  const found = htmlRemote(html, page);
+  if (found.length) fail(`${page} loads remote resources: ${found.join('; ')}`);
+  for (const [, ref] of html.matchAll(/<(?:script|link)[^>]+(?:src|href)=["']([^"'#]+)["']/gi)) if (!fs.existsSync(path.join(ext, ref))) fail(`${page} loads missing ${ref}`);
 }
-for (const css of ['popup.css', 'welcome.css', 'fonts/fonts.css']) if (/url\(\s*["']?(https?:)?\/\//i.test(fs.readFileSync(path.join(ext, css), 'utf8')) || /@import/i.test(fs.readFileSync(path.join(ext, css), 'utf8'))) fail(`${css} loads remote resources`);
+for (const css of ['popup.css', 'welcome.css', 'fonts/fonts.css']) { const found = cssRemote(fs.readFileSync(path.join(ext, css), 'utf8'), css); if (found.length) fail(`${css} loads remote resources: ${found.join('; ')}`); }
+for (const js of ['popup.js', 'welcome.js', 'lib/check-hint.js', 'lib/check-input.js']) { const found = pageScriptRemote(fs.readFileSync(path.join(ext, js), 'utf8'), js); if (found.length) fail(`${js} (a page-side script) reaches the network: ${found.join('; ')}`); }
 
 /* ---------- per-browser manifests ---------- */
 const clone = () => JSON.parse(JSON.stringify(manifest));

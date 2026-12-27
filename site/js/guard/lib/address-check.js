@@ -13,7 +13,8 @@ import { classify, shortAddr } from './check-input.js';
 import { chainLabel, CHECK_WHY } from './check-hint.js';
 import { screenAddresses, listStatus } from './screen.js';
 import { checkRecipient } from './poison.js';
-import { tokenMeta, formatUnits } from './onchain.js';
+import { tokenMeta, formatUnits, cleanTokenText, scoreToken } from './onchain.js';
+import { chainName } from './chains.js';
 import { scanAddress } from './analyze.js';
 import { knownDelegate } from './eip7702-core.js';
 
@@ -59,10 +60,43 @@ function typeRow(codes, unsupported) {
   return { key: 'type', tone: 'neutral', label: 'Type', text: `${text[0].toUpperCase()}${text.slice(1)}${failed.length ? ` ${on(failed)} did not answer.` : ''}` };
 }
 
+const UINT256_MAX = 2n ** 256n - 1n;
+/** Text from outside parties (a token's symbol(), GoPlus fields) as Guard shows it: no control, bidi or zero-width characters. */
+const clean = (v) => cleanTokenText(String(v ?? '')) ?? '?';
+
 /**
- * Checks pasted text. `memory`: the remembered counterparties (storage.local `recipients`), `now` for the list age.
+ * One query parameter of an ethereum: link as written (the vendored parser reads `value` only for plain links and
+ * `uint256` only for transfers): undefined when absent. The parser has already refused duplicate or undecodable keys.
+ */
+export function linkParam(text, name) {
+  const q = String(text ?? '').trim().slice(0, 2048).split('?').slice(1).join('?');
+  for (const part of q.split('&').filter(Boolean).slice(0, 16)) {
+    const i = part.indexOf('=');
+    try { if (decodeURIComponent(i < 0 ? part : part.slice(0, i)) === name) return decodeURIComponent(i < 0 ? '' : part.slice(i + 1)); } catch { /* the parser refused it already */ }
+  }
+  return undefined;
+}
+/** An EIP-681 number (digits, or scientific notation such as 2.5e16) -> BigInt, or null when it is not a whole uint256. */
+export function linkNumber(v) {
+  if (typeof v !== 'string') return null;
+  let s = null;
+  if (/^\d{1,78}$/.test(v)) s = v;
+  else if (/^\d{1,78}(\.\d{1,78})?e\d{1,2}$/i.test(v)) {
+    const [mant, exp] = v.toLowerCase().split('e');
+    const [i, f = ''] = mant.split('.');
+    if (f.length <= Number(exp)) s = i + f + '0'.repeat(Number(exp) - f.length);
+  }
+  if (s == null) return null;
+  const n = BigInt(s);
+  return n <= UINT256_MAX ? n : null;
+}
+
+/**
+ * Checks pasted text. `memory`: the remembered counterparties (storage.local `recipients`), `status` the lists.
  * -> { ok: true, input, tone, title, summary, rows: [{ key, tone, label, text, brief? }], network: { requests, errors } }
  *  | { ok: false, input, error }
+ * Never "No flags found" unless every check ran: a chain Guard does not read, an RPC or GoPlus failure (a GoPlus error
+ * answer included) makes it "Partly checked".
  */
 export async function checkAddress(ctx, text, { memory = [], status = listStatus() } = {}) {
   const input = classify(text);
@@ -72,6 +106,12 @@ export async function checkAddress(ctx, text, { memory = [], status = listStatus
   const token = input.kind === 'payment_link' ? input.token : null;
   const rows = [];
   const errors = [];
+  const known = (c) => Boolean(c && ctx.CHAINS?.[c]);
+  // the chain as Guard names it: a chain id Guard reads (eip155:999 is HyperEVM) wins over the parser's own short list
+  const chain = input.chainId != null ? chainName(input.chainId) : known(input.chain) ? input.chain : null;
+  const where = chain ? chainLabel(chain) : chainLabel(input.chain, input.chainId);
+  const named = input.chain != null || input.chainId != null;
+  const unsupported = named && !known(chain) ? where : null;
 
   // 1. screening lists (local)
   const hits = screenAddresses([address, token].filter(Boolean));
@@ -95,30 +135,51 @@ export async function checkAddress(ctx, text, { memory = [], status = listStatus
     ...(look.level === 'lookalike' && { brief: 'It imitates an address you used before: a common address-poisoning scam. Compare the full address.' }),
     ...(look.level === 'suffix' && { brief: 'It ends like an address you used before but is new: compare the full address.' }) });
 
-  // 3. network, only now: code, the payment link's token, GoPlus
+  // 3. network, only now: code, the payment link's token (metadata and GoPlus), the address's GoPlus reputation
   let requests = 0;
   const counted = { ...ctx,
     rpc: (...a) => { requests++; return ctx.rpc(...a); },
     tokenSecurity: async (...a) => { requests++; try { return await ctx.tokenSecurity(...a); } catch (e) { errors.push('goplus'); throw e; } },
     addressSecurity: async (...a) => { requests++; try { return await ctx.addressSecurity(...a); } catch (e) { errors.push('goplus'); throw e; } } };
-  const known = (c) => Boolean(c && ctx.CHAINS?.[c]);
-  const named = input.chain || input.chainId != null;
-  const unsupported = named && !known(input.chain) ? chainLabel(input.chain, input.chainId) : null;
-  const chains = unsupported ? [] : named ? [input.chain] : PROBE_CHAINS.filter(known);
+  const chains = unsupported ? [] : named ? [chain] : PROBE_CHAINS.filter(known);
   const [codes, meta, rep] = await Promise.all([
     Promise.all(chains.map((c) => codeOn(counted, c, address))),
-    token && known(input.chain) ? tokenMeta(counted, input.chain, token).catch(() => null) : Promise.resolve(null),
+    token && known(chain) ? tokenMeta(counted, chain, token).catch(() => null) : Promise.resolve(null),
     scanAddress(counted, address).catch(() => null),
   ]);
   if (codes.some((c) => !c.type)) errors.push('rpc');
+  // a token Leeway does not know: GoPlus on the token itself (the address check above reads only the recipient)
+  let tokenRep;
+  if (token && meta && !meta.curated) tokenRep = await counted.tokenSecurity(chain, token).then((s) => s ?? null, () => undefined);
 
   if (input.kind === 'payment_link') {
-    const unit = token ? meta : known(input.chain) ? { symbol: ctx.CHAINS[input.chain].symbol, decimals: 18 } : null;
-    let amount = null;
-    if (input.amountRaw != null && unit) { try { amount = formatUnits(BigInt(input.amountRaw), unit.decimals); } catch { amount = null; } }
-    const what = amount != null ? `${amount} ${unit.symbol}` : input.amountRaw != null ? `${input.amountRaw} base units of ${token ? short(token) : 'the native coin'}` : `${unit?.symbol ?? (token ? `token ${short(token)}` : 'the native coin')} (no amount in the link)`;
-    const tokenNote = token && !meta ? ` Guard could not read ${short(token)} as an ERC-20 token on ${chainLabel(input.chain, input.chainId)}: check the token before you pay.` : '';
-    rows.unshift({ key: 'payment', tone: tokenNote ? 'warn' : 'neutral', label: 'Payment', text: `Pay ${what} to ${short(address)} on ${chainLabel(input.chain, input.chainId)}${token && meta ? ` (token ${meta.symbol} ${short(token)}${meta.curated ? ', a token Leeway knows' : ''})` : ''}.${tokenNote}` });
+    const native = known(chain) ? ctx.CHAINS[chain].symbol : 'native coin';
+    const sym = meta ? (meta.curated ? meta.symbol : `"${clean(meta.symbol)}"`) : null;
+    const unit = token ? (meta ? { symbol: sym, decimals: meta.decimals } : null) : known(chain) ? { symbol: native, decimals: 18 } : null;
+    const rawAmount = linkParam(text, token ? 'uint256' : 'value');
+    const n = linkNumber(rawAmount);
+    let what;
+    if (rawAmount === undefined) what = `${unit?.symbol ?? (token ? `token ${short(token)}` : 'the native coin')} (no amount in the link)`;
+    else if (n == null) what = `an amount Guard could not read ("${String(rawAmount).slice(0, 40)}") of ${unit?.symbol ?? (token ? `token ${short(token)}` : 'the native coin')}`;
+    else if (unit) what = `${formatUnits(n, unit.decimals, unit.decimals)} ${unit.symbol}`;
+    else what = `${n} base units of ${token ? short(token) : 'the native coin'}`;
+    let tokenText = '', tone = rawAmount !== undefined && n == null ? 'warn' : 'neutral';
+    if (token && !meta) { tokenText = ` Guard could not read ${short(token)} as an ERC-20 token on ${where}: check the token before you pay.`; tone = 'warn'; }
+    else if (token && meta.curated) tokenText = ` (token ${meta.symbol} ${short(token)}, a token Leeway knows)`;
+    else if (token) { tokenText = ` (token ${short(token)}, which calls itself ${sym}: not a token Leeway knows, and the symbol is self-declared)`; tone = 'warn'; }
+    rows.unshift({ key: 'payment', tone, label: 'Payment', text: `Pay ${what} to ${short(address)} on ${where}${tokenText.startsWith(' (') ? `${tokenText}.` : `.${tokenText}`}`,
+      ...(token && meta && !meta.curated && { brief: `The token ${short(token)} is not one Leeway knows; it calls itself ${sym}, but any contract can. Check the token contract before you pay.` }) });
+    // EIP-681 lets a function link carry `value` too: native coin the wallet would send along to the token contract
+    if (token) {
+      const rawValue = linkParam(text, 'value');
+      const v = linkNumber(rawValue);
+      if (rawValue !== undefined && v == null) rows.splice(1, 0, { key: 'value', tone: 'warn', label: 'Value', text: `The link also carries a native-coin value Guard could not read ("${String(rawValue).slice(0, 40)}"), sent to the token contract ${short(token)}. A token transfer never needs one.` });
+      else if (v) {
+        const amt = `${formatUnits(v, 18, 18)} ${native}`;
+        rows.splice(1, 0, { key: 'value', tone: 'warn', label: 'Value', text: `The link also sends ${amt} to the token contract ${short(token)}, not to the recipient. A token transfer never needs native coin: review carefully.`,
+          brief: `The link also sends ${amt} to the token contract ${short(token)}: a token transfer never needs native coin.` });
+      }
+    }
   }
 
   rows.push(typeRow(codes, unsupported));
@@ -126,15 +187,27 @@ export async function checkAddress(ctx, text, { memory = [], status = listStatus
   if (!rep) rows.push({ key: 'reputation', tone: 'neutral', label: 'Reputation', text: 'GoPlus could not be reached: no reputation data.' });
   else if (rep.type === 'token') {
     const tone = rep.risk_score >= 60 ? 'bad' : rep.risk_score >= 30 ? 'warn' : 'good';
-    rows.push({ key: 'reputation', tone, label: 'Reputation', text: `A token: ${rep.symbol} on ${chainLabel(rep.chain)}, GoPlus risk ${rep.risk_score}/100 (${rep.verdict})${rep.flags?.length ? `: ${rep.flags.slice(0, 3).join(', ')}` : ''}.` });
-  } else if (errors.includes('goplus') && !rep.flagged) rows.push({ key: 'reputation', tone: 'neutral', label: 'Reputation', text: 'GoPlus could not be reached: no reputation data.' });
-  else if (rep.flagged) rows.push({ key: 'reputation', tone: 'bad', label: 'Reputation', text: `GoPlus reports: ${rep.flags.join(', ')}.` });
+    rows.push({ key: 'reputation', tone, label: 'Reputation', text: `A token: ${clean(rep.symbol)} on ${chainLabel(rep.chain)}, GoPlus risk ${rep.risk_score}/100 (${rep.verdict})${rep.flags?.length ? `: ${rep.flags.slice(0, 3).map(clean).join(', ')}` : ''}.` });
+  } else if (errors.includes('goplus') && !rep.flagged) rows.push({ key: 'reputation', tone: 'neutral', label: 'Reputation', text: 'GoPlus could not be reached or answered with an error: no reputation data.' });
+  else if (rep.flagged) rows.push({ key: 'reputation', tone: 'bad', label: 'Reputation', text: `GoPlus reports: ${rep.flags.map(clean).join(', ')}.` });
   else rows.push({ key: 'reputation', tone: 'good', label: 'Reputation', text: 'GoPlus has no phishing, drainer or theft reports for it.' });
 
+  if (tokenRep === undefined && token && meta && !meta.curated) rows.push({ key: 'token', tone: 'neutral', label: 'Token', text: `GoPlus could not be reached for the token ${short(token)}.` });
+  else if (tokenRep === null) rows.push({ key: 'token', tone: 'neutral', label: 'Token', text: `GoPlus has no data for the token ${short(token)}.` });
+  else if (tokenRep) {
+    const r = scoreToken(tokenRep);
+    const tone = r.risk_score >= 60 ? 'bad' : r.risk_score >= 30 ? 'warn' : 'neutral';
+    rows.push({ key: 'token', tone, label: 'Token', text: `GoPlus risk for the token ${short(token)}: ${r.risk_score}/100 (${r.verdict})${r.flags?.length ? `: ${r.flags.slice(0, 3).map(clean).join(', ')}` : ''}.` });
+  }
+
   const tone = rows.reduce((t, r) => worse(t, r.tone === 'neutral' ? 'good' : r.tone), 'good');
-  const partly = tone === 'good' && (errors.length > 0 || !rep);
-  const first = rows.find((r) => r.tone === tone && tone !== 'good');
+  const partly = tone === 'good' && (errors.length > 0 || !rep || Boolean(unsupported));
+  // the summary: the worst row; among equals, native coin sent to a token contract first (the least visible risk)
+  const first = rows.find((r) => r.key === 'value' && r.tone === tone && tone !== 'good') ?? rows.find((r) => r.tone === tone && tone !== 'good');
   const title = tone === 'bad' ? 'Flagged: do not send' : tone === 'warn' ? 'Review carefully' : partly ? 'Partly checked' : 'No flags found';
-  const summary = first ? first.brief ?? first.text : partly ? 'The local checks found nothing; part of the network check did not answer. Try again, and compare the full address.' : 'Nothing on Guard\'s lists, no look-alike, no reports. That is not a guarantee: compare the full address before you send.';
-  return { ok: true, input: { ...input, address, token }, tone: partly ? 'neutral' : tone, title, summary, rows, network: { requests, errors: [...new Set(errors)] } };
+  const summary = first ? first.brief ?? first.text
+    : partly && unsupported && !errors.length ? `Guard does not read ${unsupported}, so the address's code there was not checked. The other checks found nothing; compare the full address.`
+    : partly ? 'The local checks found nothing; part of the network check did not answer. Try again, and compare the full address.'
+    : 'Nothing on Guard\'s lists, no look-alike, no reports. That is not a guarantee: compare the full address before you send.';
+  return { ok: true, input: { ...input, chain, address, token }, tone: partly ? 'neutral' : tone, title, summary, rows, network: { requests, errors: [...new Set(errors)] } };
 }
