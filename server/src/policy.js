@@ -3899,7 +3899,16 @@ function readLog() {
 // called, which is after now, so an open hold is a spend of today whatever day it was asked on (1.5.3 review r2, F1): a
 // hold asked before 00:00 UTC and decided after it, or decided before it and recorded after it, counts in today's totals.
 // A journalled spend keeps its own time in the ledger (journalSpend), so it counts on its own day.
-const pendingOf = (claims, t, agent = undefined) => claims.filter((x) => typeof x.at === 'number' && x.at <= t && (agent === undefined || sameAgent({ agentId: x.agent }, agent))).map((x) => ({ at: new Date(x.at).toISOString(), day: dayOf(x.at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }), ...(x.agent != null && { agentId: String(x.agent) }), ...(!x.journal && { open: true }) }));
+// A decision about now (`t` no more than NEAR_CLOCK_MS before the clock, or later: what reserveSpend, evaluate and the
+// views ask) counts every in-flight spend, whatever its stamp: a hold stamped after `t` was made before a backwards step
+// of the clock (a manual change, a large NTP correction) or by a process whose clock is ahead, and it is in flight now. It
+// counts as made at `t` (its day and the last hour), so the step never frees budget until the clock catches up (red team
+// r1-midnight, 1.12). A question about a time well before the clock (a replay, a test of another day) keeps the stamps:
+// only what was in flight at or before `t` counts.
+const pendingOf = (claims, t, agent = undefined) => {
+  const live = t >= Date.now() - NEAR_CLOCK_MS;
+  return claims.filter((x) => typeof x.at === 'number' && (x.at <= t || (live && Number.isFinite(x.at))) && (agent === undefined || sameAgent({ agentId: x.agent }, agent))).map((x) => { const at = Math.min(x.at, t); return { at: new Date(at).toISOString(), day: dayOf(at), valueUsd: x.usd, counterparty: x.who || '', ...(x.action && { action: x.action }), ...(x.agent != null && { agentId: String(x.agent) }), ...(!x.journal && { open: true }) }; });
+};
 // The in-flight spends that count on UTC day `day`: the open holds, and the journalled spends of that day
 const pendingOn = (pending, day) => pending.filter((e) => e.open || e.day === day);
 

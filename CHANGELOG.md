@@ -31,6 +31,13 @@ Tests: `test/calldata-parties-fixes.js` (every case on both paths, simulateTx wi
 
 Docs: docs/AGENT_PROOF.md, docs/POLICY.md. Tests: `test/older-marker.js` (with `LEEWAY_TEST_OLDER_110`, `LEEWAY_TEST_OLDER_191` and `LEEWAY_TEST_OLDER_111`, the older versions' own starts, decisions and `ledger verify`).
 
+#### In-flight spends after a backwards clock step ([docs/design/authorized-max-budget.md](docs/design/authorized-max-budget.md))
+
+**Changed**
+- A decision about now counts every in-flight spend (a claim reserved before signing, an authorized-maximum reservation), also one stamped later than the clock reads: one made before the clock stepped back (a manual change, a large NTP correction) or by a process whose clock is ahead. It counts as made now, in today's totals and the last hour. Before 1.12 such a hold did not count until the clock caught up, so a backwards step freed its amount meanwhile. A view of a time well before the clock (a replay of another day) still counts only what was in flight then.
+
+Tests: `test/pending-clock-step.js` (holds stamped 10 minutes ahead and across 00:00 UTC, then the clock steps back: the budget, the report, `evaluate` and `reserveSpend` count them; a time two hours earlier does not).
+
 ### Unreleased (1.11.0)
 
 Not on npm yet. Built on the 1.10.0 candidate; with every new preview off, the tool list is byte-identical to 1.10.0's. The new templates, presets and scenarios change nothing until you use them. Two changes apply without opting in: `/mcp` refuses a request whose `Origin` is not in `LEEWAY_HTTP_ALLOWED_ORIGINS`, and on a loopback bind a `Host` that does not name this machine, previews off too (see "Pay from code" below; a browser-based MCP client or a reverse proxy needs one setting); and where the circuit breaker is on, its settings join the owner state at the next start, so turning it off or loosening it then needs the owner key (see "Circuit breaker" below).

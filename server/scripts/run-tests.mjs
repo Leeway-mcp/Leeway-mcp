@@ -294,6 +294,7 @@ export const STEPS = [
   "node test/review-170-prep.js",
   "node test/circle-e2e-arc.js",
   "node test/r1-unrecorded-spend.js",
+  "node test/pending-clock-step.js",
   "node test/r1-ledger-faults.js",
   "node test/rt154-claims-transient.js",
   "node test/uqa-doctor-claims.js",
