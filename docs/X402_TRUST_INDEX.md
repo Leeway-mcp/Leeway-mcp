@@ -30,7 +30,7 @@ fields and adds:
 | `url`, `key` | The endpoint key: scheme, host (lower case, no default port), path and query, without fragment, credentials or secret-looking query parameters |
 | `first_seen_at`, `last_seen_at` | First and latest probe that read the endpoint's payment requirements (a readable 402) |
 | `prices[]` | Per scheme, network and asset: `min` and `max`, the lowest and highest amount advertised in any readable 402 the probes saw, in the asset's atomic units, with `first_seen_at` and `last_seen_at`. Observed prices, not what a payment is charged. At most 20, the most recently seen kept |
-| `pay_to_seen[]` | Every `network` and `pay_to` the endpoint advertised in a readable 402 under a scheme Leeway pays (`exact`, `upto`), with first and last observation. Never a burn or zero address ([what counts as an observed pay-to](#what-counts-as-an-observed-pay-to)). At most 20 |
+| `pay_to_seen[]` | Every `scheme`, `network`, `asset` and `pay_to` (method 2.3.0; before it, `network` and `pay_to` only) the endpoint advertised in a readable 402 under a scheme Leeway pays (`exact`, `upto`), with first and last observation. Never a burn or zero address ([what counts as an observed pay-to](#what-counts-as-an-observed-pay-to)). At most 20 |
 | `pay_to_last_changed_at` | The probe at which the advertised pay-to set last differed from the previous readable 402. `null`: no change observed. Absent: no pay-to observed |
 | `tls` | The latest probe's TLS `protocol`, the leaf certificate's `cert_sha256`, `issuer` (organisation), `not_before`, `not_after`, when that certificate was first seen (`cert_first_seen_at`) and when the certificate last changed (`cert_changed_at`). Facts about one connection, not a judgement: the probe already refuses a certificate Node.js does not trust |
 | `sources`, top-level `sources[]` | Which public discovery lists named the endpoint, and each source's terms as read (source notes) |
@@ -119,6 +119,31 @@ an owner may burn tokens there on purpose. Addresses compare case-insensitively,
   does not pay. The next build drops the same entries. An older entry for a pay-to that no current option names still
   counts: its scheme was not recorded.
 - The options themselves stay in `accepts` and `prices`: they are what the endpoint advertised.
+
+**1.12: the asset and the scheme are part of the match (method 2.3.0).** With an index of method 2.3.0 or later, a
+pay-to observation is the whole option: scheme, network, asset and pay-to. `pay_to_matches`, `pay_to_seen_for_endpoint`,
+`pay_to_seen_for_host` and the origin's current pay-tos for `pay_to_changed_days` compare the live option on all four.
+So an `exact` option for a token Leeway does not pay (or an option on a network Leeway does not pay) no longer makes its
+pay-to a known pay-to for a USDC payment, and an address observed only under `exact` is not known for an `upto`
+payment. In detail:
+
+- The builder records one `pay_to_seen` entry per (scheme, network, asset, pay-to), with `scheme` and `asset` in it.
+- A 2.3.0 index entry without a paid `scheme` and an `asset` is not an observation (it cannot be compared).
+- The live option must name its scheme and asset. `policy_explain` gives neither, so with a 2.3.0 index its pay-to
+  facts are unknown (fail closed); `x402_quote` and `x402_pay` compare the live option.
+- An index older than 2.3.0 (2.1.x, 2.2.x) is read as before: (network, pay-to), with the filter above. Its entries
+  have no scheme or asset to compare.
+- The first 2.3.0 build from a 2.2.x index types each older entry from the current options that name its network and
+  pay-to under a paid scheme, keeping its first observation. An older entry no current option names is dropped: what
+  it was observed for is not known. A retired pay-to served again then reads as never observed, a change now (`0`,
+  exact), as a new pay-to does.
+
+**1.12: addresses that are never a payee.** The burn set above also holds the exact vanity burn
+`0xdead000000000000000042069420694206942069` (an exact list, no pattern: an address that only looks like a burn is never
+guessed). On the pay side, `x402_pay`, `x402_quote`, `x402_authorize`, MPP and the Firewall's EIP-3009 signing also
+refuse a pay-to that is never a payee, though it is not a burn address and the index facts treat it as any other
+address: the ArbOS precompiles on Arbitrum and Orbit chains, Leeway's own pinned contracts and the pinned stablecoins
+([docs/POLICY.md](POLICY.md#pay-tos-that-are-never-paid)).
 
 The three example rules:
 
@@ -238,6 +263,8 @@ fixtures) and `--out-dir` anywhere. The tests build only from fixtures and never
 - A sample, not a census: the index follows a bounded set of endpoints over time.
 - An observed price range is not a fair price. A new endpoint or a new option has a range of one observation.
 - A pay-to change is a fact, not a sign of wrongdoing: operators rotate addresses for ordinary reasons.
+- Method 2.3.0 (1.12) is a method change too: the first 2.3.0 refresh stops at `delta.mjs` for a person to review,
+  and it drops older `pay_to_seen` entries no current option names (above).
 - The published index stays at method 2.0.0 until the next refresh is built with this code; with a 2.0.0 index,
   `pay_to_changed_days` is unknown (fail closed) and the other new facts use each endpoint's current options only.
 - The rollback check covers what this machine has seen: the first index a fresh install reads is accepted as it is,
