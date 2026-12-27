@@ -893,12 +893,16 @@ export function approvedFor(params) {
  *  - the request's approval_requested entry records `termsHash` (execute.js gate: the terms without the pins, the agent
  *    included) and it equals `termsHash`, the terms presented now by this agent;
  *  - the ledger's first decision on it is an approve of the stored parameters hash, and the stored approval carries what
- *    this server needs to use it (an owner signature over it where an owner key is set: proofProblem);
+ *    this server needs to use it (an owner signature over it where an owner key is set: proofProblem). In team mode
+ *    (1.13) the decision is the team's: its quorum of signed votes over the stored parameters hash, recorded in the
+ *    ledger, against the quorum recorded when the request was created (proofProblem), and not the unsigned
+ *    approval_decided entry; no quorum, no settle, so no single approver and no agent settles what the team approved;
  *  - those parameters are not `paramsHash` (today's pins), and it is neither used nor voided (store and ledger).
  * A request asked before this version (no termsHash in the ledger), a pending one, one whose pins could not be read
- * (no termsHash recorded) or anything else is refused as in 1.10 and left as it is. The ledger entry (approval_voided)
- * comes first and is the record; approvals.json then reads expired, with the void. A parked idempotency record of the
- * request is released by it (idempotency.js). True when voided now, false when not voided (nothing written).
+ * (no termsHash recorded), a team request whose votes no longer carry its quorum, or anything else is refused as in 1.10
+ * and left as it is. The ledger entry (approval_voided) comes first and is the record; approvals.json then reads expired,
+ * with the void. A parked idempotency record of the request is released by it (idempotency.js). True when voided now,
+ * false when not voided (nothing written).
  */
 export function voidApproval(id, { termsHash, paramsHash, agentId = null, reason = 'stale pins' } = {}) {
   const hex = /^[0-9a-f]{64}$/;
@@ -914,8 +918,14 @@ export function voidApproval(id, { termsHash, paramsHash, agentId = null, reason
     let req = null, dec = null;
     try { req = ledgerApprovalRequest(a.id); dec = ledgerDecisionsOf([a.id]).get(a.id) ?? null; } catch { return false; }
     if (!req || req.termsHash !== termsHash) return false;
-    // ... approved by the owner for the parameters stored with it, which are not today's
-    if (!dec || dec.decision !== 'approve' || dec.paramsHash !== a.paramsHash || a.paramsHash === paramsHash) return false;
+    // ... approved for the parameters stored with it, which are not today's. Single owner: the ledger's first decision is
+    // an approve of them. Team mode (1.13): the decision is the team's quorum of signed votes over them, each recorded in
+    // the ledger, against the quorum recorded at creation (proofProblem: teamTally), never the approval_decided entry the
+    // server writes when the quorum is met: that entry carries no signature, so a first one written by someone else (a
+    // deny before the team's) neither blocks a settle nor allows one; a request without its recorded quorum is left as is
+    const team = teamEnabled();
+    if (a.paramsHash === paramsHash) return false;
+    if (team ? !a.team || !teamNeed(a) : !dec || dec.decision !== 'approve' || dec.paramsHash !== a.paramsHash) return false;
     if (proofProblem(a, a.paramsHash)) return false;
     if (markApprovalVoided(a.id, a.paramsHash, { reason, agentId: a.agentId ?? null })) return false;
     voidedHere.add(a.id);

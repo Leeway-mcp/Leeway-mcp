@@ -2,6 +2,17 @@
 
 ## Server
 
+### Unreleased (1.13.0)
+
+Not on npm yet. Built on the 1.12.0 candidate.
+
+#### Paid MCP approvals in team mode ([docs/TEAM_APPROVALS.md](docs/TEAM_APPROVALS.md#deciding))
+
+**Changed**
+- **A team approval refused for changed pins is settled from the team's votes.** An `x402_mcp_pay` approval the team approved and that is refused because the pay-to or price pins it was asked against changed is settled unused (`approval_voided`, reason `stale pins`), as an owner's is since 1.11: it never pays later, also when the pins return. The team's decision is its quorum of signed votes recorded in the ledger, against the quorum recorded when the request was created; the `approval_decided` entry the server writes at the quorum is not signed and no longer decides a settle in team mode. Before, a first `approval_decided` entry written by someone who can write the ledger (a deny, before the team's) kept a team approval from being settled, and it paid after the pins returned. No quorum, no settle: a pending request, a vote removed or forged in `approvals.json`, another agent's approval, or an approver's deny after the quorum settles nothing.
+
+Tests: `test/paidmcp-void-stale-team.js` (the team flow, quorum, another agent, one member, the idempotency key, a rolled-back `approvals.json`, a forged first `approval_decided`).
+
 ### Unreleased (1.12.0)
 
 Not on npm yet. Built on the 1.11.0 candidate.

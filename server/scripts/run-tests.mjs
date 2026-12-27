@@ -209,6 +209,7 @@ export const STEPS = [
   "node test/redteam-09i.js",
   "node test/verified.js",
   "node test/team-approvals.js",
+  "node test/paidmcp-void-stale-team.js",
   "node test/round1-team-der.js",
   "node test/rt154-team-key-spaces.js",
   "node test/signers.js",
