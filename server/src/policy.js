@@ -5229,10 +5229,32 @@ export function claimsStatus(now = Date.now()) {
     return { problem: null, sent, file: claimsFile };
   } catch (e) { if (e?.code === 'ELEEWAYCLAIMS') return { problem: e.message, sent: [], file: claimsFile }; throw e; }
 }
+// A hold stamped far ahead of the clock (more than NEAR_CLOCK_MS: made before a large backwards step of the clock, or by
+// a process whose clock is ahead) counts for decisions about now (pendingOf), but its `until` is on that clock too: left
+// open by a process that stopped, it held its amount for the whole step plus its time to live (1.12 review F3). It lapses
+// one time to live after this process first sees it stamped ahead: min(until, seen + (until - at)). `seen` is kept in
+// this process only (the stamps are never rewritten: a caller's own `now` still reads them as they are), so a process
+// started later counts it one time to live from its start, never past `until`. A hold marked sent keeps its rule (it
+// counts until it is recorded or its `until`), and a question about another time than now (stateAt of the past, a caller's own `now`) reads the stamps as they are.
+const aheadSeen = new Map();
+function holdLive(x, live, keep = false) {
+  if (!(x.until > live)) return false;
+  const at = Number(x.at);
+  // (an `until` not after `at` was not set on the clock that stamped `at`: it is read as it is)
+  if (keep || !Number.isFinite(at) || !(at > live + NEAR_CLOCK_MS) || !(x.until > at) || Math.abs(live - Date.now()) > NEAR_CLOCK_MS) return true;
+  const key = `${x.id}|${at}`;
+  let seen = aheadSeen.get(key)?.seen;
+  if (seen === undefined) {
+    // kept until its stamped `until` has passed (forgetting it sooner would count it again from the next read)
+    if (aheadSeen.size >= 4096) for (const [k, v] of aheadSeen) if (!(v.until > live)) aheadSeen.delete(k);
+    seen = live; aheadSeen.set(key, { seen, until: x.until });
+  }
+  return seen + (x.until - at) > live;
+}
 // Journalled spends (journalSpend) count here too, in place of the claim each was made under, until the ledger has them.
 // A reservations file that cannot be read gives none here: every decision is stopped by claimsProblem meanwhile.
 function fileClaims(live = Date.now()) {
-  try { return claimsDoc().claims.filter((x) => x.until > live); } catch (e) { if (e?.code === 'ELEEWAYCLAIMS') return []; throw e; }
+  try { return claimsDoc().claims.filter((x) => holdLive(x, live, Boolean(x.sent))); } catch (e) { if (e?.code === 'ELEEWAYCLAIMS') return []; throw e; }
 }
 function readClaims(live = Date.now()) {
   // the cache as the caller just synced it (every caller reads the ledger first; under the lock, sync() ran): a second
@@ -5241,7 +5263,7 @@ function readClaims(live = Date.now()) {
   // be read: every decision stops on it meanwhile, claimsProblem, and every held maximum keeps counting)
   let doc = null;
   try { doc = claimsDoc(); } catch (e) { if (e?.code !== 'ELEEWAYCLAIMS') throw e; }
-  const file = doc ? doc.claims.filter((x) => x.until > live) : [];
+  const file = doc ? doc.claims.filter((x) => holdLive(x, live, Boolean(x.sent))) : [];
   const claims = [...file, ...reservationClaims(cache ?? sync(), live, doc ? new Map(doc.sentReservations.map((x) => [x.id, x])) : null)];
   const j = journalClaims();
   if (!j.length) return claims;
@@ -5258,7 +5280,7 @@ function reservationClaims(c, live = Date.now(), sent = sentReservationIds()) {
   const out = [];
   for (const id of c.openRes) {
     const r = c.reservations.get(id);
-    if (!r || r.closed || (!(r.until > live) && !lapseIsSpend(r, sent, true))) continue;
+    if (!r || r.closed || (!holdLive(r, live) && !lapseIsSpend(r, sent, true))) continue;
     const left = round(Math.max(0, r.usd - r.settledUsd));
     if (!(left > 0)) continue;
     out.push({ id, reservation: true, protocol: r.protocol, ...(r.grant && { grant: r.grant }), ...(r.session && { session: r.session }), ...(r.mandate && { mandate: r.mandate }), ...(r.agentId != null && { agent: String(r.agentId) }), usd: left, maxUsd: r.usd, settledUsd: round(r.settledUsd), who: r.counterparty, ...(r.action && { action: r.action }), at: r.at, pid: null, until: r.until, seq: r.seq });
@@ -5519,11 +5541,11 @@ export function markSent(args) {
       // an authorized maximum held in the ledger: marked sent (see above); a reservation that is no longer open (settled,
       // released, or past its `until`, when it could be released as expired) is never sent under
       const r = sync().reservations.get(spec.claim);
-      if (!r || r.closed || !(r.until > now)) throw new Error(`reservation ${spec.claim} is no longer open (it lapsed or was closed before the payment left): nothing was sent`);
+      if (!r || r.closed || !holdLive(r, now)) throw new Error(`reservation ${spec.claim} is no longer open (it lapsed or was closed before the payment left): nothing was sent`);
       writeClaims(doc.claims, doc.converted, [...doc.sentReservations.filter((x) => x.id !== spec.claim), { id: spec.claim, sentAt: now, memo: memoText(spec.memo) }]);
       return spec.claim;
     }
-    const claims = doc.claims.filter((x) => x.until > now);
+    const claims = doc.claims.filter((x) => holdLive(x, now, Boolean(x.sent)));
     const i = spec.claim ? claims.findIndex((x) => x.id === spec.claim) : -1;
     const id = i >= 0 ? claims[i].id : 'C' + randomBytes(6).toString('hex');
     const base = i >= 0 ? claims[i] : { id, ...(spec.grant && { grant: String(spec.grant) }), ...(spec.session && { session: String(spec.session) }), ...(spec.mandate && { mandate: String(spec.mandate) }), ...(spec.agentId != null && { agent: String(spec.agentId) }), usd: spec.valueUsd, who: cpText(spec.counterparty), ...(spec.action && { action: spec.action }), at: now, pid: process.pid };
@@ -5833,7 +5855,7 @@ export function settleVoucher(id, cumulativeUsd, { memo = '', meta = null, appro
   return withLock(() => {
     const r = sync().reservations.get(id);
     if (r.closed) return { ok: false, refused: `reservation ${id} is closed (${r.closed.reason}): no voucher is signed under it` };
-    if (!(r.until > Date.now())) return { ok: false, refused: `reservation ${id} expired at ${new Date(r.until).toISOString()}: no voucher is signed under it` };
+    if (!holdLive(r, Date.now())) return { ok: false, refused: `reservation ${id} expired at ${new Date(r.until).toISOString()}: no voucher is signed under it` };
     const EPS = 1e-9;
     if (total > r.usd + EPS) return { ok: false, refused: `voucher total $${total} is above the reserved maximum $${r.usd}: refused, nothing signed` };
     if (total + EPS < r.settledUsd) return { ok: false, refused: `voucher total $${total} is below the $${round(r.settledUsd)} already settled: cumulative vouchers only grow; refused, nothing signed` };

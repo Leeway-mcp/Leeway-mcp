@@ -984,6 +984,17 @@ export function voidApproval(id, { termsHash, pins, agentId = null, reason = 'st
  * store is not asked when the ledger holds the decision). A denied, used, voided or lapsed request is left alone.
  * Returns the ids settled. Best effort for the caller: it never throws.
  */
+// When a request swept by voidMovedPins lapses: a request can be decided until it expires and used for at most USE_MIN
+// after that, until the use-by the owner signed with the approval. The expiry in the first `approval_requested` entry is
+// not part of what the owner signs, so a forged first entry (the true record with a past expiry) must not make the sweep
+// skip a request (1.12 review F2): the lapse is the latest of the use-by of the first decision and of the store (the one
+// the signature covers when the request is used), the quorum record's use-by, and the ledger's and the store's expiry
+// plus USE_MIN. A later time only settles a request that is no longer usable anyway; never an earlier one
+function lapseOf(r, dec, need, a) {
+  const end = (x, plus = 0) => { const t = typeof x === 'string' ? Date.parse(x) : NaN; return Number.isFinite(t) ? t + plus : -Infinity; };
+  const use = USE_MIN * 60_000;
+  return Math.max(end(dec?.useBy), end(a?.useBy), end(need?.useBy), end(r.expiresAt, use), end(a?.expiresAt, use));
+}
 export function voidMovedPins({ server, pinsOf, reason = PINS_MOVED, now = Date.now() } = {}) {
   if (typeof server !== 'string' || typeof pinsOf !== 'function') return [];
   try {
@@ -996,8 +1007,6 @@ export function voidMovedPins({ server, pinsOf, reason = PINS_MOVED, now = Date.
       for (const r of reqs) {
         const pm = paidMcpRecord(r.paidMcp);
         if (!pm || pm.server !== server) continue;
-        // lapsed: a request can be decided until it expires, and used for at most USE_MIN after that
-        if (!(Date.parse(r.expiresAt) + USE_MIN * 60_000 > now)) continue;
         if (approvalUsedInLedger(r.id) || ledgerVoidOf(r.id) || voidedHere.has(r.id) || usedHere.has(r.id)) continue;
         let today;
         try { today = pinsOf(pm.price); } catch { continue; }
@@ -1010,6 +1019,7 @@ export function voidMovedPins({ server, pinsOf, reason = PINS_MOVED, now = Date.
         const need = dec ? null : ledgerQuorumNeed(r.id);
         const { a, error } = only(db.items, r.id);
         if (error || a?.kind === 'roster') continue;
+        if (!(lapseOf(r, dec, need, a) > now)) continue;
         if (dec ? dec.decision !== 'approve' || dec.paramsHash !== bound : need ? need.paramsHash !== bound : a && a.paramsHash !== bound) continue;
         if (a) refresh(a);
         const open = a && (a.status === 'pending' || a.status === 'approved') && !a.used && !a.voided;

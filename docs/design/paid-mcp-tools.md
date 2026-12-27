@@ -139,7 +139,11 @@ between left the approval usable):
   forger's terms, settles nothing (red team RT-F3 round 2, N1). In 1.11 the first entry's `termsHash` was trusted as
   written. An approval asked by 1.11 (the terms with the pins as its parameters) is still used for exactly those, as
   before; it binds no ledger record, so 1.12 refuses it for other pins without settling it (as 1.10), and a moving
-  payment does not settle it. That lasts at most `LEEWAY_APPROVAL_USE_MIN` after the upgrade.
+  payment does not settle it. Every new request is asked in the 1.12 format, also one re-parked from a 1.11 approval
+  presented with something new (a drift): the 1.11 format is kept only to check and use the id presented. So once every
+  process runs 1.12 this lasts at most `LEEWAY_APPROVAL_TTL_MIN` + `LEEWAY_APPROVAL_USE_MIN` after the upgrade (a 1.11
+  request still pending then can be approved until it expires, and used for `LEEWAY_APPROVAL_USE_MIN` after that). While
+  a 1.11 process keeps running next to 1.12 it keeps asking requests in the 1.11 format, so mixed versions have no bound.
 - **When a payment moves the pins.** After a payment (owner-approved or by policy) writes a pay-to or price pin with
   another value (`pinAfterPayment`), every open request of that server and agent scope is read from the ledger (its
   `paidMcp` record, never `approvals.json`), and each one whose recorded pins differ from what it would bind now is
@@ -148,14 +152,26 @@ between left the approval usable):
   request approved later would be bound to pins that no longer hold, so the owner is told it was settled and the agent
   asks again. It is settled only when nothing contradicts its record: the parameters hash of the ledger's first approve
   (or, undecided, of the quorum record or the stored request) must be the hash of the recorded record. A denied, used,
-  settled or lapsed request is left alone. A payment that rewrites a pin with the same value settles nothing (scenario
+  settled or lapsed request is left alone. Lapsed is read from what the owner signed, not from the expiry the first
+  `approval_requested` entry states (which no signature covers): the latest of the use-by of the first decision and of
+  the stored approval, and the ledger's and the store's expiry plus `LEEWAY_APPROVAL_USE_MIN`, so a forged first entry
+  with a past expiry does not stop the sweep. A payment that rewrites a pin with the same value settles nothing (scenario
   D), and a move of one tool's price pin leaves the other tools' requests alone (their pins did not change).
 - **A policy payment that lowers the price pin settles too** (decided for 1.12). An approval asked against the
   higher pin is refused fail closed while the pins differ in any case (since 1.10), and the only way it could become
   usable again is the pin returning to that value: one rule for every move of a pin, whoever moved it.
 - **Not settled by the move** (still refused while the pins differ, and settled if presented then): pins changed by
   something that is not a payment of 1.12 (an edit or a restored copy of the pins file, a 1.11 process paying the same
-  server), a request whose settle failed (it is best effort after the payment; the payment stands), and a 1.11 request.
+  server), and a request whose settle failed (it is best effort after the payment; the payment stands). A 1.11 request is
+  not settled at all (see above).
+- **Known limits.** An agent that can write the ledger can stop the move from settling a request, its own or any other
+  agent's: a forged first `approval_requested` with other terms leaves the request with a record that does not hash to
+  what the owner approved, so neither the sweep nor a refusal settles it (it is still refused while the pins differ), and a
+  forged entry in the 1.11 shape keeps one usable as a 1.11 approval. It cannot make the new code settle (void) anyone's
+  approval: a settle needs the record to hash to the parameters the owner approved, and the agent is part of them. A
+  forged `approval_voided` entry is the older, known class. In team mode the refusal path (`voidApproval`) does not
+  settle a request yet (planned for 1.13); the sweep after a moving payment covers team requests through the quorum
+  record.
 - **Mixed versions.** A 1.11 process presented with a 1.12 approval computes other parameters and refuses it; it finds no
   top-level `termsHash`, so it never settles it, and the approval still pays through 1.12. Older versions skip the
   `paidMcp` field and verify the ledger as before.

@@ -23,6 +23,10 @@
 //   M10 what the owner signs is the hash of the ledger record, and the views say why the approval was settled
 //   M11 with LEEWAY_TEST_OLDER_SRC naming an older server's src folder: that version verifies the ledger with the new
 //      fields, counts the same spend and refuses a settled approval
+//   M12 a 1.11 approval re-parked by a drift (the reputation service down): the new request is asked in the 1.12 format,
+//      settled by a move, refused after the pins return (1.12 review F1)
+//   M13 a forged first approval_requested with the true record and a past expiry (also for another agent's request): the
+//      sweep still settles it; a request that really lapsed is left alone (1.12 review F2)
 process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -354,6 +358,72 @@ console.log('— M10: the signed parameters and the views');
   check('M10.3 `leeway-mcp approvals <id>` says voided, and that a payment moved the pins', cli.status === 0 && new RegExp(`^${id}\\s+voided`).test(cli.stdout) && /a payment moved the pins it was asked against \(pins moved\), settled unused/.test(cli.stdout), `${cli.status} ${cli.stdout.slice(0, 300)} ${cli.stderr.slice(0, 200)}`);
   const v = P.verifyLedger();
   check('M10.4 the chain verifies with the new fields', v.ok, JSON.stringify(v).slice(0, 200));
+}
+
+/* ---------- M12: a 1.11-format approval re-parked by a drift (1.12 review F1) ---------- */
+console.log('— M12: a 1.11-format approval re-parked by a drift asks the new request in the 1.12 format');
+{
+  const store = (id) => JSON.parse(fs.readFileSync(APP, 'utf8')).items.find((x) => x.id === String(id).toUpperCase());
+  const state = { amount: '10000', payTo: A };
+  const s = await scenario(state);
+  await s.pay(); // pins A / 10000
+  state.amount = '20000';
+  const now12 = await s.pay();
+  const ev = store(now12.approval_id).evaluated;
+  const t = s.terms(A, '20000');
+  const p111 = { ...t, paidMcpPins: { payTo: A, price: '10000' } };
+  // asked as 1.11 asked it (the terms with the pins; top-level termsHash), with the evaluated effect it records
+  const L = createApproval({ kind: 'x402', params: p111, summary: '1.11 request', valueUsd: 0.02, reasons: ['paid MCP price raised'], evaluated: ev });
+  P.recordEvent('approval_requested', { approval: L.id, usd: 0.02, termsHash: hashParams(t), expiresAt: L.expires_at, counterparty: '127.0.0.1', reasons: ['paid MCP price raised'] });
+  approve(L.id);
+  // the address reputation service is down when it is presented: a new park reason, so the gate re-parks it
+  const down = { ...ctx, addressSecurity: async () => { throw new Error('reputation service down'); } };
+  const re = await s.pay(L.id, undefined, 'weather', down);
+  const N = re.approval_id;
+  check('M12.1 presented while the reputation service is down: re-parked as a new request (a new park reason)', re.status === 'pending_approval' && N && N !== L.id, `${re.status} ${why(re).slice(0, 200)}`);
+  const pm = requested(N)?.paidMcp;
+  check('M12.2 ... asked in the 1.12 format: its approved parameters are its ledger record, not the 1.11 terms with the pins', Boolean(pm) && store(N)?.paramsHash === hashParams(paidMcpApprovalParams(pm)) && store(N)?.paramsHash !== hashParams(p111), store(N)?.paramsHash);
+  approve(N);
+  await ownerMoves(s, state, B, '10000');
+  check('M12.3 a payment moves the pins to B / 10000: the new request is settled (pins moved)', settledMoved(N) && getApprovalRecord(N).status === 'expired', `${voidedEntries(N).length} ${getApprovalRecord(N).status}`);
+  await ownerMoves(s, state, A, '10000');
+  state.amount = '20000';
+  const aba = await s.pay(N);
+  check('M12.4 the pins return to A / 10000: the new request is refused, nothing signed', aba.status === 'blocked' && !aba.result && aba.approval_voided === true, `${aba.status} ${why(aba).slice(0, 160)}`);
+}
+
+/* ---------- M13: a forged first approval_requested with the true record and a past expiry (1.12 review F2) ---------- */
+console.log('— M13: a forged first entry (the true record, a past expiry) does not stop the sweep');
+{
+  const usdc = USDC_BASE_SEPOLIA.toLowerCase();
+  const state = { amount: '10000', payTo: A };
+  const s = await scenario(state);
+  await s.pay(); // pins A / 10000
+  const pm = { terms: hashParams(s.terms(A, '20000')), server: `|${s.host}`, price: `|${s.host}|weather|base-sepolia|${usdc}`, pins: { payTo: A, price: '10000' } };
+  const v = createApproval({ kind: 'x402', params: paidMcpApprovalParams(pm), summary: 'paid MCP', valueUsd: 0.02, reasons: ['paid MCP price raised'] });
+  P.recordEvent('approval_requested', { approval: v.id, usd: 0.02, paidMcp: pm, expiresAt: '2020-01-01T00:00:00.000Z', counterparty: '127.0.0.1', reasons: ['forged'] });
+  P.recordEvent('approval_requested', { approval: v.id, usd: 0.02, paidMcp: pm, expiresAt: v.expires_at, counterparty: '127.0.0.1', reasons: ['paid MCP price raised'] });
+  approve(v.id);
+  await ownerMoves(s, state, B, '10000');
+  check('M13.1 the ledger\'s first entry says it lapsed in 2020: the request is settled by the move all the same', settledMoved(v.id), `${voidedEntries(v.id).length}`);
+  await ownerMoves(s, state, A, '10000');
+  state.amount = '20000';
+  const r = await s.pay(v.id);
+  check('M13.2 the pins return: refused, nothing signed', r.status === 'blocked' && !r.result, `${r.status} ${why(r).slice(0, 160)}`);
+  // the same against another agent's request (agent-b's pin scope), forged by someone else
+  const { voidMovedPins } = await import('../src/approvals.js');
+  const pmB = { terms: hashParams({ ...s.terms(A, '30000'), agent: 'agent-b' }), server: `agent-b|${s.host}`, price: `agent-b|${s.host}|weather|base-sepolia|${usdc}`, pins: { payTo: A, price: '10000' } };
+  const w = createApproval({ kind: 'x402', params: paidMcpApprovalParams(pmB, 'agent-b'), summary: 'agent-b paid MCP', valueUsd: 0.03, reasons: ['paid MCP price raised'], agentId: 'agent-b', agentName: 'agent-b' });
+  P.recordEvent('approval_requested', { approval: w.id, usd: 0.03, paidMcp: pmB, expiresAt: '2020-01-01T00:00:00.000Z', counterparty: '127.0.0.1', reasons: ['forged by another agent'] });
+  P.recordEvent('approval_requested', { approval: w.id, usd: 0.03, paidMcp: pmB, expiresAt: w.expires_at, counterparty: '127.0.0.1', reasons: ['paid MCP price raised'] });
+  approve(w.id);
+  const done = voidMovedPins({ server: `agent-b|${s.host}`, pinsOf: () => ({ payTo: B.toLowerCase(), price: '10000' }) });
+  check('M13.3 another agent\'s request with a forged first entry (past expiry) is settled when its pins move', done.includes(w.id) && settledMoved(w.id) && getApprovalRecord(w.id).status === 'expired', JSON.stringify(done));
+  // a request that really lapsed (past its signed use-by and the store's expiry) is left alone
+  const x = createApproval({ kind: 'x402', params: paidMcpApprovalParams({ ...pmB, terms: hashParams({ ...s.terms(A, '40000'), agent: 'agent-b' }) }, 'agent-b'), summary: 'agent-b paid MCP', valueUsd: 0.04, reasons: ['paid MCP price raised'], agentId: 'agent-b', agentName: 'agent-b' });
+  P.recordEvent('approval_requested', { approval: x.id, usd: 0.04, paidMcp: { ...pmB, terms: hashParams({ ...s.terms(A, '40000'), agent: 'agent-b' }) }, expiresAt: x.expires_at, counterparty: '127.0.0.1', reasons: ['paid MCP price raised'] });
+  const late = voidMovedPins({ server: `agent-b|${s.host}`, pinsOf: () => ({ payTo: B.toLowerCase(), price: '10000' }), now: Date.parse(x.expires_at) + 2 * 3_600_000 });
+  check('M13.4 control: a request past its expiry and use time in the store and the ledger is not settled', !late.includes(x.id) && voidedEntries(x.id).length === 0, JSON.stringify(late));
 }
 
 /* ---------- M11: older versions ---------- */

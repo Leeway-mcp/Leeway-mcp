@@ -518,6 +518,10 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   // an x402 pay-to that imitates a known address or that the seller changed (policy.js payToCheckOf): this one payment
   // only, no grant or session from it; the owner's channels get both full addresses (ownerReasons)
   const payToHeld = Boolean(policy.payToCheck?.code);
+  // a new paid MCP request is always asked in the 1.12 format (its ledger record), also when the approval presented was
+  // asked by 1.11 and is re-parked here (a drift): the 1.11 format is kept only to check and use that presented id, so
+  // a request made by 1.12 is always settled when a payment moves the pins it was asked against
+  if (paidMcp) params = paidMcpApprovalParams(paidMcp, bindId);
   const a = createApproval({ kind, params, summary, valueUsd, reasons: lookalike || payToHeld ? ownerReasons(reasons, policy) : reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike && !chainLook && !payToHeld, sessionHost: kind === 'x402' && !lookalike && !chainLook && !payToHeld ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, fullArguments, agentLabel: bindId == null && label ? String(label) : null, chain: displayChain, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))), evaluated: { verdict, reasons, warnings: details.warnings } });
   // why it was parked (the first three reasons, as policy_denied records them): the export's policy_rules column and
   // radar read it from the ledger; a new optional field, so older verifiers and exports read the entry as before
