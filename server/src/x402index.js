@@ -49,7 +49,7 @@
 // Facts, not judgements: an observed pay-to is not a verified one, and an observed price range is not a fair price.
 //
 // What counts as an observed pay-to (1.11): only options under a scheme Leeway pays (PAY_TO_SCHEMES: exact, upto), and
-// never an address no one can spend from (isBurnPayTo: the zero address, the EVM precompiles, 0x…dEaD, Solana's system
+// never an address no one can spend from (isBurnPayTo: every low EVM address 0x0-0xffff, 0x…dEaD, Solana's system
 // program and incinerator). An option under another scheme (a merchant's own, e.g. "flopx-transfer") or one paying a
 // burn address says nothing about where a paid option's money goes, so it never makes pay_to_matches,
 // pay_to_seen_for_endpoint, pay_to_seen_for_host or the host's current pay-to true. A live pay-to that is a burn address
@@ -59,6 +59,12 @@
 // records pay_to_seen the same way; an older index is filtered here when it is read: its pay_to_seen entries carry no
 // scheme, so an entry is left out when it is a burn address, or when the endpoint's current options name that
 // (network, pay-to) only under schemes Leeway does not pay.
+//
+// The asset is part of the match (1.12, method 2.3.0, red team D2 R5): with an index of method 2.3.0 or later an
+// observation is (scheme, network, asset, pay-to) (payToObsId), its pay_to_seen entries carry scheme and asset, and the
+// live option is compared on all four; an entry without them is not an observation. An `exact` option for a token
+// Leeway does not pay then says nothing about a USDC payment to the same address. An older index (2.1.x, 2.2.x) is read
+// as above, on (network, pay-to).
 //
 // Merchant statements (preview, method 2.2.0; docs/specs/merchant-statement-v1.md): a seller signs its pay-to addresses
 // and maximum prices per endpoint and serves them at /.well-known/leeway-merchant.json; the probe carries a valid
@@ -229,11 +235,20 @@ export const payToId = (network, payTo) => { const n = canonNetwork(network), a 
  */
 export const PAY_TO_SCHEMES = Object.freeze(['exact', 'upto']);
 const paidScheme = (s) => PAY_TO_SCHEMES.includes(s);
-// Addresses no one can spend from. EVM (compared in lower case): the zero address, the precompiles 0x01-0x11 and 0x100,
-// and 0x…dEaD: the same set as onchain.js NOT_A_PAYEE (a transfer there is a burn, never a payment). 0x…0001 is the
-// ecrecover precompile on every EVM chain: no key, no code that can move a token, and a common burn sink, so it is in.
-// Solana: the system program id (the all-zero key) and the incinerator. community/x402-index/lib.mjs keeps a checked copy.
+// Addresses no one can spend from. EVM (compared in lower case): every low address, 0x0 to 0xffff (36 leading zero hex
+// digits, 1.12; 1.11 had the zero address, the precompiles 0x01-0x11 and 0x100 only), 0x…dEaD, and (1.12) the exact
+// vanity burn addresses in BURN_PAY_TO_EXACT. No key signs for a low address, and a contract address is a hash
+// (CREATE / CREATE2), so none is deployed there: what lives there is a precompile or a chain's system address (ecrecover
+// and the other precompiles, ArbOS 0x64-0x72, 0xc8, 0xc9, 0xff on Arbitrum and Orbit chains, P256VERIFY 0x100), never a
+// merchant's account, on every chain. onchain.js NOT_A_PAYEE (calldata recipients) keeps its own, narrower set. Solana:
+// the system program id (the all-zero key) and the incinerator. community/x402-index/lib.mjs keeps a checked copy.
+// Leeway's own infrastructure contracts and the pinned stablecoins are not burn addresses: payees.js neverAPayee refuses
+// them on the pay side.
 export const BURN_PAY_TO_SOLANA = Object.freeze(['11111111111111111111111111111111', '1nc1nerator11111111111111111111111111111111']);
+// Vanity burn addresses, exact (lower case), no pattern: every hex digit is chosen, so no one can hold a key for them (a
+// vanity search cannot fix 160 bits). 0xdead000000000000000042069420694206942069: a widely used token burn address (red
+// team D2 R2). An address that only looks like a burn (0xdead…, many zeros) is never guessed: no heuristic.
+export const BURN_PAY_TO_EXACT = Object.freeze(['0xdead000000000000000042069420694206942069']);
 /** True when `payTo` is an address no one can spend from (a burn or zero address); false for anything else. */
 export const isBurnPayTo = (payTo) => {
   if (typeof payTo !== 'string') return false;
@@ -241,9 +256,8 @@ export const isBurnPayTo = (payTo) => {
   if (!/^0x[0-9a-f]{40}$/i.test(payTo)) return false;
   const h = payTo.slice(2).toLowerCase();
   if (h === '000000000000000000000000000000000000dead') return true;
-  if (!h.startsWith('0'.repeat(36))) return false;
-  const n = parseInt(h.slice(36), 16);
-  return n <= 0x11 || n === 0x100;
+  if (BURN_PAY_TO_EXACT.includes(`0x${h}`)) return true;
+  return h.startsWith('0'.repeat(36)); // 0x0 to 0xffff
 };
 /**
  * What a burn or zero address is, for a refusal ("the zero address", "the burn address 0x…dEaD", "the precompile
@@ -256,19 +270,51 @@ export const burnPayToName = (payTo) => {
   if (payTo === BURN_PAY_TO_SOLANA[1]) return 'the Solana incinerator address';
   const h = payTo.slice(2).toLowerCase();
   if (/^0{40}$/.test(h)) return 'the zero address';
+  if (BURN_PAY_TO_EXACT.includes(`0x${h}`)) return `the burn address 0x${h}`;
   if (h.endsWith('dead')) return 'the burn address 0x000000000000000000000000000000000000dEaD';
-  return `the precompile address 0x${h}`;
+  const n = parseInt(h.slice(36), 16);
+  if (n <= 0x11 || n === 0x100) return `the precompile address 0x${h}`;
+  return `the reserved low address 0x${h} (0x0 to 0xffff: precompiles and chain system addresses, such as ArbOS on Arbitrum)`;
 };
 /** The refusal suffix shared by x402 and MPP: what a burn pay-to means and what to do. */
 export const BURN_PAY_TO_HINT = 'no one can spend from it, so a payment there is lost. Ask the merchant for the address it is actually paid at; no approval, grant or limit can allow this';
 /**
- * The observed pay-tos of one endpoint: its current options under a scheme Leeway pays, and its pay_to_seen entries (no
- * scheme: see above), never a burn address. `accepts` and `seen` as the index has them (already capped by the caller).
- * @returns {{current: string[], history: string[], any: boolean}} (network, pay-to) ids; `any`: at least one such
- * observation, with or without a valid network (it counts for the change time, but only one with a network can match)
+ * A pay-to observation as method 2.3.0 compares it (red team D2 R5): the scheme, the network, the asset and the pay-to.
+ * An option for another token (an `exact` option for a token Leeway does not pay) or under the other paid scheme is
+ * another observation: it says nothing about where a payment in this asset under this scheme goes. null when a part is
+ * not valid or the scheme is not one Leeway pays.
  */
-export function observedPayTo(accepts, seen) {
+export const payToObsId = (scheme, network, asset, payTo) => {
+  if (!paidScheme(scheme)) return null;
+  const n = canonNetwork(network), as = canonAsset(asset), a = canonPayTo(payTo);
+  return n && as && a ? `${scheme}|${n}|${as}|${a}` : null;
+};
+/** The index method from which pay_to_seen entries carry a scheme and an asset, and pay-tos match on all four. */
+export const TYPED_PAY_TO_METHOD = '2.3.0';
+/** True when an index's method_version (2.x) is 2.3.0 or later: pay-to observations are typed (payToObsId). */
+export const typedPayToMethod = (v) => {
+  const m = /^2\.(\d{1,6})(\.|$)/.exec(String(v ?? ''));
+  return Boolean(m) && Number(m[1]) >= 3;
+};
+/**
+ * The observed pay-tos of one endpoint: its current options under a scheme Leeway pays, and its pay_to_seen entries,
+ * never a burn address. `accepts` and `seen` as the index has them (already capped by the caller).
+ *   typed (method 2.3.0 and later): ids are (scheme, network, asset, pay-to) (payToObsId); a pay_to_seen entry without
+ *         a paid scheme and a valid asset is not an observation (it cannot be compared)
+ *   older index (2.1.x, 2.2.x): ids are (network, pay-to) (payToId); its pay_to_seen entries carry no scheme, so an
+ *         entry is left out when the endpoint's current options name that (network, pay-to) only under unpaid schemes
+ * @returns {{current: string[], history: string[], any: boolean}} ids; `any`: at least one such observation, with or
+ * without a valid network (it counts for the change time, but only one with a network can match)
+ */
+export function observedPayTo(accepts, seen, { typed = false } = {}) {
   const opts = (Array.isArray(accepts) ? accepts : []).filter((o) => o && typeof o === 'object');
+  if (typed) {
+    const ok = (x) => x && typeof x === 'object' && paidScheme(x.scheme) && canonAsset(x.asset) && !isBurnPayTo(x.pay_to);
+    const paidOpts = opts.filter(ok);
+    const kept = (Array.isArray(seen) ? seen : []).filter(ok);
+    const id = (x) => payToObsId(x.scheme, x.network, x.asset, x.pay_to);
+    return { current: paidOpts.map(id).filter(Boolean), history: kept.map(id).filter(Boolean), any: [...paidOpts, ...kept].some((x) => canonPayTo(x.pay_to)) };
+  }
   const paidOpts = opts.filter((o) => paidScheme(o.scheme) && !isBurnPayTo(o.pay_to));
   const current = paidOpts.map((o) => payToId(o.network, o.pay_to)).filter(Boolean);
   const paid = new Set(current);
@@ -360,6 +406,9 @@ export function parseIndex(text, { now = Date.now() } = {}) {
   // observed pay-to addresses but no valid pay_to_last_changed_at, or with no change and no first observation, makes the
   // origin's change time unknown; an endpoint with no observed pay-to says nothing.
   const byHost = new Map();
+  // method 2.3.0: pay-to observations carry their scheme and asset and match on (scheme, network, asset, pay-to); an
+  // older index keeps the (network, pay-to) match (observedPayTo)
+  const typed = typedPayToMethod(doc.method_version);
   for (const [k, e] of endpoints) {
     const o = originKey(k);
     if (!o) continue;
@@ -367,7 +416,7 @@ export function parseIndex(text, { now = Date.now() } = {}) {
     h.endpoints++;
     // observed pay-tos: options under a scheme Leeway pays, never a burn address (observedPayTo). Every one counts as an
     // observation (for the change time); only one with a valid network can match
-    const ob = observedPayTo(Array.isArray(e.accepts) ? e.accepts.slice(0, 20) : [], Array.isArray(e.pay_to_seen) ? e.pay_to_seen.slice(0, 50) : []);
+    const ob = observedPayTo(Array.isArray(e.accepts) ? e.accepts.slice(0, 20) : [], Array.isArray(e.pay_to_seen) ? e.pay_to_seen.slice(0, 50) : [], { typed });
     for (const id of [...ob.history, ...ob.current]) if (h.payTo.size < 1000) h.payTo.add(id);
     for (const id of ob.current) if (h.current.size < 1000) h.current.add(id);
     if (ob.any) {
@@ -406,7 +455,7 @@ export function parseIndex(text, { now = Date.now() } = {}) {
       });
     }
   }
-  return { status: 'ok', generated_at: doc.generated_at, method_version: cleanText(String(doc.method_version), 20), endpoints, byPath, byHost, payTo, merchantDocs, count: endpoints.size };
+  return { status: 'ok', generated_at: doc.generated_at, method_version: cleanText(String(doc.method_version), 20), typed, endpoints, byPath, byHost, payTo, merchantDocs, count: endpoints.size };
 }
 
 const nodeVerifyEd25519 = async (spki, msg, sig) => {
@@ -658,12 +707,15 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
   // a burn or zero address: no chain facts (its long, busy history says nothing about a payee)
   const burn = isBurnPayTo(payTo);
   const p = live && ADDR_RE.test(live) && onBase && !burn ? idx.payTo.get(`base:${live}`) ?? null : null;
-  // pay-to facts compare (network, pay-to): the live option's network and the observation's must be the same chain. A
-  // live option under a scheme Leeway does not pay is not compared (unknown); policy_explain gives no scheme
-  const liveId = scheme != null && !paidScheme(scheme) ? null : payToId(network, payTo);
+  // pay-to facts compare the live option with the observations. Method 2.3.0: on (scheme, network, asset, pay-to), so
+  // the live option's scheme and asset must be given (policy_explain gives no scheme: unknown there). Older index: on
+  // (network, pay-to), the live option's network and the observation's must be the same chain. Either way a live option
+  // under a scheme Leeway does not pay is not compared (unknown)
+  const typed = idx.typed === true;
+  const liveId = typed ? payToObsId(scheme, network, asset, payTo) : scheme != null && !paidScheme(scheme) ? null : payToId(network, payTo);
   // this exact endpoint's observations: its current options and (method 2.1.0) pay_to_seen, under a scheme Leeway pays
   // and never a burn address (observedPayTo)
-  const ob = ep ? observedPayTo(Array.isArray(ep.accepts) ? ep.accepts.slice(0, 20) : [], Array.isArray(ep.pay_to_seen) ? ep.pay_to_seen.slice(0, 50) : []) : null;
+  const ob = ep ? observedPayTo(Array.isArray(ep.accepts) ? ep.accepts.slice(0, 20) : [], Array.isArray(ep.pay_to_seen) ? ep.pay_to_seen.slice(0, 50) : [], { typed }) : null;
   const advertised = ob ? ob.current : [];
   const epSeen = ob ? new Set([...advertised, ...ob.history]) : null;
   let age = null, lower = null;

@@ -441,7 +441,7 @@ the key holder signed counts. `doctor` warns while the index is unsigned.
 | `returned_402_7d` | range, 0-1 | Share of those probes that answered 402 |
 | `price_changes_30d` | range, whole number | Changes of the advertised options (scheme, network, asset, amount) between consecutive probes, last 30 days |
 | `flags` | list of pattern ids, or `"any"` | Text patterns found in the description fields of the 402 the endpoint itself served (never in a listing about it): `pattern-instruction-override`, `pattern-role-reassignment`, `pattern-chat-markup`, `pattern-user-concealment`, `pattern-approval-bypass`, `pattern-secret-phrase`, `pattern-tool-name`, `pattern-invisible-characters`; matches when the endpoint has any listed id. Any other id is an error |
-| `pay_to_matches` | `true` / `false` | The pay-to of this 402, on its network, is one the index saw this endpoint advertise (the same address on another network does not count). Since 1.11 only options under a scheme Leeway pays (`exact`, `upto`) count, and a burn or zero address (`0x0…0`, `0x…dEaD`, the precompiles) is never a known pay-to ([details](X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)); the same for the two `pay_to_seen_*` facts |
+| `pay_to_matches` | `true` / `false` | The pay-to of this 402, on its network, is one the index saw this endpoint advertise (the same address on another network does not count). Since 1.11 only options under a scheme Leeway pays (`exact`, `upto`) count, and a burn or zero address (`0x0…0`, `0x…dEaD`, the precompiles) is never a known pay-to ([details](X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)); since 1.12, with an index of method 2.3.0, the scheme and the asset must match too (an older index compares network and pay-to); the same for the two `pay_to_seen_*` facts |
 | `age_days` | range | Base only (unknown for a burn or zero address, and so is `payers_24h`): days since the pay-to was first seen, as far as a bounded scan can tell. A lower bound when it held USDC or had a nonce at a checkpoint (30, 7 or 1 day back); otherwise days since its earliest USDC transfer received in the last 24 hours, which is not necessarily its first ever (an address emptied through signed authorizations looks new) |
 | `payers_24h` | range, whole number | Base only: distinct senders of USDC to the pay-to in the last 24 hours. Anyone can manufacture payers (wash payments): never read it alone |
 | `pay_to_seen_for_endpoint` | `true` / `false` | Preview, 1.5.0 ([x402 Trust Index](X402_TRUST_INDEX.md), index method 2.1.0): the pay-to of this 402, on its network, is one the index observed on this exact endpoint (same endpoint key). Unknown when the endpoint is not listed under its key |
@@ -506,6 +506,33 @@ key is never in CI.
 because a forged index could keep `x402_index` rules from firing (an unset index makes them fail closed). A URL must be
 https; redirects are not followed; the index is cached for an hour (a failure for five minutes); `generated_at` must
 carry a time zone and may not be more than five minutes in the future.
+
+### Pay-tos that are never paid
+
+Before any limit, rule, grant, session, mandate or approval, `x402_pay`, `x402_quote`, `x402_authorize` and paid MCP
+calls (they all pay through `x402_pay`), MPP (`request.recipient`) and the Firewall (an EIP-3009
+`TransferWithAuthorization`, the way an x402 client pays through the proxy, and the `witness.to` of an x402 upto
+payment, a Permit2 witness transfer to the x402 upto proxy) refuse a pay-to that is never a payee. A
+payment there is lost: no one can spend from the address, or it is a contract that credits a plain token transfer to no
+one. Nothing is signed, reserved or recorded, the refusal names the address, and no approval can allow it. When the
+merchant also offers an option with a real pay-to, that one is paid. `policy_explain` gives the same refusal for the
+pay-to (its first party) with `refused_before_policy: true`.
+
+| Set | Addresses | Chains |
+|---|---|---|
+| Burn, zero and low addresses | every address `0x0` to `0xffff` (1.12; before, the zero address and the precompiles `0x…0001` to `0x…0011` and `0x…0100`): no key signs for one and a contract address is a hash, so what lives there is a precompile or a chain's system address, such as the ArbOS precompiles (`0x…0064` to `0x…0072`, `0x…00c8`, `0x…00c9`, `0x…00ff`) on Arbitrum and Orbit chains; `0x…dEaD`; the exact vanity burn `0xdead000000000000000042069420694206942069` (1.12) | every chain |
+| Leeway's own contracts (1.12) | Permit2, the x402 upto proxy (`x402UptoPermit2Proxy`), Circle's GatewayWallet (testnet and mainnet) | every chain |
+| Pinned stablecoins (1.12) | every pinned x402 asset (USDC, USDG on Robinhood Chain), USDC on Arc, the curated USDC, USDT and DAI | every chain, not only the option's own |
+
+Exact addresses and fixed ranges only: a real merchant's address cannot fall into any of them by chance (outside the
+exact lists, only an address with 36 leading zero hex digits matches; `0x…10000` does not), so this refusal cannot be turned against a
+legitimate merchant. The x402 index uses the burn set only ([details](X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)).
+
+Not covered:
+- other vanity burn addresses: an address that merely looks like a burn (`0xdead…`, many zeros) is never guessed;
+- system contracts above `0xffff` (OP Stack predeploys at `0x4200…`, for example);
+- `ReceiveWithAuthorization` through the Firewall (its `to` is the contract that submits it), plain transfers and MCP
+  gateway spends, where the payee is the agent's own argument and the limits decide.
 
 ### Effects and budgets
 
@@ -587,9 +614,11 @@ Give it a proposed action (`action`, `value_usd`, and whatever else you know: `c
 alone would reach, and `rule_trace`: every rule, whether it matched, the first condition that did not, and per-rule
 budget use (today, this week, this month). It does not check reputation, simulate, sign or record anything, and does not consider budget
 sessions (`x402_quote` does). It is in every profile, `readonly` included. For action `x402` with a party (the pay-to)
-that no one can spend from (the zero address, the precompiles `0x…0001` to `0x…0011` and `0x…0100`, `0x…dEaD`), it
+that no one can spend from (every low address `0x0` to `0xffff`, `0x…dEaD`, the exact vanity burns), or (1.12) a
+first party that is never a payee ([the list](#pay-tos-that-are-never-paid)), it
 answers `deny` with the refusal `x402_pay` gives before any limit or rule, `refused_before_policy: true`, and the
-policy's own answer in `policy_decision` ([details](X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)).
+policy's own answer in `policy_decision` ([details](X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)). With an
+index of method 2.3.0 its pay-to facts are unknown: it names no scheme, and those facts compare the scheme and asset.
 
 ## The CLI
 
