@@ -34,6 +34,30 @@ const HORIZON = 365n * 86_400n; // every permission is added up over min(its end
  *     any balance. Tokens Guard cannot price keep the balance rule with no floor.
  */
 export const SP_USD_LIMITS = Object.freeze({ plainWalletPerPeriod: 10_000, plainWalletHorizon: 50_000, balanceRuleFloor: 500 });
+/**
+ * Caps in token units for the tokens Guard knows but does not price: the server's known tokens that are not pinned
+ * stablecoins (onchain.js TOKENS) and the native coins (chains.js). [per period (one day's worth for periods shorter than
+ * a day), total over the horizon]: at or above either → Do not sign for any spender, whatever the balance reads, the way
+ * SP_USD_LIMITS bounds the stablecoins. ETH/WETH and cbBTC are the coordinator's values (WP-2 review round 3); the rest
+ * are rough unit caps worth about $10,000 / $50,000 at today's order of magnitude, set low rather than high. They are
+ * not prices and are not updated with the market; the owner may tune them. A known token missing here is treated as a
+ * token Guard does not know.
+ */
+export const SP_UNIT_CAPS = Object.freeze({
+  ETH: [5, 25], WETH: [5, 25],
+  CBBTC: [0.2, 1], WBTC: [0.2, 1],
+  BNB: [15, 75], WBNB: [15, 75],
+  AVAX: [300, 1_500], WAVAX: [300, 1_500],
+  POL: [20_000, 100_000], WPOL: [20_000, 100_000],
+  HYPE: [250, 1_250],
+  LINK: [400, 2_000],
+  UNI: [800, 4_000],
+  AERO: [7_000, 35_000],
+  ARB: [10_000, 50_000],
+  OP: [5_000, 25_000],
+});
+// a cap in token units as base units (caps may be fractional: 0.2 cbBTC)
+const capUnits = (cap, decimals) => { const [w, f = ''] = String(cap).split('.'); return BigInt(w) * 10n ** BigInt(decimals) + (f ? BigInt(f.padEnd(decimals, '0').slice(0, decimals)) : 0n); };
 const word = (hex) => (typeof hex === 'string' && /^0x[0-9a-fA-F]{1,64}$/.test(hex) ? BigInt(hex) : null);
 
 /* ---------------- the x402 upto proxy ---------------- */
@@ -135,9 +159,10 @@ export function per(seconds) {
  *   - whatever the spender → Do not sign when the allowance is 2^159 or more or above the token's total supply (no limit
  *     in effect), or when one period's allowance (one day's, for periods shorter than a day) is at least the account's
  *     balance and that balance is above 0 (it could empty the account at once);
- *   - a plain-wallet spender (no code, an EIP-7702 delegated account whose key still signs, or code Guard could not
- *     read): in a pinned stablecoin, Do not sign at SP_USD_LIMITS (one period, or the total over the horizon); in a
- *     token Guard does not know, Do not sign when the balance reads 0 or cannot be read; otherwise Review. The total
+ *   - whatever the spender, with no balance needed: in a pinned stablecoin, Do not sign at SP_USD_LIMITS (one period
+ *     or one day's worth, or the total over the horizon); in a token Guard knows but does not price, at SP_UNIT_CAPS;
+ *     in a token Guard does not know, when the balance reads 0 or cannot be read (nothing bounds it). A plain wallet,
+ *     an EIP-7702 delegated account whose key still signs, or code Guard could not read is named as such. The total
  *     over the horizon (min(end, one year)) is never compared with the balance for Do not sign, only for a line;
  *   - an expired permission, or one the manager refuses outright, limits nothing: Review, said as such;
  *   - a read that failed is a "Could not check" line (at least Review), never a silent Review;
@@ -203,6 +228,9 @@ export async function analyzeSpendPermission(ctx, { chainId, from, typed, chain:
   // a token Guard knows: a pinned stablecoin, the native coin, or one of the server's known tokens (onchain.js TOKENS)
   const known = native || Boolean(pin) || Boolean(meta?.curated);
   const units = (usd) => BigInt(usd) * 10n ** BigInt(pin?.decimals ?? 6);
+  // a known token Guard does not price: its cap in token units (SP_UNIT_CAPS); bounded = priced or capped
+  const ucap = !pin && known && meta ? SP_UNIT_CAPS[String(meta.symbol ?? '').toUpperCase()] ?? null : null;
+  const bounded = Boolean(pin) || Boolean(ucap);
 
   // one horizon for every permission: what it adds up to from now (or its start) until its end or one year later,
   // whichever comes first, the current period included. A permission with no end date never reads better than one that
@@ -229,9 +257,11 @@ export async function analyzeSpendPermission(ctx, { chainId, from, typed, chain:
       : p.allowance >= UNLIMITED ? 'unlimited'
         : supply != null && supply > 0n && p.allowance > supply ? 'supply'
           : empties && (!pin || burst >= units(SP_USD_LIMITS.balanceRuleFloor)) ? 'burst'
-            : pin && p.allowance >= units(SP_USD_LIMITS.plainWalletPerPeriod) ? 'usd-period'
+            : pin && burst >= units(SP_USD_LIMITS.plainWalletPerPeriod) ? 'usd-period'
               : pin && total && total.value >= units(SP_USD_LIMITS.plainWalletHorizon) ? 'usd-total'
-                : plain && !known && (balance == null || balance === 0n) ? 'unknown-token' : null;
+                : ucap && burst >= capUnits(ucap[0], meta.decimals) ? 'unit-period'
+                  : ucap && total && total.value >= capUnits(ucap[1], meta.decimals) ? 'unit-total'
+                    : !bounded && !dead && p.allowance > 0n && (balance == null || balance === 0n) ? 'unknown-token' : null;
   const unlimited = why === 'unlimited';
   const how = p.period ? per(p.period) : 'per period';
   const what = unlimited ? `unlimited ${symbol}` : p.allowance == null ? `an unreadable amount of ${symbol}` : `up to ${fmt(p.allowance)} ${symbol} ${how}`;
@@ -246,16 +276,17 @@ export async function analyzeSpendPermission(ctx, { chainId, from, typed, chain:
   } else if (why === 'burst') {
     warn('high', `${what} to ${kindText} ${who}: ${burstSpan === 'one day' ? `that is ${fmt(burst)} ${symbol} a day, ` : ''}at least the account's whole balance (${balanceText}) in ${burstSpan}, whoever the spender is`);
     highSummary = `An agent spend permission that could empty this account in ${burstSpan}: ${who} could take its whole balance (${balanceText}).`;
-  } else if (why === 'usd-period' || why === 'usd-total') {
-    const amount = why === 'usd-period' ? `${fmt(p.allowance)} ${symbol} in a single period` : `${fmt(total.value)} ${symbol} in total${total.capped ? ' within its first year' : ''}`;
-    const limit = why === 'usd-period' ? SP_USD_LIMITS.plainWalletPerPeriod : SP_USD_LIMITS.plainWalletHorizon;
+  } else if (why === 'usd-period' || why === 'usd-total' || why === 'unit-period' || why === 'unit-total') {
+    const periodic = why === 'usd-period' || why === 'unit-period';
+    const amount = periodic ? (burstSpan === 'one day' ? `${fmt(burst)} ${symbol} a day` : `${fmt(p.allowance)} ${symbol} in a single period`) : `${fmt(total.value)} ${symbol} in total${total.capped ? ' within its first year' : ''}`;
+    const limit = why.startsWith('usd') ? `$${(periodic ? SP_USD_LIMITS.plainWalletPerPeriod : SP_USD_LIMITS.plainWalletHorizon).toLocaleString('en-US')}` : `${ucap[periodic ? 0 : 1].toLocaleString('en-US')} ${symbol}`;
     warn('high', plain
-      ? `${who} is ${kindText}, and it could take ${amount}: $${limit.toLocaleString('en-US')} or more to a single key. Whoever holds that key could take it without asking you again`
-      : `${who} is a contract, and it could take ${amount}: $${limit.toLocaleString('en-US')} or more, without asking you again. Guard cannot tell who controls that contract`);
+      ? `${who} is ${kindText}, and it could take ${amount}: ${limit} or more to a single key. Whoever holds that key could take it without asking you again`
+      : `${who} is a contract, and it could take ${amount}: ${limit} or more, without asking you again. Guard cannot tell who controls that contract`);
     highSummary = `An agent spend permission to ${plain ? kindText : 'a contract'}: ${who} could take ${amount}.`;
   } else if (why === 'unknown-token') {
-    warn('high', `${who} is ${kindText}, ${symbol} is a token Guard does not know, and ${balance === 0n ? "the account's balance is 0" : 'Guard could not read the balance'}, so nothing bounds what it is worth: whoever holds that key could take up to ${totalText || what}`);
-    highSummary = `An agent spend permission to ${kindText}, in a token Guard does not know: you cannot check what it could take.`;
+    warn('high', `${who} is ${plain ? kindText : 'a contract'}, ${symbol} is a token Guard does not know, and ${balance === 0n ? "the account's balance is 0" : 'Guard could not read the balance'}, so nothing bounds what it is worth: ${plain ? 'whoever holds that key' : 'it'} could take up to ${totalText || what}`);
+    highSummary = `An agent spend permission to ${plain ? kindText : 'a contract'}, in a token Guard does not know: you cannot check what it could take.`;
   }
   // what Guard could not read: always said, never a silent Review, and on its own never Do not sign for a known token
   const unread = [...(p.spender && code == null ? ['code'] : []), ...(p.account && p.token && balance == null ? ['balance'] : [])];

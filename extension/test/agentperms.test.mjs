@@ -12,7 +12,7 @@
 // Usage: node test/agentperms.test.mjs
 import { SANCTIONS } from '../lib/sanctions-list.js';
 import { SPEND_PERMISSION, X402_UPTO_PROXY } from '../lib/payees-data.js';
-import { uptoPayment, per, SP_USD_LIMITS } from '../lib/agentperms.js';
+import { uptoPayment, per, SP_USD_LIMITS, SP_UNIT_CAPS } from '../lib/agentperms.js';
 import * as OL from '../../server/src/onchainLimits.js';
 import * as firewall from '../../server/src/firewall.js';
 import * as payees from '../../server/src/payees.js';
@@ -38,6 +38,7 @@ const D7702 = '0x' + 'e'.repeat(40); // an EIP-7702 delegated account: code 0xef
 const NOREAD = '0x' + '5'.repeat(40); // eth_getCode fails for it
 const FOO = '0x' + '7'.repeat(40); // a token that is not pinned
 const WETH = '0x4200000000000000000000000000000000000006'; // a token the server knows (onchain.js TOKENS), not pinned
+const CBBTC = '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf'; // another, 8 decimals
 // the mocked chain: the account's balance per token (base units; 'fail' = the call errors), and an outage of every call
 const BAL = { [USDC.toLowerCase()]: 1000n * 10n ** 6n };
 let OUTAGE = false;
@@ -64,6 +65,10 @@ globalThis.fetch = async (url, init = {}) => {
     const b = BAL[String(params[0].to).toLowerCase()];
     if (b === 'fail') return json({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'execution reverted' } });
     if (b != null) return ok('0x' + b.toString(16).padStart(64, '0'));
+  }
+  if (method === 'eth_getBalance' && BAL.native != null) {
+    if (BAL.native === 'fail') return json({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'upstream unavailable' } });
+    return ok('0x' + BAL.native.toString(16));
   }
   if (method === 'eth_getCode') {
     const a = String(params[0]).toLowerCase();
@@ -133,7 +138,11 @@ check('the native coin (ERC-7528 0xEeee…) → "0.01 ETH", named as the native 
 r = await sign(raw({ token: FOO }));
 check('a token that is not pinned, to a plain wallet, no balance readable → Do not sign, its own line, the token marked unverified', r.verdict === 'DO_NOT_SIGN' && has(r, 'medium', /not one of the stablecoins Leeway pins for payments on chain id 8453/) && has(r, 'high', /a token Guard does not know, and Guard could not read the balance/) && /base units of unverified token 0x7777…7777 per day/.test(r.grants[0].text), show(r));
 r = await sign(raw({ token: FOO, spender: APP }));
-check('… the same token to a contract → Review carefully', r.verdict === 'REVIEW' && has(r, 'medium', /not one of the stablecoins/), show(r));
+check('R3: … the same unknown token to a contract, no balance readable → Do not sign (any spender: nothing bounds it)', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^0x3333…3333 is a contract, unverified token 0x7777…7777 is a token Guard does not know, and Guard could not read the balance/), show(r));
+setBal(FOO, 10n ** 30n);
+r = await sign(raw({ token: FOO, spender: APP }));
+check('R3: … with a balance one period cannot empty → Review carefully, its own line', r.verdict === 'REVIEW' && has(r, 'medium', /not one of the stablecoins/), show(r));
+delete BAL[FOO];
 
 r = await sign(raw({}, { verifyingContract: APP }));
 check('a SpendPermission on another verifying contract → Review carefully, "not Coinbase\'s SpendPermissionManager"', r.verdict === 'REVIEW' && has(r, 'medium', /verifying contract 0x3333333333333333333333333333333333333333 is not Coinbase's SpendPermissionManager \(0xf85210b21cc50302f477ba56686d2019dc9b67ad\)/) && /not the SpendPermissionManager/.test(r.method), show(r));
@@ -305,6 +314,62 @@ setBal(FOO, 'fail');
 r = await sign(raw({ token: FOO }));
 check('R2: an unknown token to a plain wallet, balance unreadable → Do not sign (unknown tokens keep the stricter rule)', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /a token Guard does not know, and Guard could not read the balance/), show(r));
 delete BAL[FOO]; setBal(USDC, 1000n * 10n ** 6n);
+
+/* ---------- 1d. the review's round 3 repros (R3-S1): unpriced tokens get unit caps, unknown tokens no relief ---------- */
+check('R3: unit caps for known unpriced tokens are one named table (ETH/WETH 5 / 25, cbBTC 0.2 / 1, every server-known non-stablecoin and native coin covered)', JSON.stringify(SP_UNIT_CAPS.WETH) === '[5,25]' && JSON.stringify(SP_UNIT_CAPS.ETH) === '[5,25]' && JSON.stringify(SP_UNIT_CAPS.CBBTC) === '[0.2,1]' && Object.isFrozen(SP_UNIT_CAPS) && ['WBTC', 'LINK', 'UNI', 'AERO', 'ARB', 'OP', 'WPOL', 'WBNB', 'WAVAX', 'POL', 'BNB', 'AVAX', 'HYPE'].every((k) => Array.isArray(SP_UNIT_CAPS[k])));
+const E18 = 10n ** 18n;
+const wethDay = (amount, o = {}) => raw({ token: WETH, allowance: amount.toString(), end: U48.toString(), ...o });
+for (const [name, bal] of [['1 wei', 1n], ['0', 0n], ['unreadable', 'fail']]) {
+  setBal(WETH, bal);
+  r = await sign(wethDay(1000n * E18));
+  check(`R3 repro: WETH 1000 a day, no end, plain wallet, balance ${name} → Do not sign`, r.verdict === 'DO_NOT_SIGN', show(r));
+}
+OUTAGE = true;
+r = await sign(wethDay(1000n * E18));
+check('R3 repro: WETH 1000 a day, every RPC call failing → Do not sign (5 WETH a period cap), "Could not check" said', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /could take 1000 WETH in a single period: 5 WETH or more to a single key/) && has(r, 'medium', /^Could not check/), show(r));
+OUTAGE = false;
+for (const [name, bal] of [['1 wei', 1n], ['0', 0n], ['unreadable', 'fail']]) {
+  BAL.native = bal;
+  r = await sign(raw({ token: OL.NATIVE_TOKEN, allowance: (10n ** 6n * E18).toString(), end: U48.toString() }));
+  check(`R3 repro: 1,000,000 ETH (native) a day, balance ${name} → Do not sign`, r.verdict === 'DO_NOT_SIGN', show(r));
+}
+delete BAL.native;
+for (const [name, bal] of [['1', 1n], ['0', 0n], ['unreadable', 'fail']]) {
+  setBal(FOO, bal);
+  r = await sign(raw({ token: FOO, spender: APP, allowance: (10n ** 30n).toString() }));
+  check(`R3 repro: an unknown token, 10^30 a day, contract spender, balance ${name} → Do not sign`, r.verdict === 'DO_NOT_SIGN', show(r));
+}
+delete BAL[FOO];
+// the unit-cap boundaries, with a balance that cannot be read (the cap alone decides)
+setBal(WETH, 'fail'); setBal(CBBTC, 'fail');
+r = await sign(raw({ token: WETH, allowance: (499n * E18 / 100n).toString(), end: START + 5 * DAY }));
+check('R3: WETH 4.99 a day for 5 days (24.95 in total) → Review carefully (below the 5 WETH cap), "Could not check (balance unreadable)"', r.verdict === 'REVIEW' && has(r, 'medium', /^Could not check \(balance unreadable\)/), show(r));
+r = await sign(raw({ token: WETH, allowance: (5n * E18).toString() }));
+check('R3: WETH 5 a day → Do not sign (at the cap), for any spender', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /could take 5 WETH in a single period: 5 WETH or more/), show(r));
+r = await sign(raw({ token: WETH, spender: APP, allowance: (5n * E18).toString() }));
+check('R3: … to a contract too', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^0x3333…3333 is a contract, and it could take 5 WETH in a single period: 5 WETH or more, without asking you again/), show(r));
+r = await sign(wethDay(68n * E18 / 1000n));
+check('R3: WETH 0.068 a day, no end (24.888 in the first year) → Review carefully', r.verdict === 'REVIEW', show(r));
+r = await sign(wethDay(685n * E18 / 10000n));
+check('R3: WETH 0.0685 a day, no end (25.071 in the first year) → Do not sign at the 25 WETH horizon cap', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /could take 25\.071 WETH in total within its first year: 25 WETH or more/), show(r));
+r = await sign(raw({ token: WETH, allowance: (21n * E18 / 100n).toString(), period: 3600, end: START + DAY }));
+check('R3: WETH 0.21 an hour (5.04 a day) → Do not sign: a period under a day is checked per day', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /could take 5\.04 WETH a day: 5 WETH or more/), show(r));
+r = await sign(raw({ token: WETH, allowance: (2n * E18 / 10n).toString(), period: 3600, end: START + DAY }));
+check('R3: WETH 0.2 an hour (4.8 a day) for one day → Review carefully', r.verdict === 'REVIEW', show(r));
+r = await sign(raw({ token: CBBTC, allowance: '19000000' }));
+check('R3: cbBTC 0.19 a day for 7 days (1.33 in total) → Do not sign at the 1 cbBTC horizon cap', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /1\.33 CBBTC in total: 1 CBBTC or more/), show(r));
+r = await sign(raw({ token: CBBTC, allowance: '19000000', end: START + 5 * DAY }));
+check('R3: cbBTC 0.19 a day for 5 days (0.95 in total) → Review carefully', r.verdict === 'REVIEW', show(r));
+r = await sign(raw({ token: CBBTC, allowance: '20000000', end: START + 2 * DAY }));
+check('R3: cbBTC 0.2 a day → Do not sign at the 0.2 per-period cap', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /could take 0\.2 CBBTC in a single period: 0\.2 CBBTC or more/), show(r));
+delete BAL[WETH.toLowerCase()]; delete BAL[CBBTC.toLowerCase()];
+// nit: the $10,000 per-period limit is checked per day for periods under a day
+setBal(USDC, 10n ** 12n * 10n ** 6n);
+r = await sign(raw({ spender: APP, allowance: '9999000000', period: 3600, start: NOW, end: NOW + 5 * 3600 }));
+check('R3 nit: 9,999 USDC an hour for 5 hours ($49,995) → Do not sign: 239,976 USDC a day is at or above $10,000', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /could take 239976 USDC a day: \$10,000 or more/), show(r));
+r = await sign(raw({ spender: APP, allowance: '400000000', period: 3600, start: NOW, end: NOW + 5 * 3600 }));
+check('R3 nit: 400 USDC an hour (9,600 a day) → Review carefully', r.verdict === 'REVIEW', show(r));
+setBal(USDC, 1000n * 10n ** 6n);
 
 /* ---------- 2. Permit2 to the x402 upto proxy ---------- */
 // the typed data as leeway-mcp signs an x402 upto payment (server/src/execute.js UPTO_TYPES)
