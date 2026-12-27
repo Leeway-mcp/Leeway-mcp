@@ -62,9 +62,14 @@ async function payeesModule() {
   const { TOKENS } = await import(pathToFileURL(src('onchain.js')).href);
   const OL = await import(pathToFileURL(src('onchainLimits.js')).href);
   const lf = (s) => String(s).replace(/\r\n/g, '\n');
-  // the one constant neverAPayee uses that payees.js does not export: its declaration, as written there
-  const hint = lf(fs.readFileSync(src('payees.js'), 'utf8')).match(/^const NOT_CREDITED_HINT = ('(?:[^'\\\n]|\\.)*');$/m);
+  // what neverAPayee uses that payees.js does not export: the declarations, as written there (the constant and the `lc`
+  // helper), and the INFRA table, which payees.js exports as NEVER_A_PAYEE (emitted from that export below)
+  const payeesSrc = lf(fs.readFileSync(src('payees.js'), 'utf8'));
+  const hint = payeesSrc.match(/^const NOT_CREDITED_HINT = ('(?:[^'\\\n]|\\.)*');$/m);
   if (!hint) throw new Error('server/src/payees.js: NOT_CREDITED_HINT not found (neverAPayee changed: update sync-core.mjs)');
+  const lcDecl = payeesSrc.match(/^const lc = \(s\) => [^\n]+;$/m);
+  if (!lcDecl) throw new Error('server/src/payees.js: `const lc = (s) => …;` not found (neverAPayee changed: update sync-core.mjs)');
+  if (!/^export const NEVER_A_PAYEE = INFRA;$/m.test(payeesSrc)) throw new Error('server/src/payees.js: NEVER_A_PAYEE is no longer INFRA (neverAPayee changed: update sync-core.mjs)');
   const chainIds = { ...D.CHAINS, ...C.ARC_CHAINS };
   const idOf = (chain) => (chainIds[chain]?.id != null ? Number(chainIds[chain].id) : null);
   // the pinned payment tokens: every x402 pin (USDC, USDG on Robinhood Chain, USDC on Arc whether or not the Circle
@@ -99,7 +104,7 @@ async function payeesModule() {
     + `const BURN_PAY_TO_EXACT = ${JSON.stringify(X.BURN_PAY_TO_EXACT)};\n`
     + `export const BURN_PAY_TO_HINT = ${JSON.stringify(X.BURN_PAY_TO_HINT)};\n`
     + `${hint[0]}\n`
-    + 'const lc = (s) => String(s ?? \'\').toLowerCase();\n'
+    + `${lcDecl[0]}\n`
     + `/** The never-a-payee contracts (payees.js NEVER_A_PAYEE): lower-case address -> { kind: 'infrastructure' | 'stablecoin', name }. */\n`
     + `export const NEVER_A_PAYEE = new Map(${rows([...P.NEVER_A_PAYEE])});\n`
     + 'const INFRA = NEVER_A_PAYEE;\n'
@@ -116,9 +121,11 @@ async function payeesModule() {
   const mod = await import(`data:text/javascript;base64,${Buffer.from(text).toString('base64')}`);
   const corpus = [...P.NEVER_A_PAYEE.keys(), ...X.BURN_PAY_TO_EXACT, ...X.BURN_PAY_TO_SOLANA, '0x000000000000000000000000000000000000dEaD',
     ...[0, 1, 0x11, 0x12, 0x64, 0x100, 0xfffe, 0xffff, 0x10000, 0x1000000].map((n) => `0x${n.toString(16).padStart(40, '0')}`),
-    ...[...P.NEVER_A_PAYEE.keys()].map((a) => `${a.slice(0, -1)}${a.endsWith('0') ? '1' : '0'}`), '0x' + '4'.repeat(40), 'not an address', null];
+    ...[...P.NEVER_A_PAYEE.keys()].map((a) => `${a.slice(0, -1)}${a.endsWith('0') ? '1' : '0'}`), '0x' + '4'.repeat(40), 'not an address', null, undefined, 100, 0x64, {}, [], true];
+  // each string as written, upper case, and in the shapes a change to `lc` (trim, normalise) would read differently
+  const shapes = (a) => (typeof a !== 'string' ? [a] : [a, a.toUpperCase().replace(/^0X/, '0x'), a.replace(/^0x/, '0X'), ` ${a}`, `${a}\n`, `${a}\t`, `\u200b${a}`, `${a}\u00a0`, a.normalize('NFKC'), `\uff10x${a.slice(2)}`]);
   for (const a of corpus) {
-    for (const v of [a, typeof a === 'string' ? a.toUpperCase().replace(/^0X/, '0x') : a]) {
+    for (const v of shapes(a)) {
       if (JSON.stringify(mod.neverAPayee('base', v)) !== JSON.stringify(P.neverAPayee('base', v))) throw new Error(`payees-data.js: neverAPayee(${v}) differs from the server`);
       if (mod.isBurnPayTo(v) !== X.isBurnPayTo(v)) throw new Error(`payees-data.js: isBurnPayTo(${v}) differs from the server`);
     }

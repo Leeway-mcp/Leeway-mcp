@@ -79,7 +79,7 @@ jobs:
           node extension/test/rt154-permit-spender.test.mjs
           node extension/test/rt154-method-wrapper.test.mjs
           node extension/test/rt154-arm-after-close.test.mjs
-      - name: "Extension payment and agent-permission signatures (offline: EIP-3009, x402 upto, SpendPermission; parity with the server)"
+      - name: "Extension payment and agent-permission signatures (offline: EIP-3009, x402 upto, SpendPermission; parity with the firewall through the real proxy)"
         run: |
           node extension/test/eip3009.test.mjs
           node extension/test/agentperms.test.mjs

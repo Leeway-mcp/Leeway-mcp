@@ -5,7 +5,7 @@
 import { tokenMeta, formatUnits, scoreToken, ADDRESS_RE } from './onchain.js';
 import { CHAINS, chainName } from './chains.js';
 import { isUniversalRouter, when } from './router.js';
-import { analyze3009, neverPayeeLine } from './eip3009.js';
+import { analyze3009, neverPayeeLine, uintOf, readChain } from './eip3009.js';
 import { analyzeSpendPermission, uptoPayment, uptoFindings } from './agentperms.js';
 import { X402_UPTO_PROXY, neverAPayee } from './payees-data.js';
 
@@ -115,8 +115,14 @@ async function reputation(ctx, addr) {
 }
 
 export async function analyzeTypedData(ctx, { chainId, from, typed }) {
-  const domainChain = typed?.domain?.chainId != null ? chainName(typed.domain.chainId) : null;
-  const chain = domainChain || chainName(chainId);
+  // the chain Guard reads: the signature's own (domain.chainId) when it names one Guard has an RPC for; none at all when
+  // it names a chain Guard does not know or cannot read (rather than the wallet's chain, whose contracts at the same
+  // addresses are other contracts); the wallet's chain when the signature names none
+  const nameOf = (id) => { try { return chainName(id); } catch { return null; } };
+  const walletChain = chainId == null ? null : nameOf(chainId);
+  const rawDomainChain = typed?.domain?.chainId ?? null;
+  const read = rawDomainChain == null ? { chain: walletChain, note: null } : readChain(rawDomainChain, uintOf(typeof rawDomainChain === 'number' ? rawDomainChain : String(rawDomainChain)), walletChain);
+  const chain = read.chain;
   const warnings = [];
   const warn = (severity, message) => warnings.push({ severity, message });
   const list = grants(typed || {});
@@ -139,9 +145,18 @@ export async function analyzeTypedData(ctx, { chainId, from, typed }) {
   // EIP-3009 payments (x402 "exact", Circle Gateway) and Coinbase SpendPermission, in plain words (lib/eip3009.js,
   // lib/agentperms.js), before the "unrecognised" fallback
   if (!list.length) {
-    const named = (await analyze3009(ctx, { chainId, from, typed, chain })) ?? (await analyzeSpendPermission(ctx, { chainId, from, typed, chain }));
-    if (named) return named;
+    const named = (await analyze3009(ctx, { chainId, from, typed, chain: walletChain })) ?? (await analyzeSpendPermission(ctx, { chainId, from, typed, chain: walletChain }));
+    if (named) {
+      // the lines found above (a "Permit2" domain on another contract, …) stay on the card; they only add Review
+      if (warnings.length) {
+        named.warnings = [...warnings, ...named.warnings];
+        if (named.verdict === 'SAFE_TO_SIGN') named.verdict = 'REVIEW';
+        if (shaped) named.details = [shaped, ...(named.details || [])];
+      }
+      return named;
+    }
   }
+  if (read.note) warn('medium', read.note);
   if (!list.length) {
     const d = typed?.domain || {};
     const fields = Object.entries(typed?.message || {}).slice(0, 6).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v).slice(0, 60) : String(v).slice(0, 60)}`);
@@ -172,7 +187,8 @@ export async function analyzeTypedData(ctx, { chainId, from, typed }) {
     // unlimited, whatever its number says (a drainer picks 2^159 - 1 to stay under the "unlimited" mark)
     const beyond = capped ? null : supply != null && supply > 0n && g.amount > supply ? 'supply' : balance != null && g.amount > balance ? 'balance' : null;
     const unlimited = capped || beyond != null;
-    const isEoa = code === '0x';
+    // no code, or an EIP-7702 delegation (0xef0100…): an account whose own key still signs, as onchain.js isNoCode
+    const isEoa = code === '0x' || /^0xef0100/i.test(code || '');
     const amount = capped ? 'unlimited' : meta ? formatUnits(g.amount, meta.decimals) : g.amount.toString();
     const effect = beyond === 'supply' ? " (more than the token's total supply: in effect unlimited)" : beyond === 'balance' ? ' (more than your balance: in effect all of it)' : '';
     const longest = Math.max(g.deadline || 0, g.expiry || 0);
@@ -188,16 +204,16 @@ export async function analyzeTypedData(ctx, { chainId, from, typed }) {
     // a spender that is not written as a 0x address (no prefix, 0X, spaces, a number) skips every check below, but a
     // wallet may still sign it as an address (ethers reads bare hex as one): never let that read as Looks safe
     if (!ADDRESS_RE.test(typeof g.spender === 'string' ? g.spender : '')) warn('medium', `the spender (${String(g.spender ?? 'none').slice(0, 50)}) is not written as a 0x address, so Guard could not check who could use this signature: your wallet may still sign it as an address`);
-    if (isEoa) warn('high', `${symbol} ${g.transfer ? 'transfer' : 'allowance'} to a plain wallet ${short(g.spender)}, not a contract: a classic drainer pattern`);
+    if (isEoa) warn('high', `${symbol} ${g.transfer ? 'transfer' : 'allowance'} to ${code === '0x' ? 'a plain wallet' : 'an EIP-7702 delegated account'} ${short(g.spender)}, not a contract: a classic drainer pattern`);
     else if (unlimited && router && !g.transfer && !lasting) warn('info', `unlimited ${symbol} allowance to the Universal Router (${short(g.spender)}), ending ${when(longest, now)}`);
     else if (unlimited) warn('medium', capped ? `unlimited ${symbol} allowance to contract ${short(g.spender)}` : `${symbol} allowance of more than ${beyond === 'supply' ? "the token's total supply" : 'your balance'} to contract ${short(g.spender)}: in effect unlimited`);
     // the canonical Universal Router is the only spender Guard knows: a grant to anything else is at least "Review
     // carefully", whatever its amount or duration (a small, short permit to a drainer contract is still a drain)
     if (!router && !viaUpto && !isEoa && g.amount > 0n && ADDRESS_RE.test(g.spender || '')) warn('medium', `${symbol} ${g.transfer ? 'transfer permit' : 'allowance'} to ${short(g.spender)}, a spender Guard does not know (only the canonical Universal Router is): sign only for a contract you trust`);
     if (g.transfer && !isEoa && !viaUpto) warn('medium', `${symbol} can be pulled from your wallet immediately by ${short(g.spender)}`);
-    const uf = viaUpto ? uptoFindings(upto, { now, symbol, amount, capped }) : null;
+    const uf = viaUpto ? uptoFindings(upto, { now, symbol: meta?.symbol ?? null, decimals: meta?.decimals ?? null, capped }) : null;
     if (uf) { warnings.push(...uf.warnings); extra.push(...uf.details); summary = uf.summary; uptoShown = true; }
-    if (lasting) warn('medium', longest > NO_END ? `${g.standard} has no end date` : `${g.standard} stays valid for ${Math.round((longest - now) / DAY)} days`);
+    if (lasting && !viaUpto) warn('medium', longest > NO_END ? `${g.standard} has no end date` : `${g.standard} stays valid for ${Math.round((longest - now) / DAY)} days`);
     const who = router ? `the Universal Router (${short(g.spender)})` : short(g.spender);
     const ends = (t) => (t ? `until ${when(t, now)}` : 'with a deadline already past');
     // the row in plain words: who may spend what, until when, and how long the signature itself can be used

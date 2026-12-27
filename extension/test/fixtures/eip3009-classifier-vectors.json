@@ -1,5 +1,5 @@
 {
- "about": "EIP-3009 vectors shared by the server (server/src/firewall.js classifyTypedData, authWindow; server/src/payees.js neverAPayee) and Leeway Guard (lib/eip3009.js): test/eip3009.test.mjs. now is the clock both sides use.",
+ "about": "Inner-classifier parity on raw inputs, malformed ones included: the EIP-3009 decode of server/src/firewall.js classifyTypedData and authWindow, and server/src/payees.js neverAPayee, against Leeway Guard (lib/eip3009.js), at a fixed clock (now). These are not what a wallet signs (no EIP712Domain is declared, and several values are out of range on purpose): the firewall's canonical check refuses some of them before classifyTypedData runs. The firewall's whole decision is checked on eip3009-firewall-vectors.json. test/eip3009.test.mjs.",
  "now": 1798300000,
  "vectors": [
   {
@@ -7,7 +7,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -57,7 +56,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -107,7 +105,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -157,7 +154,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -207,7 +203,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -257,7 +252,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -307,7 +301,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -356,7 +349,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -406,7 +398,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -456,7 +447,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -506,7 +496,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -556,7 +545,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -606,7 +594,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -656,7 +643,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -706,7 +692,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -756,7 +741,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -806,7 +790,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -856,7 +839,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -906,7 +888,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -956,7 +937,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -1006,7 +986,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -1056,7 +1035,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -1106,7 +1084,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -1156,7 +1133,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -1206,7 +1182,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -1256,7 +1231,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -1306,7 +1280,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -1356,7 +1329,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -1406,7 +1378,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -1456,7 +1427,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "ReceiveWithAuthorization": [
       {
        "name": "from",
@@ -1506,7 +1476,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "ReceiveWithAuthorization": [
       {
        "name": "from",
@@ -1556,7 +1525,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -1606,7 +1574,6 @@
    "chainId": 4663,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -1656,7 +1623,6 @@
    "chainId": 8453,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -1706,7 +1672,6 @@
    "chainId": 1,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",
@@ -1756,7 +1721,6 @@
    "chainId": 1,
    "typed": {
     "types": {
-     "EIP712Domain": [],
      "TransferWithAuthorization": [
       {
        "name": "from",

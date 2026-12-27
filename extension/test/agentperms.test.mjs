@@ -1,8 +1,9 @@
 // Leeway Guard WP-2: agent permission signatures in plain words, through background.js with a mocked RPC. Offline.
 //   1. Coinbase SpendPermission (SpendPermissionManager, server/src/onchainLimits.js): one sentence with the spender, the
-//      allowance, the period and the end, the most it adds up to, and how to revoke; the rules (a plain-wallet spender
-//      with unlimited, no end or more than 365 days → Do not sign; every permission at least Review carefully); the
-//      typed data the server itself builds (onchainLimits.js typedData) reads with no "differs" line.
+//      allowance, the period and the end, the most it adds up to, and how to revoke; the rules (in effect unlimited, for
+//      any spender → Do not sign; a plain-wallet, EIP-7702 or unreadable spender whose total reaches the balance → Do not
+//      sign; every permission at least Review carefully); numbers read as the firewall reads them (unreadable → Do not
+//      sign); the typed data the server itself builds (onchainLimits.js typedData) reads with no "differs" line.
 //   2. Permit2 to the x402 upto proxy (an x402 "upto" payment): the proxy named, witness.to shown and checked against
 //      "never a payee" exactly where server/src/firewall.js refuses it (parity on classifyTypedData witnessTo).
 //   3. The existing Permit2 rows for any other spender are unchanged (test/permit2.test.mjs covers them; one spot check).
@@ -19,7 +20,7 @@ const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'}
 
 const NOW = Math.floor(Date.now() / 1000);
 const DAY = 86_400;
-const when = (t) => { const d = new Date(t * 1000).toISOString(); return Math.abs(t - NOW) <= 2 * DAY ? `${d.slice(0, 10)} ${d.slice(11, 16)} UTC` : d.slice(0, 10); };
+const when = (t) => { const d = new Date(t * 1000).toISOString(); return Math.abs(t - NOW) <= 2 * DAY ? `${d.slice(0, 10)} ${d.slice(11, 16)} UTC` : `${d.slice(0, 10)} UTC`; };
 const USDC = '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913';
 const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
 const UPTO = '0x4020A4f3b7b90cCA423B9fabCc0CE57C6C240002';
@@ -31,6 +32,9 @@ const FACILITATOR = '0x' + '8'.repeat(40);
 const KNOWN = '0x9f3a' + 'a'.repeat(32) + '4e21';
 const LOOKALIKE = '0x9f3a' + 'b'.repeat(32) + '4e21';
 const LISTED = SANCTIONS.addresses[0];
+const D7702 = '0x' + 'e'.repeat(40); // an EIP-7702 delegated account: code 0xef0100 ‖ delegate
+const NOREAD = '0x' + '5'.repeat(40); // eth_getCode fails for it
+const FOO = '0x' + '7'.repeat(40); // a token that is not pinned
 const low = (n) => '0x' + n.toString(16).padStart(40, '0');
 const U160 = 2n ** 160n - 1n, U48 = 2n ** 48n - 1n;
 
@@ -38,6 +42,7 @@ const U160 = 2n ** 160n - 1n, U48 = 2n ** 48n - 1n;
 check("the SpendPermissionManager, its domain and struct are the server's (onchainLimits.js)", SPEND_PERMISSION.manager === OL.SPEND_PERMISSION_MANAGER.toLowerCase() && SPEND_PERMISSION.type === OL.SPEND_PERMISSION_TYPE && SPEND_PERMISSION.name === OL.domain(8453).name && SPEND_PERMISSION.version === OL.domain(8453).version);
 check("the x402 upto proxy is the server's (payees.js X402_UPTO_PROXY)", X402_UPTO_PROXY === payees.X402_UPTO_PROXY.toLowerCase());
 check('periods in words', per(DAY) === 'per day' && per(3600) === 'per hour' && per(7 * DAY) === 'per week' && per(3 * DAY) === 'every 3 days' && per(5400) === 'every 90 minutes' && per(45) === 'every 45 seconds');
+check('periods in words: one second and one minute in the singular (review N3)', per(1) === 'every second' && per(60) === 'every minute' && per(120) === 'every 2 minutes', `${per(1)} · ${per(60)}`);
 
 /* ---------- background.js with a mocked RPC ---------- */
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -47,7 +52,12 @@ globalThis.fetch = async (url, init = {}) => {
   const s = String(url);
   if (!s.includes('publicnode.com')) return json(s.includes('gopluslabs') ? { code: 1, result: {} } : {});
   const { method, params } = JSON.parse(init.body);
-  if (method === 'eth_getCode') return ok(EOAS.has(String(params[0]).toLowerCase()) ? '0x' : '0x6080');
+  if (method === 'eth_getCode') {
+    const a = String(params[0]).toLowerCase();
+    if (a === NOREAD) return json({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: 'upstream unavailable' } });
+    if (a === D7702) return ok('0xef0100' + '6'.repeat(40));
+    return ok(EOAS.has(a) ? '0x' : '0x6080');
+  }
   if (method === 'eth_call' && String(params[0].to).toLowerCase() === USDC.toLowerCase()) {
     const d = String(params[0].data);
     if (d === '0x18160ddd') return ok('0x' + (10n ** 15n).toString(16).padStart(64, '0'));
@@ -89,25 +99,29 @@ check('… a one-sentence summary, the user decides, never "safe"', /^An agent s
 check('… the spender, the account and the token in full in the details', r.details?.[0] === `spender: ${AGENT}` && r.details?.[1] === `account: ${FROM}` && /\(USDC on base\)$/.test(r.details?.[2]), JSON.stringify(r.details));
 
 r = await sign(leeway({ allowance: U160 }));
-check('an unlimited allowance to a plain wallet → Do not sign', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^unlimited USDC to a plain wallet 0x2222…2222 until .*: whoever holds that one key can keep taking it$/) && /spend unlimited USDC from your wallet until /.test(r.grants[0].text) && /no real limit/.test(r.summary), show(r));
+check('an unlimited allowance to a plain wallet → Do not sign, the reason in plain words', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^unlimited USDC to a plain wallet 0x2222…2222: a spend permission is meant to set a limit, and this one sets none, whoever the spender is$/) && /spend unlimited USDC from your wallet until /.test(r.grants[0].text) && /no limit in effect: 0x2222…2222 could take all the USDC in this account/.test(r.summary), show(r));
 r = await sign(leeway({ end: Number(U48) }));
-check('no end date (end = type(uint48).max) to a plain wallet → Do not sign', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /to a plain wallet 0x2222…2222 with no end date/) && / with no end date, without asking you again\./.test(r.grants[0].text), show(r));
+check('no end date (end = type(uint48).max), 50 USDC a day to a plain wallet → Do not sign: 18300 USDC in its first year, at least the 1000 USDC balance', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^0x2222…2222 is a plain wallet, and it could take up to 18300 USDC in total in its first year alone: at least the account's balance \(1000 USDC\)/) && has(r, 'medium', /^the spend permission has no end date$/) && / with no end date, without asking you again; at most 18300 USDC in total over 366 periods in the first year\./.test(r.grants[0].text), show(r));
 r = await sign(leeway({ end: START + 400 * DAY }));
-check('400 days to a plain wallet → Do not sign ("for 400 days")', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^50 USDC per day to a plain wallet 0x2222…2222 for (399|400) days/), show(r));
+check('400 days of 50 USDC to a plain wallet → Do not sign, the summary gives the total, not "no real limit" (review S2 h)', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /could take up to 20000 USDC in total: at least the account's balance/) && /could take up to 20000 USDC in total, at least the account's balance/.test(r.summary) && !/no real limit/.test(JSON.stringify(r)), show(r));
 r = await sign(leeway({ end: START + 60 * DAY }));
-check('60 days to a plain wallet → Review carefully, "stays valid for 60 days"', r.verdict === 'REVIEW' && has(r, 'medium', /^the spend permission stays valid for (59|60) days$/), show(r));
+check('60 days of 50 USDC to a plain wallet → Do not sign: 3000 USDC, more than the 1000 USDC balance; "stays valid for 60 days" kept', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /could take up to 3000 USDC in total/) && has(r, 'medium', /^the spend permission stays valid for (59|60) days$/), show(r));
+r = await sign(leeway({ end: START + 14 * DAY }));
+check('14 days of 50 USDC to a plain wallet (700 USDC, below the balance) → Review carefully, the total in the floor line', r.verdict === 'REVIEW' && has(r, 'medium', /could spend up to 50 USDC per day until .*, at most 700 USDC in total over 14 periods: sign only for an agent or app you trust$/), show(r));
 r = await sign(leeway({ spender: APP, allowance: U160 }));
-check('an unlimited allowance to a contract → Review carefully, its own line', r.verdict === 'REVIEW' && has(r, 'medium', /^unlimited USDC spend permission to 0x3333…3333$/), show(r));
+check('an unlimited allowance to a contract → Do not sign as well (review S2 a: a drainer only needs a forwarder)', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^unlimited USDC to the contract 0x3333…3333: a spend permission is meant to set a limit/), show(r));
 r = await sign(leeway({ spender: APP, end: Number(U48) }));
-check('no end date to a contract → Review carefully, "has no end date"', r.verdict === 'REVIEW' && has(r, 'medium', /^the spend permission has no end date$/), show(r));
+check('no end date, 50 USDC a day to a contract → Review carefully, "has no end date"', r.verdict === 'REVIEW' && has(r, 'medium', /^the spend permission has no end date$/), show(r));
 r = await sign(leeway({ period: 3600, allowance: 1_000_000n, end: START + DAY }));
 check('1 USDC per hour for a day → "per hour", the total in periods', r.verdict === 'REVIEW' && /spend up to 1 USDC per hour from your wallet until .*; at most \d+ USDC in total over \d+ periods/.test(r.grants[0].text), show(r));
 r = await sign(leeway({ start: START + 2 * DAY, end: START + 9 * DAY }));
 check('a permission that starts later → "from … until …", an information line, 7 periods', /spend up to 50 USDC per day from your wallet from .* until .*; at most 350 USDC in total over 7 periods/.test(r.grants[0].text) && has(r, 'info', /^the permission starts on /), show(r));
 r = await sign(leeway({ token: OL.NATIVE_TOKEN, allowance: 10n ** 16n }));
 check('the native coin (ERC-7528 0xEeee…) → "0.01 ETH", named as the native coin, no unpinned-token line', /spend up to 0\.01 ETH per day/.test(r.grants[0].text) && !has(r, 'medium', /not one of the stablecoins/) && /\(native coin\)$/.test(r.details[2]), show(r));
-r = await sign(raw({ token: '0x' + '7'.repeat(40) }));
-check('a token that is not pinned → Review carefully, its own line', r.verdict === 'REVIEW' && has(r, 'medium', /not one of the stablecoins Leeway pins for payments on chain id 8453/), show(r));
+r = await sign(raw({ token: FOO }));
+check('a token that is not pinned, to a plain wallet, no balance readable → Do not sign, its own line, the token marked unverified', r.verdict === 'DO_NOT_SIGN' && has(r, 'medium', /not one of the stablecoins Leeway pins for payments on chain id 8453/) && has(r, 'high', /a token Guard cannot value, and Guard could not read a balance/) && /base units of unverified token 0x7777…7777 per day/.test(r.grants[0].text), show(r));
+r = await sign(raw({ token: FOO, spender: APP }));
+check('… the same token to a contract → Review carefully', r.verdict === 'REVIEW' && has(r, 'medium', /not one of the stablecoins/), show(r));
 
 r = await sign(raw({}, { verifyingContract: APP }));
 check('a SpendPermission on another verifying contract → Review carefully, "not Coinbase\'s SpendPermissionManager"', r.verdict === 'REVIEW' && has(r, 'medium', /verifying contract 0x3333333333333333333333333333333333333333 is not Coinbase's SpendPermissionManager \(0xf85210b21cc50302f477ba56686d2019dc9b67ad\)/) && /not the SpendPermissionManager/.test(r.method), show(r));
@@ -118,7 +132,15 @@ check('a zero allowance → "not valid as written", never Looks safe', r.verdict
 r = await sign(raw({ start: START + DAY, end: START }));
 check('it ends before it starts → "not valid as written"', has(r, 'medium', /it ends before it starts/), show(r));
 r = await sign(raw({ allowance: (U160 + 1n).toString() }));
-check('an allowance above uint160 → "out of range"', has(r, 'medium', /allowance out of range/), show(r));
+check('an allowance above uint160 → unreadable, Do not sign (review S1)', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^Guard cannot read how much this permission allows \(allowance: 1461501637330902918203684832716283019655932542976\): it is not a whole number from 0 to 2\^160 - 1/), show(r));
+for (const [name, allowance] of [['-1', '-1'], ['1e6', '1e6'], ['1.5', '1.5'], ['a JSON number above 2^53', 1e30], ['" 50"', ' 50'], ['050', '050']]) {
+  r = await sign(raw({ allowance }));
+  check(`an allowance of ${name} → unreadable, Do not sign (review S1)`, r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^Guard cannot read how much this permission allows/) && /an unreadable amount of USDC/.test(r.grants[0].text), show(r));
+}
+r = await sign(raw({ spender: '0x12' }));
+check('an unreadable spender → Do not sign', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^Guard cannot read who could spend \(spender: 0x12\)/), show(r));
+r = await sign(raw({ period: '-86400' }));
+check('an unreadable period → "not valid as written", never Looks safe', r.verdict !== 'SAFE_TO_SIGN' && has(r, 'medium', /period unreadable or out of range/), show(r));
 r = await sign(raw({ extraData: '0x1234' }));
 check('extra data → its own line', has(r, 'medium', /carries extra data \(extraData\) Guard does not read/), show(r));
 r = await sign({ ...raw(), types: { SpendPermission: SPEND_PERMISSION.fields.filter((f) => f.name !== 'end') } });
@@ -132,6 +154,52 @@ r = await sign(raw({ spender: LISTED }));
 check('a sanctioned spender → Do not sign, the sanctions line first', r.verdict === 'DO_NOT_SIGN' && /^Sanctioned address/.test(r.warnings[0].message), show(r));
 r = await sign(leeway({ spender: APP }));
 check('the spender is offered to the memory of counterparties', JSON.stringify(r.counterparties) === JSON.stringify([APP.toLowerCase()]), JSON.stringify(r.counterparties));
+
+/* ---------- 1b. the review's SpendPermission repros (S2 a–h) ---------- */
+// (b) an EIP-7702 delegated account: its own key still signs, so it counts as a plain wallet
+r = await sign(raw({ spender: D7702, allowance: U160.toString(), end: U48.toString() }));
+check('S2 b: unlimited, no end, to an EIP-7702 delegated account → Do not sign', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /to an EIP-7702 delegated account 0xeeee…eeee with no end date/) && r.grants[0].spender_is_contract === false, show(r));
+r = await sign(raw({ spender: D7702, end: START + 60 * DAY }));
+check('S2 b: 50 USDC a day for 60 days to an EIP-7702 account → Do not sign (as a plain wallet: 3000 USDC ≥ balance)', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^0xeeee…eeee is an EIP-7702 delegated account/), show(r));
+r = await sign(raw({ spender: D7702 }));
+check('S2 b: 50 USDC a day for 7 days to an EIP-7702 account → Review carefully, named as such', r.verdict === 'REVIEW' && has(r, 'info', /^the spender 0xeeee…eeee is an EIP-7702 delegated account \(its own key still signs\): whoever holds that key/), show(r));
+// (c) the spender's code cannot be read: an RPC failure, or a chain Guard has no RPC for
+r = await sign(raw({ spender: NOREAD, end: START + 60 * DAY }));
+check('S2 c: the RPC fails for the spender → a line saying so, the plain-wallet rule applies (Do not sign at 3000 USDC)', r.verdict === 'DO_NOT_SIGN' && has(r, 'medium', /^Guard could not tell whether 0x5555…5555 is a contract \(the code could not be read\): it is treated as a plain wallet$/) && r.grants[0].spender_is_contract === null, show(r));
+r = await sign(raw({ spender: NOREAD }));
+check('S2 c: … with 350 USDC in total → Review carefully, the unknown line kept', r.verdict === 'REVIEW' && has(r, 'medium', /^Guard could not tell whether 0x5555…5555 is a contract/), show(r));
+r = await sign(raw({ allowance: U160.toString(), end: U48.toString() }, { chainId: 59144 }));
+check('S2 c / N5: chain id 59144 (no RPC in Guard), wallet on Base → nothing read from Base, the chain named, Do not sign', r.verdict === 'DO_NOT_SIGN' && r.chain === null && has(r, 'medium', /^Guard has no RPC for chain id 59144: it read nothing from that chain/) && has(r, 'medium', /no RPC for this chain\): it is treated as a plain wallet/) && has(r, 'medium', /names chain id 59144, but your wallet is on chain id 8453/), show(r));
+r = await sign(raw({ spender: APP }, { chainId: 59144 }));
+check('N5: 50 USDC a day for 7 days on chain 59144 → Do not sign (token not pinned there, no balance, spender unknown)', r.verdict === 'DO_NOT_SIGN' && /base units of unverified token 0x8335…2913/.test(r.grants[0].text), show(r));
+// (d) a tiny period: the rate per day, not the period, decides
+r = await sign(raw({ allowance: '1000000', period: 1, end: START + 30 * DAY }));
+check('S2 d: 1 USDC every second for 30 days to a plain wallet → Do not sign, "every second"', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^up to 1 USDC every second to a plain wallet 0x2222…2222: that is 86400 USDC a day, at least the account's balance \(1000 USDC\)/) && /up to 1 USDC every second from your wallet/.test(r.grants[0].text), show(r));
+r = await sign(raw({ spender: APP, allowance: '1000000', period: 1, end: START + 30 * DAY }));
+check('S2 d: … to a contract → Do not sign as well', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /to the contract 0x3333…3333: that is 86400 USDC a day/), show(r));
+r = await sign(raw({ spender: APP, allowance: '1000000000', period: 60, end: START + 365 * DAY }));
+check('S2 d: 1000 USDC every minute for 365 days → Do not sign, "every minute"', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^up to 1000 USDC every minute to the contract/), show(r));
+// (e) a huge allowance below the unlimited mark: above the token's total supply (10^9 USDC in the mock)
+for (const [name, allowance] of [['2^159 - 1', (2n ** 159n - 1n).toString()], ['10^30', (10n ** 30n).toString()]]) {
+  r = await sign(raw({ spender: APP, allowance, period: 365 * DAY }));
+  check(`S2 e: ${name} to a contract → Do not sign: more than the token's whole supply`, r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /that is more than the token's whole supply \(1000000000 USDC\), so in effect it sets no limit/), show(r));
+}
+// (f) SpendPermissionBatch: not defined on this branch (onchainLimits.js MANAGER_ABI has no batch call); stays Review
+const batch = { types: { SpendPermissionBatch: [{ name: 'account', type: 'address' }, { name: 'period', type: 'uint48' }, { name: 'start', type: 'uint48' }, { name: 'end', type: 'uint48' }, { name: 'permissions', type: 'PermissionDetails[]' }], PermissionDetails: [{ name: 'spender', type: 'address' }, { name: 'token', type: 'address' }, { name: 'allowance', type: 'uint160' }, { name: 'salt', type: 'uint256' }, { name: 'extraData', type: 'bytes' }] }, primaryType: 'SpendPermissionBatch', domain: { name: 'Spend Permission Manager', version: '1', chainId: 8453, verifyingContract: OL.SPEND_PERMISSION_MANAGER }, message: { account: FROM, period: '86400', start: String(START), end: U48.toString(), permissions: [{ spender: AGENT, token: USDC, allowance: U160.toString(), salt: '1', extraData: '0x' }] } };
+r = await sign(batch);
+check('S2 f: SpendPermissionBatch (unconfirmed on this branch) → never Looks safe ("unrecognised", Review carefully)', r.verdict === 'REVIEW' && has(r, 'medium', /unrecognised signature type/), show(r));
+// (g) a long life that adds up to little is not "no real limit"
+r = await sign(raw({ allowance: '1000000', period: U48.toString(), end: START + 3650 * DAY }));
+check('S2 g: 1 USDC every 2^48-1 seconds, ends in 10 years, plain wallet → Review carefully (1 USDC in total), no "no real limit"', r.verdict === 'REVIEW' && !/no real limit/.test(JSON.stringify(r)) && has(r, 'medium', /^the spend permission stays valid for (3649|3650) days$/), show(r));
+// a subscription: a small amount a month with no end (end = type(uint48).max)
+r = await sign(raw({ allowance: '10000000', period: 30 * DAY, end: U48.toString() }));
+check('a subscription (10 USDC per 30 days, no end) to a plain wallet → Review carefully: 130 USDC in the first year, below the balance', r.verdict === 'REVIEW' && /at most 130 USDC in total over 13 periods in the first year/.test(r.grants[0].text) && has(r, 'medium', /^the spend permission has no end date$/), show(r));
+// rounding: an amount below the token's smallest shown unit (N2)
+r = await sign(raw({ token: OL.NATIVE_TOKEN, allowance: '1', spender: APP }));
+check('N2: 1 wei a day of the native coin → "less than 0.000001 ETH", never "0"', /spend up to less than 0\.000001 ETH per day/.test(r.grants[0].text), show(r));
+// N5: a chain id BigInt cannot parse no longer throws (was "Could not check")
+r = await sign(raw({}, { chainId: '8453n' }));
+check('N5: domain.chainId "8453n" → a card (not an error), the chain id named unreadable, nothing read', r.verdict === 'DO_NOT_SIGN' && r.chain === null && has(r, 'medium', /chain id \(8453n\) cannot be read/), show(r));
 
 /* ---------- 2. Permit2 to the x402 upto proxy ---------- */
 // the typed data as leeway-mcp signs an x402 upto payment (server/src/execute.js UPTO_TYPES)
@@ -171,7 +239,15 @@ check('an x402 upto payment valid 2 hours → its own line', r.verdict === 'REVI
 r = await sign(upto({ validAfter: NOW + 3600 }));
 check('a witness.validAfter an hour ahead → its own line', has(r, 'medium', /only becomes valid from .* \(witness\.validAfter in the future\)/), show(r));
 r = await sign(upto({ to: '0x12' }));
-check('an unreadable witness.to → its own line, Review carefully', r.verdict === 'REVIEW' && has(r, 'medium', /names no readable recipient \(witness\.to\)/), show(r));
+check('an unreadable witness.to → Do not sign, its own line (review S1)', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^Guard cannot read whom the x402 upto proxy would pay \(witness\.to: 0x12\)/), show(r));
+for (const [name, amount] of [['-1', '-1'], ['2^256', (2n ** 256n).toString()], ['1e6', '1e6']]) {
+  r = await sign(upto({ amount }));
+  check(`an upto maximum of ${name} → unreadable, Do not sign (review S1)`, r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /^Guard cannot read the most this payment moves \(permitted\.amount: /) && /pay an unreadable amount of USDC/.test(r.grants[0].text), show(r));
+}
+r = await sign(upto({ deadline: NOW + 365 * DAY }));
+check('N3: an upto payment valid a year → one validity line, not also "Permit2 transfer stays valid for 365 days"; dates in UTC', has(r, 'medium', /payment stays valid until \d{4}-\d\d-\d\d UTC: longer than 1 hour/) && !has(r, 'medium', /Permit2 transfer stays valid for/), show(r));
+r = await sign({ ...upto(), domain: { name: 'Permit2', chainId: 59144, verifyingContract: PERMIT2 } });
+check('N5: an upto payment on chain 59144 (no RPC in Guard) → nothing read from the wallet\'s chain, said so', r.chain === null && has(r, 'medium', /^Guard has no RPC for chain id 59144: it read nothing from that chain/) && r.verdict !== 'SAFE_TO_SIGN', show(r));
 r = await sign(upto({ types: { ...UPTO_TYPES, Witness: [{ name: 'facilitator', type: 'address' }, { name: 'validAfter', type: 'uint256' }] } }));
 check('a Witness type that does not declare `to` → its own line', has(r, 'medium', /witness\.to\) is not declared as an address in the signed types/), show(r));
 r = await sign(upto({ amount: (2n ** 160n - 1n).toString() }));
