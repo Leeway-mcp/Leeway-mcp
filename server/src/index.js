@@ -2851,7 +2851,7 @@ async function serveHttp() {
         return send(res, 404, { error: 'not found' });
       }
 
-      // owner console: read-only dashboard, same owner token, 404 when none is set
+      // local dashboard: read-only, same owner token, 404 when none is set
       if (['/dashboard', '/dashboard/data', '/dashboard/radar', '/dashboard/radar/data'].includes(url.pathname)) return await serveDashboard(req, res, url, adminToken, VERSION);
 
       if (url.pathname === '/mcp') {
@@ -2891,6 +2891,6 @@ async function serveHttp() {
   banner(`http://${host}:${port}/mcp`);
   ownerStateStartup(log);
   if (!adminToken) log('admin endpoint and dashboard disabled (set LEEWAY_ADMIN_TOKEN to approve over HTTP)');
-  else log(`owner console: http://${host}:${port}/dashboard?token=<LEEWAY_ADMIN_TOKEN>`);
+  else log(`local dashboard: http://${host}:${port}/dashboard?token=<LEEWAY_ADMIN_TOKEN>`);
 }
 export { keyFile };
