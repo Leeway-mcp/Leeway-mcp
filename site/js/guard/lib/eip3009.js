@@ -121,10 +121,31 @@ export function authWindowReasons(validAfter, validBefore, now, maxSeconds = AUT
 /** Why a never-a-payee address is never paid, for a person (the server's reason, without the agent-only wording). */
 export function neverPayeeLine(never, what = 'This payment') {
   const why = never.kind === 'burn' ? 'no one can spend from it, so the payment would be lost'
+    : never.kind === 'public-executor' ? 'anyone can make it call any contract, so a token sent there can be taken by whoever calls it next, and the payment would be lost'
     : never.kind === 'stablecoin' ? "it is a token contract, not a merchant's account, and a token sent there this way is credited to no one"
       : "it is a contract that settles payments, not a merchant's account, and a token sent there this way is credited to no one";
   return `${what} goes to ${never.what}, which is never a payee: ${why}. Ask the merchant for the address it is actually paid at`;
 }
+
+/*
+ * Public executors: contracts anyone can make call anything (Multicall3). A token sent to one can be taken by whoever
+ * calls it next, and one named as the receiver of a ReceiveWithAuthorization lets anyone trigger the payment.
+ * The table is read from payees-data.js (NEVER_A_PAYEE rows of kind 'public-executor'), with Guard's own Multicall3
+ * entry until the server's table lands.
+ * TODO(feat/1.12-public-executors): the server adds a verified 'public-executor' kind to server/src/payees.js
+ * NEVER_A_PAYEE; once sync-core carries it here, LOCAL_PUBLIC_EXECUTORS can go (the lookups below already read it).
+ */
+const LOCAL_PUBLIC_EXECUTORS = new Map([[MULTICALL3, { kind: 'public-executor', name: 'Multicall3' }]]);
+/** A public executor at `address` ({ kind: 'public-executor', name, what }), or null. */
+export function publicExecutor(address) {
+  const a = addrOf(address);
+  if (!a) return null;
+  const row = NEVER_A_PAYEE.get(a);
+  const hit = row?.kind === 'public-executor' ? row : LOCAL_PUBLIC_EXECUTORS.get(a);
+  return hit ? { kind: 'public-executor', name: hit.name, what: `${hit.name} (${a})` } : null;
+}
+/** Why a pay-to is never a payee (payees-data.js neverAPayee, then the public executors), or null. */
+export const payeeCheck = (chain, address) => neverAPayee(chain, address) ?? publicExecutor(address);
 
 /** The pay-to of a TransferWithAuthorization (or the receiver of a ReceiveWithAuthorization), for look-alike and screening. */
 export function paymentTargets3009(typed) {
@@ -148,14 +169,14 @@ export async function analyze3009(ctx, { chainId, from, typed, chain: walletChai
   const pin = payToken(typed, d.token, sigChain);
   // a token that is not pinned: its symbol and decimals from the signature's chain, when Guard has an RPC for it
   const meta = pin ?? (chain && d.token ? await tokenMeta(ctx, chain, d.token).catch(() => null) : null);
-  const symbol = tokenLabel(meta?.symbol, d.token, Boolean(pin));
+  const symbol = tokenLabel(meta?.symbol, d.token, Boolean(pin || meta?.curated));
   const amount = d.value == null ? 'an unreadable amount of' : meta ? amountText(d.value, meta.decimals) : `${d.value.toString()} base units of`;
   const to = d.to ? short(d.to) : 'an unreadable address';
 
   // the receiver of a ReceiveWithAuthorization submits it itself: who that is decides who can trigger the payment
   let receiver = null;
   if (receive && d.to) {
-    if (d.to === MULTICALL3) receiver = 'public';
+    if (publicExecutor(d.to)) receiver = 'public';
     else if (neverAPayee(chain, d.to)?.kind === 'burn') receiver = 'burn';
     else {
       const code = chain ? await ctx.rpc(chain, 'eth_getCode', [d.to, 'latest']).catch(() => null) : null;
@@ -163,11 +184,12 @@ export async function analyze3009(ctx, { chainId, from, typed, chain: walletChai
     }
   }
 
-  const never = !receive && d.to ? neverAPayee(chain, d.to) : null;
+  const never = !receive && d.to ? payeeCheck(chain, d.to) : null;
   if (never) warn('high', neverPayeeLine(never));
   if (!d.to) warn('high', `Guard cannot read to whom this payment goes (to: ${String(d.rawTo ?? 'missing').slice(0, 50)}): your wallet may sign a different address`);
   if (d.value == null) warn('high', `Guard cannot read how much this payment moves (value: ${String(d.rawValue ?? 'missing').slice(0, 50)}): it is not a whole number from 0 to 2^256 - 1, so your wallet may sign a different number`);
-  if (receiver === 'public') warn('high', `the receiver is Multicall3 (${short(MULTICALL3)}), which anyone can make call anything: anyone holding this signature can have it collect the ${symbol} and take it in the same transaction`);
+  const pe = receiver === 'public' ? publicExecutor(d.to) : null;
+  if (pe) warn('high', `the receiver is ${pe.name} (${short(d.to)}), which anyone can make call anything: anyone holding this signature can have it collect the ${symbol} and take it in the same transaction`);
   if (d.from && from && d.from !== lc(from)) warn('medium', `the authorization moves funds of ${short(d.from)}, not the connected account`);
   if (d.chainId != null && wallet != null && d.chainId !== wallet) warn('medium', `the signature names chain id ${d.chainId}, but your wallet is on chain id ${wallet}`);
   if (note) warn('medium', note);
@@ -217,7 +239,8 @@ export async function analyze3009(ctx, { chainId, from, typed, chain: walletChai
     payment: { standard: 'eip3009', primaryType: d.primaryType, to: d.to, from: d.from, token: d.token, value: d.value == null ? null : d.value.toString(), validAfter: d.validAfter == null ? null : d.validAfter.toString(), validBefore: d.validBefore == null ? null : d.validBefore.toString(), never_a_payee: never ? never.kind : null },
     summary: never ? 'This payment goes to an address that is never a payee: the money would not reach a merchant.'
       : !d.to || d.value == null ? 'Guard cannot read who this payment pays or how much: your wallet may sign something else than any app shows.'
-        : receiver === 'public' ? 'Anyone holding this signature can take the payment through Multicall3.'
+        : receiver === 'public' ? `Anyone holding this signature can take the payment through ${pe.name}.`
+          : receiver === 'burn' ? 'No one can submit this authorization: no funds can move with it, and no site needs it signed.'
           : `A payment signature: ${amount} ${symbol} to ${to}, once. You decide whether this is who you mean to pay.`,
   };
 }

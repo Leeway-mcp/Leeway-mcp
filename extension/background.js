@@ -12,7 +12,7 @@ import { SLUG_RE, fetchProfile, verifyBadge, NO_PROFILE } from './lib/badge.js';
 import { analyzeDelegation, preimageOf, typedDelegation, analyzePermissions } from './lib/delegation.js';
 import { isSetCodeType } from './lib/eip7702-core.js';
 import { namedTargets } from './lib/agentperms.js';
-import { neverAPayee } from './lib/payees-data.js';
+import { payeeCheck } from './lib/eip3009.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 const DEFAULTS = { enabled: true, paused: [], stats: { checked: 0, warned: 0, blocked: 0, failed: 0 }, history: [] };
@@ -515,7 +515,7 @@ async function analyzeRequest(p) {
     // screening as the server's Firewall screens typed data: the spenders and recipients found above, and the whole
     // payload (strings with or without 0x at any offset, uint fields, 48 levels deep)
     r = withScreening(r, [...new Map([...screenAddresses(targets.map((t) => t.address)), ...(screenPayload({ domain: typed?.domain, message: typed?.message })?.sanctioned ?? [])].map((h) => [h.address, h])).values()]);
-    const keep = targets.filter((t) => (t.role === 'spender' || (t.role === 'payee' && !neverAPayee(chain, t.address))) && t.check?.level !== 'lookalike' && !isSanctioned(t.address)).map((t) => t.address);
+    const keep = targets.filter((t) => (t.role === 'spender' || (t.role === 'payee' && !payeeCheck(chain, t.address))) && t.check?.level !== 'lookalike' && !isSanctioned(t.address)).map((t) => t.address);
     return keep.length ? { ...r, counterparties: keep } : r;
   }
   if (p.kind === 'message') {

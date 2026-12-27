@@ -4,9 +4,9 @@
 import { tokenMeta, formatUnits, scoreToken, ADDRESS_RE } from './onchain.js';
 import { CHAINS, chainName } from './chains.js';
 import { isUniversalRouter, when } from './router.js';
-import { analyze3009, neverPayeeLine, uintOf, readChain } from './eip3009.js';
+import { analyze3009, neverPayeeLine, payeeCheck, uintOf, readChain } from './eip3009.js';
 import { analyzeSpendPermission, uptoPayment, uptoFindings } from './agentperms.js';
-import { X402_UPTO_PROXY, neverAPayee } from './payees-data.js';
+import { X402_UPTO_PROXY } from './payees-data.js';
 
 const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -210,7 +210,7 @@ export async function analyzeTypedData(ctx, { chainId, from, typed }) {
     // carefully", whatever its amount or duration (a small, short permit to a drainer contract is still a drain)
     if (!router && !viaUpto && !isEoa && g.amount > 0n && ADDRESS_RE.test(g.spender || '')) warn('medium', `${symbol} ${g.transfer ? 'transfer permit' : 'allowance'} to ${short(g.spender)}, a spender Guard does not know (only the canonical Universal Router is): sign only for a contract you trust`);
     if (g.transfer && !isEoa && !viaUpto) warn('medium', `${symbol} can be pulled from your wallet immediately by ${short(g.spender)}`);
-    const uf = viaUpto ? uptoFindings(upto, { now, symbol: meta?.symbol ?? null, decimals: meta?.decimals ?? null, capped }) : null;
+    const uf = viaUpto ? uptoFindings(upto, { now, symbol: meta?.symbol ?? null, decimals: meta?.decimals ?? null, curated: Boolean(meta?.curated), capped }) : null;
     if (uf) { warnings.push(...uf.warnings); extra.push(...uf.details); summary = uf.summary; uptoShown = true; }
     if (lasting && !viaUpto) warn('medium', longest > NO_END ? `${g.standard} has no end date` : `${g.standard} stays valid for ${Math.round((longest - now) / DAY)} days`);
     const who = router ? `the Universal Router (${short(g.spender)})` : short(g.spender);
@@ -225,7 +225,7 @@ export async function analyzeTypedData(ctx, { chainId, from, typed }) {
   }));
   // any other witness transfer to the upto proxy (a "Permit2" domain on another contract, a batch, a proxy with no code
   // on this chain): its witness.to is still never paid when it is never a payee, as the server refuses it
-  const never = upto && !uptoShown && upto.payTo ? neverAPayee(chain, upto.payTo) : null;
+  const never = upto && !uptoShown && upto.payTo ? payeeCheck(chain, upto.payTo) : null;
   if (never) warn('high', neverPayeeLine(never, 'This x402 upto payment'));
   const high = warnings.some((w) => w.severity === 'high');
   const verdict = high ? 'DO_NOT_SIGN' : warnings.some((w) => w.severity !== 'info') ? 'REVIEW' : 'SAFE_TO_SIGN';

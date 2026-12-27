@@ -15,8 +15,8 @@
 // Usage: node test/eip3009.test.mjs
 import fs from 'node:fs';
 import { SANCTIONS } from '../lib/sanctions-list.js';
-import { decode3009, authWindowReasons, analyze3009, AUTH_MAX_SECONDS } from '../lib/eip3009.js';
-import { neverAPayee as guardNever } from '../lib/payees-data.js';
+import { decode3009, authWindowReasons, analyze3009, AUTH_MAX_SECONDS, publicExecutor, payeeCheck } from '../lib/eip3009.js';
+import { neverAPayee as guardNever, NEVER_A_PAYEE } from '../lib/payees-data.js';
 import * as firewall from '../../server/src/firewall.js';
 import * as payees from '../../server/src/payees.js';
 import { canonicalTypedData } from '../../server/src/canonical.js';
@@ -182,6 +182,18 @@ r = await sign(pay({ pt: 'ReceiveWithAuthorization', to: '0x' + 'c'.repeat(40) }
 check('S3: ReceiveWithAuthorization to another contract → "what happens to them then depends on that contract\'s code"', r.verdict === 'REVIEW' && has(r, 'info', /^ReceiveWithAuthorization: only the contract 0xcccc…cccc can submit it, and the tokens go to it; what happens to them then depends on that contract's code: if anyone can make it call, as with a multicall or a router, anyone can take them$/), show(r));
 r = await sign(pay({ pt: 'ReceiveWithAuthorization', to: low(0) }));
 check('S3: ReceiveWithAuthorization to the zero address → "no one can submit it", no "only 0x0000…0000" and no floor line', r.verdict === 'REVIEW' && has(r, 'medium', /^the receiver 0x0000…0000 is a burn or reserved address: no one can submit this authorization/) && /; no one can submit it$/.test(r.grants[0].text) && !/only 0x0000/.test(JSON.stringify(r)), show(r));
+check('R2 nit: … its summary says no one can submit it, never "You decide"', r.summary === 'No one can submit this authorization: no funds can move with it, and no site needs it signed.' && !/You decide/.test(r.summary), r.summary);
+// review R2-S2: a TransferWithAuthorization to a public executor is a payment anyone can take
+r = await sign(pay({ to: MC3, value: '500000' }));
+check('R2-S2: TransferWithAuthorization to Multicall3 → Do not sign: never a payee, anyone can make it call any contract; no floor line; not remembered', r.verdict === 'DO_NOT_SIGN' && !r.counterparties && has(r, 'high', /^This payment goes to Multicall3 \(0xca11bde05977b3631167028862be2a173976ca11\), which is never a payee: anyone can make it call any contract, so a token sent there can be taken by whoever calls it next/) && !has(r, 'medium', /whoever holds this signature can move/) && /never a payee/.test(r.summary), show(r));
+// the public executors are table-driven: a server row of kind 'public-executor' (feat/1.12-public-executors) drops in
+const MC2 = '0x5ba1e12693dc8f9c48aad8770482f4739beed696';
+check('R2-S2: Multicall3 is a public executor from Guard\'s own entry until the server table lands; a plain address is not', publicExecutor(MC3)?.name === 'Multicall3' && publicExecutor(PAYEE) === null && payeeCheck(null, MC3)?.kind === 'public-executor');
+NEVER_A_PAYEE.set(MC2, { kind: 'public-executor', name: 'Multicall2' });
+r = await sign(pay({ to: MC2 }));
+const r2 = await sign(pay({ pt: 'ReceiveWithAuthorization', to: MC2 }));
+NEVER_A_PAYEE.delete(MC2);
+check('R2-S2: a public-executor row in payees-data (as sync-core will carry it) is read for Transfer and Receive with no code change', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /goes to Multicall2 \(0x5ba1/) && r2.verdict === 'DO_NOT_SIGN' && has(r2, 'high', /^the receiver is Multicall2 \(0x5ba1…d696\), which anyone can make call anything/), `${show(r)} ## ${show(r2)}`);
 
 r = await sign(pay({ types: { TransferWithAuthorization: T.filter((f) => f.name !== 'to') } }));
 check('types that do not declare `to` → "not the standard EIP-3009 layout"', r.verdict === 'REVIEW' && has(r, 'medium', /not the standard EIP-3009 layout \(to missing or retyped\)/), show(r));
@@ -226,7 +238,8 @@ const fw = JSON.parse(fs.readFileSync(new URL('./fixtures/eip3009-firewall-vecto
 check('the firewall vector file holds canonical typed data (a declared EIP712Domain on every vector)', fw.vectors.length >= 30 && fw.vectors.every((v) => Array.isArray(v.typed.types.EIP712Domain) && v.typed.types.EIP712Domain.length >= 3), String(fw.vectors.length));
 const fill = (v, sender, now) => JSON.parse(JSON.stringify(v), (k, x) => (x === '@sender' ? sender : typeof x === 'string' && /^@now([+-]\d+)?$/.test(x) ? String(now + Number(x.slice(4) || 0)) : x));
 // where Guard is stricter than the firewall, on purpose (each named, so a new difference fails)
-const STRICTER = new Set(['ReceiveWithAuthorization to Multicall3 (anyone can make it call)']);
+// (Multicall3 as a payee: the server's public-executor table is being added on feat/1.12-public-executors)
+const STRICTER = new Set(['ReceiveWithAuthorization to Multicall3 (anyone can make it call)', 'TransferWithAuthorization to Multicall3 (a public executor)']);
 const h = await proxyHarness('leeway-guard-3009-');
 const seen = { signed: 0, human: 0, never: 0, invalid: 0 };
 try {
