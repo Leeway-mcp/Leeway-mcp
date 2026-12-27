@@ -11,6 +11,7 @@ import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirm
 import { SLUG_RE, fetchProfile, verifyBadge, NO_PROFILE } from './lib/badge.js';
 import { analyzeDelegation, preimageOf, typedDelegation, analyzePermissions } from './lib/delegation.js';
 import { isSetCodeType } from './lib/eip7702-core.js';
+import { checkAddress } from './lib/address-check.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 const DEFAULTS = { enabled: true, paused: [], stats: { checked: 0, warned: 0, blocked: 0, failed: 0 }, history: [] };
@@ -527,6 +528,12 @@ async function analyzeRequest(p) {
   throw new Error('unknown request');
 }
 
+/** A message from one of Guard's own pages (the popup, the welcome page), not from a content script in a web page. */
+function fromGuardPage(sender) {
+  const base = api.runtime.getURL('');
+  return Boolean(base && typeof sender?.url === 'string' && sender.url.startsWith(base));
+}
+
 const METHOD = { tx: 'transaction', batch: 'wallet_sendCalls', typed: 'typed signature', message: 'message signature', authorization: 'EIP-7702 authorization', permissions: 'permission request' };
 
 api.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -555,6 +562,9 @@ api.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg?.type === 'sanctions') return listStatus();
     if (msg?.type === 'badge') return badge(msg.slug);
     if (msg?.type === 'scan') return scan(msg.text); // also used as a test hook
+    // the popup's "Check an address" box: only Guard's own pages may ask (the answer says whether an address imitates one
+    // you used, and the remembered addresses are never handed to content scripts); the network is used only from here
+    if (msg?.type === 'check') return fromGuardPage(sender) ? checkAddress(ctx, String(msg.text ?? '').slice(0, 4096), { memory: await recipients() }) : { error: 'not allowed from a web page' };
     if (msg?.type === 'set') { await api.storage.local.set(msg.values); return state(); }
     return { error: 'unknown message' };
   })().then(reply, (e) => reply({ error: e?.message || String(e) }));
@@ -566,6 +576,12 @@ async function menus() {
   api.contextMenus.create({ id: 'leeway-scan', title: 'Scan with Leeway', contexts: ['selection'] });
 }
 api.runtime.onInstalled.addListener(menus);
+// First run: the welcome page (what Guard does and never does, how to try it safely), opened once on a fresh install,
+// never on an update or a browser update. tabs.create needs no permission.
+api.runtime.onInstalled.addListener((details) => {
+  if (details?.reason !== 'install') return;
+  Promise.resolve(api.tabs.create({ url: api.runtime.getURL('welcome.html') })).catch(() => {});
+});
 api.runtime.onStartup?.addListener(menus);
 api.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== 'leeway-scan' || !tab?.id) return;
