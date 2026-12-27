@@ -13,6 +13,8 @@
 //   L8 a range the start warned about that grows while nothing calls the server: the timer sees it and alerts (its new
 //      entries are new);
 //   L9 15 older decisions next to an idle server, each seen before the next: one range (the server's own record ends none);
+//   L10 the wall clock steps back 1 hour or 30 days: an older decision still alerts at once, no TimeoutOverflowWarning;
+//       a step forward of 25 hours does not end the incident (the gap and the incident run on the monotonic clock);
 //   L7 the real server (stdio, this tree's index.js) with a webhook: an older decision while it runs reaches the webhook
 //      as an owner_alert (event older_version_live) after the next tool call, and the log says it.
 // Offline; every process has its own scratch HOME, USERPROFILE, APPDATA, LOCALAPPDATA and TEMP; throwaway owner keys only.
@@ -49,6 +51,41 @@ if (MODE === 'decide') {
   for (let i = 0; i < Number(process.env.N || 1); i++) seqs.push(P.record({ valueUsd: Number(process.env.USD || 0.25), counterparty: LIST, memo: 'a decision' })?.seq ?? null);
   const d = P.recordEvent('policy_denied', { usd: 30, counterparty: LIST, reason: 'over the per-transaction limit' });
   out({ spends: seqs, denial: d?.seq ?? null });
+  process.exit(0);
+}
+
+if (MODE === 'clockstep') {
+  // L10: this process is a running server with the server's default gap (2 s) and timer; the wall clock (Date) steps
+  // back by STEP_MS after a check, then an older decision appears: it must still alert within the gap. Then the wall clock
+  // steps 25 hours forward and a new older range appears: the incident (24 hours) and the re-send hour run on the
+  // monotonic clock, so it is logged, not sent. Warnings are counted (TimeoutOverflowWarning goes to stderr as well)
+  const RealDate = Date; let skew = 0;
+  globalThis.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(RealDate.now() + skew); } static now() { return RealDate.now() + skew; } static [Symbol.hasInstance](x) { return x instanceof RealDate; } };
+  let overflow = 0; process.on('warning', (w) => { if (w?.name === 'TimeoutOverflowWarning') overflow++; });
+  const P = await import(SRCURL('policy.js')); const O = await import(SRCURL('ownerstate.js')); const T = await import(SRCURL('ownertrust.js')); const W = await import(SRCURL('olderwatch.js'));
+  const nodeCrypto = await import('node:crypto'); const nfs = await import('node:fs'); const npath = await import('node:path');
+  const L = npath.join(process.env.HOME, '.leeway-mcp', 'ledger.jsonl');
+  const lines = () => nfs.readFileSync(L, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const older = (body) => { const last = lines().at(-1); const at = new Date().toISOString(); const e = { seq: last.seq + 1, at, day: at.slice(0, 10), ...body, prev: last.hash }; e.hash = nodeCrypto.createHash('sha256').update(canonical(e)).digest('hex'); nfs.appendFileSync(L, `${JSON.stringify(e)}\n`); return e.seq; };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const ev = O.evaluateOwnerState({ write: true }); T.applyOwnerStateWithTrust(ev);
+  P.record({ valueUsd: 0.5, counterparty: LIST, memo: 'this server' });
+  const alerts = [], logs = [];
+  const w = W.startOlderWatch({ log: (l) => logs.push(l), notify: (t) => { alerts.push(t); return Promise.resolve(['test']); }, baseline: ev.olderRecord ?? null });
+  w.check();
+  skew = -Number(process.env.STEP_MS);
+  const s1 = older({ valueUsd: 0.25, counterparty: LIST, memo: 'simulated older decision' });
+  P.agentBudget();
+  const t0 = RealDate.now(); while (!alerts.length && RealDate.now() - t0 < 6000) await wait(50);
+  const first = { alerts: alerts.length, ms: RealDate.now() - t0, seq: s1, logged: logs.length };
+  skew += 25 * 3_600_000;
+  P.record({ valueUsd: 0.1, counterparty: LIST, memo: 'own, ends the range' });
+  const s2 = older({ valueUsd: 0.25, counterparty: LIST, memo: 'simulated older decision' });
+  P.agentBudget();
+  const t1 = RealDate.now(); while (logs.length < 2 && RealDate.now() - t1 < 6000) await wait(50);
+  await wait(200);
+  w.stop();
+  out({ first, later: { alerts: alerts.length, logged: logs.length, seq: s2 }, overflow });
   process.exit(0);
 }
 
@@ -312,6 +349,18 @@ let l3 = null;
   const runs = (O.evaluateOwnerState().olderRecord?.runs ?? []).filter((r) => r.to >= seqs[0]);
   check('L9 15 older decisions, each seen by the running server before the next: one range, one older_seen_live entry, one alert', runs.length === 1 && runs[0].from === seqs[0] && runs[0].to === seqs.at(-1) && runs[0].n === 15 && liveEntries().length - e0 === 1 && alerts.length === n0 + 1 && logs.length - l0 === 15, { runs, entries: liveEntries().length - e0, alerts: alerts.length - n0, logs: logs.length - l0 });
   watch.stop();
+}
+
+/* ---------- L10: the wall clock steps back (1 hour, 30 days) ---------- */
+for (const [label, ms] of [['1 hour', 3_600_000], ['30 days', 30 * 86_400_000]]) {
+  const C = scratch(`clock-${ms}`);
+  const k = childSync('key', C.env);
+  const r = spawnSync(process.execPath, [SELF, 'clockstep'], { env: { ...C.env, STEP_MS: String(ms) }, encoding: 'utf8', timeout: 120000 });
+  const line = (r.stdout || '').split('\n').filter((l) => l.startsWith('@@')).pop();
+  const o = line ? JSON.parse(line.slice(2)) : null;
+  const warns = ((r.stderr || '').match(/TimeoutOverflowWarning/g) ?? []).length;
+  check(`L10 the wall clock steps back ${label} after a check: an older decision still alerts within the 2 s gap, and no TimeoutOverflowWarning on stderr`, typeof k.publicKey === 'string' && o?.first?.alerts === 1 && o.first.ms < 4000 && o.overflow === 0 && warns === 0, { o, warns, rc: r.status, err: (r.stderr || '').slice(-600) });
+  check(`L10 ... then 25 hours forward: a new older range is logged, not sent (the incident runs on the monotonic clock)`, o?.later?.logged === 2 && o.later.alerts === 1, o);
 }
 
 /* ---------- L7: the real server, a webhook ---------- */

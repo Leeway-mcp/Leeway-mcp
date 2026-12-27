@@ -32,9 +32,12 @@ const defaultView = () => evaluateOwnerState().olderRecord ?? null;
 /**
  * Starts watching. `baseline`: the start's olderAckView (ownerEval.olderRecord), whose ranges the start already said.
  * `log(line)`, `notify(text, fresh)` (a promise; the owner's channels). Returns {check, stop, state}. Options for tests:
- * `every` (ms, at most OLDER_CHECK_EVERY_MS is used by servers), `gap`, `now`, `view`.
+ * `every` (ms, at most OLDER_CHECK_EVERY_MS is used by servers), `gap`, `mono` (the monotonic clock), `view`.
+ * The gap and the incident window run on the monotonic clock (performance.now()), so a step of the wall clock neither
+ * stops the checks nor ends or stretches an incident; the wall clock only dates the older_seen_live entry.
  */
-export function startOlderWatch({ log = () => {}, notify = null, baseline = null, every = OLDER_CHECK_EVERY_MS, gap = MIN_GAP_MS, now = Date.now, view = defaultView } = {}) {
+export function startOlderWatch({ log = () => {}, notify = null, baseline = null, every = OLDER_CHECK_EVERY_MS, gap: gap0 = MIN_GAP_MS, mono = () => performance.now(), view = defaultView } = {}) {
+  const gap = Number.isFinite(gap0) && gap0 > 0 ? Math.min(gap0, OLDER_CHECK_EVERY_MS) : 0;
   // what this server knows of each range: its first entry -> its last one (a range that grew since has new entries)
   const known = new Map();
   const learn = (rs) => { for (const r of rs) if (!(known.get(r.from) >= r.to)) known.set(r.from, r.to); };
@@ -45,10 +48,10 @@ export function startOlderWatch({ log = () => {}, notify = null, baseline = null
   let queued = null;
   function check() {
     if (st.stopped) return null;
-    const t = now();
+    const t = mono();
     if (t - st.lastCheck < gap) {
-      // looked at moments ago: once more at the end of the gap (a burst of entries is one look)
-      if (!queued) { queued = setTimeout(() => { queued = null; check(); }, Math.max(0, gap - (t - st.lastCheck))); queued.unref?.(); }
+      // looked at moments ago: once more at the end of the gap (a burst of entries is one look); never longer than the gap
+      if (!queued) { queued = setTimeout(() => { queued = null; check(); }, Math.min(gap, Math.max(0, gap - (t - st.lastCheck)))); queued.unref?.(); }
       return null;
     }
     st.lastCheck = t; st.checks++;
@@ -71,7 +74,7 @@ export function startOlderWatch({ log = () => {}, notify = null, baseline = null
     st.seen += fresh.length;
     const text = olderLiveWarning(v, fresh);
     log(`WARNING: ${text}`);
-    try { recordOlderSeenLive(fresh, t); } catch { /* doctor names the ranges anyway */ }
+    try { recordOlderSeenLive(fresh, Date.now()); } catch { /* doctor names the ranges anyway */ }
     if (st.incident && t - st.incident.at < INCIDENT_MS) { for (const r of fresh) st.incident.froms.add(r.from); st.incident.more += fresh.length; return { fresh, sent: false }; }
     st.incident = { at: t, more: 0, froms: new Set(fresh.map((r) => r.from)) };
     st.alerts++;
