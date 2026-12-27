@@ -141,11 +141,11 @@ const fx = { id: 'guard-test', getURL: (p = '') => `moz-extension://1b2c3d4e-000
 const popup = { id: 'guard-test', url: 'chrome-extension://guard-test/popup.html' };
 const extTab = { id: 'guard-test', url: 'chrome-extension://guard-test/welcome.html', tab: { id: 7 } };
 const content = { id: 'guard-test', url: 'https://evil.example/drain', tab: { id: 7 }, frameId: 0 };
-check('the privileged types are "set" and "forget-recipients"', PRIVILEGED.size === 2 && PRIVILEGED.has('set') && PRIVILEGED.has('forget-recipients'));
+check('the privileged types are "set", "forget-recipients" and "check" (the popup\'s address check)', PRIVILEGED.size === 3 && PRIVILEGED.has('set') && PRIVILEGED.has('forget-recipients') && PRIVILEGED.has('check'));
 check('the popup and a Guard page open in a tab are extension pages (Chrome and Firefox URLs)', fromExtensionPage(popup, runtime) && fromExtensionPage(extTab, runtime) && fromExtensionPage({ id: 'guard-test', url: 'moz-extension://1b2c3d4e-0000-4000-8000-000000000000/popup.html' }, fx));
 check('a content script (web page URL) is not, with or without a tab', !fromExtensionPage(content, runtime) && !fromExtensionPage({ ...content, tab: undefined }, runtime));
 check('look-alike URLs, another extension id, a missing URL or a runtime without getURL are refused', !fromExtensionPage({ id: 'guard-test', url: 'chrome-extension://guard-test.evil/popup.html' }, runtime) && !fromExtensionPage({ id: 'guard-test', url: 'https://x.example/?chrome-extension://guard-test/' }, runtime) && !fromExtensionPage({ ...popup, id: 'other' }, runtime) && !fromExtensionPage({ id: 'guard-test' }, runtime) && !fromExtensionPage(popup, { id: 'guard-test' }) && !fromExtensionPage(popup, undefined) && !fromExtensionPage(popup, { id: 'guard-test', getURL: () => 'https://leeway.icu/' }) && !fromExtensionPage(popup, { id: 'guard-test', getURL: () => { throw new Error('x'); } }));
-check('allowedFrom: ordinary types from anyone (state, analyze, decision, badge), privileged ones only from extension pages', ['state', 'analyze', 'decision', 'badge', 'recipients', 'sanctions', 'scan'].every((t) => allowedFrom({ type: t }, content, runtime)) && !allowedFrom({ type: 'set' }, content, runtime) && !allowedFrom({ type: 'forget-recipients' }, content, runtime) && allowedFrom({ type: 'set' }, popup, runtime));
+check('allowedFrom: ordinary types from anyone (state, analyze, decision, badge), privileged ones only from extension pages', ['state', 'analyze', 'decision', 'badge', 'recipients', 'sanctions', 'scan'].every((t) => allowedFrom({ type: t }, content, runtime)) && !allowedFrom({ type: 'set' }, content, runtime) && !allowedFrom({ type: 'forget-recipients' }, content, runtime) && !allowedFrom({ type: 'check' }, content, runtime) && allowedFrom({ type: 'set' }, popup, runtime) && allowedFrom({ type: 'check' }, popup, runtime));
 
 // background.js end to end, with a stub runtime that knows its own URL
 const store = {};
@@ -174,6 +174,19 @@ const mem = await send({ type: 'recipients' }, content);
 check('background: "forget-recipients" from a content script is refused, the memory stays', r?.error === 'not allowed from this sender' && mem.count === 1, JSON.stringify([r, mem]));
 r = await send({ type: 'forget-recipients' }, popup);
 check('background: "forget-recipients" from the popup clears the memory', r?.count === 0 && (await send({ type: 'recipients' }, popup)).count === 0);
+{
+  // "check" (the popup's address check): refused for a content script before anything reaches the network
+  let fetches = 0;
+  const offline = globalThis.fetch;
+  globalThis.fetch = async (...a) => { fetches++; return offline(...a); };
+  store.recipients = [{ address: CLEAN, lastUsed: Date.now(), count: 1 }];
+  r = await send({ type: 'check', text: CLEAN }, content);
+  check('background: "check" from a content script is refused, with no request and no memory in the answer', r?.error === 'not allowed from this sender' && !r.rows && fetches === 0, JSON.stringify(r));
+  r = await send({ type: 'check', text: CLEAN }, popup);
+  check('background: "check" from the popup runs (offline here: "Partly checked", the memory used)', r?.ok === true && r.title === 'Partly checked' && fetches > 0 && r.rows.some((x) => x.key === 'lookalike' && /used 0x4444…4444 1 time before/.test(x.text)), JSON.stringify(r?.rows));
+  globalThis.fetch = offline;
+  delete store.recipients;
+}
 
 /* ---------- 7. "decision" carries only the id of a request the worker checked (review S1) ---------- */
 const OWNER = '0x' + 'a'.repeat(40), USED = '0x1a2b' + '3'.repeat(32) + '9f0e', LOOK = '0x1a2b' + 'c'.repeat(32) + '9f0e';

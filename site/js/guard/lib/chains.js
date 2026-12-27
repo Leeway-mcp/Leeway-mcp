@@ -34,12 +34,20 @@ export async function rpc(chain, method, params = []) {
   if (out.error) throw Object.assign(new Error(`RPC error: ${out.error.message}`), { code: out.error.code, data: out.error.data });
   return out.result;
 }
+// GoPlus answers errors, including its rate limit, with HTTP 200 and a code other than 1 (4029 "too many requests").
+// Those, and malformed answers, throw (as server/src/data.js goplusResult): callers treat that as "reputation
+// unavailable", never as "not flagged". tokenSecurity returns null only when GoPlus answered and has no data.
+function goplusResult(d, what) {
+  if (!d || typeof d !== 'object' || d.code !== 1) throw new Error(`GoPlus ${what} unavailable: ${d?.message ?? 'malformed response'}${d?.code != null ? ` (code ${d.code})` : ''}`);
+  if (!d.result || typeof d.result !== 'object' || Array.isArray(d.result)) throw new Error(`GoPlus ${what} unavailable: malformed result`);
+  return d.result;
+}
 export async function tokenSecurity(chain, address) {
   const d = await getJSON(`https://api.gopluslabs.io/api/v1/token_security/${CHAINS[chain].id}?contract_addresses=${address}`);
-  return d.result?.[address.toLowerCase()] ?? null;
+  return goplusResult(d, 'token security')[address.toLowerCase()] ?? null;
 }
 export async function addressSecurity(address) {
-  return (await getJSON(`https://api.gopluslabs.io/api/v1/address_security/${address}`)).result ?? null;
+  return goplusResult(await getJSON(`https://api.gopluslabs.io/api/v1/address_security/${address}`), 'address security');
 }
 
 // Humans decide in the overlay, so the policy never parks or budgets; it does screen what the simulation traced

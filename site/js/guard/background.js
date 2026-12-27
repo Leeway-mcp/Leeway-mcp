@@ -12,6 +12,7 @@ import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirm
 import { SLUG_RE, fetchProfile, verifyBadge, NO_PROFILE } from './lib/badge.js';
 import { analyzeDelegation, preimageOf, typedDelegation, analyzePermissions } from './lib/delegation.js';
 import { isSetCodeType } from './lib/eip7702-core.js';
+import { checkAddress } from './lib/address-check.js';
 import { allowedFrom, fromExtensionPage } from './lib/sender.js';
 import { namedTargets } from './lib/agentperms.js';
 import { payeeCheck } from './lib/eip3009.js';
@@ -758,6 +759,9 @@ api.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg?.type === 'sanctions') return listStatus();
     if (msg?.type === 'badge') return badge(msg.slug);
     if (msg?.type === 'scan') return scan(msg.text); // also used as a test hook
+    // the popup's "Check an address" box: privileged (lib/sender.js), so only Guard's own pages get here (the answer says
+    // whether an address imitates one you used); the network is used only from here
+    if (msg?.type === 'check') return checkAddress(ctx, String(msg.text ?? '').slice(0, 4096), { memory: await recipients() });
     if (msg?.type === 'set') { await api.storage.local.set(msg.values); return state(); }
     return { error: 'unknown message' };
   })().then(reply, (e) => reply({ error: e?.message || String(e) }));
@@ -769,6 +773,18 @@ async function menus() {
   api.contextMenus.create({ id: 'leeway-scan', title: 'Scan with Leeway', contexts: ['selection'] });
 }
 api.runtime.onInstalled.addListener(menus);
+// First run: the welcome page (what Guard does and never does, how to try it safely), opened once per profile: on a
+// fresh install only (never on an update or a browser update), and only if storage.local has no `welcomeShown` yet.
+// An unpacked build (--load-extension, a Firefox temporary add-on) reports "install" on every browser start; the flag
+// keeps that to one tab. tabs.create needs no permission.
+api.runtime.onInstalled.addListener(async (details) => {
+  if (details?.reason !== 'install') return;
+  try {
+    if ((await api.storage.local.get('welcomeShown'))?.welcomeShown) return;
+    await api.storage.local.set({ welcomeShown: Date.now() });
+    await api.tabs.create({ url: api.runtime.getURL('welcome.html') });
+  } catch { /* no welcome page: Guard works the same */ }
+});
 api.runtime.onStartup?.addListener(menus);
 api.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== 'leeway-scan' || !tab?.id) return;

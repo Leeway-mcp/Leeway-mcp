@@ -85,6 +85,8 @@ jobs:
         run: |
           node extension/test/eip3009.test.mjs
           node extension/test/agentperms.test.mjs
+      - name: "Extension popup and welcome page (offline: check an address, no request before Check, first run)"
+        run: node extension/test/popup.test.mjs
       - name: "Sign or Don't? quiz shows Guard's own verdicts (offline)"
         run: node server/test/sign-or-dont.js
       - name: Site stats summary test (offline)

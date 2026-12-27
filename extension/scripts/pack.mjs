@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { htmlRemote, cssRemote, pageScriptRemote, PAGE_CSP, pageCsp } from './remote-check.mjs';
 
 const ext = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'), 'utf8'));
@@ -23,7 +24,7 @@ const refs = [
 ].filter(Boolean);
 for (const r of new Set(refs)) if (!fs.existsSync(path.join(ext, r))) fail(`manifest references a missing file: ${r}`);
 if ((manifest.host_permissions || []).some((h) => h === '<all_urls>' || h === '*://*/*')) fail('host_permissions must not grant access to every site');
-const runtimeJs = ['background.js', 'popup.js', 'content.js', 'inject.js', ...fs.readdirSync(path.join(ext, 'lib')).filter((f) => f.endsWith('.js')).map((f) => `lib/${f}`)];
+const runtimeJs = ['background.js', 'popup.js', 'welcome.js', 'content.js', 'inject.js', ...fs.readdirSync(path.join(ext, 'lib')).filter((f) => f.endsWith('.js')).map((f) => `lib/${f}`)];
 for (const f of runtimeJs) {
   const src = fs.readFileSync(path.join(ext, f), 'utf8');
   for (const [, spec] of src.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) {
@@ -33,8 +34,20 @@ for (const f of runtimeJs) {
   if (/\beval\s*\(|new\s+Function\s*\(|importScripts\s*\(/.test(src)) fail(`${f} uses eval / new Function / importScripts`);
   if (/\.innerHTML\s*=|insertAdjacentHTML|document\.write\s*\(/.test(src)) fail(`${f} writes raw HTML; build DOM nodes instead`);
 }
-const popupHtml = fs.readFileSync(path.join(ext, 'popup.html'), 'utf8');
-if (/<script[^>]+src=["']https?:/i.test(popupHtml) || /<link[^>]+href=["']https?:[^>]+stylesheet/i.test(popupHtml)) fail('popup.html loads remote resources');
+// extension pages: each carries the CSP meta tag (the browser enforces it), and as a second layer nothing loads from the network (scripts/remote-check.mjs: loading attributes on any element but <a>,
+// <style> and style="", url() / @import / image-set() in the stylesheets, network calls in the page-side scripts), and
+// every local file a page loads is packed
+for (const page of ['popup.html', 'welcome.html']) {
+  const html = fs.readFileSync(path.join(ext, page), 'utf8');
+  const found = htmlRemote(html, page);
+  if (found.length) fail(`${page} loads remote resources: ${found.join('; ')}`);
+  const csp = pageCsp(html);
+  if (csp.length !== 1 || csp[0] !== PAGE_CSP) fail(`${page} must carry exactly one CSP meta tag with: ${PAGE_CSP} (found ${JSON.stringify(csp)})`);
+  if (html.indexOf('http-equiv="Content-Security-Policy"') > html.search(/<(?:link|script|style|img)\b/i)) fail(`${page}: the CSP meta tag must come before anything that loads`);
+  for (const [, ref] of html.matchAll(/<(?:script|link)[^>]+(?:src|href)=["']([^"'#]+)["']/gi)) if (!fs.existsSync(path.join(ext, ref))) fail(`${page} loads missing ${ref}`);
+}
+for (const css of ['popup.css', 'welcome.css', 'fonts/fonts.css']) { const found = cssRemote(fs.readFileSync(path.join(ext, css), 'utf8'), css); if (found.length) fail(`${css} loads remote resources: ${found.join('; ')}`); }
+for (const js of ['popup.js', 'welcome.js', 'lib/check-hint.js', 'lib/check-input.js']) { const found = pageScriptRemote(fs.readFileSync(path.join(ext, js), 'utf8'), js); if (found.length) fail(`${js} (a page-side script) reaches the network: ${found.join('; ')}`); }
 
 /* ---------- per-browser manifests ---------- */
 const clone = () => JSON.parse(JSON.stringify(manifest));
@@ -52,7 +65,7 @@ const firefoxManifest = () => {
 const targets = [['chrome', chromeManifest()], ['edge', chromeManifest()], ['firefox', firefoxManifest()]];
 
 /* ---------- runtime files only: no tests, scripts or docs ---------- */
-const include = ['background.js', 'content.js', 'inject.js', 'popup.html', 'popup.css', 'popup.js', 'lib', 'icons', 'LICENSE'];
+const include = ['background.js', 'content.js', 'inject.js', 'popup.html', 'popup.css', 'popup.js', 'welcome.html', 'welcome.css', 'welcome.js', 'lib', 'icons', 'fonts', 'LICENSE'];
 const files = [];
 const walk = (rel) => {
   const abs = path.join(ext, rel);
