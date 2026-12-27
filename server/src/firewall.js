@@ -36,6 +36,7 @@ import { parseTransaction, recoverTransactionAddress, keccak256, isAddress, getA
 import { CHAINS } from './data.js';
 import { TOKENS } from './onchain.js';
 import { neverAPayee, X402_UPTO_PROXY } from './payees.js';
+import { GATEWAY_WALLETS } from './circle.js';
 import { configErrors, numEnv } from './config.js';
 import { screenCallsDetail, screenPayloadDetail } from './sanctions.js';
 import { isHexBytes } from './hex.js';
@@ -170,6 +171,8 @@ const SYMBOLS = (() => {
 const big = (v) => { try { return v == null || v === '' ? null : BigInt(typeof v === 'number' ? Math.trunc(v) : v); } catch { return null; } };
 const addrOf = (v) => (typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v) ? lc(v) : null);
 const UPTO_PROXY_LC = X402_UPTO_PROXY.toLowerCase();
+// Circle's GatewayWallet submits its own receiveWithAuthorization deposits: a ReceiveWithAuthorization to it is not refused
+const GATEWAY_WALLETS_LC = new Set(Object.values(GATEWAY_WALLETS).map((a) => a.toLowerCase()));
 const utcOf = (t) => new Date(Number(t) * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 const spanOf = (s) => { const n = Number(s); return n >= 86400 * 2 ? `${Math.floor(n / 86400)} days` : n >= 7200 ? `${Math.floor(n / 3600)} hours` : n >= 120 ? `${Math.floor(n / 60)} min` : `${n} s`; };
 /**
@@ -620,10 +623,12 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         const t = c.transfer, dec = t.token && actChain ? STABLES.get(`${actChain}:${t.token}`) : undefined;
         // (1.12) a TransferWithAuthorization (how an x402 client pays through the proxy) to an address that is never a
         // payee (payees.js neverAPayee: a burn, zero or low address 0x0 to 0xffff, Permit2, the x402 upto proxy,
-        // Circle's GatewayWallet, a pinned stablecoin contract) is refused outright, as
-        // x402_pay refuses it. ReceiveWithAuthorization is not: there `to` is the contract that submits it
-        const never = c.primaryType === 'TransferWithAuthorization' && t.to ? neverAPayee(actChain, t.to) : null;
-        if (never) throw refuse(`EIP-3009 transfer authorization to ${never.what}: never a payee (${never.hint})`);
+        // Circle's GatewayWallet, a pinned stablecoin contract, a public executor contract) is refused outright, as
+        // x402_pay refuses it. A ReceiveWithAuthorization can only be submitted by its `to`: one to such an address is
+        // refused too, except to Circle's GatewayWallet, which submits its own deposits
+        const receive = c.primaryType === 'ReceiveWithAuthorization';
+        const never = t.to && !(receive && GATEWAY_WALLETS_LC.has(t.to)) ? neverAPayee(actChain, t.to) : null;
+        if (never) throw refuse(`EIP-3009 ${receive ? 'receive' : 'transfer'} authorization to ${never.what}: never a payee (${never.hint})`);
         if (t.to) { counterparty = t.to; parties.push(t.to); }
         if (t.from && t.from !== lc(from)) forced.push('the authorization moves funds of another account than the signer');
         if (dec != null && t.value != null) { valueUsd = Number(t.value) / 10 ** dec; pricedTransfer = true; }

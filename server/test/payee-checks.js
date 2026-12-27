@@ -347,7 +347,7 @@ section('R2: the Firewall refuses an EIP-3009 TransferWithAuthorization to a nev
       check(`TransferWithAuthorization to ${to}${o.chainId ? ' on arbitrum' : ''}: refused (-32041), not forwarded`, r.error?.code === -32041 && re.test(r.error.message) && !r.result && h.seen.filter((m) => m === 'eth_signTypedData_v4').length === sent, JSON.stringify(r.error ?? r.result).slice(0, 300));
     }
     const rw = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, auth(UPTO, { primaryType: 'ReceiveWithAuthorization' })]);
-    check('a ReceiveWithAuthorization (its `to` is the contract that submits it) is not given this refusal', !/never a payee/.test(JSON.stringify(rw.error ?? '')), JSON.stringify(rw.error ?? rw.result).slice(0, 200));
+    check('(public executors, 1.12) a ReceiveWithAuthorization to the x402 upto proxy is refused too (-32041); only Circle\'s GatewayWallet stays exempt (test/public-executors.js)', rw.error?.code === -32041 && /receive authorization to the x402 upto proxy .*never a payee/.test(rw.error.message), JSON.stringify(rw.error ?? rw.result).slice(0, 200));
 
     // F4: an x402 upto payment through the proxy is a Permit2 PermitWitnessTransferFrom to the x402 upto proxy, which
     // pays witness.to

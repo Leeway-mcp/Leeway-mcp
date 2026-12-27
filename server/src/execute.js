@@ -1033,7 +1033,8 @@ function optionProblem(o, version) {
   // a pay_to that is never a merchant (on every pinned asset and rail): an address no one can spend from (every low
   // address 0x0 to 0xffff, the precompiles and chain system addresses included; 0x…dEaD; the exact vanity burns:
   // x402index.js isBurnPayTo), the token contract itself, and (1.12, payees.js neverAPayee) Leeway's own pinned contracts
-  // (Permit2, the x402 upto proxy, Circle's GatewayWallet) and every pinned stablecoin contract on every chain. Refused outright, with or without an x402 index, so no micro-allowance, grant, session or mandate can cover it
+  // (Permit2, the x402 upto proxy, Circle's GatewayWallet), every pinned stablecoin contract and every public executor contract
+  // (Multicall3 and the like: anyone can make it move tokens it holds) on every chain. Refused outright, with or without an x402 index, so no micro-allowance, grant, session or mandate can cover it
   // (the payer itself: payX402)
   const never = neverAPayee(x402Chain(o.network), o.payTo);
   if (never?.kind === 'burn') return `the merchant's pay_to is ${never.what}: never paid, nothing was signed (${never.hint})`;
