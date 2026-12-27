@@ -85,6 +85,7 @@ globalThis.chrome = {
     remove: async (k) => { for (const x of [k].flat()) delete store[x]; },
   } },
   runtime: {
+    id: 'guardtest', // WP-1's fromExtensionPage: sender.id must be this extension's id
     onMessage: { addListener: (f) => { onMessage = f; } },
     onInstalled: { addListener: (f) => { installed.push(f); } },
     onStartup: { addListener: () => {} },
@@ -284,6 +285,62 @@ const $ = (id) => globalThis.document.getElementById(id);
   await openPopup();
   check('paused on this site → "Paused on app.example"', $('statusText').textContent === 'Paused on app.example' && $('pause').checked);
   delete store.paused;
+  check('the lists line names both bundled lists, each with its count and date', /\| Leeway malicious-address list · 703 addresses · dated 2026-12-16$/.test($('listsText').textContent) && !$('lists').classList.contains('is-broken'), $('listsText').textContent);
+  const full = await send({ type: 'state' });
+  const page = await send({ type: 'state' }, { id: 'guardtest', url: 'https://app.example/swap', tab: { id: 7 } });
+  check('the popup gets the full state (history, stats); a content script only on/off and its own site', Array.isArray(full?.history) && full.stats && !('history' in (page || {})) && !('stats' in (page || {})) && 'enabled' in (page || {}), JSON.stringify(page));
+}
+
+/* ---------------- 3b. a list that fails its integrity check (B3, N3) ---------------- */
+console.log('3b. tampered lists');
+{
+  // the reviewer's repro, on a scratch copy of lib/: MALICIOUS.count 703 → 702 (and SANCTIONS.count 127 → 126 for OFAC)
+  const MAL = '0x09278b36863be4ccd3d0c22d643e8062d7a11377'; // on the malicious list (FBI IC3, Bybit)
+  const scratch = fs.mkdtempSync(path.join(process.env.TEMP || process.env.TMPDIR || path.join(ext, '..'), 'guard-tamper-'));
+  const tampered = (file, block, from, to) => {
+    const dir = path.join(scratch, `${path.basename(file, '.js')}-${to}`);
+    fs.cpSync(path.join(ext, 'lib'), path.join(dir, 'lib'), { recursive: true });
+    const p = path.join(dir, 'lib', file);
+    const s = fs.readFileSync(p, 'utf8');
+    const at = s.indexOf(`"count": ${from},`, s.indexOf(block));
+    if (s.indexOf(block) < 0 || at < 0) throw new Error(`no ${block} count in ${file}`);
+    fs.writeFileSync(p, `${s.slice(0, at)}"count": ${to},${s.slice(at + `"count": ${from},`.length)}`);
+    return (m) => import(pathToFileURL(path.join(dir, 'lib', m)).href);
+  };
+  const real = await checkAddress(ctx, MAL);
+  check('untouched build: the malicious-list address is flagged, naming the list and its source', real.tone === 'bad' && /on the Leeway malicious-address list \(source: FBI IC3 PSA I-022625-PSA, 2025-02-26\)/.test(row(real, 'lists')?.text), JSON.stringify(row(real, 'lists')));
+
+  const notOn = (r, name) => r.rows.some((x) => x.key === 'lists' && /^Not on /.test(x.text) && x.text.includes(name));
+  const reinstall = (r) => r.rows.some((x) => x.key === 'lists' && /failed its integrity check on load/.test(x.text) && /Reinstall Leeway Guard/.test(x.text));
+  for (const [file, block, from, to, name, listed] of [
+    ['malicious-list.js', 'export const MALICIOUS = {', 703, 702, 'Leeway malicious-address list', MAL],
+    ['sanctions-list.js', 'export const SANCTIONS = {', 127, 126, 'OFAC SDN', SANCTIONED],
+  ]) {
+    const load = tampered(file, block, from, to);
+    const t = await load('address-check.js');
+    const { listStatus } = await load('screen.js');
+    const { ctx: tctx } = await load('chains.js');
+    const st = listStatus();
+    const broke = st.lists.find((l) => l.ok === false);
+    check(`${name} count ${from} → ${to}: listStatus says broken, that list ok: false with the reason`, st.broken === true && broke?.list === name && /count/.test(broke.error || ''), JSON.stringify(broke));
+    const onList = await t.checkAddress(tctx, listed);
+    const clean = await t.checkAddress(tctx, EOA);
+    for (const [what, r] of [['an address that was on it', onList], ['a clean address', clean]]) {
+      check(`${name} broken, Check on ${what} → "Partly checked", a Reinstall row, never "Not on ${name}"`,
+        r.ok && r.title === 'Partly checked' && r.tone === 'neutral' && reinstall(r) && !notOn(r, name) && /Reinstall Guard\.$/.test(r.summary) && !/No flags found/.test(JSON.stringify(r)), JSON.stringify({ title: r.title, summary: r.summary, rows: r.rows.filter((x) => x.key === 'lists') }));
+    }
+    const other = name === 'OFAC SDN' ? 'Leeway malicious-address list' : 'OFAC SDN';
+    check(`… the list that passed is still used and named: "Not on ${other}"`, notOn(clean, other), JSON.stringify(clean.rows.filter((x) => x.key === 'lists')));
+
+    // N3: the popup's lists line for this status
+    const realSend = chrome.runtime.sendMessage;
+    chrome.runtime.sendMessage = (msg) => (msg?.type === 'sanctions' ? Promise.resolve(st) : realSend(msg));
+    await openPopup();
+    chrome.runtime.sendMessage = realSend;
+    const line = $('listsText').textContent;
+    check(`popup lists line: ${name} · failed its integrity check: not used · reinstall Guard (no count shown for it), marked`, line.includes(`${name} · failed its integrity check: not used · reinstall Guard`) && !line.includes(`${name} · ${from}`) && !line.includes(`${name} · ${to}`) && $('lists').classList.contains('is-broken'), line);
+  }
+  fs.rmSync(scratch, { recursive: true, force: true });
 }
 
 /* ---------------- 4. who may ask ---------------- */

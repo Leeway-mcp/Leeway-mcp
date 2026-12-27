@@ -35,6 +35,7 @@ a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid 
 .status__facts .k { color: var(--dim); letter-spacing: .1em; text-transform: uppercase; font-size: 9.5px; padding-top: 1px; }
 .status__facts button { padding: 0; border: 0; background: none; font: inherit; color: #e9dcb8; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .status__facts button:hover { color: var(--gold); } .status__facts button:disabled { color: var(--dim); cursor: default; text-decoration: none; }
+.status__facts li.is-broken span:not(.k) { color: #ffc04d; }
 
 /* check an address */
 .check { margin: 0 0 12px; padding: 12px; border-radius: 14px; border: 1px solid rgba(231, 185, 79, .28);

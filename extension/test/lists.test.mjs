@@ -182,7 +182,7 @@ check('background: "forget-recipients" from the popup clears the memory', r?.cou
   r = await send({ type: 'check', text: CLEAN }, content);
   check('background: "check" from a content script is refused, with no request and no memory in the answer', r?.error === 'not allowed from this sender' && !r.rows && fetches === 0, JSON.stringify(r));
   r = await send({ type: 'check', text: CLEAN }, popup);
-  check('background: "check" from the popup runs (offline here: "Partly checked", the memory used)', r?.ok === true && r.title === 'Partly checked' && fetches > 0 && r.rows.some((x) => x.key === 'lookalike' && /used 1 time/.test(x.text)), JSON.stringify(r?.rows));
+  check('background: "check" from the popup runs (offline here: "Partly checked", the memory used)', r?.ok === true && r.title === 'Partly checked' && fetches > 0 && r.rows.some((x) => x.key === 'lookalike' && /used 0x4444…4444 1 time before/.test(x.text)), JSON.stringify(r?.rows));
   globalThis.fetch = offline;
   delete store.recipients;
 }

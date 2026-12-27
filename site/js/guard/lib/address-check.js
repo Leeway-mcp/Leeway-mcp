@@ -11,7 +11,7 @@
 // failure is shown as such, never as a clean result. No browser APIs: the background passes ctx and the memory in.
 import { classify, shortAddr } from './check-input.js';
 import { chainLabel, CHECK_WHY } from './check-hint.js';
-import { screenAddresses, listStatus } from './screen.js';
+import { screenAddresses, listStatus, brokenListMessage } from './screen.js';
 import { checkRecipient } from './poison.js';
 import { tokenMeta, formatUnits, cleanTokenText, scoreToken } from './onchain.js';
 import { chainName } from './chains.js';
@@ -118,12 +118,20 @@ export async function checkAddress(ctx, text, { memory = [], status = listStatus
   if (hits.length) {
     for (const h of hits) {
       const who = h.address === address ? (input.kind === 'payment_link' ? 'The recipient' : 'This address') : 'The token contract';
-      const list = `${h.name ?? h.list} list${h.list_date ? ` (dated ${h.list_date})` : ''}`;
-      rows.push({ key: 'lists', tone: 'bad', label: 'Screening', text: `${who} ${short(h.address)} is on the ${list}${h.source ? `, source: ${h.source}` : ''}, bundled with Guard.`,
-        brief: `${who} is on the ${h.name ?? h.list} list: sending to it, approving it or signing for it is a hard no.` });
+      // a malicious-list hit names its source as `list` (lib/lists.js): say which list, then the source and its date
+      const mal = h.kind === 'malicious';
+      const list = mal ? `Leeway malicious-address list (source: ${h.list}${h.list_date ? `, ${h.list_date}` : ''})` : `${h.name ?? h.list} list${h.list_date ? ` (dated ${h.list_date})` : ''}`;
+      rows.push({ key: 'lists', tone: 'bad', label: 'Screening', text: `${who} ${short(h.address)} is on the ${list}${!mal && h.source ? `, source: ${h.source}` : ''}, bundled with Guard.`,
+        brief: `${who} is on the ${mal ? 'Leeway malicious-address list' : `${h.name ?? h.list} list`}: sending to it, approving it or signing for it is a hard no.` });
     }
-  } else {
-    rows.push({ key: 'lists', tone: 'good', label: 'Screening', text: `Not on ${listNames(status)}, bundled with Guard.${status?.stale ? ' The list is old: update Guard.' : ''}` });
+  }
+  // a list that failed its integrity check on load holds no address (lib/lists.js): say so, never "Not on" it
+  const lists = Array.isArray(status?.lists) && status.lists.length ? status.lists : [status];
+  const broken = lists.filter((l) => l?.ok === false);
+  const used = lists.filter((l) => l?.ok !== false);
+  for (const l of broken) rows.push({ key: 'lists', tone: 'neutral', label: 'Screening', text: brokenListMessage(l) });
+  if (!hits.length && used.length) {
+    rows.push({ key: 'lists', tone: 'good', label: 'Screening', text: `Not on ${listNames({ lists: used })}, bundled with Guard.${status?.stale ? ' The list is old: update Guard.' : ''}` });
   }
 
   // 2. look-alike against the counterparties used through Guard on this device (local)
@@ -201,13 +209,15 @@ export async function checkAddress(ctx, text, { memory = [], status = listStatus
   }
 
   const tone = rows.reduce((t, r) => worse(t, r.tone === 'neutral' ? 'good' : r.tone), 'good');
-  const partly = tone === 'good' && (errors.length > 0 || !rep || Boolean(unsupported));
+  const partly = tone === 'good' && (errors.length > 0 || !rep || Boolean(unsupported) || broken.length > 0);
   // the summary: the worst row; among equals, native coin sent to a token contract first (the least visible risk)
   const first = rows.find((r) => r.key === 'value' && r.tone === tone && tone !== 'good') ?? rows.find((r) => r.tone === tone && tone !== 'good');
   const title = tone === 'bad' ? 'Flagged: do not send' : tone === 'warn' ? 'Review carefully' : partly ? 'Partly checked' : 'No flags found';
-  const summary = first ? first.brief ?? first.text
+  const reinstall = broken.length ? ` ${broken.length > 1 ? 'Guard\'s screening lists' : `Guard's ${broken[0].kind === 'malicious' ? 'malicious-address list' : `${broken[0].list} list`}`} failed ${broken.length > 1 ? 'their' : 'its'} integrity check and ${broken.length > 1 ? 'were' : 'was'} not used: Reinstall Guard.` : '';
+  const summary = (first ? first.brief ?? first.text
+    : partly && broken.length ? 'The checks that ran found nothing, but not every list could be used.'
     : partly && unsupported && !errors.length ? `Guard does not read ${unsupported}, so the address's code there was not checked. The other checks found nothing; compare the full address.`
     : partly ? 'The local checks found nothing; part of the network check did not answer. Try again, and compare the full address.'
-    : 'Nothing on Guard\'s lists, no look-alike, no reports. That is not a guarantee: compare the full address before you send.';
+    : 'Nothing on Guard\'s lists, no look-alike, no reports. That is not a guarantee: compare the full address before you send.') + reinstall;
   return { ok: true, input: { ...input, chain, address, token }, tone: partly ? 'neutral' : tone, title, summary, rows, network: { requests, errors: [...new Set(errors)] } };
 }

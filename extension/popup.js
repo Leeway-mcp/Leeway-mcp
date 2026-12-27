@@ -33,7 +33,10 @@ function listsLine(sl) {
   if (!sl) return 'not available';
   const lists = Array.isArray(sl.lists) && sl.lists.length ? sl.lists : sl.list ? [sl] : [];
   if (!lists.length) return 'not available';
-  return lists.map((l) => `${l.name ?? l.list} · ${(l.count ?? 0).toLocaleString('en-US')} addresses · dated ${l.list_date}${l.stale ? ' · stale: update Guard' : ''}`).join(' | ');
+  // a list that failed its integrity check on load holds no address (lib/lists.js): never show its count as if in use
+  return lists.map((l) => (l.ok === false
+    ? `${l.name ?? l.list} · failed its integrity check: not used · reinstall Guard`
+    : `${l.name ?? l.list} · ${(l.count ?? 0).toLocaleString('en-US')} addresses · dated ${l.list_date}${l.stale ? ' · stale: update Guard' : ''}`)).join(' | ');
 }
 
 let host = null;
@@ -58,7 +61,9 @@ async function render() {
   const mem = (await send({ type: 'recipients' })) || { count: 0 };
   $('memText').textContent = `Remembered addresses: ${(mem?.count ?? 0).toLocaleString('en-US')}`;
   $('memClear').disabled = !mem?.count;
-  $('listsText').textContent = listsLine(await send({ type: 'sanctions' }));
+  const sl = await send({ type: 'sanctions' });
+  $('listsText').textContent = listsLine(sl);
+  $('lists').classList.toggle('is-broken', Boolean(sl?.broken));
   $('history').replaceChildren(...(items.length ? items : [h('li', { class: 'empty' }, 'Nothing checked yet. Open a dApp and press Swap or Sign, or try the live demo below.')]));
   $('tools').hidden = !$('tools').children.length;
 }
