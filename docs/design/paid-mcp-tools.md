@@ -175,7 +175,7 @@ between left the approval usable):
   created (`approval_quorum`, written before the request exists); the `approval_decided` entry the server writes when the
   quorum is met carries no signature and decides nothing here, so a first one written by someone else (a deny before the
   team's) keeps no request open. The refusal path settles only a request whose votes carry its quorum; the sweep settles
-  pending ones too and leaves alone a request an approver denied with a signed vote. A request whose votes no longer
+  pending ones too and leaves alone a request an approver denied with a vote recorded in the ledger. A request whose votes no longer
   carry its quorum (an approver removed since, rules raised) is refused and not settled by the refusal path.
 - **Mixed versions.** A 1.11 process presented with a 1.12 approval computes other parameters and refuses it; it finds no
   top-level `termsHash`, so it never settles it, and the approval still pays through 1.12. Older versions skip the
