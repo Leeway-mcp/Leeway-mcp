@@ -304,6 +304,10 @@ const vis = new Set(['approval_status', 'my_budget']);
     const t = vv.text();
     check('approval card voided: title "Voided" (before the amount), steps done/done/done/bad ending "Voided", never "Expired unused"', /Voided\$0\.06/.test(t) && same(st, ['done', 'done', 'done', 'bad']) && vv.byClass('step').at(-1)?.textContent.includes('Voided') && !t.includes('Expired unused'), `${st.join('/')} · ${t.slice(0, 120)}`);
     check('approval card voided: the reason row (stale pins, settled unused)', /Voidedrefused for other pins than it was asked against \(stale pins\), settled unused: it is never used/.test(t), t.slice(0, 600));
+    // 1.12: settled because a payment moved the pins it was asked against (approvals.js voidMovedPins)
+    const vm = await loadView(cardParts().script);
+    await vm.deliver(toolResult({ content: [{ type: 'text', text: '{}' }], _meta: { [CARD_META_KEY]: m({ status: 'expired', decided_by: 'owner-key', voided: { at: voidedAt, reason: 'pins moved' } }) } }));
+    check('approval card voided (pins moved): the reason row says a payment moved the pins', /Voideda payment moved the pins it was asked against \(pins moved\), settled unused: it is never used/.test(vm.text()), vm.text().slice(0, 600));
     const bad = m({ status: 'expired', decided_by: 'owner-key', voided: { reason: '<b>x</b>', at: 'nonsense' } });
     const vx = await loadView(cardParts().script);
     await vx.deliver(toolResult({ content: [{ type: 'text', text: '{}' }], _meta: { [CARD_META_KEY]: bad } }));

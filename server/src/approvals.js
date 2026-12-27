@@ -31,7 +31,7 @@ import crypto from 'node:crypto';
 import { ownerKeyConfigured, ownerProofRequired, proofFor, verifyProof, ownerPublicKeyB64, attestTelegram, OWNER_KEY_HINT, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
 import { probationApprovalProblem, probationApprovalValue, probationBinds, onProbation, PROBATION_WHY, PROBATION_HOW } from './probation.js';
 import { numEnv } from './config.js';
-import { markApprovalUsed, approvalUsedInLedger, ledgerApprovalUse, recordApprovalDecision, ledgerDecisionsOf, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost, withLock, probationClaim, releaseClaim, ledgerApprovalRequest, markApprovalVoided, ledgerApprovalsVoided, ledgerApprovalVoid, APPROVAL_VOIDED_TEXT } from './policy.js';
+import { markApprovalUsed, approvalUsedInLedger, recordApprovalDecision, ledgerDecisionsOf, recordVote, ledgerVotes, recordQuorumNeed, ledgerQuorumNeed, recordEvent, agentReason, sessionsForHost, withLock, probationClaim, releaseClaim, ledgerApprovalRequest, markApprovalVoided, ledgerApprovalVoid, APPROVAL_VOIDED_TEXT, ledgerApprovalState, ledgerPaidMcpRequests, paidMcpRecord, PINS_MOVED } from './policy.js';
 import { verifyPasskeyProof, notePasskeyUse, assertionFields } from './passkeys.js';
 import { verifyConsoleProof } from './ownerconsole/proof.js';
 import { teamEnabled, requirementFor, mergeNeeds, tally, castVote, verifyVote, getApprover, progressText, needCount, repeatVoteRefusal, linkCanApprove, LINK_DECIDER, applyRosterChange, rosterRequirement, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, notApproverMessage } from './team.js';
@@ -60,7 +60,7 @@ const read = () => {
     let text = null;
     try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { items: [] }; if (i >= READ_TRIES) throw e; }
     if (text != null) {
-      try { const db = JSON.parse(text); if (db && typeof db === 'object' && Array.isArray(db.items)) return reconcile(db); } catch { /* below */ }
+      try { const db = JSON.parse(text); if (db && typeof db === 'object' && Array.isArray(db.items)) return reconcile(db, ledgerNow()); } catch { /* below */ }
       if (i >= READ_TRIES) throw new Error(`the approvals store ${file} is empty or cannot be read: nothing was changed (restore it from a backup, or move it aside to start empty)`);
     }
     sleep(10);
@@ -94,12 +94,12 @@ const byText = (v) => (typeof v === 'string' && v ? v.replace(/[\u0000-\u001f\u0
 // completed from the ledger here, in memory and on disk by the next write under the lock, like a decision below: marked
 // used, with the time the ledger records, so it reads as used and never as expired once its use-by passes (N3). An
 // approved request already turned to expired by such a write is the same request: the ledger shows it was used in time.
-function healUsed(db) {
+function healUsed(db, led) {
   for (const a of db.items) {
     if (!a || typeof a.id !== 'string' || a.used === true) continue;
     if (a.status !== 'approved' && !(a.status === 'expired' && a.decidedBy != null)) continue;
-    let use;
-    try { use = ledgerApprovalUse(a.id); } catch { return; }
+    if (!led.ok) return; // a ledger that cannot be read: left as it is
+    const use = led.use(a.id);
     if (!use) continue;
     a.status = 'approved';
     a.used = true;
@@ -111,6 +111,20 @@ function healUsed(db) {
 const voidView = (v) => ({ at: Number.isFinite(v?.at) ? new Date(v.at).toISOString() : null, reason: String(v?.reason || 'stale pins').slice(0, 40) });
 // the ledger's void of approval `id`, or null (a ledger that cannot be read: null, and markApprovalUsed refuses the use)
 const ledgerVoidOf = (id) => { try { return ledgerApprovalVoid(String(id)); } catch { return null; } };
+// One read of the ledger's approval records per read() of the store (red team RT-F3 round 2, N2): healUsed, healVoided,
+// pub() and unusable() look up uses and voids in it instead of a sync() each. It is read on first use only (a store with
+// nothing to complete and nothing shown reads no ledger, as before), and `ok` is false when the ledger cannot be read (the
+// records are then left as they are, and a use stays refused: markApprovalUsed). It is attached to the store read (`led`,
+// not enumerable, never written) and is current for that read only.
+const ledgerNow = () => {
+  let st, done = false;
+  const get = () => { if (!done) { done = true; try { st = ledgerApprovalState(); } catch { st = null; } } return st; };
+  return Object.freeze({ get ok() { return get() !== null; }, use: (id) => get()?.use(id) ?? null, used: (id) => Boolean(get()?.used(id)), void: (id) => get()?.void(id) ?? null, voided: () => get()?.voided ?? null });
+};
+const ledOf = (db) => (db && Object.prototype.hasOwnProperty.call(db, 'led') ? db.led : undefined);
+// the ledger's use / void of `id`: from the read's snapshot when there is one, else a lookup of its own
+const usedIn = (led, id) => (led === undefined ? approvalUsedInLedger(id) : led.used(String(id)));
+const voidIn = (led, id) => (led === undefined ? ledgerVoidOf(id) : led.void(String(id)));
 // An approval the ledger records as settled unused (approval_voided, 1.11: refused for other pins than it was asked
 // against) while approvals.json still says approved and unused: the store write after the ledger entry failed, or the
 // store was rolled back. Completed from the ledger like a use (healUsed): expired, with the void, so it reads as settled
@@ -120,22 +134,23 @@ const ledgerVoidOf = (id) => { try { return ledgerApprovalVoid(String(id)); } ca
 // time and reason, cut), never what approvals.json says: a `voided` there that the ledger does not hold is dropped (the
 // ledger entry always comes first: voidApproval), RT-F3-6. The ledger is not read at all when no approved, unused or
 // voided record is stored, and a ledger that cannot be read leaves the records as they are (fail closed: unusable()).
-function healVoided(db) {
-  const open = db.items.filter((a) => a && typeof a.id === 'string' && ((a.status === 'approved' && a.used !== true) || a.voided));
-  if (!open.length) return;
-  let voided;
-  try { voided = ledgerApprovalsVoided(); } catch { return; }
+// 1.12: a pending request too (voidMovedPins settles open requests whose pins a payment moved, decided or not)
+function healVoided(db, led) {
+  const open = db.items.filter((a) => a && typeof a.id === 'string' && (((a.status === 'approved' || a.status === 'pending') && a.used !== true) || a.voided));
+  if (!open.length || !led.ok) return;
+  const voided = led.voided();
   for (const a of open) {
-    const v = voided?.get(a.id);
+    const v = voided.get(a.id);
     if (!v) { delete a.voided; continue; }
-    if (a.status === 'approved' && a.used !== true) a.status = 'expired';
+    if ((a.status === 'approved' || a.status === 'pending') && a.used !== true) a.status = 'expired';
     a.voided = voidView(v);
   }
 }
-function reconcile(db) {
-  healUsed(db);
+function reconcile(db, led) {
+  Object.defineProperty(db, 'led', { value: led, enumerable: false, configurable: true });
+  healUsed(db, led);
   reconcileDecisions(db);
-  healVoided(db);
+  healVoided(db, led);
   return db;
 }
 function reconcileDecisions(db) {
@@ -262,7 +277,8 @@ const notUsable = (a, usedInLedger) => {
 // reaches here without read() (healVoided) having completed it (red team RT-F3-2); any other record shows the void
 // healVoided took from the ledger
 // an approved request already used (in approvals.json or, after a rollback of it, in the ledger) reads as used (round 4)
-const pub = (a, usedInLedger = false) => { const v = a.status === 'approved' && !a.used && !usedInLedger ? ledgerVoidOf(a.id) : null; return pubOf(v ? { ...a, status: 'expired', voided: voidView(v) } : a, usedInLedger); };
+// `led`: the snapshot of the store read the record comes from (ledgerNow), when the caller has it
+const pub = (a, usedInLedger = false, led = undefined) => { const v = (a.status === 'approved' || a.status === 'pending') && !a.used && !usedInLedger ? voidIn(led, a.id) : null; return pubOf(v ? { ...a, status: 'expired', voided: voidView(v) } : a, usedInLedger); };
 const pubOf = (a, usedInLedger = false) => ({ ...(a.team && { quorum: quorumOf(a) }), ...(a.status === 'approved' && (a.used || usedInLedger) && { effective_status: 'used' }), ...((n) => n && { usable: false, not_usable: n.why, effective_status: n.label })(notUsable(a, usedInLedger)), ...(a.kind === 'roster' && a.roster && { roster: a.roster }), id: a.id, status: a.status, used: Boolean(a.used || usedInLedger), ...(a.usedAt && { used_at: a.usedAt }), ...(a.voided && typeof a.voided === 'object' && { voided: { at: typeof a.voided.at === 'string' ? a.voided.at.slice(0, 40) : null, reason: String(a.voided.reason ?? 'stale pins').slice(0, 40) } }), kind: a.kind, ...(a.chain && { chain: a.chain }), summary: a.summary, value_usd: a.valueUsd, reasons: a.reasons, counterparty: a.counterparty ?? null, grant_scope: a.grantScope ?? null, grantable: Boolean(a.grantable), session_host: a.sessionHost ?? null, ...(a.agentId != null && { agent_id: a.agentId, agent_name: a.agentName ?? a.agentId }), ...(a.agentId == null && a.agentLabel != null && { agent_label: a.agentLabel }), ...(a.details && { details: a.details }), created_at: a.createdAt, expires_at: a.expiresAt, ...(a.useBy && { use_by: a.useBy }), decided_by: a.decidedBy ?? null, ...sessionsOf(a) });
 // A pending x402 request: the owner's budget sessions for its merchant host (and its agent), with what each has left, so
 // the owner sees why this payment was not covered and what a session already allows. Read live, display only: it is not
@@ -464,7 +480,7 @@ export function createApproval({ kind, params, summary, valueUsd, reasons, count
     db.items = [...db.items.map(refresh).filter((x) => now - Date.parse(x.createdAt) < 7 * 864e5), a];
     write(db);
   });
-  return pub(a);
+  return pubOf(a); // a new request: nothing in the ledger can have settled or used it
 }
 
 // The one stored approval with this id. Two items sharing an id (a hand-edited file) are never acted on.
@@ -488,8 +504,9 @@ export function callbackTag(id, op, extra = '') {
 const mineOnly = (a, agent) => agent === undefined || (a.agentId ?? null) === (agent ?? null);
 /** `agent` (multi-agent mode): another agent's approval reads as not found. */
 export function getApproval(id, { agent } = {}) {
-  const { a } = only(read().items, id);
-  return a && mineOnly(a, agent) ? pub(refresh(a), approvalUsedInLedger(a.id)) : null;
+  const db = read(), led = ledOf(db);
+  const { a } = only(db.items, id);
+  return a && mineOnly(a, agent) ? pub(refresh(a), usedIn(led, a.id), led) : null;
 }
 
 /**
@@ -526,10 +543,10 @@ export function consolePendingOrder(a, b) {
  * as getApprovalRecord; such a request is neither listed among the older ones nor counted).
  */
 export function consoleApprovalRecords({ pendingMax = 50 } = {}) {
-  const items = read().items;
+  const db = read(), items = db.items, led = ledOf(db);
   const count = new Map();
   for (const a of items) if (typeof a?.id === 'string') count.set(a.id, (count.get(a.id) ?? 0) + 1);
-  const view = (a) => { refresh(a); return { view: pub(a, approvalUsedInLedger(a.id)), record: count.get(a.id) === 1 ? { ...a } : null }; };
+  const view = (a) => { refresh(a); return { view: pub(a, usedIn(led, a.id), led), record: count.get(a.id) === 1 ? { ...a } : null }; };
   const cut = Math.max(0, items.length - 20);
   const older = [];
   for (let i = 0; i < cut; i++) {
@@ -544,7 +561,8 @@ export function consoleApprovalRecords({ pendingMax = 50 } = {}) {
 export const recentApprovalRecords = () => consoleApprovalRecords().items;
 /** The 20 most recent approval requests (`agent`: only that agent's). */
 export function listApprovals({ agent } = {}) {
-  return read().items.filter((a) => mineOnly(a, agent)).map(refresh).slice(-20).reverse().map((a) => pub(a, approvalUsedInLedger(a.id)));
+  const db = read(), led = ledOf(db);
+  return db.items.filter((a) => mineOnly(a, agent)).map(refresh).slice(-20).reverse().map((a) => pub(a, usedIn(led, a.id), led));
 }
 /**
  * The requests still pending that are older than the 20 listApprovals shows, in consolePendingOrder: `leeway-mcp
@@ -552,8 +570,9 @@ export function listApprovals({ agent } = {}) {
  * (hands-on review v3 N2; the Owner Console points there for the requests beyond the 50 it shows).
  */
 export function olderPendingApprovals({ agent } = {}) {
-  const items = read().items.filter((a) => mineOnly(a, agent));
-  return items.slice(0, Math.max(0, items.length - 20)).map(refresh).filter((a) => a.status === 'pending').sort(consolePendingOrder).map((a) => pub(a, approvalUsedInLedger(a.id)));
+  const db = read(), led = ledOf(db);
+  const items = db.items.filter((a) => mineOnly(a, agent));
+  return items.slice(0, Math.max(0, items.length - 20)).map(refresh).filter((a) => a.status === 'pending').sort(consolePendingOrder).map((a) => pub(a, usedIn(led, a.id), led));
 }
 
 /**
@@ -580,7 +599,8 @@ export function decide(id, decision, by = 'owner', { signer = null, tag = null, 
     if (a.status !== 'pending') {
       // team mode: a vote on an expired or already decided request is refused and written to the ledger (vote_refused)
       if (teamEnabled()) refused(a, by, approver, a.status === 'expired' ? 'request expired' : `request already ${a.status}`);
-      throw new Error(`approval ${a.id} is already ${a.status}`);
+      // settled unused (voidMovedPins: a payment moved the pins a paid MCP request was asked against): the owner is told why
+      throw new Error(`approval ${a.id} is already ${a.status}${a.voided ? ` (settled unused: ${a.voided.reason === PINS_MOVED ? 'a payment moved the pay-to or price pins it was asked against' : 'refused for other pins than it was asked against'}; the agent asks again for the current terms)` : ''}`);
     }
     // a decision link (Slack, Discord, email) carries no approver identity: with any team setting present it can only
     // deny, whatever signer or approver comes with it (team.js linkCanApprove). Checked here as well as on the page.
@@ -744,10 +764,11 @@ const voidedHere = new Set();
 // `agentId`: the agent using it (multi-agent mode); an approval another agent requested is refused.
 // `usd`: the value the executor priced for this use (consume), null when it could not be priced, undefined for a check
 // that uses nothing (checkApproval, approval_status): probation (probation.js) reads it, never approvals.json's valueUsd
-function unusable(a, hash, agentId = null, usd = undefined) {
+function unusable(a, hash, agentId = null, usd = undefined, led = undefined) {
   if (a.kind === 'roster') return `approval ${a.id} is a roster change: it is applied when its quorum is met, never used by an agent`;
   if (a.used || usedHere.has(a.id)) return `approval ${a.id} was already used`;
-  if (a.voided || voidedHere.has(a.id) || ledgerVoidOf(a.id)) return APPROVAL_VOIDED_TEXT(a.id);
+  const lv = voidIn(led, a.id);
+  if (a.voided || voidedHere.has(a.id) || lv) return APPROVAL_VOIDED_TEXT(a.id, lv?.reason ?? a.voided?.reason ?? null);
   if (a.status === 'expired' && a.decidedAt) return `approval ${a.id} expired: it had to be used by ${a.useBy ?? a.expiresAt}. Ask the owner for a new approval`;
   if (a.status !== 'approved') return `approval ${a.id} is ${a.status}`;
   if ((a.agentId ?? null) !== (agentId == null || agentId === '' ? null : String(agentId))) return `approval ${a.id} was requested by another agent: it can only be used by the agent that asked for it`;
@@ -816,10 +837,11 @@ export function approvalWaiting(id, params, agentId = null) {
 
 /** Whether an approval could be used for exactly these params by this agent, without using it. Null if it could, else why not. */
 export function checkApproval(id, params, agentId = null) {
-  const { a, error } = only(read().items, id);
+  const db = read();
+  const { a, error } = only(db.items, id);
   if (error) return error;
   if (!a) return `no approval with id ${id}`;
-  return unusable(refresh(a), hashParams(params), agentId);
+  return unusable(refresh(a), hashParams(params), agentId, undefined, ledOf(db));
 }
 
 /**
@@ -843,7 +865,7 @@ export function consume(id, params, agentId = null, out = null) {
     const hash = hashParams(params);
     // `out.usd`: what the executor priced for this use (null: it could not be priced); no `out`: nothing priced it
     const usdNow = out && 'usd' in out ? out.usd : undefined;
-    const why = unusable(a, hash, agentId, usdNow);
+    const why = unusable(a, hash, agentId, usdNow, ledOf(db));
     if (why) return why;
     // probation: what this approval lets through is reserved now, against the daily limits in force (global and the
     // agent's), in team mode too (hands-on review 1.9.0 round 2, P1-1). The value and the counterparty are the ledger's
@@ -887,44 +909,119 @@ export function approvedFor(params) {
 }
 
 /**
- * Paid MCP (1.11): settles approval `id` unused after it was refused because the pins it was asked against changed, so it
- * never pays later, also when the pins return to those values within its use-by time (rc2 review F3). Every fact it acts
- * on comes from the ledger or the owner's proof, never from approvals.json alone (red team RT-F3-1):
- *  - the request's approval_requested entry records `termsHash` (execute.js gate: the terms without the pins, the agent
- *    included) and it equals `termsHash`, the terms presented now by this agent;
- *  - the ledger's first decision on it is an approve of the stored parameters hash, and the stored approval carries what
- *    this server needs to use it (an owner signature over it where an owner key is set: proofProblem);
- *  - those parameters are not `paramsHash` (today's pins), and it is neither used nor voided (store and ledger).
- * A request asked before this version (no termsHash in the ledger), a pending one, one whose pins could not be read
- * (no termsHash recorded) or anything else is refused as in 1.10 and left as it is. The ledger entry (approval_voided)
- * comes first and is the record; approvals.json then reads expired, with the void. A parked idempotency record of the
- * request is released by it (idempotency.js). True when voided now, false when not voided (nothing written).
+ * Paid MCP (1.12): the parameters an x402_mcp_pay request is approved for, as the gate builds them (execute.js): the
+ * ledger's record of the request (policy.js paidMcpRecord: the terms hash, the pin keys and the pins it was asked against)
+ * and the agent. The owner signs their hash (decisionPayload's paramsHash), so the terms hash and the pins recorded in the
+ * ledger are bound to the owner's decision: a void can check that the ledger entry it acts on is the one the owner
+ * approved, with no other input (red team RT-F3 round 2, N1). `agent`: the bound agent (multi-agent mode), else none.
  */
-export function voidApproval(id, { termsHash, paramsHash, agentId = null, reason = 'stale pins' } = {}) {
-  const hex = /^[0-9a-f]{64}$/;
-  if (!hex.test(String(termsHash)) || !hex.test(String(paramsHash))) return false;
+export const paidMcpApprovalParams = (pm, agent = null) => ({ paidMcp: { terms: pm.terms, server: pm.server, price: pm.price, pins: { payTo: pm.pins.payTo, price: pm.pins.price } }, ...(agent != null && agent !== '' && { agent: String(agent) }) });
+const samePins = (x, y) => (x?.payTo ?? null) === (y?.payTo ?? null) && (x?.price ?? null) === (y?.price ?? null);
+const agentOfKey = (server) => { const i = String(server).lastIndexOf('|'); return i > 0 ? String(server).slice(0, i) : ''; };
+// settle approval `id`: the ledger entry first (it is the record), then `a`, its store record (refreshed, open, unused)
+// when there is one to update (otherwise the next read completes it from the ledger: healVoided)
+function settle(db, a, id, paramsHash, reason, agentId) {
+  if (markApprovalVoided(id, paramsHash, { reason, agentId })) return false;
+  voidedHere.add(id);
+  if (a) { a.status = 'expired'; a.voided = voidView(ledgerVoidOf(id) ?? { at: Date.now(), reason }); }
+  return true;
+}
+
+/**
+ * Paid MCP: settles approval `id` unused after it was refused because the pins it was asked against changed, so it never
+ * pays later, also when the pins return to those values within its use-by time (rc2 review F3). Every fact it acts on
+ * comes from the ledger or the owner's proof, never from approvals.json alone (red team RT-F3-1):
+ *  - the request's approval_requested entry records a paid MCP request (paidMcp, 1.12) for `termsHash`, the terms
+ *    presented now by this agent;
+ *  - the parameters the owner approved are the hash of that record (paidMcpApprovalParams, with the agent): the owner's
+ *    signature covers the recorded terms and pins, so a forged first approval_requested of another agent's request id
+ *    settles nothing (red team RT-F3 round 2, N1);
+ *  - the ledger's first decision on it is an approve of those parameters, and the stored approval carries what this
+ *    server needs to use it (an owner signature over them where an owner key is set: proofProblem);
+ *  - the pins recorded are not `pins` (today's), and it is neither used nor voided (store and ledger).
+ * A request asked before 1.12 (no paidMcp record: its parameters do not bind the terms hash; it still pays as before when
+ * the pins are back), a pending one, one whose pins could not be read, or anything else is refused and left as it is.
+ * The ledger entry (approval_voided) comes first and is the record; approvals.json then reads expired, with the void. A
+ * parked idempotency record of the request is released by it (idempotency.js). True when voided now, else false.
+ */
+export function voidApproval(id, { termsHash, pins, agentId = null, reason = 'stale pins' } = {}) {
+  if (!/^[0-9a-f]{64}$/.test(String(termsHash)) || !pins || typeof pins !== 'object') return false;
   return locked(() => withLock(() => {
     const db = read();
     const { a, error } = only(db.items, id);
     if (error || !a || a.kind === 'roster') return false;
     refresh(a);
     if (a.status !== 'approved' || a.used || usedHere.has(a.id) || a.voided || voidedHere.has(a.id) || approvalUsedInLedger(a.id) || ledgerVoidOf(a.id)) return false;
-    if ((a.agentId ?? null) !== (agentId == null || agentId === '' ? null : String(agentId))) return false;
-    // the ledger's record of the request: asked for exactly these terms by this agent (the agent is in the hash)
+    const agent = agentId == null || agentId === '' ? null : String(agentId);
+    if ((a.agentId ?? null) !== agent) return false;
     let req = null, dec = null;
     try { req = ledgerApprovalRequest(a.id); dec = ledgerDecisionsOf([a.id]).get(a.id) ?? null; } catch { return false; }
-    if (!req || req.termsHash !== termsHash) return false;
-    // ... approved by the owner for the parameters stored with it, which are not today's
-    if (!dec || dec.decision !== 'approve' || dec.paramsHash !== a.paramsHash || a.paramsHash === paramsHash) return false;
+    const pm = req?.paidMcp ?? null;
+    // the ledger's record of the request: asked for exactly these terms by this agent (the agent is in the hash) ...
+    if (!pm || pm.terms !== termsHash || agentOfKey(pm.server) !== (agent ?? '')) return false;
+    // ... and it is what the owner approved: its hash is the stored parameters hash, the ledger's first decision
+    const bound = hashParams(paidMcpApprovalParams(pm, agent));
+    if (a.paramsHash !== bound || !dec || dec.decision !== 'approve' || dec.paramsHash !== bound) return false;
+    if (samePins(pm.pins, pins)) return false;
     if (proofProblem(a, a.paramsHash)) return false;
-    if (markApprovalVoided(a.id, a.paramsHash, { reason, agentId: a.agentId ?? null })) return false;
-    voidedHere.add(a.id);
-    a.status = 'expired';
-    a.voided = voidView(ledgerVoidOf(a.id) ?? { at: Date.now(), reason });
+    if (!settle(db, a, a.id, a.paramsHash, reason, a.agentId ?? null)) return false;
     // the ledger entry is the record: a store that cannot be written now is completed from it on the next read (healVoided)
     try { write(db); } catch (e) { console.error(`[leeway-mcp] approval ${a.id}: settled unused (recorded in the ledger); ${file} was not updated: ${e.message}`); }
     return true;
   }));
+}
+
+/**
+ * Paid MCP (1.12, F3b): after a payment moved the pins of pin key `server` (paidmcp.js pinAfterPayment wrote a pay-to or
+ * price pin), settles unused every open x402_mcp_pay request of that server and agent scope whose recorded pins differ
+ * from today's (`pinsOf(priceKey)`: the pins it would bind now), with an approval_voided entry (reason "pins moved").
+ * Without it, an approval asked against pins a payment moved away pays if they are moved back within its use-by time
+ * and it was not presented in between (the ABA order, rc2 P6). A payment that rewrote a pin with the same value settles
+ * nothing (scenario D). Pending requests are settled too: approved later, they would be bound to pins that no longer
+ * hold. Every request comes from the ledger (approval_requested with its paidMcp record, never approvals.json), and is
+ * settled only when nothing contradicts that record: the parameters hash the owner approved (the ledger's first approve)
+ * or, while undecided, the quorum record or the stored request must be the hash of the recorded terms and pins (the
+ * store is not asked when the ledger holds the decision). A denied, used, voided or lapsed request is left alone.
+ * Returns the ids settled. Best effort for the caller: it never throws.
+ */
+export function voidMovedPins({ server, pinsOf, reason = PINS_MOVED, now = Date.now() } = {}) {
+  if (typeof server !== 'string' || typeof pinsOf !== 'function') return [];
+  try {
+    return locked(() => withLock(() => {
+      const reqs = ledgerPaidMcpRequests(server);
+      if (!reqs.length) return [];
+      const db = read();
+      const agent = agentOfKey(server) || null;
+      const out = [];
+      for (const r of reqs) {
+        const pm = paidMcpRecord(r.paidMcp);
+        if (!pm || pm.server !== server) continue;
+        // lapsed: a request can be decided until it expires, and used for at most USE_MIN after that
+        if (!(Date.parse(r.expiresAt) + USE_MIN * 60_000 > now)) continue;
+        if (approvalUsedInLedger(r.id) || ledgerVoidOf(r.id) || voidedHere.has(r.id) || usedHere.has(r.id)) continue;
+        let today;
+        try { today = pinsOf(pm.price); } catch { continue; }
+        if (!today || samePins(pm.pins, today)) continue;
+        // what names the approved parameters, the ledger first: the first decision (an approve of exactly this record;
+        // a deny leaves it alone), else the quorum record of a team request, else the stored request. approvals.json
+        // never keeps a request open that the ledger shows the owner approved for this record
+        const bound = hashParams(paidMcpApprovalParams(pm, agent));
+        const dec = ledgerDecisionsOf([r.id]).get(r.id) ?? null;
+        const need = dec ? null : ledgerQuorumNeed(r.id);
+        const { a, error } = only(db.items, r.id);
+        if (error || a?.kind === 'roster') continue;
+        if (dec ? dec.decision !== 'approve' || dec.paramsHash !== bound : need ? need.paramsHash !== bound : a && a.paramsHash !== bound) continue;
+        if (a) refresh(a);
+        const open = a && (a.status === 'pending' || a.status === 'approved') && !a.used && !a.voided;
+        if (settle(db, open ? a : null, r.id, bound, reason, a?.agentId ?? agent)) out.push(r.id);
+      }
+      if (out.length) { try { write(db); } catch (e) { console.error(`[leeway-mcp] approvals ${out.join(', ')}: settled unused (recorded in the ledger); ${file} was not updated: ${e.message}`); } }
+      return out;
+    }));
+  } catch (e) {
+    console.error(`[leeway-mcp] paid MCP: the approvals asked against the pins a payment moved could not be settled now (${String(e?.message ?? e).split('\n')[0].slice(0, 160)}): each is still refused while the pins differ`);
+    return [];
+  }
 }
 
 export function setMeta(id, meta) {

@@ -444,8 +444,9 @@ console.log('— approvals used out of order');
   check('out of order: the newer approval pays and moves the pins', older.status === 'pending_approval' && newer.status === 'pending_approval' && newerPaid.status === 'authorized' && pins2().payTo.join() === B && pins2().price.join() === '30000', `${newerPaid.status} ${JSON.stringify(pins2())}`);
   Object.assign(st2, { amount: '20000', payTo: PAY_TO });
   const olderPaid = await pay2(older.approval_id);
-  // the older approval was asked against other pins (1.10.0: they are part of the approved parameters): refused, nothing signed
-  check('out of order: the older approval is not used (asked against pins that have moved since), the pins stay where the newer approval put them', olderPaid.status === 'blocked' && /approval \w+ was granted for different parameters/.test(why(olderPaid)) && /pinned/.test(String(olderPaid.note)) && !olderPaid.result && pins2().payTo.join() === B && pins2().price.join() === '30000', `${olderPaid.status} ${why(olderPaid)} ${JSON.stringify(pins2())}`);
+  // the older approval was asked against other pins (1.10.0: they are part of the approved parameters): refused, nothing
+  // signed; since 1.12 it is settled as soon as the newer payment moves the pins (approvals.js voidMovedPins)
+  check('out of order: the older approval is not used (asked against pins that have moved since), the pins stay where the newer approval put them', olderPaid.status === 'blocked' && /approval \w+ no longer applies: a payment moved the pay-to or price pins it was asked against/.test(why(olderPaid)) && olderPaid.approval_voided === true && /pinned/.test(String(olderPaid.note)) && !olderPaid.result && pins2().payTo.join() === B && pins2().price.join() === '30000', `${olderPaid.status} ${why(olderPaid)} ${JSON.stringify(pins2())}`);
   const again = await pay2();
   check('out of order: the older terms again, without an approval, park as a pay-to switch', again.status === 'pending_approval' && /pay-to switch/.test(why(again)), `${again.status} ${why(again)}`);
   await c2.close();

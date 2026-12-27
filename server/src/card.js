@@ -599,7 +599,7 @@ function render() {
     var bl = m.budget && typeof m.budget === 'object' && typeof m.budget.remaining_usd === 'number' ? m.budget : null;
     if (bl) row(dl, 'Budget left today', money(bl.remaining_usd) + (typeof bl.limit_usd === 'number' ? ' of ' + money(bl.limit_usd) + ' (the agent\'s daily limit)' : ''), 'amount');
     if (m.not_usable) row(dl, 'Not usable', String(m.not_usable), 'risk');
-    if (m.status === 'expired' && m.voided && typeof m.voided === 'object') row(dl, 'Voided', 'refused for other pins than it was asked against (' + String(m.voided.reason || 'stale pins') + '), settled unused: it is never used' + (m.voided.at ? ' · ' + when(m.voided.at) : ''), 'risk');
+    if (m.status === 'expired' && m.voided && typeof m.voided === 'object') row(dl, 'Voided', (m.voided.reason === 'pins moved' ? 'a payment moved the pins it was asked against (' : 'refused for other pins than it was asked against (') + String(m.voided.reason || 'stale pins') + '), settled unused: it is never used' + (m.voided.at ? ' · ' + when(m.voided.at) : ''), 'risk');
   }
   row(dl, 'Agent', m.agent && m.agent.id ? (m.agent.name && m.agent.name !== m.agent.id ? m.agent.name + ' (' + m.agent.id + ')' : m.agent.id) : null);
   if (m.status === 'pending') row(dl, 'Expires', when(m.expires_at));

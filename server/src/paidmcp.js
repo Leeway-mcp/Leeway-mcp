@@ -36,8 +36,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { payX402, guardRefused, guardOf } from './execute.js';
 import { urlVerdict, guardedFetch, redirectOwnerText } from './outbound.js';
-import { recordEvent, normCounterparty, ledgerHasPaidMcpSpend } from './policy.js';
-import { voidApproval } from './approvals.js';
+import { recordEvent, normCounterparty, ledgerHasPaidMcpSpend, ledgerApprovalVoid } from './policy.js';
+import { voidApproval, voidMovedPins } from './approvals.js';
 import { configErrors } from './config.js';
 import { cleanText } from './mpp.js';
 import { showDiff } from './lookalike-core.js';
@@ -212,7 +212,10 @@ const isMap = (o) => Boolean(o && typeof o === 'object' && !Array.isArray(o));
  * were deleted or moved, and deleting them must not reset what changed since (red team AM, info 6).
  */
 // Windows: another program (a backup tool, an editor, an indexer) can hold the file open for a moment; read again for up
-// to about 200 ms before the pins count as unreadable, as the approvals store does (approvals.js read)
+// to about 200 ms before the pins count as unreadable, as the approvals store does (approvals.js read). A payment reads
+// them with readPinsAsync, which waits between the tries without blocking the event loop (1.12, red team RT-F3 round 2
+// N3: a file held unreadable stalled every other agent and the Owner Console of an HTTP server for 200 ms per read); the
+// synchronous readPins (doctor, tests) keeps the blocking wait
 const PINS_READ_RETRY = new Set(['EBUSY', 'EPERM', 'EACCES']);
 const PINS_READ_TRIES = 20;
 const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -224,9 +227,19 @@ function readPinsText() {
     sleepMs(10);
   }
 }
-function readPins() {
+async function readPinsTextAsync() {
+  for (let i = 0; ; i++) {
+    try { return fs.readFileSync(pinsFile(), 'utf8'); } catch (e) {
+      if (!PINS_READ_RETRY.has(e?.code) || i >= PINS_READ_TRIES) throw e;
+    }
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+const readPins = () => pinsFrom(() => readPinsText());
+const readPinsAsync = async () => { let text, err = null; try { text = await readPinsTextAsync(); } catch (e) { err = e; } return pinsFrom(() => { if (err) throw err; return text; }); };
+function pinsFrom(readText) {
   let text;
-  try { text = readPinsText(); } catch (e) {
+  try { text = readText(); } catch (e) {
     if (e?.code !== 'ENOENT') return { corrupt: true, why: `cannot read ${pinsFile()} (${e?.code ?? e?.message})` };
     let paidBefore = true; // a ledger that cannot be read fails closed
     try { paidBefore = ledgerHasPaidMcpSpend(); } catch { /* fail closed */ }
@@ -274,9 +287,11 @@ export function pinReasons({ scope, serverUrl, tool, payTo, atomic, chain, asset
  * against the pins the check saw (it binds them, see x402Bind in payMcpTool), not against the newer ones. A corrupt
  * file is never overwritten (it keeps holding until the owner repairs it).
  */
-function pinAfterPayment({ scope, serverUrl, tool, signed, seen, now = new Date() }) {
+// Returns the pins written and whether this write moved a pin to another value (the pay-to of the server or the price of
+// this tool: approvals asked against the old value are settled, voidMovedPins), or null when nothing was written.
+async function pinAfterPayment({ scope, serverUrl, tool, signed, seen, now = new Date() }) {
   try {
-    let p = readPins();
+    let p = await readPinsAsync();
     // the first paid MCP payment ever: the check saw no file and no paid MCP spend, and this payment's spend is in the ledger now
     if (p.corrupt && p.missing && seen.absent) p = { v: PINS_V, payTo: {}, price: {} };
     if (p.corrupt) return;
@@ -284,11 +299,15 @@ function pinAfterPayment({ scope, serverUrl, tool, signed, seen, now = new Date(
     const at = now.toISOString();
     const sk = serverKey(scope, serverUrl), pk = priceKey(scope, serverUrl, tool, signed.chain, signed.asset);
     const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-    if (same(p.payTo[sk], seen.payTo)) p.payTo[sk] = { payTo: lc(signed.payTo), at };
-    if (same(p.price[pk], seen.price)) p.price[pk] = { amount: signed.atomic.toString(), scheme: signed.scheme, at };
+    let moved = false;
+    if (same(p.payTo[sk], seen.payTo)) { moved ||= lc(seen.payTo?.payTo ?? '') !== lc(signed.payTo); p.payTo[sk] = { payTo: lc(signed.payTo), at }; }
+    if (same(p.price[pk], seen.price)) { moved ||= String(seen.price?.amount ?? '') !== signed.atomic.toString(); p.price[pk] = { amount: signed.atomic.toString(), scheme: signed.scheme, at }; }
     writePins(p);
-  } catch { /* best effort: a pin that could not be written only means the next change is not seen as one */ }
+    return { pins: p, moved };
+  } catch { return null; /* best effort: a pin that could not be written only means the next change is not seen as one */ }
 }
+// what a request for pin key `server` (and price key `pk`) would bind in pins `p` now: pinsBound's shape
+const boundIn = (p, server, pk) => ({ payTo: p.payTo[server] ? lc(p.payTo[server].payTo) : null, price: pk && p.price[pk] ? String(p.price[pk].amount) : null });
 /** Test and doctor helper: the pins as stored. */
 export const pinsForTest = () => readPins();
 
@@ -317,6 +336,7 @@ const NOT_SENT = 'Nothing was signed';
 // the current terms again. An unreadable pins file binds as such.
 const pinsBound = (seenPins) => (seenPins ? { payTo: seenPins.payTo ? lc(seenPins.payTo.payTo) : null, price: seenPins.price ? String(seenPins.price.amount) : null } : 'unreadable');
 const STALE_APPROVAL = /was granted for different parameters/;
+const settledInLedger = (id) => { try { return Boolean(ledgerApprovalVoid(String(id).toUpperCase())); } catch { return false; } };
 // what to do next: a new idempotency_key, since the same key returns the call it parked earlier (idempotency.js keeps a
 // refused approved retry resumable), with this approval id again
 const NEXT_CALL = 'Call x402_mcp_pay again without approval_id and with a new idempotency_key (the same key returns the request parked earlier): the owner decides the current terms';
@@ -391,21 +411,29 @@ export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, max
       return new Response(JSON.stringify({ handed_to_client: true }), { status: 200, headers: { 'content-type': 'application/json' } });
     };
     // payX402 hands the hold what it will sign: the atomic amount (upto: the maximum), the Leeway chain, the asset, the pay-to
-    const x402Hold = ({ atomic, chain, asset, payTo, scheme }) => {
-      const pins = readPins();
+    const x402Hold = async ({ atomic, chain, asset, payTo, scheme }) => {
+      const pins = await readPinsAsync();
       signed = { atomic, chain, asset, payTo, scheme };
       seenPins = pins.corrupt ? null : { payTo: pins.payTo[serverKey(scope, serverUrl)], price: typeof atomic === 'bigint' && chain ? pins.price[priceKey(scope, serverUrl, tool, chain, asset)] : undefined, absent: pins.absent === true };
       return pinReasons({ scope, serverUrl, tool, payTo, atomic, chain, asset, pins });
     };
     // the approval binds the pins the hold just read (payX402 adds this to the approved parameters; fail closed: a hold
     // that was not read binds as unreadable)
-    const x402Bind = () => ({ paidMcpPins: pinsBound(seenPins) });
+    // `paidMcpAt` (1.12): the pin keys, recorded with the request in the ledger (execute.js gate) so a later payment that
+    // moves these pins finds and settles it (voidMovedPins); not part of the parameters themselves
+    const x402Bind = () => ({ paidMcpPins: pinsBound(seenPins), ...(seenPins && { paidMcpAt: { server: serverKey(scope, serverUrl), price: signed && typeof signed.atomic === 'bigint' && signed.chain ? priceKey(scope, serverUrl, tool, signed.chain, signed.asset) : null } }) });
     // unattended mode: a hold only the pins raised is refused as the server's own doing (x402_mcp_refused), see payX402
     const x402HoldRefuse = (why) => refuse(`${why}. ${NOT_SENT}`);
     const { x402BindOlder, x402BindStale, ...r } = await payX402({ ...ctx, x402Hold, x402Bind, x402HoldRefuse, x402Via: 'mcp' }, { url, maxUsd, approvalId, protocol: 'x402', fetchImpl });
 
     if (r.status === 'paid' && captured) {
-      if (signed && typeof signed.atomic === 'bigint' && signed.chain && seenPins) pinAfterPayment({ scope, serverUrl, tool, signed, seen: seenPins });
+      if (signed && typeof signed.atomic === 'bigint' && signed.chain && seenPins) {
+        const w = await pinAfterPayment({ scope, serverUrl, tool, signed, seen: seenPins });
+        // 1.12 (F3b): the open requests of this server and agent asked against the pins this payment moved are settled
+        // now, so none of them pays if the pins are moved back later (best effort: one left open is still refused while
+        // the pins differ, and settled when it is presented then)
+        if (w?.moved) { const sk = serverKey(scope, serverUrl); voidMovedPins({ server: sk, pinsOf: (pk) => boundIn(w.pins, sk, pk) }); }
+      }
       const validBefore = captured.payload?.authorization?.validBefore ?? captured.payload?.permit2Authorization?.deadline ?? null;
       const { body: _b, receipt: _r, content_type: _c, http_status: _h, status: _s, ...rest } = r;
       return {
@@ -423,6 +451,9 @@ export async function payMcpTool(ctx, { serverUrl, tool, args = {}, accepts, max
       if (!x402BindOlder && x402BindStale) { try { voided = voidApproval(approvalId, { ...x402BindStale, agentId: scope || null, reason: 'stale pins' }); } catch { voided = false; } }
       return { ...r, server: host, tool, ...(voided && { approval_voided: true }), note: `${r.note ? `${r.note} ` : ''}${x402BindOlder ? OLDER_NOTE : voided ? VOIDED_NOTE : STALE_NOTE}. ${NOT_SENT}` };
     }
+    // settled earlier (1.12: a payment moved the pins it was asked against, voidMovedPins; or refused for them before):
+    // the same note, so the agent asks again rather than retrying the id
+    if (approvalId && r.status === 'blocked' && settledInLedger(approvalId)) return { ...r, server: host, tool, approval_voided: true, note: `${r.note ? `${r.note} ` : ''}${VOIDED_NOTE}. ${NOT_SENT}` };
     return { ...r, server: host, tool };
   });
 }

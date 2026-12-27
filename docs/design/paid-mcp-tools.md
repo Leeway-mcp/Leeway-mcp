@@ -123,6 +123,47 @@ The check (inside `payX402`) and the pin write run under a per-server lock in th
 
 On a later call, a different pay-to ("pay-to switch") or a higher price than the pin ("price raised") makes the payment `needs_approval` with the reason, even under the micro-allowance, and no grant, budget session or intent mandate covers it (`ctx.x402Hold`); the approval offers no session. A lower or equal price passes as usual. A payment the owner approves updates the pins; a parked or refused one does not. An owner approval is bound to the pins in force when it was asked (the pay-to and price values, part of the approved parameters): when the pay-to or price pins changed since it was asked (another payment moved them), the approval is refused as granted for different parameters, nothing is signed, and the next call without `approval_id` asks the owner about the current terms. Since 1.11 an approval refused this way for exactly the terms it was asked for (the request's `approval_requested` ledger entry records a hash of its terms without the pins, the agent included) is also settled unused: an `approval_voided` ledger entry (reason `stale pins`) is written, `approvals.json` reads it `expired` with `voided`, and it is never used later, also if the pins return to the values it was asked against within its use-by time; a rolled-back `approvals.json` is completed from the ledger, and the ledger refuses its use in any process. Only the ledger settles it: the recorded terms, the owner's approve decision of the stored parameters (with the owner signature where an owner key is set), and that it is neither used nor settled already; nothing written into `approvals.json` alone settles an approval, releases a key or shows a void (the void shown is the ledger's). A request asked before 1.11 (no terms recorded), a pending one, or one presented while the pins file could not be read (another program holding it open; it is read again for about 200 ms first) is refused as in 1.10 and left as it is. The request it parked under an `idempotency_key` is released, so the same key asks the owner again (in 1.10 the same key returned the parked request, and the note asked for a new key). An approval of another request presented by mistake (an `x402_pay` approval, another tool's, other terms) is refused and left as it is. An approval asked under 1.9.x or earlier (before approvals were bound to the pins) is refused, not settled, and the note says it came from an older version.
 
+Since 1.12 a payment that moves a pin settles the requests asked against the old one at once, so an approval does not
+need to be presented while the pins differ to be settled (in 1.11, pins moved away and back with no refusal in
+between left the approval usable):
+
+- **What the ledger records.** A paid MCP request's `approval_requested` entry carries `paidMcp`: `terms` (the hash of
+  the terms without the pins, the agent included), `server` and `price` (the pin keys: `scope|host` and
+  `scope|host|tool|chain|asset`, `price` null when no price was read) and `pins` (the pay-to and price values it was
+  asked against, null where nothing was pinned). It replaces the 1.11 top-level `termsHash`. A request asked while the
+  pins file could not be read records neither (it binds `unreadable`, as before) and is never settled.
+- **What the owner signs.** The approved parameters of such a request are that record and the agent
+  (`approvals.js paidMcpApprovalParams`), so the parameters hash the owner signs (the decision payload is unchanged:
+  id, parameters hash, use-by) is the hash of what the ledger records. A settle checks that the record it acts on hashes
+  to the parameters the owner approved: a forged first `approval_requested` of another agent's request id, with the
+  forger's terms, settles nothing (red team RT-F3 round 2, N1). In 1.11 the first entry's `termsHash` was trusted as
+  written. An approval asked by 1.11 (the terms with the pins as its parameters) is still used for exactly those, as
+  before; it binds no ledger record, so 1.12 refuses it for other pins without settling it (as 1.10), and a moving
+  payment does not settle it. That lasts at most `LEEWAY_APPROVAL_USE_MIN` after the upgrade.
+- **When a payment moves the pins.** After a payment (owner-approved or by policy) writes a pay-to or price pin with
+  another value (`pinAfterPayment`), every open request of that server and agent scope is read from the ledger (its
+  `paidMcp` record, never `approvals.json`), and each one whose recorded pins differ from what it would bind now is
+  settled unused: an `approval_voided` entry (reason `pins moved`), `approvals.json` reads `expired` with `voided`, the
+  same views, and a parked idempotency key is released. Open means approved and unused, or still pending: a pending
+  request approved later would be bound to pins that no longer hold, so the owner is told it was settled and the agent
+  asks again. It is settled only when nothing contradicts its record: the parameters hash of the ledger's first approve
+  (or, undecided, of the quorum record or the stored request) must be the hash of the recorded record. A denied, used,
+  settled or lapsed request is left alone. A payment that rewrites a pin with the same value settles nothing (scenario
+  D), and a move of one tool's price pin leaves the other tools' requests alone (their pins did not change).
+- **A policy payment that lowers the price pin settles too** (decided for 1.12). An approval asked against the
+  higher pin is refused fail closed while the pins differ in any case (since 1.10), and the only way it could become
+  usable again is the pin returning to that value: one rule for every move of a pin, whoever moved it.
+- **Not settled by the move** (still refused while the pins differ, and settled if presented then): pins changed by
+  something that is not a payment of 1.12 (an edit or a restored copy of the pins file, a 1.11 process paying the same
+  server), a request whose settle failed (it is best effort after the payment; the payment stands), and a 1.11 request.
+- **Mixed versions.** A 1.11 process presented with a 1.12 approval computes other parameters and refuses it; it finds no
+  top-level `termsHash`, so it never settles it, and the approval still pays through 1.12. Older versions skip the
+  `paidMcp` field and verify the ledger as before.
+- **Reading the pins.** A payment reads the pins file with a retry that waits without blocking the event loop (an HTTP
+  server's other agents and the Owner Console keep running while another program holds the file open; red team RT-F3
+  round 2, N3). The approvals store reads the ledger's use and void records once per read of the store, not once per
+  record shown or checked (N2).
+
 ## 4. Idempotency and retries
 
 - One `idempotency_key` per tool call (the adapter makes one per `callTool`, or takes `{ idempotencyKey }`). It is Leeway's existing idempotency store (`idempotency.js`), bound to `server_url`, `tool`, `arguments`, `accepts` and `max_usd`.

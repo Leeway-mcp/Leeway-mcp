@@ -10,13 +10,13 @@ import { signerFor, assertSignerReady, payerFor } from './signers/index.js';
 import { ownerKeyConfigured, unkeyedOwnerActions, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
 import { findTokenized, equityGuard } from './equities.js';
 import { onProbation } from './probation.js';
-import { createApproval, consume, checkApproval, approvalDrift, approvalWaiting, getApprovalRecord, hashParams } from './approvals.js';
+import { createApproval, consume, checkApproval, approvalDrift, approvalWaiting, getApprovalRecord, hashParams, paidMcpApprovalParams } from './approvals.js';
 import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
 import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
 import { passRevokeOnce } from './stopguard.js';
-import { record, markSent, recordEvent, spendStop, stopReason, STOP_REVOKE_MAX_USD, takeStopRevoke, GUARD_CLASSES, reserveSpend, reserveAgain, releaseClaim, openReservation, reservationTtlMs, RESERVATION_MIN_MS, ownerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive, UNPRICED_REASON } from './policy.js';
+import { record, markSent, recordEvent, paidMcpRecord, spendStop, stopReason, STOP_REVOKE_MAX_USD, takeStopRevoke, GUARD_CLASSES, reserveSpend, reserveAgain, releaseClaim, openReservation, reservationTtlMs, RESERVATION_MIN_MS, ownerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive, UNPRICED_REASON } from './policy.js';
 import { CHAINS, X402_USDC, pinSymbol, pinSchemes, pinVersions, rpc as chainRpc } from './data.js';
 import { readAllowance } from './allowances.js';
 import { x402IndexFacts, factsLine, unknownFacts, indexSetting, burnPayToName, BURN_PAY_TO_HINT } from './x402index.js';
@@ -361,7 +361,7 @@ async function stopRevokeHold(stop, params, valueUsd) {
 // (policy.js openReservation), returned as `claim`; record() with it settles the actual amount, releaseClaim() releases it.
 // `unbounded`: why the value of this action has no bound its USD value shows (a list of kinds: 'allowance', a simulation
 // hold, a signature kind), or null. See `unpriced` below.
-export async function gate({ kind, params, summary, valueUsd, policy, verdict, approvalId, details = {}, grantable = false, sessionHost = null, meta = {}, intent = null, agent = null, next = null, displayChain = undefined, reserve = null, fullArguments = null, unbounded = null, terms = null }) {
+export async function gate({ kind, params, summary, valueUsd, policy, verdict, approvalId, details = {}, grantable = false, sessionHost = null, meta = {}, intent = null, agent = null, next = null, displayChain = undefined, reserve = null, fullArguments = null, unbounded = null, terms = null, paidMcpAt = null }) {
   // multi-agent mode: the agent is part of the approved parameters (the owner's signature covers it), so an approval
   // is only ever usable by the agent that asked for it. agent.id labels ledger entries (radar events included);
   // agent.bindId binds approvals, grants, sessions and intent mandates to that one agent.
@@ -396,6 +396,17 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   // included), recorded in the request's approval_requested ledger entry: approvals.js voidApproval settles an approval
   // refused for changed pins only for these recorded terms, never from what approvals.json says (red team RT-F3-1)
   const termsHash = terms && typeof terms === 'object' ? hashParams(bindId ? { ...terms, agent: bindId } : terms) : null;
+  // 1.12 (F3b, red team RT-F3 round 2 N1): a paid MCP request is approved for its ledger record (policy.js paidMcpRecord:
+  // the terms hash, the pin keys, the pins it is asked against) and the agent, not for the terms and pins themselves, so
+  // the hash the owner signs binds the terms hash and the pins the ledger records with the request (approvals.js
+  // paidMcpApprovalParams). An approval asked by 1.11 (the terms with the pins) is still used for exactly those, as before
+  const paidMcp = termsHash && paidMcpAt && params.paidMcpPins && typeof params.paidMcpPins === 'object' ? paidMcpRecord({ terms: termsHash, server: paidMcpAt.server, price: paidMcpAt.price ?? null, pins: params.paidMcpPins }) : null;
+  if (paidMcp) {
+    const asked111 = params;
+    if (displayChain === undefined) displayChain = params.chain ?? params.network ?? null; // the parameters no longer name it
+    params = paidMcpApprovalParams(paidMcp, bindId);
+    if (approvalId) { let rec = null; try { rec = getApprovalRecord(approvalId); } catch { rec = null; } if (rec && rec.paramsHash === hashParams(asked111)) params = asked111; }
+  }
   const label = agent?.id ?? null;
   if (label) meta = { ...meta, agentId: label };
   if (intent) intent = { ...intent, agent: bindId };
@@ -510,7 +521,7 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   const a = createApproval({ kind, params, summary, valueUsd, reasons: lookalike || payToHeld ? ownerReasons(reasons, policy) : reasons, counterparty: policy.counterparty || null, grantScope: policy.grantScope || null, grantable: grantable && !lookalike && !chainLook && !payToHeld, sessionHost: kind === 'x402' && !lookalike && !chainLook && !payToHeld ? sessionHost : null, agentId: bindId, agentName: agent?.name ?? null, details, fullArguments, agentLabel: bindId == null && label ? String(label) : null, chain: displayChain, authority: [...reasons, ...(details.warnings || [])].some((r) => /changes who controls|authority change/i.test(String(r))), evaluated: { verdict, reasons, warnings: details.warnings } });
   // why it was parked (the first three reasons, as policy_denied records them): the export's policy_rules column and
   // radar read it from the ledger; a new optional field, so older verifiers and exports read the entry as before
-  recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, ...(termsHash && { termsHash }), ...(unpriced && { unpriced: true }), counterparty: policy.counterparty || '', expiresAt: a.expires_at, reasons, ...(policy.action?.x402Index && { x402Index: policy.action.x402Index }), ...(payToHeld && { payToCheck: policy.payToCheck.code }) });
+  recordEvent('approval_requested', { ...meta, approval: a.id, usd: Number(valueUsd) || 0, ...(paidMcp ? { paidMcp } : termsHash && { termsHash }), ...(unpriced && { unpriced: true }), counterparty: policy.counterparty || '', expiresAt: a.expires_at, reasons, ...(policy.action?.x402Index && { x402Index: policy.action.x402Index }), ...(payToHeld && { payToCheck: policy.payToCheck.code }) });
   // every channel names the agent that asked: the bound agent (multi-agent mode, agent_id), or the LEEWAY_AGENT_ID label
   // of a single-agent server (agent_label: shown only, it binds nothing and no button or offer is computed from it)
   const notified = await notifyApproval({ ...a, details, ...(a.agent_id == null && label && { agent_label: String(label) }) });
@@ -1541,7 +1552,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   // covers it, and no session is offered from the approval. Never turns a deny into anything else. Unset for x402_pay.
   // It is given what is signed below (red team AJ-1): the atomic amount (for upto: the maximum) and the Leeway chain,
   // never the merchant's spelling of them (legacy network names, maxAmountRequired, zero-padded amounts, the scheme).
-  const held = typeof ctx.x402Hold === 'function' && pol.decision !== 'deny' ? ctx.x402Hold({ url, option, usd, atomic, chain, asset: lc(option.asset), payTo: lc(option.payTo), scheme: option.scheme }) : null;
+  const held = typeof ctx.x402Hold === 'function' && pol.decision !== 'deny' ? await ctx.x402Hold({ url, option, usd, atomic, chain, asset: lc(option.asset), payTo: lc(option.payTo), scheme: option.scheme }) : null;
   // Unattended mode (red team AM-2): when only the caller's hold would park this payment (the policy alone allows it), the
   // refusal is the caller's own kind (paid MCP: x402_mcp_refused, capped per hour), never a policy deny: what the paid
   // server answers must not drive spend radar's denial_burst or a radar pause. With an approval id the gate decides.
@@ -1554,15 +1565,17 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   }
   // paid MCP: what the caller binds the approval to besides the terms (the pins its hold read, paidmcp.js), so an approval
   // asked against other pins is refused as granted for different parameters. Unset for x402_pay (its parameters unchanged)
-  const bound = typeof ctx.x402Bind === 'function' && pol.decision !== 'deny' ? ctx.x402Bind() : null;
-  const gateParams = bound && typeof bound === 'object' ? { ...params, ...bound } : params;
+  // `paidMcpAt` (1.12): the pin keys of those pins (paidmcp.js), recorded with the request, never part of the parameters
+  const { paidMcpAt = null, ...bound } = (typeof ctx.x402Bind === 'function' && pol.decision !== 'deny' ? ctx.x402Bind() : null) ?? {};
+  const bindOn = Object.keys(bound).length > 0;
+  const gateParams = bindOn ? { ...params, ...bound } : params;
   const gwDays = gw ? Math.round((gatewayValiditySeconds(option) / 86400) * 10) / 10 : 0;
   const gwMinDays = gw ? Math.round((gatewayRequiredValidity(option) / 86400) * 10) / 10 : 0;
   const what = upto ? `up to $${usd} ${sym} (upto, charged at the maximum)` : gw ? `$${usd} USDC from the Circle Gateway balance` : `$${usd} ${sym}`;
   const g = await gate({
     kind: 'x402', params: gateParams, summary: `Pay ${what} to ${merchant} for ${requestVerb(rq)}${summaryUrl(url)}${sdk ? ', the header for your app\'s HTTP client (Leeway does not see that request)' : ''}${requestLabel(rq)}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
     details: { ...requestDetails(rq), out: [{ amount: String(usd), symbol: sym, value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} ${sym} → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: [...(sdk ? [`Payment from code: Leeway does not see the request your app sends with this header; its method (declared ${rq.post ? 'POST' : 'GET'}), body and headers are your app's`] : []), ...(rq.client ? [`POST: ${CLIENT_BODY_TEXT}`] : rq.post ? [`POST: the body (Arguments) was written by the agent and is sent with the payment; sha256 ${rq.digest}`] : []), ...(upto ? ['upto: the merchant decides the final amount, up to this maximum'] : gw ? [`Circle Gateway: the authorization for exactly this amount stays valid ${gwDays} days (Gateway requires at least ${gwMinDays}) and is settled in a batch; it counts against the limits from now`] : [])], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
-    grantable: false, sessionHost: held?.length ? null : x402Host, meta: x402Meta, agent: ctx.agent, fullArguments: requestKept(rq), ...(bound && typeof bound === 'object' && bound.paidMcpPins && typeof bound.paidMcpPins === 'object' && { terms: params }),
+    grantable: false, sessionHost: held?.length ? null : x402Host, meta: x402Meta, agent: ctx.agent, fullArguments: requestKept(rq), ...(bindOn && bound.paidMcpPins && typeof bound.paidMcpPins === 'object' && { terms: params, paidMcpAt }),
     // upto: the authorized maximum is held as a reservation in the ledger until the settlement is known
     ...(upto && { reserve: { protocol: 'x402-upto', ttlMs: Math.max(reservationTtlMs(), RESERVATION_MIN_MS) } }),
     // Circle Gateway: the authorization is for exactly the price but stays valid at least 7 days (circle.js). It is held as a ledger
@@ -1580,13 +1593,13 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
     // the pins binding was asked before approvals were bound to the pins (leeway-mcp 1.9.x or older): paidmcp.js says so
     // (the agent is part of the hashed parameters in multi-agent mode, as the gate adds it)
     const withAgent = (p) => (ctx.agent?.bindId ? { ...p, agent: ctx.agent.bindId } : p);
-    const rec = Boolean(bound) && Boolean(approvalId) && /was granted for different parameters/.test(String(g.out?.reason ?? '')) ? getApprovalRecord(approvalId) : null;
+    const rec = bindOn && Boolean(approvalId) && /was granted for different parameters/.test(String(g.out?.reason ?? '')) ? getApprovalRecord(approvalId) : null;
     const older = Boolean(rec) && rec.paramsHash === hashParams(withAgent(params));
-    // paid MCP (1.11): what paidmcp.js hands approvals.js voidApproval, which settles the approval unused only when the
-    // ledger records it asked for exactly these terms by this agent and approved for other parameters (other pins), so it
-    // cannot pay later if the pins return to what it was asked against (rc2 review F3). Pins that cannot be read now are
-    // unknown, not changed: no settle, a plain refusal as in 1.10 (red team RT-F3-3)
-    const stale = !older && rec && bound.paidMcpPins && typeof bound.paidMcpPins === 'object' ? { termsHash: hashParams(withAgent(params)), paramsHash: hashParams(withAgent(gateParams)) } : null;
+    // paid MCP: what paidmcp.js hands approvals.js voidApproval (the terms presented and today's pins), which settles the
+    // approval unused only when the ledger records it asked for exactly these terms by this agent against other pins, and
+    // the owner approved that record, so it cannot pay later if the pins return to what it was asked against (rc2 review
+    // F3). Pins that cannot be read now are unknown, not changed: no settle, a plain refusal as in 1.10 (red team RT-F3-3)
+    const stale = !older && rec && bound.paidMcpPins && typeof bound.paidMcpPins === 'object' ? { termsHash: hashParams(withAgent(params)), pins: bound.paidMcpPins } : null;
     return { ...g.out, ...(sdk && g.out[APPROVAL_WAITING] && { approval_pending: { approval_id: String(approvalId).toUpperCase() } }), ...view, ...(older && { x402BindOlder: true }), ...(stale && { x402BindStale: stale }) };
   }
   let pull = null;
