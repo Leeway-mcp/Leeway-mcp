@@ -15,7 +15,10 @@
 //   prices            per (scheme, network, asset): the lowest and highest advertised amount observed (atomic units)
 //   pay_to_seen       every (scheme, network, asset, pay-to) the endpoint advertised under a scheme Leeway pays (exact,
 //                     upto), with first and last observation; never a burn or zero address (lib.mjs isBurnPayTo). Method
-//                     2.3.0: before it, entries had no scheme and no asset (see mergePayTo for how they carry over)
+//                     2.3.0: before it, entries had no scheme and no asset (see mergePayTo for how they carry over).
+//                     Method 2.4.0: an entry's first_seen_at is the probe at which that (scheme, asset) option was first
+//                     offered to that pay-to, unless the entry has first_seen_carried: true (its first observation came
+//                     from an index built before 2.4.0, so the option may have been offered before it)
 //   pay_to_last_changed_at  the probe at which the advertised pay-to set last differed from the one before it (null:
 //                     no change observed; absent: no pay-to observed)
 //   tls               the latest probe's TLS protocol and leaf certificate (fingerprint, issuer, validity), when the
@@ -38,6 +41,16 @@ import { MERCHANT_ERRORS } from '../../server/src/merchant-core.js';
 export const DEFAULTS = { maxEndpoints: 500, historyDays: 60, historyMax: 90, delistDays: 14, observationsMax: 20 };
 const h10 = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 10);
 const round = (n, d = 3) => (n == null ? null : Number(n.toFixed(d)));
+
+/**
+ * True when an index's method_version (2.x) is 2.4.0 or later: its pay_to_seen entries date their own (scheme, asset)
+ * option (an entry without first_seen_carried was first offered at its first_seen_at). server/src/x402index.js keeps the
+ * same rule (optionDatedMethod).
+ */
+export const optionDatedMethod = (v) => {
+  const m = /^2\.(\d{1,6})(\.|$)/.exec(String(v ?? ''));
+  return Boolean(m) && Number(m[1]) >= 4;
+};
 
 /** History signatures: a short hash of the sorted options (price) and of the sorted pay-to addresses. */
 export function signatures(accepts) {
@@ -115,25 +128,43 @@ export function mergePrices(prev, accepts, at, max = DEFAULTS.observationsMax) {
  * asset: it becomes one entry per current option under a paid scheme that names its (network, pay-to), keeping its
  * first observation; when no such option exists it is dropped (what it was observed for is not known), which also
  * drops an older entry the current options name only under schemes Leeway does not pay.
+ * Method 2.4.0: an entry whose first observation does not date its own (scheme, asset) option carries
+ * `first_seen_carried: true`: one typed here from an older entry (it keeps the (network, pay-to) observation's first time)
+ * and, with `carryPrev` (build() sets it when the previous index is older than 2.4.0), every entry of `prev`. The server
+ * restarts pay_to_changed_days at an entry's first observation only without it (server/src/x402index.js). An entry
+ * merged with another keeps the flag of the one whose first observation it keeps (either one's on a tie). `seed` /
+ * `seedAt`: the previous index's options and when it read them; an option among them that no entry records (a 2.2.x
+ * entry for its (network, pay-to) was missing, or the cap dropped it) is recorded at `seedAt`, carried: it was offered
+ * then, perhaps before.
  */
-export function mergePayTo(prev, accepts, at, max = DEFAULTS.observationsMax, current = []) {
+export function mergePayTo(prev, accepts, at, max = DEFAULTS.observationsMax, current = [], { carryPrev = false, seed = [], seedAt = null } = {}) {
   const m = new Map();
   const typed = (x) => isPaidScheme(x?.scheme) && typeof x.asset === 'string' && x.asset !== '';
   const key = (x) => `${x.scheme}|${netKey(x.network)}|${canonId(x.asset)}|${canonId(x.pay_to)}`;
   const pair = (x) => `${netKey(x.network)}|${canonId(x.pay_to)}`;
-  const entry = (x, first, last) => ({ scheme: x.scheme, network: x.network, asset: canonId(x.asset), pay_to: canonId(x.pay_to), first_seen_at: first, last_seen_at: last });
+  const entry = (x, first, last, carried = false) => ({ scheme: x.scheme, network: x.network, asset: canonId(x.asset), pay_to: canonId(x.pay_to), first_seen_at: first, last_seen_at: last, ...(carried && { first_seen_carried: true }) });
   const cur = (Array.isArray(current) ? current : []).filter((o) => o?.network && o?.pay_to && typed(o) && !isBurnPayTo(o.pay_to));
   const add = (e) => {
     const k = key(e), old = m.get(k);
     if (!old) m.set(k, e);
-    else { old.first_seen_at = earlier(old.first_seen_at, e.first_seen_at); old.last_seen_at = later(old.last_seen_at, e.last_seen_at); }
+    else {
+      const first = earlier(old.first_seen_at, e.first_seen_at);
+      const carried = (old.first_seen_carried === true && old.first_seen_at === first) || (e.first_seen_carried === true && e.first_seen_at === first);
+      old.first_seen_at = first; old.last_seen_at = later(old.last_seen_at, e.last_seen_at);
+      if (carried) old.first_seen_carried = true; else delete old.first_seen_carried;
+    }
   };
   for (const x of Array.isArray(prev) ? prev : []) {
     if (!x || !x.network || typeof x.pay_to !== 'string' || !x.pay_to || isBurnPayTo(x.pay_to)) continue;
-    if (typed(x)) { if (!m.has(key(x))) m.set(key(x), entry(x, isoOk(x.first_seen_at), isoOk(x.last_seen_at))); continue; }
+    if (typed(x)) { if (!m.has(key(x))) m.set(key(x), entry(x, isoOk(x.first_seen_at), isoOk(x.last_seen_at), carryPrev || x.first_seen_carried === true)); continue; }
     if (x.scheme != null || x.asset != null) continue; // a scheme Leeway does not pay, or a part that is not valid
-    // older than 2.3.0: typed from the current options that name it
-    for (const o of cur) if (pair(o) === pair(x)) add(entry(o, isoOk(x.first_seen_at), isoOk(x.last_seen_at)));
+    // older than 2.3.0: typed from the current options that name it; its first observation is the (network, pay-to)'s,
+    // not the option's (2.4.0: carried)
+    for (const o of cur) if (pair(o) === pair(x)) add(entry(o, isoOk(x.first_seen_at), isoOk(x.last_seen_at), true));
+  }
+  for (const o of seedAt && Array.isArray(seed) ? seed : []) {
+    if (!o?.network || !o?.pay_to || !typed(o) || isBurnPayTo(o.pay_to) || m.has(key(o))) continue;
+    m.set(key(o), entry(o, seedAt, seedAt, true));
   }
   for (const o of at ? accepts ?? [] : []) {
     if (!o?.network || !o?.pay_to || !typed(o) || isBurnPayTo(o.pay_to)) continue;
@@ -234,7 +265,8 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
     let payToSeen = Array.isArray(p?.pay_to_seen) ? p.pay_to_seen : seeded ? mergePayTo(null, accepts, acceptsAt) : null;
     // (2.3.0) older entries (no scheme, no asset) are typed first from the previous index's own accepts, what it last saw
     // the pay-to offered for, so a (scheme, asset) first offered at this probe gets this probe's date, not the older entry's
-    if (payToSeen) payToSeen = mergePayTo(payToSeen, [], null, DEFAULTS.observationsMax, accepts);
+    // (2.4.0) and every entry of an index older than 2.4.0 is carried: its first observation may predate its option
+    if (payToSeen) payToSeen = mergePayTo(payToSeen, [], null, DEFAULTS.observationsMax, accepts, { carryPrev: !optionDatedMethod(prevIndex?.method_version) || !Array.isArray(p?.pay_to_seen), seed: accepts, seedAt: isoOk(acceptsAt) });
     let tls = p?.tls ?? null;
     let statement = normStatement(p?.statement);
     const readable = history.filter((e) => e.p != null).map((e) => e.at).sort();
@@ -342,7 +374,7 @@ export function build({ crawlDoc = null, probeDoc = null, chainDoc = null, prevI
         first_seen_at: 'first probe that read the endpoint\'s payment requirements (a readable 402)',
         last_seen_at: 'latest probe that read the endpoint\'s payment requirements',
         prices: 'per scheme, network and asset: the lowest (min) and highest (max) amount advertised in any readable 402 the probes saw, in the asset\'s atomic units, with first and last observation; observed prices, not what a payment is charged',
-        pay_to_seen: 'method 2.3.0: every scheme, network, asset and pay-to address the endpoint advertised in a readable 402 under a scheme Leeway pays (exact, upto), with first and last observation; never a burn or zero address (every low EVM address 0x0 to 0xffff, 0x…dEaD and the listed vanity burns, the Solana system program and incinerator). A buyer compares a payment with the entries of its own scheme and asset only',
+        pay_to_seen: 'method 2.3.0: every scheme, network, asset and pay-to address the endpoint advertised in a readable 402 under a scheme Leeway pays (exact, upto), with first and last observation; never a burn or zero address (every low EVM address 0x0 to 0xffff, 0x…dEaD and the listed vanity burns, the Solana system program and incinerator). A buyer compares a payment with the entries of its own scheme and asset only. Method 2.4.0: first_seen_at is when that scheme and asset were first offered to that pay-to, so a buyer restarts the unchanged-days count there; first_seen_carried: true means the first observation came from an index built before 2.4.0 and may predate the option',
         pay_to_last_changed_at: 'the probe at which the advertised pay-to addresses last differed from the previous readable 402 (null: no change observed; absent: no pay-to observed)',
         statement: 'method 2.2.0: the merchant statement facts for the options this endpoint advertised, against /.well-known/leeway-merchant.json of its origin: status valid, mismatch, none, invalid or unavailable; statement_valid, pay_to_in_statement, price_within_statement (null: unknown). What the merchant signed, not that it is honest; not a certification',
         merchants: 'method 2.2.0: per origin, the latest statement check, the served document when valid (buyers verify it again), and the merchant key fingerprint with when it was first seen and last changed',

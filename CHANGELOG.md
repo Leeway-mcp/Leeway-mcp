@@ -13,6 +13,15 @@ Not on npm yet. Built on the 1.12.0 candidate.
 
 Tests: `test/paidmcp-void-stale-team.js` (the team flow, quorum, another agent, one member, the idempotency key, a rolled-back `approvals.json`, a forged first `approval_decided`).
 
+#### x402 Trust Index: pay_to_changed_days per (scheme, asset) (index method 2.4.0; [docs/X402_TRUST_INDEX.md](docs/X402_TRUST_INDEX.md))
+
+**Changed**
+- **The unchanged-days count restarts when an option is first offered to a pay-to.** With an index of method 2.4.0 or later, `pay_to_changed_days` for a live payment also starts, exact, at the earliest first observation on the origin of the live option itself (its scheme, network and asset, to that pay-to), when that is later than the last observed pay-to change and the first observation. Before, only a change of the origin's set of addresses restarted it: a merchant that began offering `upto`, or another asset, to an address the index had known for months under another option kept those months, so a `pay_to_changed_days: { "max": 14 }` rule did not fire. Other options of the origin keep their counts. The host view shows `pay_to_option_first_offered_at`.
+- **The index builder (`community/x402-index/build.mjs`) writes method 2.4.0.** A `pay_to_seen` entry's `first_seen_at` dates its own option. An entry whose first observation came from an older index (every entry the first 2.4.0 build carries over from 2.3.0 or older, and an older (network, pay-to) entry typed from the previous options) carries `first_seen_carried: true`, and Leeway counts it as before. An option of the previous index that no entry records is recorded at that index's probe, carried.
+- An index older than 2.4.0 is read as before (the fallback). A non-carried entry of the live option without a valid first observation leaves the fact unknown (fail closed).
+
+Tests: `test/x402-option-days.js` (the reader, the builder, the 2.3.0 and 2.2.0 fallbacks, a deny rule end to end), the method checks in `test/x402-trust-index.js`, `test/payee-checks.js` and `community/x402-index/test/x402-index.test.mjs`.
+
 ### Unreleased (1.12.0)
 
 Not on npm yet. Built on the 1.11.0 candidate.
