@@ -5287,8 +5287,9 @@ export function claimsStatus(now = Date.now()) {
 // 1.13 (approvals-hardening review I6): a hold seen ahead keeps that end once the clock gets within NEAR_CLOCK_MS of its
 // stamp (it used to count again, from about `at` - 30 s until its `until`). The time since it was first seen is measured
 // on the monotonic clock (performance.now), not the wall clock, so no step of the wall clock after that (forward: the
-// catch-up itself, or a correction past the stamp) ends it before one real time to live has passed since it was seen,
-// which is after it was made. A step back after it was seen does not make it count again for longer either.
+// catch-up itself, or a correction past `at` that stays before `until`) ends it before one real time to live has passed
+// since it was seen, which is after it was made. A step back after it was seen does not make it count again for longer
+// either. The monotonic clock may not advance while the machine sleeps: the hold then counts longer, never past `until`.
 const aheadSeen = new Map();
 const monoNow = () => performance.now();
 function holdLive(x, live, keep = false) {

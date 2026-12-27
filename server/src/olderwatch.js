@@ -21,7 +21,7 @@
 // with an entry this server did not know before is new. 1.11 writes no marker: it counts as an older version
 // (documented since 1.12).
 // The alert is never muted by anything on disk (a file the agent can write must not mute it): each server process
-// alerts once per incident, so two servers on one state folder (stdio and HTTP) each send it once.
+// sends its own alerts, as above, so two servers on one state folder (stdio and HTTP) each send them.
 import { onLedgerMarkChange, ledgerMarkState, recordOlderSeenLive } from './policy.js';
 import { evaluateOwnerState, olderLiveWarning } from './ownerstate.js';
 

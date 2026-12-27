@@ -306,7 +306,8 @@ To let value reach only listed addresses, there are two ways:
   that records anything), while the switch was on, warn too, by ledger entry range (an older firewall proxy, which
   records nothing in the owner state, included); `acknowledge-older` signs those ranges too. Since 1.13 a running
   server sees such a range while it runs too (on its own ledger reads and appends, and once a minute): it logs the
-  warning, sends it to the owner's channels once per incident, marks it in `doctor`, and keeps enforcing every limit
+  warning, sends it to the owner's channels once per incident (and again at most once an hour when new ranges in it
+  spend), marks it in `doctor`, and keeps enforcing every limit
   ([AGENT_PROOF.md](AGENT_PROOF.md#what-152-adds-on-a-shared-machine)). 1.11 enforces the switch
   but writes no marker, so a 1.11 run after 1.12 shows there as well: review and acknowledge those entries. With an
   owner key, only that acknowledgement, or an owner-state reset of 1.12 or later that you accept while the owner key anchored after it
