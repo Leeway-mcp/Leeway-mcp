@@ -3,7 +3,7 @@
 import { simulateTx, tokenMeta, parseUnits } from './lib/onchain.js';
 import { ctx, chainName } from './lib/chains.js';
 import { analyzeTypedData, analyzeMessage, scanAddress, signatureTargets } from './lib/analyze.js';
-import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, worstCheck } from './lib/poison.js';
+import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, worstCheck, MEMORY_CAP } from './lib/poison.js';
 import { decodeCall, callFacts, assessCall, rejudge, worst, RANK, PERMIT2 } from './lib/calls.js';
 import { innerCalls, labelOn, MAX_INNER } from './lib/wrappers.js';
 import { routerSteps, describeStep, judgeSteps, slippageFindings, resolve, stepParties, stepTokens, isExecute, MAX_STEPS } from './lib/router.js';
@@ -15,8 +15,11 @@ import { checkAddress } from './lib/address-check.js';
 import { allowedFrom, fromExtensionPage } from './lib/sender.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
-// storage.local holds the settings and the look-alike memory: only Guard's own pages and this worker may use it (content
-// scripts never do; they ask this worker). Where the browser cannot restrict it, the messages below are the only way in.
+// storage.local holds the settings and the look-alike memory. Content scripts never use it; they ask this worker, and the
+// message guard below (lib/sender.js) refuses settings and memory changes from them. Where the browser has
+// setAccessLevel (Chrome), storage is limited to Guard's own pages and this worker, so that guard is the only way in.
+// Firefox has no setAccessLevel: there a compromised content script could still write storage.local directly, so the
+// guard is advisory (docs/THREAT_MODEL.md). The call stays guarded: a missing method, a throw or a rejection is ignored.
 try { api.storage?.local?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch?.(() => {}); } catch { /* not supported here */ }
 const DEFAULTS = { enabled: true, paused: [], stats: { checked: 0, warned: 0, blocked: 0, failed: 0 }, history: [] };
 
@@ -33,32 +36,94 @@ async function remember(entry, bump) {
 // device only: never sent anywhere, and not handed to content scripts.
 async function recipients() { return (await api.storage.local.get('recipients')).recipients || []; }
 /**
- * Remembers the counterparties of a request you continued: never a listed address, never your own account, and at most
- * NEW_PER_HOUR addresses that were not remembered yet per hour (a page cannot push the 200 remembered addresses out by
- * sending many requests; addresses already remembered are refreshed freely).
+ * Remembers the counterparties of a request you continued: never a listed address, never your own account. New
+ * addresses are budgeted, so a page cannot use up the memory or your budget: at most NEW_PER_HOUR new addresses an hour
+ * in all, and at most NEW_PER_SITE_HOUR of them from one site (the tab's host). Addresses already remembered are
+ * refreshed freely. Each entry keeps the host it was first used on and when (`site`, `since`), on this device only.
  */
-async function rememberRecipients(addresses, self = null, now = Date.now()) {
+async function rememberRecipients(addresses, self = null, site = '', now = Date.now()) {
   let list = await recipients();
-  const got = await api.storage.local.get('recipientAdds');
-  const adds = (got.recipientAdds || []).filter((t) => Number.isFinite(t) && now - t < HOUR_MS && t <= now);
+  const adds = await addsLog(now);
+  const added = new Set();
   for (const a of addresses) {
     const x = lc(a);
     if (!/^0x[0-9a-f]{40}$/.test(x) || x === ZERO_ADDR || x === lc(self) || isListed(x)) continue;
-    const known = list.some((e) => e.address === x);
-    if (!known && adds.length >= NEW_PER_HOUR) continue;
-    if (!known) adds.push(now);
-    list = recordRecipient(list, x, now);
+    const prev = list.find((e) => e.address === x);
+    if (!prev) {
+      if (adds.length >= NEW_PER_HOUR || adds.filter((y) => y.site === site).length >= NEW_PER_SITE_HOUR) continue;
+      adds.push({ t: now, site });
+    }
+    list = recordRecipient(list, x, now, Infinity).map((e) => (e.address === x ? { ...e, since: prev ? prev.since ?? 0 : now, site: prev ? prev.site ?? '' : site } : e));
+    added.add(x);
   }
-  await api.storage.local.set({ recipients: list, recipientAdds: adds });
+  await api.storage.local.set({ recipients: trimMemory(list, site, added, now), recipientAdds: adds });
 }
-const HOUR_MS = 60 * 60_000, NEW_PER_HOUR = 40;
+const HOUR_MS = 60 * 60_000, DAY_MS = 24 * HOUR_MS, NEW_PER_HOUR = 40, NEW_PER_SITE_HOUR = 10;
+/**
+ * The log of new addresses remembered in the last hour ({t, site}), the remember budget's only state. Pruned whenever it
+ * is read (here, when the worker starts, when the popup reads the memory, on Continue), so no site or time outlives an
+ * hour; the popup's Clear removes it with the memory.
+ */
+async function addsLog(now = Date.now()) {
+  const raw = (await api.storage.local.get('recipientAdds')).recipientAdds;
+  if (raw === undefined) return [];
+  // older entries were bare timestamps (no site)
+  const adds = (Array.isArray(raw) ? raw : []).map((x) => (typeof x === 'number' ? { t: x, site: '' } : x))
+    .filter((x) => x && Number.isFinite(x.t) && now - x.t < HOUR_MS && x.t <= now);
+  if (!adds.length) await api.storage.local.remove('recipientAdds');
+  else if (adds.length !== raw.length) await api.storage.local.set({ recipientAdds: adds });
+  return adds;
+}
+addsLog().catch(() => {});
+// Multi-part public suffixes (a site's registrable domain is one label more): a small, conservative subset. A suffix not
+// listed counts as one label, so subdomains of such a site share one budget (never more budgets than sites).
+const MULTI_SUFFIX = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'me.uk', 'ltd.uk', 'plc.uk', 'net.uk', 'com.au', 'net.au', 'org.au',
+  'edu.au', 'gov.au', 'co.nz', 'org.nz', 'net.nz', 'co.jp', 'ne.jp', 'or.jp', 'ac.jp', 'co.kr', 'or.kr', 'com.br',
+  'net.br', 'org.br', 'com.cn', 'net.cn', 'org.cn', 'com.hk', 'com.sg', 'com.tw', 'co.in', 'net.in', 'org.in',
+  'co.za', 'com.mx', 'com.ar', 'com.tr', 'co.il', 'com.ua', 'co.id', 'com.my', 'com.ph', 'com.vn', 'com.pl', 'co.th',
+]);
+/**
+ * The site a remember budget is kept for: the registrable domain of a host (eTLD+1) by a conservative rule, the last two
+ * labels, or three when the last two are a multi-part suffix above (app.example.co.uk → example.co.uk). An IP address,
+ * a single-label host or a bracketed IPv6 address is kept whole. Hosting suffixes (github.io, vercel.app, …) are not
+ * treated as public suffixes: every site under one of them shares one budget, which only lowers that budget.
+ */
+function siteKey(host) {
+  const h = String(host || '').toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+  if (!h || h.startsWith('[') || /^\d+(\.\d+){3}$/.test(h)) return h;
+  const labels = h.split('.');
+  if (labels.length <= 2) return h;
+  const n = MULTI_SUFFIX.has(labels.slice(-2).join('.')) ? 3 : 2;
+  return labels.slice(-n).join('.');
+}
+/** Used on two occasions at least a day apart (entries from before `since` was kept count by their uses alone). */
+const established = (e) => (e.count || 1) >= 2 && (e.lastUsed || 0) - (e.since ?? 0) >= DAY_MS;
+/**
+ * Keeps the memory at MEMORY_CAP. The request just continued is never evicted. Otherwise the first to go, oldest first:
+ * entries not yet established from the same site (a page flooding the memory only replaces its own entries), then
+ * ones not established and not used for a day, then ones not established, and only then established ones.
+ */
+function trimMemory(list, site, keep, now) {
+  const out = [...list];
+  const tiers = [(e) => !established(e) && site && e.site === site, (e) => !established(e) && now - (e.lastUsed || 0) >= DAY_MS, (e) => !established(e), () => true];
+  while (out.length > MEMORY_CAP) {
+    const pool = out.filter((e) => !keep.has(e.address));
+    if (!pool.length) { out.splice(MEMORY_CAP); break; }
+    const tier = tiers.map((t) => pool.filter(t)).find((c) => c.length);
+    out.splice(out.indexOf(tier.reduce((a, b) => ((b.lastUsed || 0) < (a.lastUsed || 0) ? b : a))), 1);
+  }
+  return out.sort((x, y) => (y.lastUsed || 0) - (x.lastUsed || 0));
+}
 
 // What a card's decision may act on, kept here when the card is built: the counterparties this worker computed for the
 // request, keyed by a random id the card gets back with its result. The card's "decision" message carries only that id
 // and the choice, so a content script cannot name addresses to remember; an unknown, expired, replayed or other-tab id
 // is ignored. In storage.session when the browser has it (it outlives the worker's idle stop, and content scripts cannot
-// read it), else in memory. At most PENDING_MAX open requests, each for PENDING_MS.
-const PENDING_MAX = 50, PENDING_MS = 10 * 60_000;
+// read it on Chrome), else in memory. Each entry lasts PENDING_MS. Budgeted per tab, so one tab cannot drop another
+// tab's open card: at most PENDING_PER_TAB open requests per tab (that tab's oldest goes first), and when all tabs
+// together hold PENDING_MAX, the tab holding the most gives up its oldest.
+const PENDING_MAX = 50, PENDING_PER_TAB = 8, PENDING_MS = 10 * 60_000;
 let pendingMem = {}, pendingLock = Promise.resolve();
 const session = api.storage?.session ?? null;
 function withPending(fn) {
@@ -73,13 +138,33 @@ function withPending(fn) {
 }
 const newId = () => [...globalThis.crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const tabOf = (sender) => (Number.isInteger(sender?.tab?.id) ? sender.tab.id : null);
+/** The registrable domain of the tab a content script runs in (its top page), else of its frame (siteKey). */
+function siteOf(sender) {
+  for (const u of [sender?.tab?.url, sender?.url]) { try { const h = new URL(String(u ?? '')).hostname; if (h) return siteKey(h); } catch { /* next */ } }
+  return '';
+}
 async function holdForDecision(r, sender, payload) {
-  const id = newId();
+  const id = newId(), tab = tabOf(sender);
   await withPending((all, now) => {
     for (const [k, v] of Object.entries(all)) if (!(now - v.at < PENDING_MS)) delete all[k];
-    const keys = Object.keys(all).sort((a, b) => all[a].at - all[b].at);
-    while (keys.length >= PENDING_MAX) delete all[keys.shift()];
-    all[id] = { at: now, tab: tabOf(sender), from: lc(r.sender || payload?.from || payload?.tx?.from || ''), counterparties: Array.isArray(r.counterparties) ? r.counterparties.slice(0, 25) : [] };
+    // `seq` orders entries made in the same millisecond
+    const order = (k) => all[k].seq ?? all[k].at;
+    const byTab = (t) => Object.keys(all).filter((k) => all[k].tab === t).sort((a, b) => order(a) - order(b));
+    for (let mine = byTab(tab); mine.length >= PENDING_PER_TAB;) delete all[mine.shift()];
+    // the store is full: the tab holding the most open requests gives up its oldest. Among tabs holding as many, the one
+    // whose site holds the most open requests, then the newest: an older card that is a tab's only one is never the
+    // first to go while another tab holds more than one
+    while (Object.keys(all).length >= PENDING_MAX) {
+      const perSite = {};
+      for (const v of Object.values(all)) perSite[v.site] = (perSite[v.site] || 0) + 1;
+      const newest = (ks) => Math.max(...ks.map(order));
+      const tabs = [...new Set(Object.values(all).map((v) => v.tab))].map(byTab)
+        .sort((a, b) => b.length - a.length || perSite[all[b[0]].site] - perSite[all[a[0]].site] || newest(b) - newest(a));
+      const [victim] = tabs;
+      delete all[victim.length > 1 ? victim[0] : victim[victim.length - 1]];
+    }
+    const seq = Math.max(0, ...Object.values(all).map((v) => v.seq || 0)) + 1;
+    all[id] = { at: now, seq, tab, site: siteOf(sender), from: lc(r.sender || payload?.from || payload?.tx?.from || ''), counterparties: Array.isArray(r.counterparties) ? r.counterparties.slice(0, 25) : [] };
   });
   return id;
 }
@@ -87,9 +172,9 @@ async function takeDecision(id, sender) {
   if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id)) return null;
   return withPending((all, now) => {
     const e = all[id];
-    if (!e) return null;
+    if (!e || e.tab !== tabOf(sender)) return null; // another tab's id is left alone
     delete all[id]; // once: a replay finds nothing
-    return now - e.at < PENDING_MS && e.tab === tabOf(sender) ? e : null;
+    return now - e.at < PENDING_MS ? e : null;
   });
 }
 
@@ -227,7 +312,7 @@ async function analyzeCalls(p, chain, list, batch) {
     // the node refuses it too: the decoding problem is the clearer reason
     const undecoded = problems.length || calls.some((c) => c.router?.problems.length);
     if (!local && !undecoded) throw e;
-    r = { verdict: local ? 'DO_NOT_SIGN' : 'REVIEW', method: calls[0].label.split(' ')[0], asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `simulation unavailable: ${e.message}` }] };
+    r = { verdict: local ? 'DO_NOT_SIGN' : 'REVIEW', method: calls[0].label.split(' ')[0], simulated: false, asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `simulation unavailable: ${e.message}` }] };
   }
   // A hold the simulation core parks for a human (needs_approval: an address argument with non-zero upper bytes, a
   // balance drop no traced transfer explains, value without a price, ...) is shown with its reason, never as a bare
@@ -493,7 +578,7 @@ async function batchWithDeployments(p, chain, list, deploys) {
   let r;
   try { r = await analyzeCalls(p, chain, rest, true); } catch (e) {
     // analyzeCalls throws only when the simulation failed and no local check found anything: say so, stay at Review
-    r = { verdict: 'REVIEW', kind: 'tx', chain, asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `simulation unavailable: ${e?.message || e}` }], calls: rest.map((_, i) => ({ index: i + 1, ref: String(i + 1), label: 'call', verdict: 'REVIEW' })) };
+    r = { verdict: 'REVIEW', kind: 'tx', chain, simulated: false, asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `simulation unavailable: ${e?.message || e}` }], calls: rest.map((_, i) => ({ index: i + 1, ref: String(i + 1), label: 'call', verdict: 'REVIEW' })) };
   }
   const at = (n) => String(keep[Number(n) - 1] + 1);
   const rows = (r.calls || []).map((c) => ({ ...c, index: Number(at(c.index)), ref: String(c.ref).replace(/^\d+/, at) }));
@@ -528,11 +613,19 @@ function withSender(r, s) {
     warnings: [{ severity: 'medium', message: `the site set the sender to ${short(s.claimed)}, which is not an account connected to this site: Guard checked it as your connected account ${short(s.from)}. Your wallet should refuse the other sender` }, ...(r.warnings || [])] };
 }
 
+/**
+ * `simulated: false` on every transaction card without a complete, traced simulation: none ran (node down, unsupported
+ * chain, a batch too large, deployments only, a delegation without a call), the node has no eth_simulateV1 (HyperEVM),
+ * or the core says the asset changes were not fully traced (`traced` is not true). Such a card never says "No assets
+ * leave or enter your wallet" (content.js); it says the asset changes are unknown.
+ */
+const markSimulated = (r) => (r && r.kind === 'tx' && r.traced !== true && r.simulated !== false ? { ...r, simulated: false } : r);
+
 async function analyze(p) {
-  if (p?.kind !== 'tx' && p?.kind !== 'batch') return analyzeRequest(p);
+  if (p?.kind !== 'tx' && p?.kind !== 'batch') return markSimulated(await analyzeRequest(p));
   const s = senderOf(p);
   const q = s.mismatch ? { ...p, from: s.from, ...(p.tx && { tx: { ...p.tx, from: s.from } }) } : p;
-  return withSender(await analyzeRequest(q), s);
+  return withSender(markSimulated(await analyzeRequest(q)), s);
 }
 
 async function analyzeRequest(p) {
@@ -646,11 +739,16 @@ api.runtime.onMessage.addListener((msg, sender, reply) => {
       const held = await takeDecision(msg.request_id, sender);
       if (!held) return { ok: false, error: 'unknown request' };
       if (msg.decision === 'reject') await remember(null, ['blocked']);
-      else if (msg.decision === 'continue' && held.counterparties.length) await rememberRecipients(held.counterparties, held.from);
+      else if (msg.decision === 'continue' && held.counterparties.length) await rememberRecipients(held.counterparties, held.from, held.site || '');
       return { ok: true };
     }
-    if (msg?.type === 'recipients') return { count: (await recipients()).length };
-    if (msg?.type === 'forget-recipients') { await api.storage.local.remove('recipients'); return { count: 0 }; }
+    if (msg?.type === 'recipients') { await addsLog(); return { count: (await recipients()).length }; }
+    if (msg?.type === 'forget-recipients') {
+      // Clear: the memory, the log of when and on which site new addresses were added, and what open cards would remember
+      for (const k of ['recipients', 'recipientAdds']) await api.storage.local.remove(k);
+      await withPending((all) => { for (const k of Object.keys(all)) all[k].counterparties = []; });
+      return { count: 0 };
+    }
     if (msg?.type === 'sanctions') return listStatus();
     if (msg?.type === 'badge') return badge(msg.slug);
     if (msg?.type === 'scan') return scan(msg.text); // also used as a test hook

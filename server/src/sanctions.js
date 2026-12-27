@@ -76,7 +76,7 @@ export const MALICIOUS_PIN = {
   count: 703,
   addresses_sha256: '612ec8fa689708de2b53c830f1bf1e0c302a1a9f9d444215f66063d95a8bcdc2',
   entries_sha256: '5ecee82c7c9c3ee28489edc25899e5cd6d069c3f8791bdbbb353c8d8c3856ab4',
-  sources_sha256: 'bc5f62bc65e7fd104f428cb588c18713f02b8e1bc0409a9096b8ffa9f9a57dc0',
+  sources_sha256: 'f0c35fc38b4e5cc2a0361c1dcafbc4b169fa011911590d3f97edbc25d4905e9d',
 };
 const MAX_BYTES = 8 * 1024 * 1024;
 const ADDR = /^0x[0-9a-f]{40}$/;
@@ -143,7 +143,7 @@ export function parseList(text, file = 'list', { now = Date.now(), required = fa
  * Parses and checks the bundled malicious-address list: { format: "leeway-malicious/v1", list, list_date, count,
  * addresses_sha256, entries_sha256, sources_sha256, sources: [{id, name, published, reports?, url, license, license_text?, …}],
  * addresses: {<source id>: ["0x…"]} }. Every address belongs to exactly one source; count and the three digests are
- * required and must match (sources_sha256 covers each source's name, dates, URL and licence text); `pin`
+ * required and must match (sources_sha256 covers each source's name, description, dates, URL and licence text); `pin`
  * (MALICIOUS_PIN): list_date, count and the three digests must equal it. Each entry carries kind 'malicious', its source's name and date.
  * @returns {{list: object|null, errors: string[]}}
  */
@@ -192,7 +192,7 @@ export function parseMaliciousList(text, file = 'list', { now = Date.now(), pin 
   const entriesSha = createHash('sha256').update(pairs.sort().join('\n')).digest('hex');
   if (d.entries_sha256 != null && d.entries_sha256 !== entriesSha) errors.push('"entries_sha256" does not match the addresses and their sources (the file was edited)');
   const sourcesSha = createHash('sha256').update(core.sourcesCanonical(d.sources)).digest('hex');
-  if (d.sources_sha256 != null && d.sources_sha256 !== sourcesSha) errors.push('"sources_sha256" does not match the sources (a source\'s name, date, URL or licence was edited)');
+  if (d.sources_sha256 != null && d.sources_sha256 !== sourcesSha) errors.push('"sources_sha256" does not match the sources (a source\'s name, description, date, URL or licence was edited)');
   if (pin) for (const k of ['list_date', 'count', 'addresses_sha256', 'entries_sha256', 'sources_sha256']) if (d[k] !== pin[k]) errors.push(`"${k}" is ${JSON.stringify(d[k] ?? null)}, the pinned bundled list has ${JSON.stringify(pin[k])} (the file was edited or replaced: reinstall the package)`);
   if (errors.length) return { list: null, errors: errors.map((e) => `${file}: ${e}`) };
   const counts = {};
