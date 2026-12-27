@@ -118,7 +118,7 @@ globalThis.chrome = {
     set: async (o) => { Object.assign(store, structuredClone(o)); },
     remove: async (k) => { delete store[k]; },
   } },
-  runtime: { onMessage: { addListener: (f) => { onMessage = f; } }, onInstalled: { addListener: () => {} }, onStartup: { addListener: () => {} } },
+  runtime: { id: 'guard-test', getURL: (p = '') => `chrome-extension://guard-test/${p}`, onMessage: { addListener: (f) => { onMessage = f; } }, onInstalled: { addListener: () => {} }, onStartup: { addListener: () => {} } },
   contextMenus: { onClicked: { addListener: () => {} }, removeAll: async () => {}, create: () => {} },
   tabs: { sendMessage: async () => {} },
 };
@@ -148,7 +148,7 @@ check('tx: a sanctioned delegate → Do not sign with the sanctions warning firs
 await send({ type: 'decision', decision: 'continue', counterparties: [METAMASK.slice(0, 6) + '9'.repeat(32) + METAMASK.slice(-4)] });
 r = await tx7702([{ address: METAMASK, chainId: '0x2105', nonce: '0x0' }]);
 check('tx: a delegate that looks like an address you used before → Do not sign (look-alike), even a known implementation', r.verdict === 'DO_NOT_SIGN' && /Look-alike address/.test(r.warnings[0].message), `${r.verdict} · ${r.warnings?.[0]?.message}`);
-await send({ type: 'forget-recipients' });
+await new Promise((res) => onMessage({ type: 'forget-recipients' }, { id: 'guard-test', url: 'chrome-extension://guard-test/popup.html' }, res)); // from the popup (lib/sender.js)
 r = await tx7702([{ address: ZERO, chainId: '0x2105', nonce: '0x3' }]);
 check('tx: address 0 (removing a delegation) → Review carefully, "removes the code delegated to your account"', r.verdict === 'REVIEW' && /removes the code delegated/.test(r.summary || ''), `${r.verdict} · ${r.summary}`);
 r = await analyze({ kind: 'tx', chainId: '0x999', tx: { from: FROM, to: CLEAN, type: '0x4', authorizationList: [{ address: DRAINER, chainId: '0x999', nonce: '0x0' }] } });

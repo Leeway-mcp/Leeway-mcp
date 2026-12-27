@@ -7,10 +7,11 @@ import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, wors
 import { decodeCall, callFacts, assessCall, rejudge, worst, RANK, PERMIT2 } from './lib/calls.js';
 import { innerCalls, labelOn, MAX_INNER } from './lib/wrappers.js';
 import { routerSteps, describeStep, judgeSteps, slippageFindings, resolve, stepParties, stepTokens, isExecute, MAX_STEPS } from './lib/router.js';
-import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirmed, withScreening, isSanctioned } from './lib/screen.js';
+import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirmed, withScreening, isListed, listedKind, listedEntry } from './lib/screen.js';
 import { SLUG_RE, fetchProfile, verifyBadge, NO_PROFILE } from './lib/badge.js';
 import { analyzeDelegation, preimageOf, typedDelegation, analyzePermissions } from './lib/delegation.js';
 import { isSetCodeType } from './lib/eip7702-core.js';
+import { allowedFrom } from './lib/sender.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
 const DEFAULTS = { enabled: true, paused: [], stats: { checked: 0, warned: 0, blocked: 0, failed: 0 }, history: [] };
@@ -69,11 +70,11 @@ async function routerCheck(rs, tx, chain, you, mem) {
   const meta = new Map(tokens.map((t, i) => [t, metas[i]]));
   const code = new Map(probed.map((a, i) => [a, codes[i]]));
   const checks = new Map(others.map((a) => [a, checkRecipient(mem, a)]));
-  const facts = { isContract: (a) => code.get(a) ?? null, check: (a) => checks.get(a) ?? null, sanctioned: isSanctioned, symbol: (t) => meta.get(lc(t))?.symbol ?? null };
+  const facts = { isContract: (a) => code.get(a) ?? null, check: (a) => checks.get(a) ?? null, sanctioned: listedKind, symbol: (t) => meta.get(lc(t))?.symbol ?? null };
   const judged = judgeSteps(rs.steps, facts, env); // per step, plus the rules across steps (fees)
   const steps = rs.steps.map((s, i) => ({ ref: s.ref, depth: s.depth, label: describeStep(s, (t) => meta.get(lc(t)), env), ...judged[i] }));
   // a line in the card for every step that is not "Looks safe" (look-alike and sanctions lines come from their own checks)
-  const warnings = steps.filter((s) => s.verdict !== 'SAFE_TO_SIGN' && !/^(look-alike|names a sanctioned)/.test(s.note || ''))
+  const warnings = steps.filter((s) => s.verdict !== 'SAFE_TO_SIGN' && !/^(look-alike|names a sanctioned|names an address flagged)/.test(s.note || ''))
     .map((s) => ({ severity: s.verdict === 'DO_NOT_SIGN' ? 'high' : 'medium', message: `Step ${s.ref} (${s.label}): ${s.note}` }));
   for (const t of tooMany) warnings.unshift({ severity: 'high', message: `This router call ${t}` });
   return { steps, checks: [...checks.values()].filter(Boolean), warnings, env, meta, tooMany };
@@ -263,7 +264,8 @@ async function analyzeCalls(p, chain, list, batch) {
   r.warnings = [...own.filter((w) => w.severity !== 'info'), ...r.warnings, ...own.filter((w) => w.severity === 'info')];
   calls.forEach((c) => {
     if (!c.inner && (r.steps?.[c.top] ? r.steps[c.top].status === 'reverted' : r.status === 'reverted')) c.verdict = worst(c.verdict, 'WILL_REVERT');
-    if (hits.length && screenCalls([c.tx])?.sanctioned.some((h) => hits.some((x) => x.address === h.address))) { c.verdict = 'DO_NOT_SIGN'; c.note = 'names a sanctioned address'; }
+    const named = hits.length ? (screenCalls([c.tx])?.sanctioned ?? []).filter((h) => hits.some((x) => x.address === h.address)) : [];
+    if (named.length) { c.verdict = 'DO_NOT_SIGN'; c.note = named.some((h) => h.kind !== 'malicious') ? 'names a sanctioned address' : 'names an address flagged as malicious'; }
     else if (c.check?.level === 'lookalike') { c.verdict = 'DO_NOT_SIGN'; c.note = 'look-alike of an address you used before'; }
     else if (c.check?.level === 'suffix') c.verdict = worst(c.verdict, 'REVIEW');
   });
@@ -339,14 +341,22 @@ async function analyzeCalls(p, chain, list, batch) {
   }
   // remembered only once you continue, and never a flagged look-alike or a sanctioned address; an inner call counts
   // only when it runs as you or your Safe (a Multicall3 inner call runs as Multicall3: not a counterparty you used)
-  const keep = [...new Set(calls.filter((c) => (!c.inner || c.inner.runsAs) && c.cp && c.cp.address !== from && c.check?.level !== 'lookalike' && !isSanctioned(c.cp.address)).map((c) => c.cp.address))];
+  const keep = [...new Set(calls.filter((c) => (!c.inner || c.inner.runsAs) && c.cp && c.cp.address !== from && c.check?.level !== 'lookalike' && !isListed(c.cp.address)).map((c) => c.cp.address))];
   return keep.length ? { ...r, counterparties: keep } : r;
 }
 
-/** "Scan with Leeway": the GoPlus result, plus the bundled sanctions list (a listed address is flagged whatever GoPlus says). */
+/**
+ * "Scan with Leeway": the GoPlus result, plus the bundled lists (a listed address is flagged whatever GoPlus says): the
+ * OFAC list with its date, the malicious-address list with its source and date.
+ */
 async function scan(text) {
   const r = await scanAddress(ctx, text);
-  if (r?.address && isSanctioned(r.address)) {
+  const hit = r?.address ? listedEntry(r.address) : null;
+  if (hit?.kind === 'malicious') {
+    const flag = `flagged as malicious (${hit.list}, ${hit.list_date}) on Guard's bundled list`;
+    return { ...r, flagged: true, flags: [flag, ...(r.flags || [])], ...(r.type === 'token' && { risk_score: 100, verdict: 'Flagged as malicious' }) };
+  }
+  if (hit) {
     const st = listStatus();
     const flag = `on the ${st.list} sanctions list (dated ${st.list_date})`;
     return { ...r, flagged: true, flags: [flag, ...(r.flags || [])], ...(r.type === 'token' && { risk_score: 100, verdict: 'Sanctioned contract' }) };
@@ -509,7 +519,7 @@ async function analyzeRequest(p) {
     // screening as the server's Firewall screens typed data: the spenders and recipients found above, and the whole
     // payload (strings with or without 0x at any offset, uint fields, 48 levels deep)
     r = withScreening(r, [...new Map([...screenAddresses(targets.map((t) => t.address)), ...(screenPayload({ domain: typed?.domain, message: typed?.message })?.sanctioned ?? [])].map((h) => [h.address, h])).values()]);
-    const keep = targets.filter((t) => t.role === 'spender' && t.check?.level !== 'lookalike' && !isSanctioned(t.address)).map((t) => t.address);
+    const keep = targets.filter((t) => t.role === 'spender' && t.check?.level !== 'lookalike' && !isListed(t.address)).map((t) => t.address);
     return keep.length ? { ...r, counterparties: keep } : r;
   }
   if (p.kind === 'message') {
@@ -531,6 +541,8 @@ const METHOD = { tx: 'transaction', batch: 'wallet_sendCalls', typed: 'typed sig
 
 api.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
+    // settings and the look-alike memory change only from Guard's own pages, never from a content script (lib/sender.js)
+    if (!allowedFrom(msg, sender, api.runtime)) return { error: 'not allowed from this sender' };
     if (msg?.type === 'state') return state();
     if (msg?.type === 'analyze') {
       let r;

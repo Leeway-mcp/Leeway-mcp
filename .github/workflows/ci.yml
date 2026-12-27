@@ -79,6 +79,8 @@ jobs:
           node extension/test/rt154-permit-spender.test.mjs
           node extension/test/rt154-method-wrapper.test.mjs
           node extension/test/rt154-arm-after-close.test.mjs
+      - name: "Extension bundled lists: OFAC and malicious-address list checks, fail closed, privileged-message sender check (offline)"
+        run: node extension/test/lists.test.mjs
       - name: "Sign or Don't? quiz shows Guard's own verdicts (offline)"
         run: node server/test/sign-or-dont.js
       - name: Site stats summary test (offline)
