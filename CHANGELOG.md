@@ -75,6 +75,11 @@ It limits the blast radius of a bad or hijacked trading agent: it does not prote
 - The signed payload `x402_mcp_pay` hands out is kept in its idempotency record only until its `valid_until` plus 60 s; the same key then answers "authorized, header expired" without it (it was kept for the record's 24 hours)
 - An `x402_mcp_pay` approval refused because the pay-to or price pins changed since it was asked is now settled unused (an `approval_voided` ledger entry, reason `stale pins`): it is never used later, also if the pins return to the values it was asked against, and the same `idempotency_key` then asks the owner again instead of returning the parked request. `leeway-mcp approvals`, the dashboard, the Owner Console and `approval_status` show it as voided (`status` stays `expired`); the ledger export lists the entry; spend radar does not count it as expired unused. Only what the ledger records settles an approval (the terms recorded with the request, the owner's decision); one asked before 1.11, or presented while the pins file could not be read, is refused as before and left as it is. Older versions read a ledger with these entries unchanged (not a spend; the approval reads expired). Tests: `test/paidmcp-void-stale.js`
 
+#### Recipient screening
+
+**Changed**
+- A uint field in typed data or a message given as a `0x` hex string of any length (1 to 64 digits, `0x` or `0X`) is now read like a decimal one: its low 160 bits are checked against the bundled lists. Leeway Guard uses the same core.
+
 ### Unreleased (1.10.0)
 
 Not on npm yet. New settings are off by default, except the x402 pay-to check (`LEEWAY_X402_PAYTO_CHECK`, `approve`), which holds a look-alike or changed pay-to for the owner. With every preview off, the tool list is the one of 1.9.1 (36 tools by default, 32 with the `payments` profile, 26 with `readonly`; the chain lists of the tools add `hyperevm`, `elysium` and `elysium-testnet`). Two changes can break a script or an old approver: every command now rejects an unknown option (exit 2), and team servers refuse version 1 approver signatures. A rotated ledger needs `ledger join` before going back to 1.9.x. The Owner Console needs the matching Mini App and relay.
