@@ -2648,8 +2648,15 @@ switch (cmd) {
     // one command: its usage lines, then what it does, its options, its exit codes and its page (clihelp.js; P4-4)
     if (!helpFor) console.log(START_HERE.join('\n'));
     if (helpFor === 'session' || helpFor === 'sessions') { console.log((await import('./clihelp.js')).helpBlock('session', sessionUsage())); break; }
-    if (helpFor && usageFor(helpFor)) { console.log((await import('./clihelp.js')).helpBlock(helpFor, usageFor(helpFor)) ?? `${usageFor(helpFor)}\ndocs: https://github.com/Leeway-mcp/Leeway-mcp/tree/main/docs`); break; }
-    console.log(['usage: leeway-mcp [command] [options]', '  leeway-mcp                 (no command: the MCP server over stdio)', ...USAGE_LINES.map((a) => `  leeway-mcp ${a}`), 'leeway-mcp <command> --help shows what one command does, its options and its exit codes.', 'exit codes: 0 done · 1 failed or refused · 2 a usage error · some commands add their own (docs/EXIT_CODES.md)'].join('\n'));
+    // a preview command's own usage lines, also while its setting is off (hands-on review 1.11, N3: `console --help`
+    // printed the whole list); the list below then names it in one line
+    { const one = helpFor && (usageFor(helpFor) ?? ({ console: CONSOLE_USAGE, passkey: PASSKEY_USAGE }[helpFor]?.split(' | ').map((a) => `usage: leeway-mcp ${a}`).join('\n') ?? null));
+      if (one) { console.log((await import('./clihelp.js')).helpBlock(helpFor, one) ?? `${one}\ndocs: https://github.com/Leeway-mcp/Leeway-mcp/tree/main/docs`); break; } }
+    console.log(['usage: leeway-mcp [command] [options]', '  leeway-mcp                 (no command: the MCP server over stdio)', ...USAGE_LINES.map((a) => `  leeway-mcp ${a}`),
+      ...(consolePreview() ? [] : ['  leeway-mcp console pair | list | revoke | status | run   (preview, LEEWAY_CONSOLE=preview: the Owner Console; console --help)']),
+      ...(passkeyPreview() ? [] : ['  leeway-mcp passkey add | list | revoke   (preview, LEEWAY_PASSKEY=preview: passkey approvals; passkey --help)']),
+      '  leeway-mcp firewall ...    the same command as proxy (the Leeway Firewall)',
+      'leeway-mcp <command> --help shows what one command does, its options and its exit codes.', 'exit codes: 0 done · 1 failed or refused · 2 a usage error · some commands add their own (docs/EXIT_CODES.md)'].join('\n'));
     console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>. Policy as code: LEEWAY_POLICY_FILE=<leeway.policy.json> (env only, can only restrict). Approval channels (Slack, Discord, email, webhook) and decision links: environment only (docs/APPROVAL_CHANNELS.md)');
     break;
   case 'http':
