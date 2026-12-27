@@ -12,6 +12,7 @@
 //   L6 a rotation, a `ledger join`, a full re-read and a rewritten era file count the same ranges again: no alert;
 //   L8 a range the start warned about that grows while nothing calls the server: the timer sees it and alerts (its new
 //      entries are new);
+//   L9 15 older decisions next to an idle server, each seen before the next: one range (the server's own record ends none);
 //   L7 the real server (stdio, this tree's index.js) with a webhook: an older decision while it runs reaches the webhook
 //      as an owner_alert (event older_version_live) after the next tool call, and the log says it.
 // Offline; every process has its own scratch HOME, USERPROFILE, APPDATA, LOCALAPPDATA and TEMP; throwaway owner keys only.
@@ -291,6 +292,25 @@ let l3 = null;
   const seen = await waitFor(() => alerts.length > n0, 4000);
   const f = alerts.at(-1)?.fresh ?? [];
   check('L8 the older version decides again while nothing calls the server, the same range grows: the timer sees it and alerts (its new entries were not there at start)', !b.childError && seen && alerts.length === n0 + 1 && f.some((r) => r.from === open.from && r.to === b.seqs.at(-1)), { b, f, open });
+  watch.stop();
+}
+
+/* ---------- L9: an older version deciding at agent pace next to an idle server ---------- */
+{
+  // the server's own older_seen_live entries end no range: 15 decisions, each seen and recorded before the next, stay one range
+  P.record({ valueUsd: 0.1, counterparty: LIST, memo: 'own, before L9' });
+  const base = O.evaluateOwnerState().olderRecord ?? null;
+  const n0 = alerts.length, l0 = logs.length, e0 = liveEntries().length;
+  watch = W.startOlderWatch({ log: (l) => logs.push(l), notify: (t, fresh) => { alerts.push({ t, fresh }); return Promise.resolve(['test']); }, baseline: base, gap: 0 });
+  const seqs = [];
+  for (let i = 0; i < 15; i++) {
+    const at = nowIso();
+    seqs.push(appendRaw(H.L, { at, day: at.slice(0, 10), kind: 'policy_denied', usd: 30, counterparty: LIST, reason: 'over the per-transaction limit' }).seq);
+    P.agentBudget(); await tick(); await tick();
+  }
+  watch.check(); await tick();
+  const runs = (O.evaluateOwnerState().olderRecord?.runs ?? []).filter((r) => r.to >= seqs[0]);
+  check('L9 15 older decisions, each seen by the running server before the next: one range, one older_seen_live entry, one alert', runs.length === 1 && runs[0].from === seqs[0] && runs[0].to === seqs.at(-1) && runs[0].n === 15 && liveEntries().length - e0 === 1 && alerts.length === n0 + 1 && logs.length - l0 === 15, { runs, entries: liveEntries().length - e0, alerts: alerts.length - n0, logs: logs.length - l0 });
   watch.stop();
 }
 

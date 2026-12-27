@@ -1673,7 +1673,8 @@ function firstHashOf(L) {
   } catch { return null; }
 }
 // One verified ledger entry, for the marker: the first marked entry (the era), the runs of decision entries without the
-// marker after it or after the recorded era (each {from, to, n, spends, usd, firstAt, lastAt}; a marked entry ends a run),
+// marker after it or after the recorded era (each {from, to, n, spends, usd, firstAt, lastAt}; a marked entry ends a run,
+// except a running server's older_seen_live record),
 // and the owner-state resets. An owner_state_reset without the marker after the era start (an older version's `owner-state
 // reset`, review V1 F7) is no reset here: it ends nothing and clears no run, and counts in a run like a decision entry
 function noteMark(c, e, verified = true) {
@@ -1685,7 +1686,9 @@ function noteMark(c, e, verified = true) {
     if (verified) {
       if (reset) noteReset();
       if (m.first == null) m.first = e.seq;
-      m.open = false;
+      // a running server's own record that it saw a range (older_seen_live) ends no run: an older version deciding at
+      // agent pace next to an idle server stays one range, not one range per decision
+      if (e.kind !== OLDER_LIVE_KIND) m.open = false;
       // a running server saw these ranges appear (olderwatch.js): the first verified entry naming each range's first seq
       if (e.kind === OLDER_LIVE_KIND && Array.isArray(e.runs)) for (const r of e.runs.slice(0, 32)) if (Number.isSafeInteger(r?.from) && !m.live.has(r.from)) { m.live.set(r.from, { seq: e.seq, at: isoOrNull(e.at) }); if (m.live.size > 256) m.live.delete(m.live.keys().next().value); }
     }
