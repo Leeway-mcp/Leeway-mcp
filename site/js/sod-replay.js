@@ -23,6 +23,8 @@ const FLAG = { phishing_activities: '1', stealing_attack: '1', contract_address:
  *   flagged:  addresses GoPlus address_security reports (phishing activities, stealing attack)
  *   logs:     [{ token, from, to, amount }] Transfer logs of the simulation, in order (router.test.mjs simLogs)
  *   approvalLogs: true: every approve(spender, amount) call logs its Approval (eip7702.test.mjs)
+ *   unfunded: senders with no balance: a simulation in which one sends value is refused with -38014 "insufficient
+ *             funds", unless the request overrides that sender's balance (the Guard live demo's empty demo account)
  *   calls:    { '<token>': { '<calldata>': '<uint256 as decimal string>' } } eth_call answers (permit2.test.mjs supply,
  *             balance); a key ending in '*' matches calldata that starts with it
  */
@@ -38,6 +40,12 @@ export function replayFetch(getTape) {
     if (!s.includes('publicnode.com')) return json({});
     const { method, params } = JSON.parse(init.body);
     if (method === 'eth_simulateV1') {
+      // an unfunded sender that sends value: the node refuses the whole simulation, as a live one does (-38014), unless
+      // the request overrides that sender's balance (Guard's tracing-only re-run)
+      const unfunded = new Set((tape.unfunded || []).map(lc));
+      const funded = (a) => params[0].blockStateCalls.some((b) => b.stateOverrides?.[a]?.balance != null || b.stateOverrides?.[lc(a)]?.balance != null);
+      const broke = params[0].blockStateCalls.some((b) => b.calls.some((c) => unfunded.has(lc(c.from)) && BigInt(c.value || 0) > 0n && !funded(c.from)));
+      if (broke) return json({ jsonrpc: '2.0', id: 1, error: { code: -38014, message: 'insufficient funds for gas * price + value' } });
       const logs = (tape.logs || []).map((l, k) => ({ address: l.token, topics: [T_TRANSFER, '0x' + pad(l.from), '0x' + pad(l.to)], data: '0x' + word(l.amount), logIndex: '0x' + k.toString(16) }));
       return ok(params[0].blockStateCalls.map((b, i) => ({
         number: '0x' + (16 + i).toString(16),

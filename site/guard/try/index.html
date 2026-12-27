@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Try Leeway Guard live, with a fake wallet | Leeway</title>
+  <meta name="description" content="Six test requests from a fake wallet with no funds and no keys: a normal transfer, an unlimited approval, a Permit2 permit, a look-alike address, an OFAC-listed address and an x402 payment signature. See what Leeway Guard shows for each." />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#07070b" />
+  <!-- static page: scripts, styles and fonts only from this site; the page itself sends nothing anywhere (connect-src
+       'self' is for the opt-in pageview and the feedback form only). The fake wallet lives in js/guard-demo.js. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <link rel="canonical" href="https://leeway.icu/guard/try/" />
+  <meta property="og:title" content="Try Leeway Guard live, with a fake wallet" />
+  <meta property="og:description" content="A fake wallet sends six test requests. With Leeway Guard installed, its real card opens for each one. No funds, no keys, nothing sent to a chain." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Leeway" />
+  <meta property="og:url" content="https://leeway.icu/guard/try/" />
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/sign-or-dont.css" />
+  <link rel="stylesheet" href="/guard/guard.css" />
+  <link rel="stylesheet" href="/ops.css" />
+</head>
+<body class="legal-body sod-body gp-body">
+  <div class="noise" aria-hidden="true"></div>
+  <a class="gp-skip" href="#cases">Skip to the test requests</a>
+
+  <header class="nav is-scrolled">
+    <div class="container nav__inner">
+      <a href="/" class="logo" aria-label="Leeway home">
+        <svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true">
+          <defs><linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#7a4e12"/></linearGradient></defs>
+          <g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
+        <span>LEEWAY</span>
+      </a>
+      <div class="nav__cta">
+        <a href="/guard/" class="legal-back">Leeway Guard</a>
+        <a href="/sign-or-dont.html" class="legal-back">Sign or Don't?</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="gp container" id="main">
+    <section class="gp-hero gp-hero--solo" aria-labelledby="title">
+      <div>
+        <p class="label">[ Leeway Guard · live demo ]</p>
+        <h1 id="title">Try Guard on a <span class="sod-gold">fake wallet</span></h1>
+        <p class="gp-lede">This page is its own wallet: the Leeway demo wallet, with no funds and no keys. Each button below sends it one test request. With Leeway Guard installed, Guard's real card opens over the page before the wallet answers, exactly as it does on a dApp. Without it, the page runs Guard's own code and shows the card here.</p>
+      </div>
+    </section>
+
+    <section class="gp-status" id="status" data-state="checking" role="status" aria-live="polite">
+      <i class="gp-status__dot" aria-hidden="true"></i>
+      <b id="statusTitle">Looking for Leeway Guard…</b>
+      <span id="statusText">One moment: the page asks whether the extension is installed in this browser. Only leeway.icu can ask; Guard answers no other site.</span>
+      <div class="gp-install" id="install" hidden>
+        <a href="https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon" target="_blank" rel="noopener" class="btn btn--gold btn--sm">Add to Chrome <i aria-hidden="true">↗</i></a>
+        <a href="https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/" target="_blank" rel="noopener" class="btn btn--ghost btn--sm">Add to Firefox <i aria-hidden="true">↗</i></a>
+        <p id="edgeNote">Microsoft Edge installs it from the Chrome Web Store (allow extensions from other stores when Edge asks). An Edge Add-ons listing is not live yet. Free, open source, no account.</p>
+      </div>
+    </section>
+
+    <section class="gp-wallet" aria-label="The demo wallet">
+      <b>Leeway demo wallet (no funds)</b>
+      <span>Account <code id="demoAccount">0x5eed0c4a7e9b1d3f6a2c8e0b4d7f9a1c3e5b0d42</code></span>
+      <span>Network: Base</span>
+      <span>No key exists for this account: the wallet answers with made-up hashes and signatures, and sends nothing.</span>
+    </section>
+
+    <section class="gp-cases" id="cases" aria-label="Test requests">
+      <noscript><p class="gp-note">This demo needs JavaScript: the fake wallet and Guard's own code run in your browser.</p></noscript>
+    </section>
+
+    <section class="gp-sec" aria-labelledby="howTitle">
+      <h2 id="howTitle">What runs on this page</h2>
+      <div class="gp-grid">
+        <div class="gp-feat">
+          <h3>A fake wallet, announced the standard way</h3>
+          <p>The demo wallet is an EIP-1193 provider that the page announces with EIP-6963, the way browser wallets announce themselves. Guard checks announced wallets on every site, so it checks this one too. The page never touches <code>window.ethereum</code>: a wallet you have installed is never asked anything.</p>
+        </div>
+        <div class="gp-feat">
+          <h3>Nothing leaves the page</h3>
+          <p>The test requests stay between this page, its fake wallet and Guard; the page sends them nowhere. Its Content-Security-Policy allows connections to this site only (the opt-in page count and the feedback form). Guard's own checks run as on any dApp: it simulates transactions with a public RPC node and reads token and address facts, then shows its card. No Leeway server sees the requests.</p>
+        </div>
+        <div class="gp-feat">
+          <h3>Two answers, both harmless</h3>
+          <p><b>Reject</b> returns error 4001 to the page, the answer a dApp gets, and the wallet never sees the request. <b>Continue</b> hands the request to the demo wallet unchanged; it answers with random bytes. Nothing is signed with a real key and nothing reaches a chain.</p>
+        </div>
+        <div class="gp-feat">
+          <h3>Guard's memory stays on your device</h3>
+          <p>When you continue the transfer, Guard remembers the demo recipient as an address you used, in the extension's local storage only. That is what the look-alike check compares with. <em>Remembered addresses · Clear</em> in Guard's popup removes it.</p>
+        </div>
+        <div class="gp-feat">
+          <h3>Without the extension</h3>
+          <p>The page loads Guard's own code, copied from the extension into <a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/site/js/guard" target="_blank" rel="noopener"><code>site/js/guard/</code></a>, and runs each request with recorded network answers. A test checks that every case gives the verdict shown above, through the extension's code.</p>
+        </div>
+        <div class="gp-feat">
+          <h3>Only this site can ask</h3>
+          <p>"Is Guard installed?" is one event that Guard answers on leeway.icu only, with its version and whether it is on. Other sites get no answer.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="gp-band" aria-labelledby="ctaTitle">
+      <div>
+        <h2 id="ctaTitle">Get this check before every signature</h2>
+        <p>Leeway Guard reads each transaction and signature request a site sends your browser wallet, before the wallet opens. Free, open source, no account, no telemetry. <a href="/guard/">What it does, and what it does not</a>.</p>
+      </div>
+      <div class="gp-cta">
+        <a href="https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon" target="_blank" rel="noopener" class="btn btn--gold">Add to Chrome <i aria-hidden="true">↗</i></a>
+        <a href="https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/" target="_blank" rel="noopener" class="btn btn--ghost">Add to Firefox <i aria-hidden="true">↗</i></a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="legal-foot container"><span>Leeway ©2026 · Not financial advice. Guard's verdict is a second opinion, not a guarantee.</span><a href="/">Home</a><a href="/guard/">Leeway Guard</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/blob/main/site/js/guard-demo.js" target="_blank" rel="noopener">Page source</a><a href="/privacy.html">Privacy policy</a><a href="/feedback.html" data-feedback>Feedback</a><a href="/privacy.html#cookies" data-consent-open>Cookie settings</a></footer>
+  <script type="module" src="/js/guard-demo.js"></script>
+  <script type="module" src="/js/consent.js"></script>
+  <script type="module" src="/js/analytics.js"></script>
+  <script type="module" src="/js/feedback.js"></script>
+</body>
+</html>

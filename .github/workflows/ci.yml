@@ -81,6 +81,8 @@ jobs:
           node extension/test/rt154-arm-after-close.test.mjs
       - name: "Sign or Don't? quiz shows Guard's own verdicts (offline)"
         run: node server/test/sign-or-dont.js
+      - name: "Guard live demo page: cases, fake wallet, claims (offline)"
+        run: node server/test/guard-demo.js
       - name: Site stats summary test (offline)
         run: node --test deploy/leeway-web/test/stats-summary.test.mjs
       - name: "Radar bot price claims test (offline)"
