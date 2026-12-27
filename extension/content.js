@@ -87,7 +87,8 @@
       return answer(id, 'continue');
     }
     const decision = await ui.show(result);
-    api.runtime.sendMessage({ type: 'decision', decision, verdict: result.verdict, counterparties: result.counterparties }).catch(() => {});
+    // only the id the background gave this request: it keeps what the request named and acts on that alone
+    if (result.request_id) api.runtime.sendMessage({ type: 'decision', decision, request_id: result.request_id }).catch(() => {});
     answer(id, decision);
   }
 
@@ -273,7 +274,8 @@
     }
     if (r.message) rows.push(h('div', { class: 'row msg' }, h('pre', null, r.message)));
     for (const d of r.details || []) rows.push(h('div', { class: 'row det' }, h('code', null, d)));
-    if (!rows.length && r.kind === 'tx' && r.verdict !== 'ERROR') rows.push(h('div', { class: 'row det' }, h('span', null, 'No assets leave or enter your wallet')));
+    // "no assets move" only when a simulation ran and showed none (never on a card Guard could only screen)
+    if (!rows.length && r.kind === 'tx' && r.verdict !== 'ERROR' && r.simulated !== false) rows.push(h('div', { class: 'row det' }, h('span', null, 'No assets leave or enter your wallet')));
     return rows.length ? h('div', { class: 'rows' }, rows) : null;
   }
 

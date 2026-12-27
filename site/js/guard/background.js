@@ -8,13 +8,17 @@ import { counterparty, checkRecipient, recordRecipient, withRecipientCheck, wors
 import { decodeCall, callFacts, assessCall, rejudge, worst, RANK, PERMIT2 } from './lib/calls.js';
 import { innerCalls, labelOn, MAX_INNER } from './lib/wrappers.js';
 import { routerSteps, describeStep, judgeSteps, slippageFindings, resolve, stepParties, stepTokens, isExecute, MAX_STEPS } from './lib/router.js';
-import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirmed, withScreening, isSanctioned } from './lib/screen.js';
+import { listStatus, screenCalls, screenPayload, screenAddresses, revokesConfirmed, withScreening, isListed, listedKind, listedEntry, sourceLabel } from './lib/screen.js';
 import { SLUG_RE, fetchProfile, verifyBadge, NO_PROFILE } from './lib/badge.js';
 import { analyzeDelegation, preimageOf, typedDelegation, analyzePermissions } from './lib/delegation.js';
 import { isSetCodeType } from './lib/eip7702-core.js';
 import { checkAddress } from './lib/address-check.js';
+import { allowedFrom, fromExtensionPage } from './lib/sender.js';
 
 const api = globalThis.browser ?? globalThis.chrome;
+// storage.local holds the settings and the look-alike memory: only Guard's own pages and this worker may use it (content
+// scripts never do; they ask this worker). Where the browser cannot restrict it, the messages below are the only way in.
+try { api.storage?.local?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch?.(() => {}); } catch { /* not supported here */ }
 const DEFAULTS = { enabled: true, paused: [], stats: { checked: 0, warned: 0, blocked: 0, failed: 0 }, history: [] };
 
 async function state() { return { ...DEFAULTS, ...(await api.storage.local.get(Object.keys(DEFAULTS))) }; }
@@ -29,10 +33,73 @@ async function remember(entry, bump) {
 // Counterparties you actually used, for the look-alike check. Kept in storage.local on this
 // device only: never sent anywhere, and not handed to content scripts.
 async function recipients() { return (await api.storage.local.get('recipients')).recipients || []; }
-async function rememberRecipients(addresses) {
+/**
+ * Remembers the counterparties of a request you continued: never a listed address, never your own account, and at most
+ * NEW_PER_HOUR addresses that were not remembered yet per hour (a page cannot push the 200 remembered addresses out by
+ * sending many requests; addresses already remembered are refreshed freely).
+ */
+async function rememberRecipients(addresses, self = null, now = Date.now()) {
   let list = await recipients();
-  for (const a of addresses) list = recordRecipient(list, a);
-  await api.storage.local.set({ recipients: list });
+  const got = await api.storage.local.get('recipientAdds');
+  const adds = (got.recipientAdds || []).filter((t) => Number.isFinite(t) && now - t < HOUR_MS && t <= now);
+  for (const a of addresses) {
+    const x = lc(a);
+    if (!/^0x[0-9a-f]{40}$/.test(x) || x === ZERO_ADDR || x === lc(self) || isListed(x)) continue;
+    const known = list.some((e) => e.address === x);
+    if (!known && adds.length >= NEW_PER_HOUR) continue;
+    if (!known) adds.push(now);
+    list = recordRecipient(list, x, now);
+  }
+  await api.storage.local.set({ recipients: list, recipientAdds: adds });
+}
+const HOUR_MS = 60 * 60_000, NEW_PER_HOUR = 40;
+
+// What a card's decision may act on, kept here when the card is built: the counterparties this worker computed for the
+// request, keyed by a random id the card gets back with its result. The card's "decision" message carries only that id
+// and the choice, so a content script cannot name addresses to remember; an unknown, expired, replayed or other-tab id
+// is ignored. In storage.session when the browser has it (it outlives the worker's idle stop, and content scripts cannot
+// read it), else in memory. At most PENDING_MAX open requests, each for PENDING_MS.
+const PENDING_MAX = 50, PENDING_MS = 10 * 60_000;
+let pendingMem = {}, pendingLock = Promise.resolve();
+const session = api.storage?.session ?? null;
+function withPending(fn) {
+  const run = pendingLock.then(async () => {
+    const all = session ? ((await session.get('pending')).pending || {}) : pendingMem;
+    const out = fn(all, Date.now());
+    if (session) await session.set({ pending: all }); else pendingMem = all;
+    return out;
+  });
+  pendingLock = run.catch(() => {});
+  return run;
+}
+const newId = () => [...globalThis.crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const tabOf = (sender) => (Number.isInteger(sender?.tab?.id) ? sender.tab.id : null);
+async function holdForDecision(r, sender, payload) {
+  const id = newId();
+  await withPending((all, now) => {
+    for (const [k, v] of Object.entries(all)) if (!(now - v.at < PENDING_MS)) delete all[k];
+    const keys = Object.keys(all).sort((a, b) => all[a].at - all[b].at);
+    while (keys.length >= PENDING_MAX) delete all[keys.shift()];
+    all[id] = { at: now, tab: tabOf(sender), from: lc(r.sender || payload?.from || payload?.tx?.from || ''), counterparties: Array.isArray(r.counterparties) ? r.counterparties.slice(0, 25) : [] };
+  });
+  return id;
+}
+async function takeDecision(id, sender) {
+  if (typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id)) return null;
+  return withPending((all, now) => {
+    const e = all[id];
+    if (!e) return null;
+    delete all[id]; // once: a replay finds nothing
+    return now - e.at < PENDING_MS && e.tab === tabOf(sender) ? e : null;
+  });
+}
+
+/** What a content script may see of the state: on or off, and whether its own site is paused (not the history or other sites). */
+function stateFor(s, sender) {
+  if (fromExtensionPage(sender, api.runtime)) return s;
+  let host = '';
+  try { host = new URL(String(sender?.url ?? '')).host; } catch { host = ''; }
+  return { enabled: s.enabled, paused: host && (s.paused || []).includes(host) ? [host] : [] };
 }
 
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -42,6 +109,7 @@ const INCOMPLETE = 'Could not decode all inner calls · review carefully';
 const UNCONFIRMED = 'could not confirm your allowance changes';
 const INCOMPLETE_STEPS = 'Could not decode all steps · review carefully';
 const ZERO_ADDR = '0x' + '0'.repeat(40);
+const MAX_BATCH = 25; // calls checked one by one in a wallet_sendCalls batch; a larger batch is still screened in full
 // Addresses and tokens a router call may name that Guard reads one by one (code, symbol and decimals): one per step of
 // the plan bound. More than that is never a swap a site builds for you, and nothing is skipped quietly: the call is
 // "Do not sign" with the reason (TOO_MANY), and the code of every party up to the bound is still read.
@@ -71,11 +139,11 @@ async function routerCheck(rs, tx, chain, you, mem) {
   const meta = new Map(tokens.map((t, i) => [t, metas[i]]));
   const code = new Map(probed.map((a, i) => [a, codes[i]]));
   const checks = new Map(others.map((a) => [a, checkRecipient(mem, a)]));
-  const facts = { isContract: (a) => code.get(a) ?? null, check: (a) => checks.get(a) ?? null, sanctioned: isSanctioned, symbol: (t) => meta.get(lc(t))?.symbol ?? null };
+  const facts = { isContract: (a) => code.get(a) ?? null, check: (a) => checks.get(a) ?? null, sanctioned: listedKind, symbol: (t) => meta.get(lc(t))?.symbol ?? null };
   const judged = judgeSteps(rs.steps, facts, env); // per step, plus the rules across steps (fees)
   const steps = rs.steps.map((s, i) => ({ ref: s.ref, depth: s.depth, label: describeStep(s, (t) => meta.get(lc(t)), env), ...judged[i] }));
   // a line in the card for every step that is not "Looks safe" (look-alike and sanctions lines come from their own checks)
-  const warnings = steps.filter((s) => s.verdict !== 'SAFE_TO_SIGN' && !/^(look-alike|names a sanctioned)/.test(s.note || ''))
+  const warnings = steps.filter((s) => s.verdict !== 'SAFE_TO_SIGN' && !/^(look-alike|names a sanctioned|names an address flagged)/.test(s.note || ''))
     .map((s) => ({ severity: s.verdict === 'DO_NOT_SIGN' ? 'high' : 'medium', message: `Step ${s.ref} (${s.label}): ${s.note}` }));
   for (const t of tooMany) warnings.unshift({ severity: 'high', message: `This router call ${t}` });
   return { steps, checks: [...checks.values()].filter(Boolean), warnings, env, meta, tooMany };
@@ -265,7 +333,8 @@ async function analyzeCalls(p, chain, list, batch) {
   r.warnings = [...own.filter((w) => w.severity !== 'info'), ...r.warnings, ...own.filter((w) => w.severity === 'info')];
   calls.forEach((c) => {
     if (!c.inner && (r.steps?.[c.top] ? r.steps[c.top].status === 'reverted' : r.status === 'reverted')) c.verdict = worst(c.verdict, 'WILL_REVERT');
-    if (hits.length && screenCalls([c.tx])?.sanctioned.some((h) => hits.some((x) => x.address === h.address))) { c.verdict = 'DO_NOT_SIGN'; c.note = 'names a sanctioned address'; }
+    const named = hits.length ? (screenCalls([c.tx])?.sanctioned ?? []).filter((h) => hits.some((x) => x.address === h.address)) : [];
+    if (named.length) { c.verdict = 'DO_NOT_SIGN'; c.note = named.some((h) => h.kind !== 'malicious') ? 'names a sanctioned address' : 'names an address flagged as malicious'; }
     else if (c.check?.level === 'lookalike') { c.verdict = 'DO_NOT_SIGN'; c.note = 'look-alike of an address you used before'; }
     else if (c.check?.level === 'suffix') c.verdict = worst(c.verdict, 'REVIEW');
   });
@@ -313,7 +382,7 @@ async function analyzeCalls(p, chain, list, batch) {
   }
   for (const c of calls) r = withRecipientCheck(r, c.check);
   for (const c of routed) for (const k of c.stepChecks) r = withRecipientCheck(r, k);
-  r = withScreening(r, hits);
+  r = withScreening(r, hits, listStatus(), from);
   r.warnings = r.warnings.filter((w, i, all) => all.findIndex((x) => x.message === w.message) === i);
   const row = (c) => ({ index: c.top + 1, ref: c.ref, label: c.label, verdict: c.verdict, note: c.note, ...(c.inner && { inner: true, depth: c.inner.depth }) });
   // a router call's steps follow its own row ("Step 2: …"; "Step 1.3: …" inside a batch or a wrapper)
@@ -341,15 +410,26 @@ async function analyzeCalls(p, chain, list, batch) {
   }
   // remembered only once you continue, and never a flagged look-alike or a sanctioned address; an inner call counts
   // only when it runs as you or your Safe (a Multicall3 inner call runs as Multicall3: not a counterparty you used)
-  const keep = [...new Set(calls.filter((c) => (!c.inner || c.inner.runsAs) && c.cp && c.cp.address !== from && c.check?.level !== 'lookalike' && !isSanctioned(c.cp.address)).map((c) => c.cp.address))];
+  const keep = [...new Set(calls.filter((c) => (!c.inner || c.inner.runsAs) && c.cp && c.cp.address !== from && c.check?.level !== 'lookalike' && !isListed(c.cp.address)).map((c) => c.cp.address))];
   return keep.length ? { ...r, counterparties: keep } : r;
 }
 
-/** "Scan with Leeway": the GoPlus result, plus the bundled sanctions list (a listed address is flagged whatever GoPlus says). */
+/**
+ * "Scan with Leeway": the GoPlus result, plus the bundled lists (a listed address is flagged whatever GoPlus says): the
+ * OFAC list with its date, the malicious-address list with its source and date.
+ */
 async function scan(text) {
-  const r = await scanAddress(ctx, text);
-  if (r?.address && isSanctioned(r.address)) {
-    const st = listStatus();
+  const r0 = await scanAddress(ctx, text);
+  // a bundled list that failed its load check is named on every scan (the address was not screened against it)
+  const st = listStatus();
+  const broken = (st.lists || []).filter((l) => l.ok === false).map((l) => `not screened against Guard's ${l.kind === 'malicious' ? 'malicious-address list' : `${l.list} sanctions list`}: it failed its integrity check (reinstall Leeway Guard)`);
+  const r = broken.length && r0?.address ? { ...r0, flags: [...(r0.flags || []), ...broken] } : r0;
+  const hit = r?.address ? listedEntry(r.address) : null;
+  if (hit?.kind === 'malicious') {
+    const flag = `flagged as malicious (${sourceLabel(hit)}) on Guard's bundled list`;
+    return { ...r, flagged: true, flags: [flag, ...(r.flags || [])], ...(r.type === 'token' && { risk_score: 100, verdict: 'Flagged as malicious' }) };
+  }
+  if (hit) {
     const flag = `on the ${st.list} sanctions list (dated ${st.list_date})`;
     return { ...r, flagged: true, flags: [flag, ...(r.flags || [])], ...(r.type === 'token' && { risk_score: 100, verdict: 'Sanctioned contract' }) };
   }
@@ -381,7 +461,7 @@ async function delegationResult(chain, args) {
   const mem = await recipients();
   const delegates = (r.delegation?.delegates || []).filter((a) => /^0x[0-9a-f]{40}$/.test(a));
   r = withRecipientCheck(r, worstCheck(delegates.map((a) => checkRecipient(mem, a))));
-  return withScreening(r, screenAddresses(delegates));
+  return withScreening(r, screenAddresses(delegates), listStatus(), args.from);
 }
 
 /**
@@ -400,7 +480,7 @@ async function legacyTypedData(p, list, chain) {
   const addrs = [...new Set(fields.map((f) => lc(f.value)).filter((a) => /^0x[0-9a-f]{40}$/.test(a) && a !== lc(p.from) && a !== ZERO_ADDR))];
   const mem = await recipients();
   r = withRecipientCheck(r, worstCheck(addrs.map((a) => checkRecipient(mem, a))));
-  return withScreening(r, screenPayload(list)?.sanctioned ?? []);
+  return withScreening(r, screenPayload(list)?.sanctioned ?? [], listStatus(), p.from);
 }
 
 /**
@@ -476,19 +556,28 @@ async function analyzeRequest(p) {
   }
   if (p.kind === 'permissions') {
     const r = analyzePermissions({ request: p.request, chain });
-    return withScreening(r, screenPayload(p.request)?.sanctioned ?? []);
+    return withScreening(r, screenPayload(p.request)?.sanctioned ?? [], listStatus(), p.from);
   }
   if (p.kind === 'tx' || p.kind === 'batch') {
-    if (!chain) return { verdict: 'UNSUPPORTED', chainId: p.chainId };
-    const list = p.kind === 'tx' ? [{ ...(p.tx || {}), from: p.tx?.from || p.from }] : (Array.isArray(p.calls) ? p.calls.map((c) => ({ ...c, from: p.from })) : []);
-    if (!list.length) return { verdict: 'REVIEW', kind: 'tx', chain, method: 'wallet_sendCalls · empty batch', asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: 'the batch contains no calls' }] };
-    if (list.length > 25) return { verdict: 'REVIEW', kind: 'tx', chain, method: `wallet_sendCalls · ${list.length} calls`, asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `the batch has ${list.length} calls, too many to check one by one: read each call in your wallet` }] };
+    const list = p.kind === 'tx' ? [{ ...(p.tx || {}), from: p.tx?.from || p.from }] : (Array.isArray(p.calls) ? p.calls.map((c) => ({ ...(c && typeof c === 'object' ? c : {}), from: p.from })) : []);
+    const self = lc(list[0]?.from || p.from);
+    // screening is local and needs no chain: it runs before every early return below, so a listed address is a Do not
+    // sign card on a chain Guard cannot simulate and in a batch of any size (every call's target and calldata)
+    const localHits = () => screenCalls(list)?.sanctioned ?? [];
+    if (!chain) {
+      const hits = localHits(), st = listStatus();
+      if (!hits.length && !st.broken) return { verdict: 'UNSUPPORTED', chainId: p.chainId };
+      const id = parseInt(p.chainId, 16) || String(p.chainId ?? '?').slice(0, 20);
+      return withScreening({ verdict: 'REVIEW', kind: 'tx', chain: null, method: `${p.kind === 'batch' ? `wallet_sendCalls · ${plural(list.length, 'call')}` : 'transaction'} on chain ${id}`, simulated: false, asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `Guard does not support chain ${id}: it could not simulate this request, only screen it against its bundled lists` }] }, hits, st, self);
+    }
+    if (!list.length) return withScreening({ verdict: 'REVIEW', kind: 'tx', chain, method: 'wallet_sendCalls · empty batch', asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: 'the batch contains no calls' }] }, [], listStatus(), self);
+    if (list.length > MAX_BATCH) return withScreening({ verdict: 'REVIEW', kind: 'tx', chain, method: `wallet_sendCalls · ${list.length} calls`, simulated: false, asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: `the batch has ${list.length} calls, unusually many: Guard screened every call against its bundled lists, but checks at most ${MAX_BATCH} calls one by one. Read each call in your wallet` }] }, localHits(), listStatus(), self);
     const deploys = list.map((tx, i) => (tx?.to ? -1 : i)).filter((i) => i >= 0);
     // a contract deployment (no `to`): its code is not read, but its init code is screened. Inside a batch every other
     // call is still checked on its own (a deployment never hides them)
     const initHits = deploys.flatMap((i) => screenPayload(String(list[i]?.data || list[i]?.input || ''))?.sanctioned ?? []);
-    if (deploys.length === list.length) return withScreening({ verdict: 'REVIEW', kind: 'tx', chain, method: list.length > 1 ? `wallet_sendCalls · ${plural(list.length, 'contract deployment')}` : 'contract deployment', asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: list.length > 1 ? 'every call in this batch deploys a new contract' : 'this transaction deploys a new contract' }] }, initHits);
-    if (deploys.length) return withScreening(await batchWithDeployments(p, chain, list, deploys), initHits);
+    if (deploys.length === list.length) return withScreening({ verdict: 'REVIEW', kind: 'tx', chain, method: list.length > 1 ? `wallet_sendCalls · ${plural(list.length, 'contract deployment')}` : 'contract deployment', simulated: false, asset_changes: [], approvals: [], warnings: [{ severity: 'medium', message: list.length > 1 ? 'every call in this batch deploys a new contract' : 'this transaction deploys a new contract' }] }, initHits, listStatus(), self);
+    if (deploys.length) return withScreening(await batchWithDeployments(p, chain, list, deploys), initHits, listStatus(), self);
     return analyzeCalls(p, chain, list, p.kind === 'batch');
   }
   if (p.kind === 'typed') {
@@ -510,8 +599,8 @@ async function analyzeRequest(p) {
     r = withRecipientCheck(r, worstCheck(targets.map((t) => t.check)));
     // screening as the server's Firewall screens typed data: the spenders and recipients found above, and the whole
     // payload (strings with or without 0x at any offset, uint fields, 48 levels deep)
-    r = withScreening(r, [...new Map([...screenAddresses(targets.map((t) => t.address)), ...(screenPayload({ domain: typed?.domain, message: typed?.message })?.sanctioned ?? [])].map((h) => [h.address, h])).values()]);
-    const keep = targets.filter((t) => t.role === 'spender' && t.check?.level !== 'lookalike' && !isSanctioned(t.address)).map((t) => t.address);
+    r = withScreening(r, [...new Map([...screenAddresses(targets.map((t) => t.address)), ...(screenPayload({ domain: typed?.domain, message: typed?.message })?.sanctioned ?? [])].map((h) => [h.address, h])).values()], listStatus(), p.from);
+    const keep = targets.filter((t) => t.role === 'spender' && t.check?.level !== 'lookalike' && !isListed(t.address)).map((t) => t.address);
     return keep.length ? { ...r, counterparties: keep } : r;
   }
   if (p.kind === 'message') {
@@ -524,38 +613,41 @@ async function analyzeRequest(p) {
     }
     const r = { ...analyzeMessage({ method: p.method, message: p.message, from: p.from, origin: p.origin }), chain };
     // a message naming a listed address, as text at any offset or as raw hex: screened like the Firewall screens personal_sign
-    return withScreening(r, screenPayload([p.message, r.message])?.sanctioned ?? []);
+    // an address split by spaces or line breaks in the text is screened too (the text with its whitespace removed): an
+    // exact 40-hex match across words is the address itself
+    const texts = [p.message, r.message].filter((t) => typeof t === 'string' && t.length <= 65_536);
+    return withScreening(r, screenPayload([p.message, r.message, ...texts.map((t) => t.replace(/\s+/g, ''))])?.sanctioned ?? [], listStatus(), p.from);
   }
   throw new Error('unknown request');
-}
-
-/** A message from one of Guard's own pages (the popup, the welcome page), not from a content script in a web page. */
-function fromGuardPage(sender) {
-  const base = api.runtime.getURL('');
-  return Boolean(base && typeof sender?.url === 'string' && sender.url.startsWith(base));
 }
 
 const METHOD = { tx: 'transaction', batch: 'wallet_sendCalls', typed: 'typed signature', message: 'message signature', authorization: 'EIP-7702 authorization', permissions: 'permission request' };
 
 api.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
-    if (msg?.type === 'state') return state();
+    // settings and the look-alike memory change only from Guard's own pages, never from a content script (lib/sender.js)
+    if (!allowedFrom(msg, sender, api.runtime)) return { error: 'not allowed from this sender' };
+    if (msg?.type === 'state') return stateFor(await state(), sender);
     if (msg?.type === 'analyze') {
       let r;
       try { r = await analyze(msg.payload); } catch (e) {
         // "Could not check" (network error, rate limit, timeout): kept in the history, counted apart from checks
         r = { verdict: 'ERROR', kind: msg.payload?.kind, error: e?.message || String(e), method: METHOD[msg.payload?.kind] };
         await remember({ at: Date.now(), site: msg.payload?.origin, verdict: 'ERROR', method: r.method }, ['failed']);
-        return r;
+        return { ...r, request_id: await holdForDecision(r, sender, msg.payload) };
       }
       if (r.verdict !== 'UNSUPPORTED') {
         await remember({ at: Date.now(), site: msg.payload.origin, verdict: r.verdict, method: r.method }, ['checked', ...(['REVIEW', 'DO_NOT_SIGN', 'WILL_REVERT'].includes(r.verdict) ? ['warned'] : [])]);
+        return { ...r, request_id: await holdForDecision(r, sender, msg.payload) };
       }
       return r;
     }
     if (msg?.type === 'decision') {
+      // only for a request this worker checked, once, from the tab it came from; the addresses are the worker's own
+      const held = await takeDecision(msg.request_id, sender);
+      if (!held) return { ok: false, error: 'unknown request' };
       if (msg.decision === 'reject') await remember(null, ['blocked']);
-      else if (msg.decision === 'continue' && Array.isArray(msg.counterparties)) await rememberRecipients(msg.counterparties.slice(0, 20));
+      else if (msg.decision === 'continue' && held.counterparties.length) await rememberRecipients(held.counterparties, held.from);
       return { ok: true };
     }
     if (msg?.type === 'recipients') return { count: (await recipients()).length };
@@ -563,9 +655,9 @@ api.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg?.type === 'sanctions') return listStatus();
     if (msg?.type === 'badge') return badge(msg.slug);
     if (msg?.type === 'scan') return scan(msg.text); // also used as a test hook
-    // the popup's "Check an address" box: only Guard's own pages may ask (the answer says whether an address imitates one
-    // you used, and the remembered addresses are never handed to content scripts); the network is used only from here
-    if (msg?.type === 'check') return fromGuardPage(sender) ? checkAddress(ctx, String(msg.text ?? '').slice(0, 4096), { memory: await recipients() }) : { error: 'not allowed from a web page' };
+    // the popup's "Check an address" box: privileged (lib/sender.js), so only Guard's own pages get here (the answer says
+    // whether an address imitates one you used); the network is used only from here
+    if (msg?.type === 'check') return checkAddress(ctx, String(msg.text ?? '').slice(0, 4096), { memory: await recipients() });
     if (msg?.type === 'set') { await api.storage.local.set(msg.values); return state(); }
     return { error: 'unknown message' };
   })().then(reply, (e) => reply({ error: e?.message || String(e) }));
