@@ -1769,9 +1769,9 @@ const liveSeenText = (view) => {
 /**
  * The warning a running server raises when ranges of decision entries without the ledger marker appear while it runs
  * (olderwatch.js): the start warning for `view` (olderAckView), then the ranges new since this server started or last
- * looked (`fresh`).
+ * looked (`fresh`); `again`: the ranges with new entries since this server's last alert, sent again for new spends.
  */
-export const olderLiveWarning = (view, fresh) => `${unmarkedRunsWarning(view)}. Seen while this server was running: ${runListText(fresh)}. This server keeps enforcing every limit; an older Leeway version (or something writing the ledger by hand) is deciding on this state folder now`;
+export const olderLiveWarning = (view, fresh, { again = false } = {}) => `${unmarkedRunsWarning(view)}. Seen while this server was running${again ? ', since its last alert' : ''}: ${runListText(fresh)}. This server keeps enforcing every limit; an older Leeway version (or something writing the ledger by hand) is deciding on this state folder now`;
 const sameRecs = (a, b) => canonical((a ?? []).map((r) => ({ head: r?.head ?? null, at: r?.at ?? null }))) === canonical((b ?? []).map((r) => ({ head: r?.head ?? null, at: r?.at ?? null })));
 const sameRuns = (a, b) => canonical((a ?? []).map((r) => ({ from: r?.from ?? null, to: r?.to ?? null, n: r?.n ?? null }))) === canonical((b ?? []).map((r) => ({ from: r?.from ?? null, to: r?.to ?? null, n: r?.n ?? null })));
 /**

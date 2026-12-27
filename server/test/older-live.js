@@ -15,6 +15,8 @@
 //   L9 15 older decisions next to an idle server, each seen before the next: one range (the server's own record ends none);
 //   L10 the wall clock steps back 1 hour or 30 days: an older decision still alerts at once, no TimeoutOverflowWarning;
 //       a step forward of 25 hours does not end the incident (the gap and the incident run on the monotonic clock);
+//   L11 a $0 decision of an older version, then spends in the same incident: sent again once the re-send interval passed
+//       (servers: an hour), not for decisions without a spend;
 //   L7 the real server (stdio, this tree's index.js) with a webhook: an older decision while it runs reaches the webhook
 //      as an owner_alert (event older_version_live) after the next tool call, and the log says it.
 // Offline; every process has its own scratch HOME, USERPROFILE, APPDATA, LOCALAPPDATA and TEMP; throwaway owner keys only.
@@ -351,6 +353,33 @@ let l3 = null;
   watch.stop();
 }
 
+/* ---------- L11: a $0 decision first, then spends in the same incident ---------- */
+{
+  // servers re-send at most once an hour; this watch uses a short interval (RESEND)
+  const RESEND = 6000;
+  P.record({ valueUsd: 0.1, counterparty: LIST, memo: 'own, before L11' });
+  const base = O.evaluateOwnerState().olderRecord ?? null;
+  const n0 = alerts.length;
+  const at = [];
+  watch = W.startOlderWatch({ log: (l) => logs.push(l), notify: (t, fresh) => { alerts.push({ t, fresh }); at.push(performance.now()); return Promise.resolve(['test']); }, baseline: base, every: 200, gap: 0, resend: RESEND });
+  const deny = () => { const t = nowIso(); return appendRaw(H.L, { at: t, day: t.slice(0, 10), kind: 'policy_denied', usd: 30, counterparty: LIST, reason: 'over the per-transaction limit' }).seq; };
+  const d0 = deny(); P.agentBudget(); await tick(); await tick();
+  check('L11 an older version\'s $0 denial: the incident alert, naming no spend', alerts.length === n0 + 1 && !/spend/.test(alerts.at(-1).t.split('Seen while this server was running')[1] ?? 'spend'), { alerts: alerts.length - n0, t: alerts.at(-1)?.t?.slice(-400), d0 });
+  const l0 = logs.length;
+  const r = await olderDecides('1.5.3', H, 2);
+  P.agentBudget(); await tick(); await tick();
+  const early = performance.now() - at[0];
+  check(`L11 then spends (1.5.3, ${r.real ? 'real' : 'simulated'}) in the same incident: logged at once, not sent before the interval`, !r.childError && logs.length > l0 && alerts.length === n0 + 1 && early < RESEND, { r, logs: logs.length - l0, alerts: alerts.length - n0, early });
+  const sent = await waitFor(() => alerts.length > n0 + 1, RESEND + 4000);
+  const a2 = alerts.at(-1);
+  check('L11 once the interval passed, with nothing calling the server: sent again, once, naming the spends since the alert', sent && alerts.length === n0 + 2 && at[1] - at[0] >= RESEND - 20 && /Seen while this server was running, since its last alert: [^.]*spend/.test(a2?.t ?? '') && (a2?.fresh ?? []).some((x) => r.seqs.some((q) => x.from <= q && q <= x.to)), { sent, alerts: alerts.length - n0, gap: at[1] - at[0], t: a2?.t?.slice(-500) });
+  const d1 = deny(); P.agentBudget(); await tick(); await tick();
+  const l1 = logs.length;
+  await sleep(RESEND + 800);
+  check('L11 a later $0 denial in the incident: logged, and not sent again even after the interval (no new spend)', alerts.length === n0 + 2 && l1 > l0 && logs.length === l1, { alerts: alerts.length - n0, logs: [l0, l1, logs.length], d1 });
+  watch.stop();
+}
+
 /* ---------- L10: the wall clock steps back (1 hour, 30 days) ---------- */
 for (const [label, ms] of [['1 hour', 3_600_000], ['30 days', 30 * 86_400_000]]) {
   const C = scratch(`clock-${ms}`);
@@ -360,7 +389,7 @@ for (const [label, ms] of [['1 hour', 3_600_000], ['30 days', 30 * 86_400_000]])
   const o = line ? JSON.parse(line.slice(2)) : null;
   const warns = ((r.stderr || '').match(/TimeoutOverflowWarning/g) ?? []).length;
   check(`L10 the wall clock steps back ${label} after a check: an older decision still alerts within the 2 s gap, and no TimeoutOverflowWarning on stderr`, typeof k.publicKey === 'string' && o?.first?.alerts === 1 && o.first.ms < 4000 && o.overflow === 0 && warns === 0, { o, warns, rc: r.status, err: (r.stderr || '').slice(-600) });
-  check(`L10 ... then 25 hours forward: a new older range is logged, not sent (the incident runs on the monotonic clock)`, o?.later?.logged === 2 && o.later.alerts === 1, o);
+  check(`L10 ... then 25 hours forward: a new older range is logged, not sent (the incident and the re-send hour run on the monotonic clock)`, o?.later?.logged === 2 && o.later.alerts === 1, o);
 }
 
 /* ---------- L7: the real server, a webhook ---------- */
