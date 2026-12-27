@@ -937,7 +937,11 @@ function settle(db, a, id, paramsHash, reason, agentId) {
  *    signature covers the recorded terms and pins, so a forged first approval_requested of another agent's request id
  *    settles nothing (red team RT-F3 round 2, N1);
  *  - the ledger's first decision on it is an approve of those parameters, and the stored approval carries what this
- *    server needs to use it (an owner signature over them where an owner key is set: proofProblem);
+ *    server needs to use it (an owner signature over them where an owner key is set: proofProblem). In team mode the
+ *    decision is the team's: its quorum of signed votes over those parameters, each recorded in the ledger, against the
+ *    quorum recorded when the request was created (proofProblem: teamTally), never the approval_decided entry the server
+ *    writes when the quorum is met. That entry carries no signature, so a first one written by someone else (a deny
+ *    before the team's) neither blocks a settle nor allows one; no quorum, no settle;
  *  - the pins recorded are not `pins` (today's), and it is neither used nor voided (store and ledger).
  * A request asked before 1.12 (no paidMcp record: its parameters do not bind the terms hash; it still pays as before when
  * the pins are back), a pending one, one whose pins could not be read, or anything else is refused and left as it is.
@@ -959,9 +963,11 @@ export function voidApproval(id, { termsHash, pins, agentId = null, reason = 'st
     const pm = req?.paidMcp ?? null;
     // the ledger's record of the request: asked for exactly these terms by this agent (the agent is in the hash) ...
     if (!pm || pm.terms !== termsHash || agentOfKey(pm.server) !== (agent ?? '')) return false;
-    // ... and it is what the owner approved: its hash is the stored parameters hash, the ledger's first decision
+    // ... and it is what the owner approved: its hash is the stored parameters hash, the ledger's first decision. In team
+    // mode the team's quorum of signed votes over it (proofProblem below) against the quorum recorded at creation
     const bound = hashParams(paidMcpApprovalParams(pm, agent));
-    if (a.paramsHash !== bound || !dec || dec.decision !== 'approve' || dec.paramsHash !== bound) return false;
+    const team = teamEnabled();
+    if (a.paramsHash !== bound || (team ? !a.team || !teamNeed(a) : !dec || dec.decision !== 'approve' || dec.paramsHash !== bound)) return false;
     if (samePins(pm.pins, pins)) return false;
     if (proofProblem(a, a.paramsHash)) return false;
     if (!settle(db, a, a.id, a.paramsHash, reason, a.agentId ?? null)) return false;
@@ -982,7 +988,10 @@ export function voidApproval(id, { termsHash, pins, agentId = null, reason = 'st
  * settled only when nothing contradicts that record: the parameters hash the owner approved (the ledger's first approve)
  * or, while undecided, the quorum record or the stored request must be the hash of the recorded terms and pins (the
  * store is not asked when the ledger holds the decision). A denied, used, voided or lapsed request is left alone.
- * Returns the ids settled. Best effort for the caller: it never throws.
+ * In team mode the reference is the quorum record written when the request was created (approval_quorum, before the
+ * request exists), never the approval_decided entry: that one carries no signature, so a first one written by someone
+ * else (a deny before the team's) does not keep a request open; a request an approver denied with a signed vote the
+ * ledger records is left alone. Returns the ids settled. Best effort for the caller: it never throws.
  */
 // When a request swept by voidMovedPins lapses: a request can be decided until it expires and used for at most USE_MIN
 // after that, until the use-by the owner signed with the approval. The expiry in the first `approval_requested` entry is
@@ -1014,13 +1023,17 @@ export function voidMovedPins({ server, pinsOf, reason = PINS_MOVED, now = Date.
         // what names the approved parameters, the ledger first: the first decision (an approve of exactly this record;
         // a deny leaves it alone), else the quorum record of a team request, else the stored request. approvals.json
         // never keeps a request open that the ledger shows the owner approved for this record
+        // Team mode: the quorum record only (the server's approval_decided is unsigned in team mode); a deny vote the
+        // ledger records (teamTally: signed, by a registered approver) leaves the request alone
         const bound = hashParams(paidMcpApprovalParams(pm, agent));
+        const team = teamEnabled();
         const dec = ledgerDecisionsOf([r.id]).get(r.id) ?? null;
-        const need = dec ? null : ledgerQuorumNeed(r.id);
+        const need = team || !dec ? ledgerQuorumNeed(r.id) : null;
         const { a, error } = only(db.items, r.id);
         if (error || a?.kind === 'roster') continue;
         if (!(lapseOf(r, dec, need, a) > now)) continue;
-        if (dec ? dec.decision !== 'approve' || dec.paramsHash !== bound : need ? need.paramsHash !== bound : a && a.paramsHash !== bound) continue;
+        if (team) { if (!need || need.paramsHash !== bound || (a && teamTally(a).denied)) continue; }
+        else if (dec ? dec.decision !== 'approve' || dec.paramsHash !== bound : need ? need.paramsHash !== bound : a && a.paramsHash !== bound) continue;
         if (a) refresh(a);
         const open = a && (a.status === 'pending' || a.status === 'approved') && !a.used && !a.voided;
         if (settle(db, open ? a : null, r.id, bound, reason, a?.agentId ?? agent)) out.push(r.id);

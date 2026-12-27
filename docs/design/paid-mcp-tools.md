@@ -169,9 +169,14 @@ between left the approval usable):
   what the owner approved, so neither the sweep nor a refusal settles it (it is still refused while the pins differ), and a
   forged entry in the 1.11 shape keeps one usable as a 1.11 approval. It cannot make the new code settle (void) anyone's
   approval: a settle needs the record to hash to the parameters the owner approved, and the agent is part of them. A
-  forged `approval_voided` entry is the older, known class. In team mode the refusal path (`voidApproval`) does not
-  settle a request yet (planned for 1.13); the sweep after a moving payment covers team requests through the quorum
-  record.
+  forged `approval_voided` entry is the older, known class.
+- **Team mode.** Both the refusal path (`voidApproval`) and the sweep after a moving payment settle team requests. The
+  team's decision is its quorum of signed votes recorded in the ledger, against the quorum recorded when the request was
+  created (`approval_quorum`, written before the request exists); the `approval_decided` entry the server writes when the
+  quorum is met carries no signature and decides nothing here, so a first one written by someone else (a deny before the
+  team's) keeps no request open. The refusal path settles only a request whose votes carry its quorum; the sweep settles
+  pending ones too and leaves alone a request an approver denied with a signed vote. A request whose votes no longer
+  carry its quorum (an approver removed since, rules raised) is refused and not settled by the refusal path.
 - **Mixed versions.** A 1.11 process presented with a 1.12 approval computes other parameters and refuses it; it finds no
   top-level `termsHash`, so it never settles it, and the approval still pays through 1.12. Older versions skip the
   `paidMcp` field and verify the ledger as before.
