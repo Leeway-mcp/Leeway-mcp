@@ -7,6 +7,7 @@
 //      both load orders, replaced built-in getters)
 //   3. timeouts: a request made before Guard connected gets the connected rules once it connects
 //   4. the legacy send() forms and JSON-RPC batches are checked too
+//   5. no page-readable marker (no window.__leewayGuard); the demo ping is answered on leeway.icu only (Guard WP-4)
 // Usage: node test/inject.test.mjs
 import { makeTab, sleep, until, settle } from './fake-page.mjs';
 
@@ -290,6 +291,63 @@ const metamaskLike = (t, extra = {}) => t.install({
   t.click('reject');
   const ri = await Promise.race([inner, sleep(1500).then(() => 'held')]);
   check('while a checked request is handed to the wallet, a different request made in that moment still gets its own check', ri?.code === 4001 && t.wallet.length === 1 && t.wallet[0].params[0].to === BENIGN && t.checks().length === 2, JSON.stringify({ ri, wallet: t.wallet }));
+  t.stop();
+}
+
+console.log('5. no marker for pages; the "is Guard installed?" ping answers on leeway.icu only (the live demo)');
+{
+  // a page asks the way the demo page does, and records every answer
+  const ping = async (t) => {
+    const got = [];
+    t.listen('leeway-guard:pong', (e) => got.push(e.detail));
+    t.dispatch(new CustomEvent('leeway-guard:ping'));
+    await sleep(60);
+    return got;
+  };
+  const t = makeTab();
+  t.install();
+  const names = t.run('Object.getOwnPropertyNames(window).filter((k) => /leeway|guard/i.test(k))');
+  const syms = t.run('Object.getOwnPropertySymbols(window).map(String)');
+  check('a dApp page sees no Guard marker: no window.__leewayGuard, no property or symbol on window that names Guard', t.run('typeof window.__leewayGuard') === 'undefined' && names.length === 0 && syms.length === 0, JSON.stringify({ names, syms }));
+  const off = await ping(t);
+  check('on a dApp (dapp.example) the ping gets no answer', off.length === 0, JSON.stringify(off));
+  t.stop();
+  for (const host of ['leeway.icu.evil.example', 'www.leeway.icu', 'evil-leeway.icu', 'leeway.icu.']) {
+    const x = makeTab({ host });
+    const r = await ping(x);
+    check(`… nor on ${host}`, r.length === 0, JSON.stringify(r));
+    x.stop();
+  }
+  const on = makeTab({ host: 'leeway.icu' });
+  on.install();
+  const r = await ping(on);
+  let answer = null;
+  try { answer = JSON.parse(r[0]); } catch { /* not JSON */ }
+  check('on leeway.icu the ping gets one answer: a JSON string { guard: true, version, active: true } and nothing else', r.length === 1 && typeof r[0] === 'string' && answer?.guard === true && answer.version === '0.0.0-test' && answer.active === true && Object.keys(answer).sort().join() === 'active,guard,version', JSON.stringify(r));
+  check('… and the ping opens no channel: the page got no port, no token and no check was asked for', on.checks().length === 0 && !on.seen.some((s) => /^leeway-guard:[0-9a-f]{32}:/.test(s)) && on.sent.every((m) => m.type === 'state'), JSON.stringify(on.sent));
+  on.stop();
+  const paused = makeTab({ host: 'leeway.icu', state: { enabled: true, paused: ['leeway.icu'] } });
+  const p = await ping(paused);
+  const disabled = makeTab({ host: 'leeway.icu', state: { enabled: false } });
+  const d = await ping(disabled);
+  check('… active: false while Guard is paused for leeway.icu or switched off (the page then says no card will appear)', JSON.parse(p[0] || '{}').active === false && JSON.parse(d[0] || '{}').active === false, JSON.stringify([p, d]));
+  paused.stop(); disabled.stop();
+  // a background that never answers (extension reloaded): still one answer, never a hang
+  const stuck = makeTab({ host: 'leeway.icu', state: () => Promise.reject(new Error('gone')) });
+  const s = await ping(stuck);
+  check('… and when the background cannot answer, the ping still gets its answer (active as if on)', s.length === 1 && JSON.parse(s[0]).guard === true, JSON.stringify(s));
+  stuck.stop();
+}
+{
+  // the demo page's provider: announced with EIP-6963, wrapped in place, checked; window.ethereum never set by the page
+  const t = makeTab({ host: 'leeway.icu' });
+  t.run(`window.__demo = { calls: [], async request(a) { window.__demo.calls.push(a.method); if (a.method === 'eth_chainId') return '0x2105'; if (a.method === 'eth_accounts') return ['${FROM}']; return '0x' + 'ab'.repeat(32); } };
+    window.dispatchEvent(new CustomEvent('eip6963:announceProvider', { detail: Object.freeze({ info: { uuid: 'x', name: 'Leeway demo wallet (no funds)', icon: 'data:,', rdns: 'icu.leeway.demo' }, provider: window.__demo }) }));`);
+  const out = settle(t.main.__demo.request({ method: 'eth_sendTransaction', params: [{ from: FROM, to: BENIGN, value: '0x1' }] }));
+  await cardUp(t, 'reject');
+  t.click('reject');
+  const r = await out;
+  check('an EIP-6963 provider announced by a leeway.icu page is checked like any wallet (Reject → 4001, the provider never gets the send); window.ethereum stays undefined', r.code === 4001 && t.checks()[0]?.kind === 'tx' && !t.main.__demo.calls.includes('eth_sendTransaction') && t.run('typeof window.ethereum') === 'undefined', JSON.stringify({ r, calls: t.main.__demo.calls }));
   t.stop();
 }
 

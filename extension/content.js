@@ -41,6 +41,23 @@
   };
   const timeout = (ms) => new Promise((_, bad) => setTimeout(() => bad(new Error('the check took too long')), ms));
 
+  /* ---------------- leeway.icu only: "is Guard installed?" ----------------
+     The live demo page (leeway.icu/guard/try/) dispatches 'leeway-guard:ping' and gets 'leeway-guard:pong' back, its
+     detail a JSON string { guard: true, version, active } (active is false while Guard is switched off or paused for
+     this site, so the page can say that no card will appear). On every other site there is no answer and nothing to
+     read: up to 0.4.x inject.js set window.__leewayGuard on every page, which told any site that Guard was there. Nothing
+     is stored or sent anywhere; the answer is only this event, on this page. */
+  if (location.hostname === 'leeway.icu') {
+    window.addEventListener('leeway-guard:ping', async () => {
+      let st = {};
+      try { st = await api.runtime.sendMessage({ type: 'state' }); } catch { /* extension reloaded: still answer */ }
+      const active = st.enabled !== false && !(st.paused || []).includes(location.host);
+      let version = null;
+      try { version = api.runtime.getManifest().version; } catch { /* no manifest access: version unknown */ }
+      window.dispatchEvent(new CustomEvent('leeway-guard:pong', { detail: JSON.stringify({ guard: true, version, active }) }));
+    });
+  }
+
   /* One card at a time: requests that arrive while a card is open wait in order, and the open card says how many are
      waiting, so the user approves the request they read (up to 1.5.3 every request got its own full-screen card on top
      of the others, and Enter went to the newest). A card that follows another accepts no click or Enter for ARM_MS, so
