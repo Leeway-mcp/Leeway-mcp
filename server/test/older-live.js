@@ -12,6 +12,7 @@
 //   L6 a rotation, a `ledger join`, a full re-read and a rewritten era file count the same ranges again: no alert;
 //   L8 a range the start warned about that grows while nothing calls the server: the timer sees it and alerts (its new
 //      entries are new);
+//   L12 an older decision between the start's view and the watch: the watch's first look alerts;
 //   L9 15 older decisions next to an idle server, each seen before the next: one range (the server's own record ends none);
 //   L10 the wall clock steps back 1 hour or 30 days: an older decision still alerts at once, no TimeoutOverflowWarning;
 //       a step forward of 25 hours does not end the incident (the gap and the incident run on the monotonic clock);
@@ -186,6 +187,8 @@ check('setup: enforcing: an off-list payee and a payment over the per-transactio
 
 /* ---------- L1: its own writes ---------- */
 {
+  const views0 = watch.state.views;
+  check('setup: the watch looks once when it starts (one owner-state view), nothing new: no alert', views0 === 1 && watch.state.checks === 1 && alerts.length === 0 && logs.length === 0, watch.state);
   for (let i = 0; i < 20; i++) {
     P.record({ valueUsd: 0.1, counterparty: LIST, memo: `own ${i}` });
     P.recordEvent('policy_denied', { usd: 30, counterparty: LIST, reason: 'over the per-transaction limit' });
@@ -193,7 +196,7 @@ check('setup: enforcing: an off-list payee and a payment over the per-transactio
   }
   await sleep(150); await tick();
   watch.check();
-  check('L1 40 of its own decisions and reads: no alert, nothing logged, no owner-state view computed (nothing changed)', alerts.length === 0 && logs.length === 0 && watch.state.views === 0, { alerts: alerts.length, logs, views: watch.state.views });
+  check('L1 40 of its own decisions and reads: no alert, nothing logged, no owner-state view computed after the first look (nothing changed)', alerts.length === 0 && logs.length === 0 && watch.state.views === views0, { alerts: alerts.length, logs, views: watch.state.views });
   check('L1 every entry it wrote carries the marker', rawLines(H.L).every((l) => /^\{"seq":\d+,"lw":1,/.test(l)), rawLines(H.L).filter((l) => !/"lw":1/.test(l)).slice(0, 2));
 }
 
@@ -331,6 +334,18 @@ let l3 = null;
   const seen = await waitFor(() => alerts.length > n0, 4000);
   const f = alerts.at(-1)?.fresh ?? [];
   check('L8 the older version decides again while nothing calls the server, the same range grows: the timer sees it and alerts (its new entries were not there at start)', !b.childError && seen && alerts.length === n0 + 1 && f.some((r) => r.from === open.from && r.to === b.seqs.at(-1)), { b, f, open });
+  watch.stop();
+}
+
+/* ---------- L12: a decision lands between the start's view and the watch ---------- */
+{
+  P.record({ valueUsd: 0.1, counterparty: LIST, memo: 'own, before L12' });
+  const base = O.evaluateOwnerState().olderRecord ?? null;
+  const n0 = alerts.length;
+  const at = nowIso();
+  const q = appendRaw(H.L, { at, day: at.slice(0, 10), valueUsd: 0.25, counterparty: LIST, memo: 'simulated older decision' }).seq;
+  watch = W.startOlderWatch({ log: (l) => logs.push(l), notify: (t, fresh) => { alerts.push({ t, fresh }); return Promise.resolve(['test']); }, baseline: base, gap: 0 });
+  check('L12 an older decision after the start\'s view, before the watch starts: the watch\'s first look alerts for it', alerts.length === n0 + 1 && (alerts.at(-1).fresh ?? []).some((r) => r.from <= q && q <= r.to), { alerts: alerts.length - n0, q, fresh: alerts.at(-1)?.fresh });
   watch.stop();
 }
 

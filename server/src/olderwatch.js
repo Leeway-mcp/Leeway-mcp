@@ -49,8 +49,9 @@ export function startOlderWatch({ log = () => {}, notify = null, baseline = null
   const known = new Map();
   const learn = (rs) => { for (const r of rs) if (!(known.get(r.from) >= r.to)) known.set(r.from, r.to); };
   learn([...(baseline?.allRuns ?? []), ...(baseline?.runs ?? [])]);
+  // no signature yet: the first look (right below) computes one view, so a decision that landed between the start's view
+  // (baseline) and this watch is seen at once
   let lastSig = null;
-  try { lastSig = sigOf(ledgerMarkState()); } catch { lastSig = null; }
   const st = { incident: null, alerts: 0, seen: 0, checks: 0, views: 0, lastCheck: -Infinity, timer: null, stopped: false };
   let queued = null;
   const send = (text, rs) => { st.alerts++; if (notify) { try { Promise.resolve(notify(text, rs)).catch(() => {}); } catch { /* a channel's own problem */ } } };
@@ -114,6 +115,7 @@ export function startOlderWatch({ log = () => {}, notify = null, baseline = null
   const off = onLedgerMarkChange(() => { check(); });
   st.timer = setInterval(() => { check(); }, Math.max(10, Math.min(every, OLDER_CHECK_EVERY_MS)));
   st.timer.unref?.();
+  check();
   return {
     check,
     state: st,
