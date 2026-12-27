@@ -523,7 +523,7 @@ export function paidMcpRecord(x) {
   return Object.freeze({ terms: x.terms, server: x.server, price: x.price, pins: Object.freeze({ payTo: pins.payTo ?? null, price: pins.price ?? null }) });
 }
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), paidMcpBy: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, mk: { first: null, since: null, open: false, runs: [], resets: [] } });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), paidMcpBy: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, mk: { first: null, since: null, open: false, runs: [], resets: [], live: new Map() } });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -1681,7 +1681,16 @@ function noteMark(c, e, verified = true) {
   if (!Number.isSafeInteger(e.seq)) return;
   const reset = e.kind === 'owner_state_reset';
   const noteReset = () => { if (verified) { m.resets.push(e.seq); if (m.resets.length > 64) m.resets.shift(); } };
-  if (e[LEDGER_MARK] === 1) { if (verified) { if (reset) noteReset(); if (m.first == null) m.first = e.seq; m.open = false; } return; }
+  if (e[LEDGER_MARK] === 1) {
+    if (verified) {
+      if (reset) noteReset();
+      if (m.first == null) m.first = e.seq;
+      m.open = false;
+      // a running server saw these ranges appear (olderwatch.js): the first verified entry naming each range's first seq
+      if (e.kind === OLDER_LIVE_KIND && Array.isArray(e.runs)) for (const r of e.runs.slice(0, 32)) if (Number.isSafeInteger(r?.from) && !m.live.has(r.from)) { m.live.set(r.from, { seq: e.seq, at: isoOrNull(e.at) }); if (m.live.size > 256) m.live.delete(m.live.keys().next().value); }
+    }
+    return;
+  }
   const inEra = m.first != null || (m.since != null && e.seq > m.since);
   if (reset && !inEra) { noteReset(); return; }
   if (!inEra || !(reset || isDecisionEntry(e))) return;
@@ -1690,18 +1699,54 @@ function noteMark(c, e, verified = true) {
   r.to = e.seq; r.n++; r.lastAt = isoOrNull(e.at) ?? r.lastAt;
   if ((e.kind == null || e.kind === 'mandate_used') && typeof e.valueUsd === 'number' && Number.isFinite(e.valueUsd) && e.valueUsd >= 0) { r.spends++; r.usd = round(r.usd + e.valueUsd); }
   m.open = true;
+  markTouched();
+}
+// Live detection (1.13, olderwatch.js): a decision entry without the marker was just counted in a run, on a read or an
+// append of this process (sync). The listeners run once, after the current call (never under the ledger lock or inside
+// sync); a full re-read (a rotation, a rewrite, a lower era) counts the same runs again, and the listener compares them
+// with what it knew, so nothing it saw before is new. Nothing here changes a decision.
+const markListeners = new Set();
+let markQueued = false;
+function markTouched() {
+  if (!markListeners.size || markQueued) return;
+  markQueued = true;
+  const t = setImmediate(() => { markQueued = false; for (const fn of markListeners) { try { fn(); } catch { /* the listener's own problem */ } } });
+  t.unref?.();
+}
+/** Calls `fn` (no arguments) after a read or append of this process counted an unmarked decision entry; returns the unsubscribe. */
+export function onLedgerMarkChange(fn) { markListeners.add(fn); return () => markListeners.delete(fn); }
+// The ledger entry a running server writes when it saw older-version ranges appear while it ran (olderwatch.js): for doctor
+// ("seen live"), never a decision, never proof and never a mute (anything running as this OS user can append one)
+export const OLDER_LIVE_KIND = 'older_seen_live';
+/**
+ * Records that this running server saw the ranges `runs` ([{from, to, n}]) appear: one `older_seen_live` entry naming the
+ * ranges no verified entry named yet (another process of this version may have recorded them first). Returns the entry,
+ * or null when every range was named already or the ledger cannot take an entry now (chain broken, went backwards).
+ */
+export function recordOlderSeenLive(runs, now = Date.now()) {
+  const ok = (Array.isArray(runs) ? runs : []).filter((r) => r && Number.isSafeInteger(r.from) && Number.isSafeInteger(r.to) && Number.isSafeInteger(r.n) && r.from >= 1 && r.from <= r.to && r.n >= 1).slice(0, 32);
+  if (!ok.length) return null;
+  return withLock(() => {
+    const c = sync();
+    if (!c.chainOk || c.pend || rewindOf(c, readMark()).rewound) return null;
+    const fresh = ok.filter((r) => !c.mk.live.has(r.from) && r.to <= (c.tip?.seq ?? 0));
+    if (!fresh.length) return null;
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: OLDER_LIVE_KIND, runs: fresh.map((r) => ({ from: r.from, to: r.to, n: r.n })), pid: process.pid, note: 'a running leeway-mcp server saw these decision entries without the ledger marker appear while it ran' });
+  });
 }
 /**
  * The ledger marker as the verified chain has it (LEDGER_MARK): {first: the seq of the first marked entry or null, runs:
  * [{from, to, n, spends, usd, firstAt, lastAt}] (decision entries without the marker after it, oldest first), resets:
- * [seq] (owner_state_reset entries, the last 64), chainOk}. Copies: nothing the caller does changes the cache.
+ * [seq] (owner_state_reset entries, the last 64), live: [{from, seq, at}] (the ranges a running server recorded it saw
+ * appear, older_seen_live, 1.13), chainOk}. Copies: nothing the caller does changes the cache.
  */
 export function ledgerMarkState() {
   let c = sync();
   // another process recorded the era (or a lower one) since this cache was read: read the ledger again with it
   const s = readEra(entry1Of(c));
   if (s != null && (c.mk.since == null || s < c.mk.since)) { cache = null; c = sync(); if (c.mk.since == null || s < c.mk.since) c.mk.since = s; }
-  return { first: c.mk.first, since: c.mk.since, runs: c.mk.runs.map((r) => ({ ...r })), resets: [...c.mk.resets], chainOk: c.chainOk };
+  return { first: c.mk.first, since: c.mk.since, runs: c.mk.runs.map((r) => ({ ...r })), resets: [...c.mk.resets], live: [...c.mk.live].map(([from, x]) => ({ from, ...x })), chainOk: c.chainOk };
 }
 // Records the marker's era (lwSince) in ledger.head.json and the copies outside the state folder, when they do not have
 // it or have a later one, and in the era files (ledger.era.json, era-<id>.json) when they have none for this ledger yet
@@ -2098,7 +2143,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(ledger_marked|reservation_opened|reservation_released|rewind_acknowledged|verified_issued|passport_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|upstream_changed|upstreams_adopted|vote_refused|radar_pause|spend_stop|spend_resume|stop_revoke|resume_announced|policy_denied|x402_unsupported|x402_mcp_refused|x402_client_failed|outbound_refused|approval_requested|approval_voided|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+|ledger_rotated)$/;
+export const MARKER_ERA_KINDS = /^(ledger_marked|reservation_opened|reservation_released|rewind_acknowledged|verified_issued|passport_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|upstream_changed|upstreams_adopted|vote_refused|radar_pause|spend_stop|spend_resume|stop_revoke|resume_announced|policy_denied|x402_unsupported|x402_mcp_refused|x402_client_failed|outbound_refused|approval_requested|approval_voided|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+|ledger_rotated|older_seen_live)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head

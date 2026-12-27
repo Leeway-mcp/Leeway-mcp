@@ -304,7 +304,10 @@ To let value reach only listed addresses, there are two ways:
   older version decided in the ledger, whatever it recorded in the owner state: every entry 1.12 and later write
   carries a marker (`"lw":1`), and decision entries without it after the marker's era began (the first 1.12 start
   that records anything), while the switch was on, warn too, by ledger entry range (an older firewall proxy, which
-  records nothing in the owner state, included); `acknowledge-older` signs those ranges too. 1.11 enforces the switch
+  records nothing in the owner state, included); `acknowledge-older` signs those ranges too. Since 1.13 a running
+  server sees such a range while it runs too (on its own ledger reads and appends, and once a minute): it logs the
+  warning, sends it to the owner's channels once per incident, marks it in `doctor`, and keeps enforcing every limit
+  ([AGENT_PROOF.md](AGENT_PROOF.md#what-152-adds-on-a-shared-machine)). 1.11 enforces the switch
   but writes no marker, so a 1.11 run after 1.12 shows there as well: review and acknowledge those entries. With an
   owner key, only that acknowledgement, or an owner-state reset of 1.12 or later that you accept while the owner key anchored after it
   is confirmed (not on probation), clears the ranges; confirming a change does not (without an owner key, a change confirmed in the Telegram
