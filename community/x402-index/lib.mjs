@@ -12,8 +12,9 @@ import { fileURLToPath } from 'node:url';
 
 // 2.0.0: pattern flags come only from what the endpoint itself served (never from listings), carry no excerpt and
 // have neutral ids; published URLs are endpoint keys. 2.1.0: observations (prices, pay-to history, TLS). 2.2.0: merchant
-// statements (/.well-known/leeway-merchant.json, merchant.mjs)
-export const METHOD_VERSION = '2.2.0';
+// statements (/.well-known/leeway-merchant.json, merchant.mjs). 2.3.0: pay_to_seen per (scheme, network, asset, pay-to),
+// so a pay-to observed for one token or scheme says nothing about another (server/src/x402index.js payToObsId)
+export const METHOD_VERSION = '2.3.0';
 export const SCHEMA = 'leeway-x402-index';
 export const UA = 'leeway-x402-index (+https://leeway.icu)';
 export const DISCLAIMER = 'Facts from public data, not ratings or endorsements. A pattern flag means a text pattern was found in what the endpoint served, not that anyone did anything wrong; a missing flag says nothing. Whoever serves this file controls what it says: use it only from a source you trust. Corrections and takedown requests: support@leeway.icu or a GitHub issue.';
@@ -101,16 +102,17 @@ export const canonNetwork = (v) => {
 export const PAY_TO_SCHEMES = Object.freeze(['exact', 'upto']);
 export const isPaidScheme = (s) => PAY_TO_SCHEMES.includes(s);
 export const BURN_PAY_TO_SOLANA = Object.freeze(['11111111111111111111111111111111', '1nc1nerator11111111111111111111111111111111']);
-/** The zero address, the EVM precompiles 0x01-0x11 and 0x100, 0x…dEaD, Solana's system program and incinerator. */
+/** Exact vanity burn addresses (lower case, no pattern; server/src/x402index.js BURN_PAY_TO_EXACT). */
+export const BURN_PAY_TO_EXACT = Object.freeze(['0xdead000000000000000042069420694206942069']);
+/** Every low EVM address 0x0 to 0xffff (36 leading zero hex digits), 0x…dEaD, the exact vanity burns, Solana's system program and incinerator. */
 export const isBurnPayTo = (v) => {
   if (typeof v !== 'string') return false;
   if (BURN_PAY_TO_SOLANA.includes(v)) return true;
   if (!/^0x[0-9a-f]{40}$/i.test(v)) return false;
   const h = v.slice(2).toLowerCase();
   if (h === '000000000000000000000000000000000000dead') return true;
-  if (!h.startsWith('0'.repeat(36))) return false;
-  const n = parseInt(h.slice(36), 16);
-  return n <= 0x11 || n === 0x100;
+  if (BURN_PAY_TO_EXACT.includes(`0x${h}`)) return true;
+  return h.startsWith('0'.repeat(36)); // 0x0 to 0xffff
 };
 
 /* ---------- removals ----------

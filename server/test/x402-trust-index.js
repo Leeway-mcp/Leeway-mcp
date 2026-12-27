@@ -789,7 +789,7 @@ section('builder (build.mjs) observations, offline');
   const d2 = B.build({ crawlDoc: crawl, probeDoc: probe(t2, { amount: '12000', tls: cert('a') }), prevIndex: d1, now: new Date(Date.parse(t2)), exclude: { hosts: [], urls: [] } });
   const d3 = B.build({ crawlDoc: crawl, probeDoc: probe(t3, { payTo: OTHER, amount: '9000', tls: cert('b') }), prevIndex: d2, now: new Date(Date.parse(t3)), exclude: { hosts: [], urls: [] } });
   const e = d3.endpoints[0];
-  check('method 2.2.0 (the 2.1.0 observations, then merchant statements)', d3.method_version === '2.2.0');
+  check('method 2.3.0 (the 2.1.0 observations, merchant statements, then pay-to observations per scheme and asset)', d3.method_version === '2.3.0');
   check('observed price range across runs: min 9000, max 12000', e.prices.length === 1 && e.prices[0].min === '9000' && e.prices[0].max === '12000', JSON.stringify(e.prices));
   check('every pay-to seen, with first and last observation', e.pay_to_seen.length === 2 && e.pay_to_seen.some((p) => p.pay_to === PAY_TO && p.first_seen_at === t1 && p.last_seen_at === t2), JSON.stringify(e.pay_to_seen));
   check('pay_to_last_changed_at is the probe where the pay-to changed', e.pay_to_last_changed_at === t3 && d2.endpoints[0].pay_to_last_changed_at === null, `${d2.endpoints[0].pay_to_last_changed_at} ${e.pay_to_last_changed_at}`);
@@ -810,7 +810,7 @@ section('builder (build.mjs) observations, offline');
   const up = B.build({ crawlDoc: crawl, probeDoc: probe(t3, { payTo: OTHER, amount: '9000' }), prevIndex: legacy, now: new Date(Date.parse(t3)), exclude: { hosts: [], urls: [] } }).endpoints[0];
   check('a 2.0.0 index upgrades: the previous accepts seed the observations, the history gives the change time', up.prices[0].min === '9000' && up.prices[0].max === '12000' && up.pay_to_seen.length === 2 && up.pay_to_last_changed_at === t3 && up.first_seen_at === t1, JSON.stringify(up).slice(0, 600));
   // RT-X402IDX P3-6: the builder compares networks with the server's table: a v1 name and its CAIP-2 id are one observation
-  const merged = B.mergePayTo(null, [{ scheme: 'exact', network: 'base', pay_to: PAY_TO }, { scheme: 'exact', network: 'eip155:8453', pay_to: PAY_TO.toUpperCase().replace('0X', '0x') }], t1);
+  const merged = B.mergePayTo(null, [{ scheme: 'exact', network: 'base', asset: USDC_SEPOLIA, pay_to: PAY_TO }, { scheme: 'exact', network: 'eip155:8453', asset: USDC_SEPOLIA.toLowerCase(), pay_to: PAY_TO.toUpperCase().replace('0X', '0x') }], t1);
   const mergedP = B.mergePrices(null, [{ scheme: 'exact', network: 'base', asset: USDC_SEPOLIA, amount: '5' }, { scheme: 'exact', network: 'eip155:8453', asset: USDC_SEPOLIA, amount: '7' }], t1);
   check('builder: "base" and "eip155:8453" are one pay-to observation and one price range', merged.length === 1 && mergedP.length === 1 && mergedP[0].min === '5' && mergedP[0].max === '7', JSON.stringify({ merged, mergedP }));
   const csv = B.toCsv(d3).split('\n');

@@ -19,7 +19,8 @@ import { passRevokeOnce } from './stopguard.js';
 import { record, markSent, recordEvent, spendStop, stopReason, STOP_REVOKE_MAX_USD, takeStopRevoke, GUARD_CLASSES, reserveSpend, reserveAgain, releaseClaim, openReservation, reservationTtlMs, RESERVATION_MIN_MS, ownerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive, UNPRICED_REASON } from './policy.js';
 import { CHAINS, X402_USDC, pinSymbol, pinSchemes, pinVersions, rpc as chainRpc } from './data.js';
 import { readAllowance } from './allowances.js';
-import { x402IndexFacts, factsLine, unknownFacts, indexSetting, burnPayToName, BURN_PAY_TO_HINT } from './x402index.js';
+import { x402IndexFacts, factsLine, unknownFacts, indexSetting } from './x402index.js';
+import { neverAPayee, PERMIT2_ADDRESS, X402_UPTO_PROXY } from './payees.js';
 import { X402_NETWORKS, x402AssetsText } from './x402-networks.js';
 import { isGatewayOption, gatewayOptionProblem, gatewayValiditySeconds, gatewayRequiredValidity, gatewayDomain, gatewayWalletOf, GATEWAY_WALLET_ABI, TRANSFER_WITH_AUTHORIZATION_TYPES } from './circle.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, touchedOnlyTokenList, knownToken } from './contracts.js';
@@ -865,8 +866,9 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
 export const x402Chain = (network) => (typeof network === 'string' && Object.hasOwn(X402_NETWORKS, network) ? X402_NETWORKS[network] : null);
 // upto (x402 v2, EVM): Permit2 permitWitnessTransferFrom to the x402UptoPermit2Proxy. Both pinned; the proxy is
 // deployed with CREATE2 at the same address on every chain (code checked on chain for every pinned network, 2026-12-04).
-const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
-const UPTO_PROXY = '0x4020A4f3b7b90ccA423B9fabCc0CE57C6C240002';
+// One copy of each address (payees.js), which also keeps both out of every pay-to (neverAPayee).
+const PERMIT2 = PERMIT2_ADDRESS;
+const UPTO_PROXY = X402_UPTO_PROXY;
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64');
 const unb64 = (s) => { try { return JSON.parse(Buffer.from(s, 'base64').toString('utf8')); } catch { return null; } };
 const ERC20_META = [
@@ -1028,13 +1030,15 @@ function optionProblem(o, version) {
   if (version == null) return 'the 402 names an x402Version that is not the number 1 or 2 (a string "2" is not version 2): no option of it is paid, nothing was signed';
   // a pay_to that is not a valid address (wrong length, bad EIP-55 checksum) can never be paid
   if (!isAddress(String(o.payTo ?? ''))) return `the merchant's pay_to address is not a valid address (wrong length or bad checksum): ${merchantText(String(o.payTo), 64)}`;
-  // a pay_to that is never a merchant (on every pinned asset and rail): an address no one can spend from (the zero
-  // address, the precompiles 0x01-0x11 and 0x100, 0x…dEaD: x402index.js isBurnPayTo, the set onchain.js NOT_A_PAYEE
-  // uses), or the token contract itself. Refused outright, with or without an x402 index, so no micro-allowance, grant,
-  // session or mandate can cover it (the payer itself: payX402)
-  const burn = burnPayToName(o.payTo);
-  if (burn) return `the merchant's pay_to is ${burn}: never paid, nothing was signed (${BURN_PAY_TO_HINT})`;
+  // a pay_to that is never a merchant (on every pinned asset and rail): an address no one can spend from (every low
+  // address 0x0 to 0xffff, the precompiles and chain system addresses included; 0x…dEaD; the exact vanity burns:
+  // x402index.js isBurnPayTo), the token contract itself, and (1.12, payees.js neverAPayee) Leeway's own pinned contracts
+  // (Permit2, the x402 upto proxy, Circle's GatewayWallet) and every pinned stablecoin contract on every chain. Refused outright, with or without an x402 index, so no micro-allowance, grant, session or mandate can cover it
+  // (the payer itself: payX402)
+  const never = neverAPayee(x402Chain(o.network), o.payTo);
+  if (never?.kind === 'burn') return `the merchant's pay_to is ${never.what}: never paid, nothing was signed (${never.hint})`;
   if (lc(o.payTo) === pin.address) return `the merchant's pay_to is the ${pinSymbol(pin)} token contract itself: never paid, nothing was signed`;
+  if (never) return `the merchant's pay_to is ${never.what}: never a payee, never paid, nothing was signed (${never.hint})`;
   // an amount with leading zeros ("08623", review P4-3): Leeway would sign 8623 and echo "08623" in `accepted`, which a
   // strict merchant rejects either way (the signed value differs from its string; a rewritten echo differs from what it
   // sent), after the authorization left and counted against the limits. Refused instead, as MPP refuses it
