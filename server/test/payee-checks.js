@@ -1,5 +1,5 @@
 // 1.12 payee checks (red team D2, D:/leeway-review/wave4/d2-paytoburn/REDTEAM.md):
-//   R2  never a payee: the exact vanity burn, the ArbOS precompiles on Arbitrum and Orbit chains, Leeway's own pinned
+//   R2  never a payee: every low address 0x0 to 0xffff on every chain (the ArbOS precompiles included), the exact vanity burn, Leeway's own pinned
 //       contracts (Permit2, the x402 upto proxy, Circle's GatewayWallet) and every pinned stablecoin, refused by x402_pay /
 //       x402_quote (execute.js optionProblem), MPP (mpp.js checkChallenge), policy_explain and the Firewall's EIP-3009
 //       signing; no false positive for a real merchant.
@@ -71,12 +71,13 @@ const js = (v) => JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? String(x)
 section('R2: never a payee (payees.js neverAPayee)');
 {
   const kind = (chain, a) => P.neverAPayee(chain, a)?.kind ?? null;
-  const arbos = [...Array.from({ length: 0x72 - 0x64 + 1 }, (_, i) => low(0x64 + i)), low(0xc8), low(0xff)];
-  check('ArbOS precompiles 0x64-0x72, 0xc8, 0xff are refused on arbitrum (17 addresses)', arbos.length === 17 && arbos.every((a) => kind('arbitrum', a) === 'precompile'), JSON.stringify(arbos.filter((a) => kind('arbitrum', a) !== 'precompile')));
-  check('… and on the chains the repo names as Arbitrum Orbit chains: robinhood, elysium, elysium-testnet', ['robinhood', 'elysium', 'elysium-testnet'].every((c) => arbos.every((a) => kind(c, a) === 'precompile')));
-  check('the refusal names the precompile and the chain ("ArbSys", "NodeInterface", "ArbDebug")', /ArbOS precompile address 0x0+64 \(ArbSys\) on arbitrum/.test(P.neverAPayee('arbitrum', low(0x64)).what) && /NodeInterface/.test(P.neverAPayee('arbitrum', low(0xc8)).what) && /ArbDebug/.test(P.neverAPayee('robinhood', low(0xff)).what));
-  check('the same addresses are not refused on base, base-sepolia, ethereum or an unknown chain (per-chain ranges)', ['base', 'base-sepolia', 'ethereum', null, 'nochain'].every((c) => arbos.every((a) => kind(c, a) === null)));
-  check('next to the ranges: 0x63, 0x73, 0xc7, 0xc9, 0xfe, 0x101 are not refused on arbitrum', [0x63, 0x73, 0xc7, 0xc9, 0xfe, 0x101].every((n) => kind('arbitrum', low(n)) === null));
+  const arbos = [...Array.from({ length: 0x72 - 0x64 + 1 }, (_, i) => low(0x64 + i)), low(0xc8), low(0xc9), low(0xff)];
+  const lows = [...arbos, low(0), low(1), low(0x12), low(0x63), low(0x73), low(0x101), low(0xdea), low(0x1234), low(0xffff)];
+  check('every low address 0x0 to 0xffff (the ArbOS range 0x64-0x72, 0xc8, 0xc9, 0xff among them) is a burn address on every chain', lows.every((a) => ['arbitrum', 'robinhood', 'base', 'base-sepolia', 'ethereum', null, 'nochain'].every((c) => kind(c, a) === 'burn')), JSON.stringify(lows.filter((a) => kind('base', a) !== 'burn')));
+  check('the index copy (lib.mjs) agrees on the low range and its edge', lows.every((a) => LIB.isBurnPayTo(a) && IX.isBurnPayTo(a)) && !LIB.isBurnPayTo(low(0x10000)) && !IX.isBurnPayTo(low(0x10000)));
+  check('the refusal names the address: precompile 0x01-0x11 and 0x100 as before, others as a reserved low address', /^the precompile address 0x0+1$/.test(P.neverAPayee('base', low(1)).what) && /^the reserved low address 0x0+64 \(0x0 to 0xffff: precompiles and chain system addresses, such as ArbOS on Arbitrum\)$/.test(P.neverAPayee('base', low(0x64)).what), P.neverAPayee('base', low(0x64)).what);
+  check('0x…10000 and above (35 leading zero digits) is not refused, on any chain', [0x10000, 0x10001, 0x1ffff, 0xfffff, 0xabcdef].every((n) => ['arbitrum', 'base', null].every((c) => kind(c, low(n)) === null)));
+  check('a low address is refused whatever chain name is given (chain-independent)', kind('nochain', low(0xc9)) === 'burn' && kind(undefined, low(0xc9)) === 'burn');
   check('0x01-0x11 and 0x100 stay burn addresses on every chain (isBurnPayTo first)', [1, 0x11, 0x100].every((n) => kind('arbitrum', low(n)) === 'burn' && kind('base', low(n)) === 'burn'));
   check('the vanity burn 0xdead…42069 is a burn address on every chain, in either case', ['base', 'arbitrum', null].every((c) => kind(c, VANITY) === 'burn' && kind(c, VANITY.toUpperCase().replace('0X', '0x')) === 'burn') && IX.isBurnPayTo(VANITY) && LIB.isBurnPayTo(VANITY));
   const infra = [[PERMIT2, 'Permit2'], [UPTO, 'x402 upto proxy'], [GW_TEST, 'GatewayWallet (testnet)'], [GW_MAIN, 'GatewayWallet']];
@@ -85,10 +86,10 @@ section('R2: never a payee (payees.js neverAPayee)');
   check('pinned stablecoins (X402_USDC, USDG, Arc USDC with the Circle preview off, curated USDT) are refused on every chain, not only their own', coins.every(([a, n]) => ['base', 'base-sepolia', 'arbitrum', null].every((c) => kind(c, a) === 'stablecoin' && P.neverAPayee(c, a).what.includes(n))), JSON.stringify(coins.map(([a]) => P.neverAPayee('base', a))));
   check('every X402_USDC pin is in the list', Object.values((await import('../src/data.js')).X402_USDC).every((p) => P.NEVER_A_PAYEE.get(p.address)?.kind === 'stablecoin'));
   // no false positives: the red team's set, near misses and random addresses
-  const notRefused = [low(0x12), low(0x101), '0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef', '0x100000000000000000000000000000000000dead', '0xdead000000000000000042069420694206942068', '0xdead000000000000000000000000000000000000', REAL, X, Y, TOKEN, '0x000000000022D473030F116dDEE9F6B43aC78BA4', '0x4020A4f3b7b90ccA423B9fabCc0CE57C6C240003'];
+  const notRefused = [low(0x10000), low(0x1ffff), '0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef', '0x100000000000000000000000000000000000dead', '0xdead000000000000000042069420694206942068', '0xdead000000000000000000000000000000000000', REAL, X, Y, TOKEN, '0x000000000022D473030F116dDEE9F6B43aC78BA4', '0x4020A4f3b7b90ccA423B9fabCc0CE57C6C240003'];
   check('no false positives: near misses, a "dead" prefix, one digit off a pinned contract', notRefused.every((a) => ['base', 'arbitrum', 'robinhood', null].every((c) => kind(c, a) === null)), JSON.stringify(notRefused.filter((a) => kind('arbitrum', a))));
   const rnd = Array.from({ length: 5000 }, () => `0x${crypto.randomBytes(20).toString('hex')}`);
-  check('no false positives: 5000 random addresses on arbitrum are payees', rnd.every((a) => kind('arbitrum', a) === null));
+  check('no false positives: 5000 random addresses are payees on arbitrum and base', rnd.every((a) => kind('arbitrum', a) === null && kind('base', a) === null));
   check('non-addresses are not refused here (the address check refuses them first)', [null, undefined, '', '0xdead', 1, {}, 'So11111111111111111111111111111111111111112'].every((a) => kind('base', a) === null));
 }
 
@@ -125,19 +126,25 @@ section('R2: x402_pay and x402_quote refuse them outright, real merchants are pa
   }
   const own = await payX402(ctx, { url: url(), fetchImpl: merchant(USDC_SEPOLIA) });
   check('the option\'s own token contract keeps its existing refusal text', own.status === 'blocked' && /pay_to is the USDC token contract itself: never paid/.test(own.reason), own.reason);
-  const b64 = await payX402(ctx, { url: url(), fetchImpl: merchant(low(0x64)) });
-  check('0x…0064 on base-sepolia is not refused as a precompile (ArbOS ranges are per chain; here it waits for the policy)', b64.status !== 'blocked' || !/ArbOS/.test(b64.reason), JSON.stringify(b64).slice(0, 200));
+  // the red team's b-pay-matrix runs on base-sepolia: 0x…0064 and 0x…00C8 (ArbOS addresses) are refused there too now
+  for (const n of [0x64, 0xc8, 0x12, 0xc9, 0xffff]) {
+    const before = paid.length;
+    const r = await payX402(ctx, { url: url(), fetchImpl: merchant(low(n)) });
+    check(`x402_pay on base-sepolia refuses the low address ${low(n)}: nothing signed`, r.status === 'blocked' && /pay_to is the (reserved low|precompile) address 0x0+[0-9a-f]+.*never paid, nothing was signed \(no one can spend from it/.test(r.reason) && paid.length === before, JSON.stringify(r).slice(0, 300));
+  }
+  const edge = await quoteX402(ctx, { url: url(), fetchImpl: merchant(low(0x10000)) });
+  check('0x…10000 (just above the low range) is payable: the quote settles it', edge.settles?.pay_to?.toLowerCase() === low(0x10000), JSON.stringify(edge.options?.[0]).slice(0, 300));
   const before = paid.length;
   const mixed = await payX402(ctx, { url: url(), fetchImpl: merchant(PERMIT2, VANITY, REAL) });
   check('[Permit2, vanity burn, real]: the real option is paid, the others skipped', mixed.status === 'paid' && paid.length === before + 1 && paid.at(-1).toLowerCase() === REAL.toLowerCase(), JSON.stringify(mixed).slice(0, 300));
-  // Arbitrum (eip155:42161): the per-chain ranges. Quotes only: nothing is signed for a refused option
+  // Arbitrum (eip155:42161): the ArbOS addresses. Quotes only: nothing is signed for a refused option
   const arb = (payTo) => merchant({ network: 'eip155:42161', asset: USDC_ARB, payTo });
   const qa = await quoteX402(ctx, { url: url(), fetchImpl: arb(low(0x64)) });
-  check('x402_quote on arbitrum: pay_to 0x…0064 (ArbSys) is not payable, named as an ArbOS precompile', qa.options[0]?.payable === false && /pay_to is the ArbOS precompile address 0x0+64 \(ArbSys\) on arbitrum: never a payee.*no key signs for it/.test(qa.options[0].problem ?? ''), JSON.stringify(qa.options?.[0]).slice(0, 300));
+  check('x402_quote on arbitrum: pay_to 0x…0064 (ArbSys) is not payable, named as a reserved low address', qa.options[0]?.payable === false && /pay_to is the reserved low address 0x0+64 .*such as ArbOS on Arbitrum\): never paid/.test(qa.options[0].problem ?? ''), JSON.stringify(qa.options?.[0]).slice(0, 300));
   const qc = await quoteX402(ctx, { url: url(), fetchImpl: arb(low(0xc8)) });
-  check('x402_quote on arbitrum: pay_to 0x…00C8 (NodeInterface) the same', qc.options[0]?.payable === false && /NodeInterface\) on arbitrum/.test(qc.options[0].problem ?? ''), JSON.stringify(qc.options?.[0]).slice(0, 300));
+  check('x402_quote on arbitrum: pay_to 0x…00C8 (NodeInterface) the same', qc.options[0]?.payable === false && /reserved low address 0x0+c8 /.test(qc.options[0].problem ?? ''), JSON.stringify(qc.options?.[0]).slice(0, 300));
   const pa = await payX402(ctx, { url: url(), fetchImpl: arb(low(0xff)) });
-  check('x402_pay on arbitrum: pay_to 0x…00FF refused before anything else', pa.status === 'blocked' && /ArbOS precompile address 0x0+ff \(ArbDebug\) on arbitrum/.test(pa.reason), JSON.stringify(pa).slice(0, 300));
+  check('x402_pay on arbitrum: pay_to 0x…00FF refused before anything else', pa.status === 'blocked' && /reserved low address 0x0+ff /.test(pa.reason), JSON.stringify(pa).slice(0, 300));
   const qr = await quoteX402(ctx, { url: url(), fetchImpl: arb(REAL) });
   check('x402_quote on arbitrum: a real pay-to is not refused as a payee', !/never a payee|no one can spend/.test(JSON.stringify(qr.options?.[0] ?? {})), JSON.stringify(qr.options?.[0]).slice(0, 300));
 }
@@ -151,13 +158,13 @@ section('R2: MPP checkChallenge refuses them as request.recipient');
   const ch = (recipient, { chainId = 84532, currency = USDC_SEPOLIA.toLowerCase() } = {}) => ({ params: { id: 'abc', realm: 'api.example.com', method: 'usdc', intent: 'charge', expires: exp, request: b64u(sorted({ amount: '20000', currency, methodDetails: { evm: { chainId, credentialTypes: ['authorization'], decimals: 6 }, type: 'evm' }, recipient })) }, problem: null });
   const arb = { chainId: 42161, currency: USDC_ARB.toLowerCase() };
   check('control: a real recipient on base-sepolia and on arbitrum is payable', M.checkChallenge(ch(REAL)).ok && M.checkChallenge(ch(REAL, arb)).ok, js(M.checkChallenge(ch(REAL, arb))).slice(0, 200));
-  for (const [r, o, re] of [[low(0x64), arb, /ArbOS precompile address 0x0+64 \(ArbSys\) on arbitrum: never a payee/], [low(0xc8), arb, /NodeInterface/], [PERMIT2, {}, /request.recipient is Permit2/], [UPTO, arb, /x402 upto proxy/], [GW_TEST, {}, /GatewayWallet \(testnet\)/], [USDC_BASE, {}, /the USDC token contract on base/], [USDT_ETH, arb, /the USDT token contract on ethereum/]]) {
+  for (const [r, o, re] of [[low(0x64), arb, /reserved low address 0x0+64 .*: refused \(no one can spend from it/], [low(0xc8), arb, /reserved low address 0x0+c8 /], [low(0x64), {}, /reserved low address 0x0+64 /], [PERMIT2, {}, /request.recipient is Permit2/], [UPTO, arb, /x402 upto proxy/], [GW_TEST, {}, /GatewayWallet \(testnet\)/], [USDC_BASE, {}, /the USDC token contract on base/], [USDT_ETH, arb, /the USDT token contract on ethereum/]]) {
     const c = M.checkChallenge(ch(r, o));
     check(`MPP recipient ${r}${o.chainId ? ' on arbitrum' : ''}: refused, priceable`, !c.ok && re.test(c.problem) && /refused \(/.test(c.problem) && c.priceable === true, js(c).slice(0, 200));
   }
   const v = M.checkChallenge(ch(VANITY));
   check('MPP recipient 0xdead…42069: refused as a burn address', !v.ok && /request.recipient is the burn address 0xdead000000000000000042069420694206942069: refused/.test(v.problem), v.problem);
-  check('MPP recipient 0x…0064 on base-sepolia: payable (ArbOS ranges are per chain)', M.checkChallenge(ch(low(0x64))).ok);
+  check('MPP recipient 0x…10000 (above the low range) on base-sepolia: payable', M.checkChallenge(ch(low(0x10000))).ok);
   check('MPP recipient = the challenge\'s own USDC keeps its existing text', /request.recipient is the USDC token contract itself/.test(M.checkChallenge(ch(USDC_SEPOLIA)).problem ?? ''));
 }
 
@@ -173,7 +180,7 @@ section('R2: policy_explain gives x402_pay\'s refusal');
   await Promise.all([server.connect(ta), client.connect(tb)]);
   const explain = async (args) => { const r = await client.callTool({ name: 'policy_explain', arguments: args }); return r.isError ? { error: r.content?.[0]?.text } : JSON.parse(r.content[0].text); };
   const px = await explain({ action: 'x402', value_usd: 0.01, chain: 'arbitrum', url: 'https://plain.example/data', parties: [low(0x64)] });
-  check('x402 on arbitrum to 0x…0064: deny, refused before policy, the ArbOS text', px.decision === 'deny' && px.refused_before_policy === true && /the pay-to is the ArbOS precompile address 0x0+64 \(ArbSys\) on arbitrum, never a payee/.test(px.reasons?.[0] ?? ''), JSON.stringify(px).slice(0, 300));
+  check('x402 on arbitrum to 0x…0064: deny, refused before policy, the low-address text', px.decision === 'deny' && px.refused_before_policy === true && /the pay-to is the reserved low address 0x0+64 /.test(px.reasons?.[0] ?? ''), JSON.stringify(px).slice(0, 300));
   const pp = await explain({ action: 'x402', value_usd: 0.01, chain: 'base-sepolia', url: 'https://plain.example/data', parties: [PERMIT2] });
   check('x402 to Permit2: deny, refused before policy', pp.decision === 'deny' && pp.refused_before_policy === true && /the pay-to is Permit2/.test(pp.reasons?.[0] ?? ''), JSON.stringify(pp).slice(0, 300));
   const pv = await explain({ action: 'x402', value_usd: 0.01, chain: 'base', url: 'https://plain.example/data', parties: [VANITY] });
@@ -317,7 +324,7 @@ section('R2: the Firewall refuses an EIP-3009 TransferWithAuthorization to a nev
     const A = await h.start('a');
     const ok = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, auth(REAL)]);
     check('control: a $0.01 authorization to a real address is signed under the micro-allowance', Boolean(ok.result), JSON.stringify(ok.error ?? ''));
-    for (const [to, o, re] of [[PERMIT2, {}, /to Permit2 .*never a payee/], [USDC_BASE, {}, /the USDC token contract on base/], [GW_TEST, {}, /GatewayWallet \(testnet\)/], [VANITY, {}, /the burn address 0xdead0+42069/], [low(0x64), { chainId: 42161, token: USDC_ARB }, /ArbOS precompile address 0x0+64 \(ArbSys\) on arbitrum/]]) {
+    for (const [to, o, re] of [[PERMIT2, {}, /to Permit2 .*never a payee/], [USDC_BASE, {}, /the USDC token contract on base/], [GW_TEST, {}, /GatewayWallet \(testnet\)/], [VANITY, {}, /the burn address 0xdead0+42069/], [low(0x64), { chainId: 42161, token: USDC_ARB }, /reserved low address 0x0+64 /], [low(0xc8), {}, /reserved low address 0x0+c8 /]]) {
       const sent = h.seen.filter((m) => m === 'eth_signTypedData_v4').length;
       const r = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, auth(to, o)]);
       check(`TransferWithAuthorization to ${to}${o.chainId ? ' on arbitrum' : ''}: refused (-32041), not forwarded`, r.error?.code === -32041 && re.test(r.error.message) && !r.result && h.seen.filter((m) => m === 'eth_signTypedData_v4').length === sent, JSON.stringify(r.error ?? r.result).slice(0, 300));

@@ -1030,11 +1030,10 @@ function optionProblem(o, version) {
   if (version == null) return 'the 402 names an x402Version that is not the number 1 or 2 (a string "2" is not version 2): no option of it is paid, nothing was signed';
   // a pay_to that is not a valid address (wrong length, bad EIP-55 checksum) can never be paid
   if (!isAddress(String(o.payTo ?? ''))) return `the merchant's pay_to address is not a valid address (wrong length or bad checksum): ${merchantText(String(o.payTo), 64)}`;
-  // a pay_to that is never a merchant (on every pinned asset and rail): an address no one can spend from (the zero
-  // address, the precompiles 0x01-0x11 and 0x100, 0x…dEaD, the exact vanity burns: x402index.js isBurnPayTo), the token
-  // contract itself, and (1.12, payees.js neverAPayee) the ArbOS precompiles on Arbitrum and Orbit chains, Leeway's own
-  // pinned contracts (Permit2, the x402 upto proxy, Circle's GatewayWallet) and every pinned stablecoin contract on every
-  // chain. Refused outright, with or without an x402 index, so no micro-allowance, grant, session or mandate can cover it
+  // a pay_to that is never a merchant (on every pinned asset and rail): an address no one can spend from (every low
+  // address 0x0 to 0xffff, the precompiles and chain system addresses included; 0x…dEaD; the exact vanity burns:
+  // x402index.js isBurnPayTo), the token contract itself, and (1.12, payees.js neverAPayee) Leeway's own pinned contracts
+  // (Permit2, the x402 upto proxy, Circle's GatewayWallet) and every pinned stablecoin contract on every chain. Refused outright, with or without an x402 index, so no micro-allowance, grant, session or mandate can cover it
   // (the payer itself: payX402)
   const never = neverAPayee(x402Chain(o.network), o.payTo);
   if (never?.kind === 'burn') return `the merchant's pay_to is ${never.what}: never paid, nothing was signed (${never.hint})`;

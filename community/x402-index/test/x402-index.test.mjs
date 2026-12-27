@@ -608,7 +608,8 @@ const latestTs = tsAt(LATEST);
 const blockAt = (t) => (t <= T0 + 2 * SWITCH ? Math.floor((t - T0) / 2) : SWITCH + (t - T0 - 2 * SWITCH) * 5);
 const pad = (a) => '0x' + a.slice(2).toLowerCase().padStart(64, '0');
 const hx = (n) => '0x' + n.toString(16);
-const OLD = '0x00000000000000000000000000000000000000a1', YOUNG = '0x00000000000000000000000000000000000000b2', EMPTY = '0x00000000000000000000000000000000000000c3', CONTRACT = '0x00000000000000000000000000000000000000d4';
+// not low addresses (at most 0xffff is a burn address since 1.12, lib.mjs isBurnPayTo, and gets no chain facts)
+const OLD = '0x10000000000000000000000000000000000000a1', YOUNG = '0x10000000000000000000000000000000000000b2', EMPTY = '0x10000000000000000000000000000000000000c3', CONTRACT = '0x10000000000000000000000000000000000000d4';
 const firstActive = { [OLD]: blockAt(latestTs - 100 * 86400), [YOUNG]: Infinity, [CONTRACT]: blockAt(latestTs - 10 * 86400) };
 const logs = [
   ...Array.from({ length: 6 }, (_, i) => ({ to: OLD, from: i % 3 === 0 ? A : i % 3 === 1 ? B : C, block: LATEST - 1000 * (i + 1) })),

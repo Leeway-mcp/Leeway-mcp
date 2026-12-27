@@ -519,19 +519,17 @@ pay-to (its first party) with `refused_before_policy: true`.
 
 | Set | Addresses | Chains |
 |---|---|---|
-| Burn and zero addresses | the zero address, the precompiles `0x…0001` to `0x…0011` and `0x…0100`, `0x…dEaD`, the exact vanity burn `0xdead000000000000000042069420694206942069` | every chain |
-| ArbOS precompiles (1.12) | `0x…0064` to `0x…0072`, `0x…00c8` (NodeInterface), `0x…00ff` (ArbDebug) | the Arbitrum and Arbitrum Orbit chains Leeway knows: `arbitrum`, `robinhood`, `elysium`, `elysium-testnet` |
+| Burn, zero and low addresses | every address `0x0` to `0xffff` (1.12; before, the zero address and the precompiles `0x…0001` to `0x…0011` and `0x…0100`): no key signs for one and a contract address is a hash, so what lives there is a precompile or a chain's system address, such as the ArbOS precompiles (`0x…0064` to `0x…0072`, `0x…00c8`, `0x…00c9`, `0x…00ff`) on Arbitrum and Orbit chains; `0x…dEaD`; the exact vanity burn `0xdead000000000000000042069420694206942069` (1.12) | every chain |
 | Leeway's own contracts (1.12) | Permit2, the x402 upto proxy (`x402UptoPermit2Proxy`), Circle's GatewayWallet (testnet and mainnet) | every chain |
 | Pinned stablecoins (1.12) | every pinned x402 asset (USDC, USDG on Robinhood Chain), USDC on Arc, the curated USDC, USDT and DAI | every chain, not only the option's own |
 
 Exact addresses and fixed ranges only: a real merchant's address cannot fall into any of them by chance (outside the
-exact lists, only an address with 36 leading zero hex digits matches), so this refusal cannot be turned against a
+exact lists, only an address with 36 leading zero hex digits matches; `0x…10000` does not), so this refusal cannot be turned against a
 legitimate merchant. The x402 index uses the burn set only ([details](X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)).
 
 Not covered:
 - other vanity burn addresses: an address that merely looks like a burn (`0xdead…`, many zeros) is never guessed;
-- the ArbOS precompile range on chains that are not Arbitrum or Orbit chains (on Base, `0x…0064` is decided by the
-  limits like any other address), and other chains' system contracts;
+- system contracts above `0xffff` (OP Stack predeploys at `0x4200…`, for example);
 - `ReceiveWithAuthorization` through the Firewall (its `to` is the contract that submits it), plain transfers and MCP
   gateway spends, where the payee is the agent's own argument and the limits decide.
 
@@ -615,8 +613,8 @@ Give it a proposed action (`action`, `value_usd`, and whatever else you know: `c
 alone would reach, and `rule_trace`: every rule, whether it matched, the first condition that did not, and per-rule
 budget use (today, this week, this month). It does not check reputation, simulate, sign or record anything, and does not consider budget
 sessions (`x402_quote` does). It is in every profile, `readonly` included. For action `x402` with a party (the pay-to)
-that no one can spend from (the zero address, the precompiles `0x…0001` to `0x…0011` and `0x…0100`, `0x…dEaD`, the
-exact vanity burns), or (1.12) a first party that is never a payee on `chain` ([the list](#pay-tos-that-are-never-paid)), it
+that no one can spend from (every low address `0x0` to `0xffff`, `0x…dEaD`, the exact vanity burns), or (1.12) a
+first party that is never a payee ([the list](#pay-tos-that-are-never-paid)), it
 answers `deny` with the refusal `x402_pay` gives before any limit or rule, `refused_before_policy: true`, and the
 policy's own answer in `policy_decision` ([details](X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)). With an
 index of method 2.3.0 its pay-to facts are unknown: it names no scheme, and those facts compare the scheme and asset.

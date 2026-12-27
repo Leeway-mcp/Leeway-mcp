@@ -607,8 +607,8 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       } else if (c.kind === 'transfer') {
         const t = c.transfer, dec = t.token && actChain ? STABLES.get(`${actChain}:${t.token}`) : undefined;
         // (1.12) a TransferWithAuthorization (how an x402 client pays through the proxy) to an address that is never a
-        // payee (payees.js neverAPayee: a burn or zero address, an ArbOS precompile on Arbitrum or an Orbit chain,
-        // Permit2, the x402 upto proxy, Circle's GatewayWallet, a pinned stablecoin contract) is refused outright, as
+        // payee (payees.js neverAPayee: a burn, zero or low address 0x0 to 0xffff, Permit2, the x402 upto proxy,
+        // Circle's GatewayWallet, a pinned stablecoin contract) is refused outright, as
         // x402_pay refuses it. ReceiveWithAuthorization is not: there `to` is the contract that submits it
         const never = c.primaryType === 'TransferWithAuthorization' && t.to ? neverAPayee(actChain, t.to) : null;
         if (never) throw refuse(`EIP-3009 transfer authorization to ${never.what}: never a payee (${never.hint})`);

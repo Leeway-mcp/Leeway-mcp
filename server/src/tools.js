@@ -404,8 +404,8 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     const { policy_file: info, ...decision } = full;
     // x402_pay (and MPP) refuse a pay-to no one can spend from before any limit or rule (execute.js optionProblem, mpp.js
     // checkChallenge): the dry run gives that refusal, not the policy's answer, which stays in policy_decision
-    // (1.12) and the first party as the pay-to on `chain` (payees.js neverAPayee: an ArbOS precompile on arbitrum, Permit2,
-    // the x402 upto proxy, Circle's GatewayWallet, a pinned stablecoin contract); later parties may be a spender
+    // (1.12) and the first party as the pay-to (payees.js neverAPayee: Permit2, the x402 upto proxy, Circle's
+    // GatewayWallet, a pinned stablecoin contract); later parties may be a spender
     const burn = action === 'x402' ? parties.map(burnPayToName).find(Boolean) : null;
     const never = action === 'x402' && !burn && parties.length ? neverAPayee(chain ?? null, parties[0]) : null;
     const refusal = burn ? `x402_pay refuses this payment before any limit or policy rule: the pay-to is ${burn} (${BURN_PAY_TO_HINT})`

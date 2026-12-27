@@ -90,10 +90,10 @@ const PAY_FACTS = ['pay_to_matches', 'pay_to_seen_for_endpoint', 'pay_to_seen_fo
 section('burn and zero addresses, and the schemes that count');
 {
   const low = (n) => `0x${n.toString(16).padStart(40, '0')}`;
-  const burns = [ZERO, low(1), low(2), low(0x11), low(0x100), DEAD, DEAD.toLowerCase(), `0x${DEAD.slice(2).toUpperCase()}`, `0X${DEAD.slice(2)}`, `0X${'0'.repeat(40)}`, '11111111111111111111111111111111', '1nc1nerator11111111111111111111111111111111', '0xdead000000000000000042069420694206942069', '0xDEAD000000000000000042069420694206942069'];
-  const payees = [low(0x12), low(0x101), low(0xdea), `0xdead${'0'.repeat(36)}`, '0xdead000000000000000042069420694206942068', '0xdead000000000000000042069420694206942069'.replace('0x', '0x1').slice(0, 42), SELLER, OTHER, PAY_TO, '1111111111111111111111111111111', 'So11111111111111111111111111111111111111112', '', null, undefined, 1, {}, '0xdead'];
-  check('the zero address, 0x…0001 (ecrecover) to 0x…0011, 0x…0100, 0x…dEaD in any case (an upper-case 0X prefix too), Solana\'s system program and incinerator, and the listed vanity burn 0xdead…42069 (either case) are burn addresses', burns.every((a) => IX.isBurnPayTo(a)), JSON.stringify(burns.filter((a) => !IX.isBurnPayTo(a))));
-  check('0x…0012, 0x…0101, 0x…0dea, a 0xdead… prefix, real payees and non-addresses are not', payees.every((a) => !IX.isBurnPayTo(a)), JSON.stringify(payees.filter((a) => IX.isBurnPayTo(a))));
+  const burns = [ZERO, low(1), low(2), low(0x11), low(0x12), low(0x64), low(0xc8), low(0xc9), low(0xff), low(0x100), low(0x101), low(0xdea), low(0xffff), DEAD, DEAD.toLowerCase(), `0x${DEAD.slice(2).toUpperCase()}`, `0X${DEAD.slice(2)}`, `0X${'0'.repeat(40)}`, '11111111111111111111111111111111', '1nc1nerator11111111111111111111111111111111', '0xdead000000000000000042069420694206942069', '0xDEAD000000000000000042069420694206942069'];
+  const payees = [low(0x10000), low(0x1ffff), low(0xabcdef), `0xdead${'0'.repeat(36)}`, '0xdead000000000000000042069420694206942068', '0xdead000000000000000042069420694206942069'.replace('0x', '0x1').slice(0, 42), SELLER, OTHER, PAY_TO, '1111111111111111111111111111111', 'So11111111111111111111111111111111111111112', '', null, undefined, 1, {}, '0xdead'];
+  check('every low address 0x0 to 0xffff (the zero address, 0x…0001 ecrecover, the ArbOS range 0x…0064 to 0x…00ff, 0x…0100, 0x…ffff), 0x…dEaD in any case (an upper-case 0X prefix too), Solana\'s system program and incinerator, and the listed vanity burn 0xdead…42069 (either case) are burn addresses', burns.every((a) => IX.isBurnPayTo(a)), JSON.stringify(burns.filter((a) => !IX.isBurnPayTo(a))));
+  check('0x…10000 and above (35 leading zero digits), a 0xdead… prefix, real payees and non-addresses are not', payees.every((a) => !IX.isBurnPayTo(a)), JSON.stringify(payees.filter((a) => IX.isBurnPayTo(a))));
   check('the index builder\'s copy (lib.mjs) gives the same answers', [...burns, ...payees].every((a) => LIB.isBurnPayTo(a) === IX.isBurnPayTo(a)) && JSON.stringify(LIB.BURN_PAY_TO_SOLANA) === JSON.stringify(IX.BURN_PAY_TO_SOLANA) && JSON.stringify(LIB.BURN_PAY_TO_EXACT) === JSON.stringify(IX.BURN_PAY_TO_EXACT));
   check('the schemes that count are the ones Leeway pays (execute.js PAID_SCHEMES), in the server and the builder', JSON.stringify(IX.PAY_TO_SCHEMES) === JSON.stringify(PAID_SCHEMES) && JSON.stringify(LIB.PAY_TO_SCHEMES) === JSON.stringify(PAID_SCHEMES), JSON.stringify([IX.PAY_TO_SCHEMES, LIB.PAY_TO_SCHEMES, PAID_SCHEMES]));
 }
@@ -331,8 +331,8 @@ section('x402_pay and x402_quote refuse a burn or zero pay-to, with no index, in
     const q = await quoteX402(ctx, { url: U, fetchImpl: merchant(a) });
     check(`x402_quote agrees for ${a}: not payable, the same reason, nothing would settle`, !q.settles && q.options[0]?.payable === false && q.options[0].amount_usd === null && q.options[0].problem === `the merchant's pay_to is ${name}: never paid, nothing was signed (${IX.BURN_PAY_TO_HINT})`, JSON.stringify(q.options[0]));
   }
-  const near = await payX402(ctx, { url: U, fetchImpl: merchant('0x0000000000000000000000000000000000000012') });
-  check('0x…0012 (not a precompile Leeway knows) is not refused as a burn address (here it waits for the policy file\'s index rule)', near.status !== 'blocked' && !/no one can spend from it/.test(JSON.stringify(near)), JSON.stringify(near).slice(0, 300));
+  const near = await payX402(ctx, { url: U, fetchImpl: merchant('0x0000000000000000000000000000000000010000') });
+  check('0x…10000 (above the low range) is not refused as a burn address (here it waits for the policy file\'s index rule)', near.status !== 'blocked' && !/no one can spend from it/.test(JSON.stringify(near)), JSON.stringify(near).slice(0, 300));
   withIndex(true);
   const before = paid.length;
   const mixed = await payX402(ctx, { url: LISTED, fetchImpl: merchant(DEAD, PAY_TO) });

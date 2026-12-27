@@ -104,7 +104,7 @@ export const isPaidScheme = (s) => PAY_TO_SCHEMES.includes(s);
 export const BURN_PAY_TO_SOLANA = Object.freeze(['11111111111111111111111111111111', '1nc1nerator11111111111111111111111111111111']);
 /** Exact vanity burn addresses (lower case, no pattern; server/src/x402index.js BURN_PAY_TO_EXACT). */
 export const BURN_PAY_TO_EXACT = Object.freeze(['0xdead000000000000000042069420694206942069']);
-/** The zero address, the EVM precompiles 0x01-0x11 and 0x100, 0x…dEaD, the exact vanity burns, Solana's system program and incinerator. */
+/** Every low EVM address 0x0 to 0xffff (36 leading zero hex digits), 0x…dEaD, the exact vanity burns, Solana's system program and incinerator. */
 export const isBurnPayTo = (v) => {
   if (typeof v !== 'string') return false;
   if (BURN_PAY_TO_SOLANA.includes(v)) return true;
@@ -112,9 +112,7 @@ export const isBurnPayTo = (v) => {
   const h = v.slice(2).toLowerCase();
   if (h === '000000000000000000000000000000000000dead') return true;
   if (BURN_PAY_TO_EXACT.includes(`0x${h}`)) return true;
-  if (!h.startsWith('0'.repeat(36))) return false;
-  const n = parseInt(h.slice(36), 16);
-  return n <= 0x11 || n === 0x100;
+  return h.startsWith('0'.repeat(36)); // 0x0 to 0xffff
 };
 
 /* ---------- removals ----------

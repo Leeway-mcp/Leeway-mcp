@@ -90,9 +90,10 @@ Since 1.11, only an option under a scheme Leeway pays (`exact` or `upto`, matche
 is another scheme) is a pay-to observation, and a burn or zero address never is. A merchant's own scheme (any other name)
 or an option that pays a burn address says nothing about where a paid option's money goes, so it
 never makes `pay_to_matches`, `pay_to_seen_for_endpoint` or `pay_to_seen_for_host` true, and it is not one of the
-origin's current pay-tos for `pay_to_changed_days`. The burn and zero addresses are the EVM zero address, the
-precompiles `0x…0001` to `0x…0011` and `0x…0100` (`0x…0001` is `ecrecover`: no key, no code that can move a token, and a
-common burn sink), `0x000000000000000000000000000000000000dEaD`, and on Solana the system program id
+origin's current pay-tos for `pay_to_changed_days`. The burn and zero addresses are every low EVM address `0x0` to
+`0xffff` (since 1.12; 1.11 had the zero address and the precompiles `0x…0001` to `0x…0011` and `0x…0100` only: no key
+signs for a low address and a contract address is a hash, so what lives there is a precompile such as `ecrecover` at
+`0x…0001` or a chain's system address such as ArbOS on Arbitrum), `0x000000000000000000000000000000000000dEaD`, and on Solana the system program id
 (`11111111111111111111111111111111`) and the incinerator (`1nc1nerator11111111111111111111111111111111`). The EVM part
 is the set the transaction firewall leaves out of the recipients it reads and binds. Only x402 and MPP payments refuse
 these addresses: a plain transfer or an MCP gateway spend to `0x…dEaD` is decided by the limits like any other, because
@@ -138,11 +139,12 @@ payment. In detail:
   it was observed for is not known. A retired pay-to served again then reads as never observed, a change now (`0`,
   exact), as a new pay-to does.
 
-**1.12: addresses that are never a payee.** The burn set above also holds the exact vanity burn
-`0xdead000000000000000042069420694206942069` (an exact list, no pattern: an address that only looks like a burn is never
-guessed). On the pay side, `x402_pay`, `x402_quote`, `x402_authorize`, MPP and the Firewall's EIP-3009 signing also
-refuse a pay-to that is never a payee, though it is not a burn address and the index facts treat it as any other
-address: the ArbOS precompiles on Arbitrum and Orbit chains, Leeway's own pinned contracts and the pinned stablecoins
+**1.12: addresses that are never a payee.** The burn set above gains the whole low range `0x0` to `0xffff` and the
+exact vanity burn `0xdead000000000000000042069420694206942069` (an exact list, no pattern: an address that only looks
+like a burn is never guessed); the builder's copy (`lib.mjs`) is the same, so such an address is never an observed
+pay-to and gets no chain facts. On the pay side, `x402_pay`, `x402_quote`, `x402_authorize`, MPP and the Firewall's
+EIP-3009 signing also refuse a pay-to that is never a payee, though it is not a burn address and the index facts treat
+it as any other address: Leeway's own pinned contracts and the pinned stablecoins
 ([docs/POLICY.md](POLICY.md#pay-tos-that-are-never-paid)).
 
 The three example rules:

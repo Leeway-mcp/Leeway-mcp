@@ -233,7 +233,7 @@ export function checkChallenge(c, { now = Date.now() } = {}) {
   if (req.description != null && (typeof req.description !== 'string' || req.description.length > 1000)) return no('request.description is not a string of at most 1000 characters: refused');
   if (req.externalId != null && (typeof req.externalId !== 'string' || req.externalId.length > 256)) return no('request.externalId is not a string of at most 256 characters: refused');
   if (typeof req.recipient !== 'string' || !isAddress(req.recipient)) return no(`request.recipient is not a valid address (wrong length or bad checksum): ${shown(req.recipient, 48)}`, { priceable });
-  // an address no one can spend from (x402index.js isBurnPayTo: the zero address, the precompiles, 0x…dEaD), as for x402
+  // an address no one can spend from (x402index.js isBurnPayTo: every low address 0x0-0xffff, 0x…dEaD, the vanity burns), as for x402
   const burn = burnPayToName(req.recipient);
   if (burn) return no(`request.recipient is ${burn}: refused (${BURN_PAY_TO_HINT})`, { priceable });
   const md = req.methodDetails;
@@ -264,8 +264,8 @@ export function checkChallenge(c, { now = Date.now() } = {}) {
   const pin = X402_USDC[chain];
   if (typeof req.currency !== 'string' || lc(req.currency) !== pin.address) return no(`request.currency ${shown(req.currency, 48)} is not Circle's native USDC on ${chain} (${pin.address}): refused`, { priceable });
   if (lc(req.recipient) === pin.address) return no('request.recipient is the USDC token contract itself: refused', { priceable });
-  // (1.12) never a payee on this chain (payees.js neverAPayee): an ArbOS precompile on arbitrum, Permit2, the x402 upto
-  // proxy, Circle's GatewayWallet, a pinned stablecoin contract on any chain. Burn addresses were refused above
+  // (1.12) never a payee (payees.js neverAPayee): Permit2, the x402 upto proxy, Circle's GatewayWallet, a pinned
+  // stablecoin contract on any chain. Burn and low addresses (0x0 to 0xffff) were refused above
   const never = neverAPayee(chain, req.recipient);
   if (never) return no(`request.recipient is ${never.what}: never a payee, refused (${never.hint})`, { priceable });
   // expires: required by Leeway (stricter than the spec's SHOULD, and than mppx, which sets none by default): an open-ended

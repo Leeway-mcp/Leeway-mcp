@@ -49,7 +49,7 @@
 // Facts, not judgements: an observed pay-to is not a verified one, and an observed price range is not a fair price.
 //
 // What counts as an observed pay-to (1.11): only options under a scheme Leeway pays (PAY_TO_SCHEMES: exact, upto), and
-// never an address no one can spend from (isBurnPayTo: the zero address, the EVM precompiles, 0x…dEaD, Solana's system
+// never an address no one can spend from (isBurnPayTo: every low EVM address 0x0-0xffff, 0x…dEaD, Solana's system
 // program and incinerator). An option under another scheme (a merchant's own, e.g. "flopx-transfer") or one paying a
 // burn address says nothing about where a paid option's money goes, so it never makes pay_to_matches,
 // pay_to_seen_for_endpoint, pay_to_seen_for_host or the host's current pay-to true. A live pay-to that is a burn address
@@ -235,13 +235,15 @@ export const payToId = (network, payTo) => { const n = canonNetwork(network), a 
  */
 export const PAY_TO_SCHEMES = Object.freeze(['exact', 'upto']);
 const paidScheme = (s) => PAY_TO_SCHEMES.includes(s);
-// Addresses no one can spend from. EVM (compared in lower case): the zero address, the precompiles 0x01-0x11 and 0x100,
-// and 0x…dEaD (the set onchain.js NOT_A_PAYEE keeps out of calldata recipients: a transfer there is a burn, never a
-// payment), plus (1.12) the exact vanity burn addresses in BURN_PAY_TO_EXACT. 0x…0001 is the ecrecover precompile on
-// every EVM chain: no key, no code that can move a token, and a common burn sink, so it is in. Solana: the system program
-// id (the all-zero key) and the incinerator. community/x402-index/lib.mjs keeps a checked copy. Chain-specific
-// precompiles and Leeway's own infrastructure contracts are not burn addresses: payees.js neverAPayee refuses them on the
-// pay side.
+// Addresses no one can spend from. EVM (compared in lower case): every low address, 0x0 to 0xffff (36 leading zero hex
+// digits, 1.12; 1.11 had the zero address, the precompiles 0x01-0x11 and 0x100 only), 0x…dEaD, and (1.12) the exact
+// vanity burn addresses in BURN_PAY_TO_EXACT. No key signs for a low address, and a contract address is a hash
+// (CREATE / CREATE2), so none is deployed there: what lives there is a precompile or a chain's system address (ecrecover
+// and the other precompiles, ArbOS 0x64-0x72, 0xc8, 0xc9, 0xff on Arbitrum and Orbit chains, P256VERIFY 0x100), never a
+// merchant's account, on every chain. onchain.js NOT_A_PAYEE (calldata recipients) keeps its own, narrower set. Solana:
+// the system program id (the all-zero key) and the incinerator. community/x402-index/lib.mjs keeps a checked copy.
+// Leeway's own infrastructure contracts and the pinned stablecoins are not burn addresses: payees.js neverAPayee refuses
+// them on the pay side.
 export const BURN_PAY_TO_SOLANA = Object.freeze(['11111111111111111111111111111111', '1nc1nerator11111111111111111111111111111111']);
 // Vanity burn addresses, exact (lower case), no pattern: every hex digit is chosen, so no one can hold a key for them (a
 // vanity search cannot fix 160 bits). 0xdead000000000000000042069420694206942069: a widely used token burn address (red
@@ -255,9 +257,7 @@ export const isBurnPayTo = (payTo) => {
   const h = payTo.slice(2).toLowerCase();
   if (h === '000000000000000000000000000000000000dead') return true;
   if (BURN_PAY_TO_EXACT.includes(`0x${h}`)) return true;
-  if (!h.startsWith('0'.repeat(36))) return false;
-  const n = parseInt(h.slice(36), 16);
-  return n <= 0x11 || n === 0x100;
+  return h.startsWith('0'.repeat(36)); // 0x0 to 0xffff
 };
 /**
  * What a burn or zero address is, for a refusal ("the zero address", "the burn address 0x…dEaD", "the precompile
@@ -272,7 +272,9 @@ export const burnPayToName = (payTo) => {
   if (/^0{40}$/.test(h)) return 'the zero address';
   if (BURN_PAY_TO_EXACT.includes(`0x${h}`)) return `the burn address 0x${h}`;
   if (h.endsWith('dead')) return 'the burn address 0x000000000000000000000000000000000000dEaD';
-  return `the precompile address 0x${h}`;
+  const n = parseInt(h.slice(36), 16);
+  if (n <= 0x11 || n === 0x100) return `the precompile address 0x${h}`;
+  return `the reserved low address 0x${h} (0x0 to 0xffff: precompiles and chain system addresses, such as ArbOS on Arbitrum)`;
 };
 /** The refusal suffix shared by x402 and MPP: what a burn pay-to means and what to do. */
 export const BURN_PAY_TO_HINT = 'no one can spend from it, so a payment there is lost. Ask the merchant for the address it is actually paid at; no approval, grant or limit can allow this';
