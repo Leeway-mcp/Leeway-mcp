@@ -487,7 +487,8 @@ same rules as `acknowledge-setup`:
   warning and sends it to the owner's channels once per incident. An incident ends when none of the ranges it named
   waits any more (the owner acknowledged, reset or confirmed them), or 24 hours after its alert; the next older
   decision after that is a new incident and alerts again. New ranges in an incident are logged; when they add spends,
-  the warning naming them is sent again at most once an hour. The 24 hours and the hour run on the monotonic clock
+  the warning naming them is sent again at most once an hour (spends still held for that hour when the 24 hours end
+  open the next incident). The 24 hours and the hour run on the monotonic clock
   (a step of the wall clock changes neither; they may run longer while the machine sleeps). The server also appends
   an `older_seen_live` entry naming the ranges (it ends no range), and `doctor` adds "A running Leeway server saw entries of this range appear while it ran" to its `!` row.
   The server keeps enforcing every limit. That entry is a record for `doctor`, not proof, and it never mutes an alert:
