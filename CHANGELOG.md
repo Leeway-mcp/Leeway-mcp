@@ -2,6 +2,28 @@
 
 ## Server
 
+### Unreleased (1.13.0)
+
+Not on npm yet. Built on the 1.12.0 candidate.
+
+#### Allowances to public executors that call any contract ([docs/POLICY.md](docs/POLICY.md#pay-tos-that-are-never-paid))
+
+**Changed**
+- **A transaction that grants an allowance or an operator right to a public executor that calls any contract for any caller is refused**, as a permit to one is since 1.12: the table's `anyCall` entries (Multicall3, Multicall2, Multicall (v1), Vectorized's multicallers, Safe's MultiSendCallOnly 1.3.0, 1.4.1 and 1.5.0, UniswapInterfaceMulticall, Biconomy's forwarder). Anyone can make such a contract call `transferFrom` or Permit2 for the owner's tokens, so the allowance is anyone's. Covered: ERC-20 `approve` and `increaseAllowance` (and the other allowance setters the simulation decodes), Permit2 `approve(token, spender, amount, expiration)`, ERC-721 / ERC-1155 `setApprovalForAll(operator, true)` and ERC-721 `approve(spender, tokenId)`, also inside a smart account's `execute` / `executeBatch` and a Safe's `execTransaction` / `multiSend`, and any allowance to such a contract the simulation sees granted. `send_transaction` refuses it before an approval is used, the Firewall refuses it with `-32041` (`eth_sendTransaction`, `eth_signTransaction`, `eth_sendRawTransaction`, any call of a `wallet_sendCalls` batch) and forwards nothing, and every signer refuses it at the last step. The refusal names the call, the token contract and the executor; no approval, grant or limit allows it. Address casing does not matter.
+- A revocation is never refused for it: `approve(spender, 0)`, `setApprovalForAll(operator, false)`, a Permit2 `approve` of 0, `decreaseAllowance`. An allowance to a router or a position manager is judged as before (it needs a human).
+- **Typed data the Firewall does not decode** (such as `PermitForAll(owner, operator, …)`) whose `spender` or `operator` field names such a contract, at any depth, is refused with `-32041` instead of being held as "cannot decode"; the signers refuse it too. Otherwise such typed data is held for the owner as before.
+- The Firewall labels an ERC-721 `Permit(spender, tokenId, nonce, deadline)` (ERC-4494, the position managers) "ERC-721 Permit" with its token id; it was labelled a DAI permit.
+- The hint for such a spender now ends "A permit, an approval or an operator right to it is never signed".
+
+Tests: `test/anycall-approve.js` (every form against every `anyCall` address, three address casings and upper-case calldata, a word with dirty upper bits, nested forms, a batch, the simulation path through an unknown wrapper, revocation and router controls, `send_transaction`, the signers, the Firewall's five methods, `PermitForAll`, the ERC-721 permit label), `test/public-executors.js`.
+
+#### Stop advice on a state folder no server has started on
+
+**Fixed**
+- `leeway-mcp stop`, `resume` without an owner key, and `doctor`'s stop switch row said, on a state folder no server had started on yet (a stop given before the first start), that "an owner key created now starts on probation, because Leeway already ran on this state folder", and named only `setup` on a fresh folder and `LEEWAY_OWNER=self` as ways out. There, a key created now is confirmed at the next start (a folder holding only stops counts as new, since 1.9.0), so `owner-key init`, one start, then `leeway-mcp resume` lifts the stop: the texts now say so. They read what the next start would conclude, as `owner-key init` does since 1.10 (where 1.9.1 printed its probation NOTE on a brand-new folder while the first start confirmed the key). On a folder a server has started on without a key, the texts and the probation are unchanged. Nothing changes in what the server enforces.
+
+Tests: `test/probation-new-key.js` (a stop before the first start, `owner-key init` first, and a used folder; each text compared with what a real start then reports in `my_budget` and with the outcome of `resume`).
+
 ### Unreleased (1.12.0)
 
 Not on npm yet. Built on the 1.11.0 candidate.

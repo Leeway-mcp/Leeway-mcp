@@ -550,6 +550,19 @@ DAI `Permit` and every Permit2 form (`PermitSingle`, `PermitBatch`, `PermitTrans
 make such a contract call `transferFrom` or Permit2 for the owner's tokens, so the allowance is anyone's. A permit to a
 router or a position manager, which pulls only from its own caller, is held for the owner as every permit is.
 
+From 1.13 the same holds for transactions. `send_transaction`, the Firewall (`eth_sendTransaction`,
+`eth_signTransaction`, `eth_sendRawTransaction`, every call of a `wallet_sendCalls` batch) and every signer at the last
+step refuse a call that grants such a contract an allowance or an operator right: ERC-20 `approve` and
+`increaseAllowance` (and the other allowance setters Leeway decodes), Permit2 `approve(token, spender, amount,
+expiration)`, ERC-721 / ERC-1155 `setApprovalForAll(operator, true)`, ERC-721 `approve(spender, tokenId)`, also inside a
+smart account's `execute` / `executeBatch` or a Safe's `execTransaction` and `multiSend`. What the simulation sees granted
+counts too (an `Approval` or `ApprovalForAll` of the agent's account to such a contract, whatever call made it). The
+refusal names the call, the token contract and the executor; no approval, grant or limit allows it. A revocation is never
+refused for it (`approve(spender, 0)`, `setApprovalForAll(operator, false)`, a Permit2 `approve` of 0, `decreaseAllowance`).
+Typed data the Firewall does not decode (such as `PermitForAll(owner, operator, …)`) whose `spender` or `operator` field
+names such a contract is refused with `-32041` instead of being held as "cannot decode". An allowance to a router or a
+position manager is judged as before.
+
 Exact addresses and fixed ranges only: a real merchant's address cannot fall into any of them by chance (outside the
 exact lists, only an address with 36 leading zero hex digits matches; `0x…10000` does not), so this refusal cannot be turned against a
 legitimate merchant. The x402 index uses the burn set only ([details](X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)).
@@ -559,7 +572,8 @@ Not covered:
 - system contracts above `0xffff` (OP Stack predeploys at `0x4200…`, for example);
 - public executor contracts that are not in the table (other deployments, other chains' own multicalls), and chains whose
   public RPC did not answer when the table was read (Arc: HTTP 403 from where it was read);
-- an `approve` transaction whose spender is a public executor: it is judged as any other transaction;
+- an allowance transaction to a public executor that is not `anyCall` (a router, a position manager): it is judged as any
+  other transaction (an allowance always needs a human);
 - plain transfers and MCP gateway spends, where the payee is the agent's own argument and the limits decide.
 
 ### Effects and budgets
