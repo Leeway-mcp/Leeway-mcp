@@ -18,6 +18,8 @@
 //       a step forward of 25 hours does not end the incident (the gap and the incident run on the monotonic clock);
 //   L11 a $0 decision of an older version, then spends in the same incident: sent again once the re-send interval passed
 //       (servers: an hour), not for decisions without a spend;
+//   L13 spends held for the hour when the incident's 24 hours end open the next incident and are sent (monotonic clock
+//       injected);
 //   L7 the real server (stdio, this tree's index.js) with a webhook: an older decision while it runs reaches the webhook
 //      as an owner_alert (event older_version_live) after the next tool call, and the log says it.
 // Offline; every process has its own scratch HOME, USERPROFILE, APPDATA, LOCALAPPDATA and TEMP; throwaway owner keys only.
@@ -401,6 +403,29 @@ let l3 = null;
   const l1 = logs.length;
   await sleep(RESEND + 800);
   check('L11 a later $0 denial in the incident: logged, and not sent again even after the interval (no new spend)', alerts.length === n0 + 2 && l1 > l0 && logs.length === l1, { alerts: alerts.length - n0, logs: [l0, l1, logs.length], d1 });
+  watch.stop();
+}
+
+/* ---------- L13: spends held for the hour when the incident's 24 hours end ---------- */
+{
+  // the server's own intervals (24 hours, one hour) on an injected monotonic clock
+  const HOUR = 3_600_000; let mono = 0;
+  P.record({ valueUsd: 0.1, counterparty: LIST, memo: 'own, before L13' });
+  const base = O.evaluateOwnerState().olderRecord ?? null;
+  const n0 = alerts.length;
+  watch = W.startOlderWatch({ log: (l) => logs.push(l), notify: (t, fresh) => { alerts.push({ t, fresh }); return Promise.resolve(['test']); }, baseline: base, gap: 0, mono: () => mono });
+  const spend = () => { const t = nowIso(); return appendRaw(H.L, { at: t, day: t.slice(0, 10), valueUsd: 0.25, counterparty: LIST, memo: 'simulated older decision' }).seq; };
+  const t0 = nowIso();
+  appendRaw(H.L, { at: t0, day: t0.slice(0, 10), kind: 'policy_denied', usd: 30, counterparty: LIST, reason: 'over the per-transaction limit' });
+  watch.check(); await tick();
+  mono = 23.5 * HOUR; spend(); watch.check(); await tick();
+  const resent = alerts.length - n0;
+  mono = 23.7 * HOUR; const q = spend(); watch.check(); await tick();
+  const held = alerts.length - n0;
+  mono = 24.5 * HOUR; watch.check(); await tick();
+  check('L13 a $0 alert, spends sent again after the hour, more spends held for the hour: when the 24 hours end first, the held spends open the next incident and are sent', resent === 2 && held === 2 && alerts.length - n0 === 3 && (alerts.at(-1).fresh ?? []).some((r) => r.from <= q && q <= r.to), { resent, held, alerts: alerts.length - n0, fresh: alerts.at(-1)?.fresh, q });
+  mono = 25 * HOUR; watch.check(); await tick();
+  check('L13 ... once', alerts.length - n0 === 3, alerts.length - n0);
   watch.stop();
 }
 

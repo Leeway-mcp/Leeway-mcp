@@ -12,7 +12,8 @@
 // recorded in the ledger (older_seen_live) so doctor marks it. An incident ends when none of the ranges it alerted or
 // logged waits any more (the owner acknowledged, reset or confirmed them as unmarkedRunsOf says; seen at the next change,
 // which then alerts as a new incident) or 24 hours after its alert. New ranges within it are logged and recorded; when
-// they add spends, they are sent again at most once an hour (a $0 decision cannot use up the alert). The gap, the 24 hours
+// they add spends, they are sent again at most once an hour (a $0 decision cannot use up the alert), and spends still
+// waiting for that hour when the 24 hours end are sent as the next incident. The gap, the 24 hours
 // and the hour run on the monotonic clock (performance.now()), so a step of the wall clock changes none of them; it may
 // not advance while the machine sleeps, which only makes them longer. Nothing here changes a limit or a decision: the
 // server keeps enforcing everything.
@@ -79,7 +80,13 @@ export function startOlderWatch({ log = () => {}, notify = null, baseline = null
     // the incident ends when none of the ranges it alerted or logged still waits (the owner acknowledged, reset or
     // confirmed them): an acknowledgement changes no range, so this is first seen at the next change, and that change is
     // a new incident
-    if (st.incident && (t - st.incident.at >= INCIDENT_MS || !runs.some((r) => st.incident.froms.has(r.from)))) st.incident = null;
+    // spends held for a re-send that were not sent when the incident ends (its 24 hours passed first) open the next one
+    let carry = [];
+    if (st.incident && (t - st.incident.at >= INCIDENT_MS || !runs.some((r) => st.incident.froms.has(r.from)))) {
+      const inc = st.incident;
+      carry = runs.filter((r) => inc.held.has(r.from) && newSpends(inc, r));
+      st.incident = null;
+    }
     if (!runs.length) return null;
     const fresh = runs.filter((r) => !(known.get(r.from) >= r.to));
     learn([...(v.allRuns ?? []), ...runs]);
@@ -89,9 +96,10 @@ export function startOlderWatch({ log = () => {}, notify = null, baseline = null
       try { recordOlderSeenLive(fresh, Date.now()); } catch { /* doctor names the ranges anyway */ }
     }
     if (!st.incident) {
-      if (!fresh.length) return null;
-      st.incident = { at: t, sentAt: t, more: 0, froms: new Set(fresh.map((r) => r.from)), sent: new Map(fresh.map((r) => [r.from, r.spends ?? 0])), held: new Map() };
-      send(olderLiveWarning(v, fresh), fresh);
+      const first = [...fresh, ...carry.filter((r) => !fresh.some((f) => f.from === r.from))];
+      if (!first.length) return null;
+      st.incident = { at: t, sentAt: t, more: 0, froms: new Set(first.map((r) => r.from)), sent: new Map(first.map((r) => [r.from, r.spends ?? 0])), held: new Map() };
+      send(olderLiveWarning(v, first), first);
       return { fresh, sent: true };
     }
     // within the incident: logged and recorded; held for a re-send once an hour passed since the last one, if they spend
