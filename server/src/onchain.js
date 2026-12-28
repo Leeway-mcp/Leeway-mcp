@@ -533,8 +533,11 @@ export function approvalCalls(data, depth = 0) {
   const [label, words, addrs, grants, erc20] = spec;
   if (a.length < words * 64) return [{ label, grant: true, malformed: 'truncated arguments' }];
   const w = Array.from({ length: words }, (_, i) => word(a, i));
-  if (addrs.some((i) => !w[i].startsWith('0'.repeat(24)))) return [{ label, grant: true, malformed: 'address argument with dirty upper bits' }];
-  const out = { label, grant: Boolean(grants(w)) };
+  // `parties` (1.13): the address arguments (spender, operator, owner, token: the low 20 bytes, which is what an ABI coder
+  // v1 contract reads from a word with dirty upper bits), so a host can check whom the right goes to
+  const parties = addrs.map((i) => '0x' + w[i].slice(24));
+  if (addrs.some((i) => !w[i].startsWith('0'.repeat(24)))) return [{ label, grant: true, malformed: 'address argument with dirty upper bits', parties }];
+  const out = { label, grant: Boolean(grants(w)), parties };
   if (erc20) { out.spender = '0x' + w[erc20[0]].slice(24); out.amount = BigInt('0x' + w[erc20[1]]); }
   return [out];
 }

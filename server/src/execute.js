@@ -20,7 +20,7 @@ import { record, markSent, recordEvent, spendStop, stopReason, STOP_REVOKE_MAX_U
 import { CHAINS, X402_USDC, pinSymbol, pinSchemes, pinVersions, rpc as chainRpc } from './data.js';
 import { readAllowance } from './allowances.js';
 import { x402IndexFacts, factsLine, unknownFacts, indexSetting } from './x402index.js';
-import { neverAPayee, PERMIT2_ADDRESS, X402_UPTO_PROXY } from './payees.js';
+import { neverAPayee, anyCallGrant, anyCallSimGrant, anyCallGrantReason, PERMIT2_ADDRESS, X402_UPTO_PROXY } from './payees.js';
 import { X402_NETWORKS, x402AssetsText } from './x402-networks.js';
 import { isGatewayOption, gatewayOptionProblem, gatewayValiditySeconds, gatewayRequiredValidity, gatewayDomain, gatewayWalletOf, GATEWAY_WALLET_ABI, TRANSFER_WITH_AUTHORIZATION_TYPES } from './circle.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, touchedOnlyTokenList, knownToken } from './contracts.js';
@@ -287,6 +287,20 @@ export function verdictReason(sim, meta, usd) {
 }
 
 /**
+ * (1.13) An allowance or operator right to a public executor that calls any contract for any caller (payees.js
+ * anyCallGrant / anyCallSimGrant: from the calldata, and from what the simulation saw granted), as the blocked result,
+ * or null. Refused outright, never parked: anyone could use such an allowance. A policy deny for spend radar.
+ */
+function anyCallBlocked(chain, calls, sim, meta) {
+  const hit = (calls ? anyCallGrant(chain, calls) : null) ?? (sim ? anyCallSimGrant(chain, sim) : null);
+  if (!hit) return null;
+  const reason = anyCallGrantReason(hit);
+  const policy = { decision: 'deny', reasons: [reason], counterparty: lc(calls?.at(-1)?.to ?? hit.to ?? '') };
+  denied(policy, meta, sim?.value_out_usd ?? 0);
+  return { status: 'blocked', reason: `refused: ${reason}`, policy, ...(sim && { simulation: sim }) };
+}
+
+/**
  * The calling agent's chains (multi-agent mode): an agent may sign only on its own chains, a subset of
  * LEEWAY_EXECUTION_CHAINS. Single-agent mode: no extra restriction.
  */
@@ -542,6 +556,10 @@ export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, pa
   // fail closed: a transaction that could not be simulated is never signed
   if (sim.status === 'unavailable') return { ok: false, out: { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim } };
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { ok: false, out: { status: 'blocked', reason: verdictReason(sim, denyMeta, sim.value_out_usd), simulation: sim } };
+  // (1.13) an allowance or operator right to an anyCall public executor, in the calldata or in what the simulation saw
+  // granted: refused, never parked
+  const anyCall = anyCallBlocked(chain, calls, sim, denyMeta);
+  if (anyCall) return { ok: false, out: anyCall };
   // recipient screening of the calls (target, calldata) before the owner is asked: refused here, never parked
   const listed = screenBeforeGate(calls, sim, denyMeta, { erc20: (a) => knownToken(chain, a) });
   if (listed) return { ok: false, out: listed };
@@ -569,6 +587,10 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
     return { status: 'blocked', reason: `"to" is not a valid address (${String(to)}): use the EIP-55 checksummed form or all lower case. Nothing was signed and no approval was used` };
   }
   to = getAddress(String(to));
+  // (1.13) an allowance or operator right to an anyCall public executor (approve, increaseAllowance, Permit2 approve,
+  // setApprovalForAll(…, true), directly or inside an account's execute / Safe multiSend): refused before anything else,
+  // no approval is used. A revocation passes; a router or a position manager as the spender is judged as before
+  { const b = anyCallBlocked(chain, [{ to, data: lc(data || '0x') }], null, { tool: 'tx', chain, ...(lc(data || '0x').length >= 10 && { method: lc(data).slice(0, 10), to: lc(to) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) }); if (b) return { ...b, signer: signer.name, note: 'nothing was signed, and no approval was used' }; }
   // safe-propose: the request becomes a Safe proposal the owners sign; nothing is executed here
   if (signer.capabilities.proposes) return proposeTx(ctx, signer, { chain, to, data, valueWei, approvalId });
   const from = await signer.getAddress(chain);
@@ -601,6 +623,8 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   const askAnyway = f?.route === 'approval' && sim.verdict === 'WILL_REVERT' && !approvalId;
   const denyMeta = { tool: 'tx', chain, ...(params.data.length >= 10 && { method: params.data.slice(0, 10), to: params.to }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict) && !askAnyway) return bail({ status: 'blocked', reason: verdictReason(sim, denyMeta, sim.value_out_usd), simulation: sim, ...view });
+  // (1.13) what the simulation saw granted (a wrapper the calldata decoder does not know): an anyCall spender is refused
+  { const b = anyCallBlocked(chain, null, sim, denyMeta); if (b) return bail({ ...b, ...view }); }
   // recipient screening of the call itself (target, calldata) before the owner is asked: refused here, never parked
   const listed = screenBeforeGate([{ to, data: params.data }], sim, denyMeta, { erc20: (a) => knownToken(chain, a) });
   if (listed) return bail({ ...listed, ...view });
@@ -687,6 +711,8 @@ async function proposeTx(ctx, signer, { chain, to, data, valueWei, approvalId })
   const sim = await simulateTx(measuring(ctx), { chain, from: safe, to, data: d, valueWei });
   if (sim.status === 'unavailable') return { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was proposed.', simulation: sim, signer: signer.name };
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { status: 'blocked', reason: verdictReason(sim, { tool: 'tx', chain, ...(d.length >= 10 && { method: d.slice(0, 10), to: lc(to) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) }, sim.value_out_usd), simulation: sim, signer: signer.name, note: 'nothing was proposed' };
+  // (1.13) an allowance or operator right to an anyCall public executor that the simulation saw: never proposed
+  { const b = anyCallBlocked(chain, null, sim, { tool: 'tx', chain, ...(d.length >= 10 && { method: d.slice(0, 10), to: lc(to) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) }); if (b) return { ...b, signer: signer.name, note: 'nothing was proposed' }; }
   // account management is never proposed by the agent: the owners change owners, modules, guards and allowances directly
   if ((sim.granted_allowances || []).some((x) => x.authority)) return { status: 'blocked', reason: 'refused: the call changes ownership, modules, guards, roles or code of a contract or account. The agent never proposes account management; the Safe owners do this directly', simulation: sim, signer: signer.name };
   const strict = await contractCallCheck(chain, to, d, { from: safe, rpc: ctx.rpc });

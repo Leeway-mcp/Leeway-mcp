@@ -21,7 +21,10 @@
 //      other code or none, and the refusal says so. The table is pinned by its SHA-256 (PUBLIC_EXECUTORS_SHA256): a table
 //      edited without updating its pin stops the module from loading. The entries marked anyCall (they call any contract
 //      for any caller: the multicalls, MultiSendCallOnly, the forwarder) are also never the spender of a signed permit
-//      (anyCallSpender; the firewall refuses one): an allowance to one can be used by anyone.
+//      (anyCallSpender; the firewall refuses one): an allowance to one can be used by anyone. From 1.13 they are never
+//      the spender or operator of a transaction either (anyCallGrant, anyCallSimGrant: approve, increaseAllowance,
+//      Permit2 approve, setApprovalForAll and the other allowance setters; send_transaction, the firewall and every
+//      signer refuse one), nor of a typed-data signature the firewall does not decode (anyCallTypedParty).
 //
 // Exact addresses and one fixed range only: no pattern, no heuristic, nothing read from the network. Set 1 matches only
 // an address with 36 leading zero hex digits or an exact listed address; sets 2, 3 and 4 are exact addresses. A real
@@ -32,7 +35,7 @@ import { createHash } from 'node:crypto';
 import { X402_USDC, pinSymbol, CHAINS } from './data.js';
 import { GATEWAY_WALLETS, ARC_X402_USDC, ARC_CHAINS } from './circle.js';
 import { PUBLIC_EXECUTORS, PUBLIC_EXECUTORS_SHA256 } from './public-executors.js';
-import { TOKENS } from './onchain.js';
+import { TOKENS, approvalCalls } from './onchain.js';
 import { burnPayToName, BURN_PAY_TO_HINT } from './x402index.js';
 
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -139,5 +142,75 @@ export function anyCallSpender(chain, address) {
   const c = /^0x[0-9a-f]{40}$/.test(a) ? ROWS.get(a) : null;
   if (c?.kind !== 'public-executor' || !c.anyCall) return null;
   const unread = typeof chain === 'string' && chain && !c.chains.includes(chain) ? ` (on ${chain} the table does not list it: its code there was not read, or is other code; the address is refused as a spender on every chain)` : '';
-  return { what: `${c.name} (${a})`, hint: `${c.name}: anyone can make it call any contract (${c.how}), so an allowance to it can be used by anyone to move the owner's tokens${unread}. A permit to it is never signed` };
+  return { what: `${c.name} (${a})`, hint: `${c.name}: anyone can make it call any contract (${c.how}), so an allowance to it can be used by anyone to move the owner's tokens${unread}. A permit, an approval or an operator right to it is never signed` };
+}
+
+/**
+ * (1.13) The first allowance or operator right that these transaction calls grant to an anyCall public executor, or null.
+ * Read from the calldata (onchain.js approvalCalls, the same decoder the simulation uses: approve, increaseAllowance and
+ * the other allowance setters, Permit2 approve(token, spender, amount, expiration), setApprovalForAll(operator, true),
+ * the on-chain permit calls, and the same calls inside a contract's own multicall or an execution container: a smart
+ * account's execute / executeBatch, a Safe's execTransaction and multiSend). Every address argument of a call that
+ * grants is checked: for these calls that is the spender or operator, the granting owner and the token, and the owner
+ * and the token are never an anyCall executor. A revocation grants nothing (approve(spender, 0),
+ * setApprovalForAll(operator, false), a Permit2 approve of 0, decreaseAllowance) and is never refused here. A router or
+ * a position manager is not anyCall (anyCallSpender): an allowance to one is judged as before.
+ * @param {string|null} chain  a Leeway chain name (only the wording of the hint)
+ * @param {{to?: string, data?: string}[]} calls
+ * @returns {{ label: string, to: string, what: string, hint: string } | null}
+ */
+export function anyCallGrant(chain, calls) {
+  for (const c of Array.isArray(calls) ? calls : []) {
+    for (const g of approvalCalls(c?.data ?? '0x')) {
+      if (!g.grant || !Array.isArray(g.parties)) continue;
+      for (const p of g.parties) { const any = anyCallSpender(chain, p); if (any) return { label: g.label, to: lc(c?.to), ...any }; }
+    }
+  }
+  return null;
+}
+
+/**
+ * (1.13) The first allowance or operator right a simulation saw granted (onchain.js simulateTx granted_allowances: the
+ * Approval, ApprovalForAll, Permit2 and operator events of the measured accounts, and the calldata grants) whose spender
+ * or operator is an anyCall public executor, or null. This holds for a wrapper the calldata decoder does not know.
+ * @returns {{ label: string, to: string, what: string, hint: string } | null}
+ */
+export function anyCallSimGrant(chain, sim) {
+  for (const x of Array.isArray(sim?.granted_allowances) ? sim.granted_allowances : []) {
+    if (!x || x.authority || typeof x.spender !== 'string') continue;
+    const any = anyCallSpender(chain, x.spender);
+    if (!any) continue;
+    const label = x.from_calldata ?? (x.all ? 'setApprovalForAll (every NFT of the collection)' : x.token_id != null ? `approve (NFT #${String(x.token_id).slice(0, 80)})` : typeof x.operator === 'string' ? x.operator.slice(0, 80) : 'a token allowance');
+    return { label, to: lc(x.token), ...any };
+  }
+  return null;
+}
+
+/** The refusal text for an anyCallGrant / anyCallSimGrant hit: what grants the right, on which contract, and why. */
+export const anyCallGrantReason = (hit) => `${hit.label}${/^0x[0-9a-f]{40}$/.test(hit.to ?? '') ? ` on ${hit.to}` : ''} grants an allowance or operator right to ${hit.what}: ${hit.hint}`;
+
+// typed-data fields that name whom a signature gives a right to
+const TYPED_PARTY = /^(spender|operator)$/i;
+/**
+ * (1.13) A typed-data signature whose message names an anyCall public executor in a field called spender or operator, at
+ * any depth up to four (a permit the firewall does not decode, such as PermitForAll(owner, operator, …), a nested
+ * details struct), or null. Legacy eth_signTypedData (v1, a list of {type, name, value}) is read the same way. The
+ * firewall and the signers refuse such a signature, as they refuse a decoded permit to one.
+ * @returns {{ field: string, what: string, hint: string } | null}
+ */
+export function anyCallTypedParty(chain, typed) {
+  const hit = (field, v) => { const any = typeof v === 'string' ? anyCallSpender(chain, v) : null; return any ? { field: String(field).slice(0, 64), ...any } : null; };
+  if (Array.isArray(typed)) {
+    for (const f of typed.slice(0, 1024)) if (f && typeof f === 'object' && TYPED_PARTY.test(String(f.name ?? ''))) { const h = hit(f.name, f.value); if (h) return h; }
+    return null;
+  }
+  const walk = (v, depth, key) => {
+    if (v == null || depth > 4) return null;
+    if (typeof v === 'string') return key != null && TYPED_PARTY.test(key) ? hit(key, v) : null;
+    if (Array.isArray(v)) { for (const x of v.slice(0, 1024)) { const h = walk(x, depth + 1, key); if (h) return h; } return null; }
+    if (typeof v === 'object') { for (const [k, x] of Object.entries(v)) { const h = walk(x, depth + 1, k); if (h) return h; } }
+    return null;
+  };
+  const m = typed && typeof typed === 'object' ? typed.message : null;
+  return walk(m, 0, null);
 }

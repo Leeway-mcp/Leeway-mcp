@@ -28,6 +28,7 @@ import { safeRolesSigner } from './safe-roles.js';
 import { signerError } from './common.js';
 import { screenCalls, screenPayload } from '../sanctions.js';
 import { stopCalls, stopTyped } from '../stopguard.js';
+import { anyCallGrant, anyCallGrantReason, anyCallTypedParty } from '../payees.js';
 
 export { signerConfig } from './config.js';
 
@@ -74,19 +75,24 @@ const wrapped = new WeakMap();
 const refuseListed = (why) => { throw signerError(`refused before signing: ${why}`, 'not_sent', { kind: 'sanctioned' }); };
 const checkCalls = (xs) => { const why = screenCalls(xs); if (why) refuseListed(why); };
 const checkTyped = (t) => { const why = screenPayload(t); if (why) refuseListed(why); };
+// (1.13) an allowance or operator right to a public executor that calls any contract for any caller (payees.js): refused
+// at the last step too, whatever path reached the signer (a revocation passes; a router is not such an executor)
+const refuseAnyCall = (why) => { throw signerError(`refused before signing: ${why}`, 'not_sent', { kind: 'any_call_grant' }); };
+const checkAnyCall = (chain, xs) => { const hit = anyCallGrant(chain, xs); if (hit) refuseAnyCall(anyCallGrantReason(hit)); };
+const checkAnyCallTyped = (chain, t) => { const hit = anyCallTypedParty(chain, t); if (hit) refuseAnyCall(`the typed data names ${hit.what} as its ${hit.field}: ${hit.hint}`); };
 // The stop switch at the last step (stopguard.js; red team R1 P3-2, R2-3): every transaction, batch and typed-data
 // signature is refused while spending is stopped (revokes and the agent's kill switch excepted). A batch sent call by call
 // is checked again before each call (signers/common.js sendSequentially).
 const GUARDS = {
-  sendTransaction: (chain, call) => { stopCalls(chain, [call]); checkCalls([call]); },
-  signTransaction: (chain, call) => { stopCalls(chain, [call]); checkCalls([call]); },
-  sendCalls: (chain, xs) => { stopCalls(chain, xs); checkCalls(xs); },
-  signTypedData: (chain, t) => { stopTyped(); checkTyped(t); },
-  plan: (ctx, chain, call) => { stopCalls(chain, [call]); checkCalls([call]); },
-  propose: (ctx, chain, call) => { stopCalls(chain, [call]); checkCalls([call]); },
+  sendTransaction: (chain, call) => { stopCalls(chain, [call]); checkCalls([call]); checkAnyCall(chain, [call]); },
+  signTransaction: (chain, call) => { stopCalls(chain, [call]); checkCalls([call]); checkAnyCall(chain, [call]); },
+  sendCalls: (chain, xs) => { stopCalls(chain, xs); checkCalls(xs); checkAnyCall(chain, xs); },
+  signTypedData: (chain, t) => { stopTyped(); checkTyped(t); checkAnyCallTyped(chain, t); },
+  plan: (ctx, chain, call) => { stopCalls(chain, [call]); checkCalls([call]); checkAnyCall(chain, [call]); },
+  propose: (ctx, chain, call) => { stopCalls(chain, [call]); checkCalls([call]); checkAnyCall(chain, [call]); },
 };
 /** An account-like payer ({address, signTypedData}) whose typed-data signatures are screened first. */
-const screenedPayer = (p) => (p && typeof p.signTypedData === 'function' ? new Proxy(p, { get: (t, k, r) => (k === 'signTypedData' ? async (typed, ...rest) => { stopTyped(); checkTyped(typed); return t.signTypedData(typed, ...rest); } : Reflect.get(t, k, r)) }) : p);
+const screenedPayer = (p) => (p && typeof p.signTypedData === 'function' ? new Proxy(p, { get: (t, k, r) => (k === 'signTypedData' ? async (typed, ...rest) => { stopTyped(); checkTyped(typed); checkAnyCallTyped(null, typed); return t.signTypedData(typed, ...rest); } : Reflect.get(t, k, r)) }) : p);
 export function screened(s) {
   if (!s || typeof s !== 'object') return s;
   if (wrapped.has(s)) return wrapped.get(s);

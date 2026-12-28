@@ -28,7 +28,7 @@ import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, prepareCard, register
 import { BUDGET_TOOLS, withBudgetCard } from './budgetcard.js';
 import { elicitSetting, ELICIT_TOOLS, maybeElicit, prepareElicit } from './elicit.js';
 import { x402IndexFacts, burnPayToName, BURN_PAY_TO_HINT } from './x402index.js';
-import { neverAPayee } from './payees.js';
+import { neverAPayee, anyCallGrant, anyCallSimGrant, anyCallGrantReason } from './payees.js';
 import { ledgerExportTool } from './ledgerexport.js';
 import { mppOn } from './mpp.js';
 import { x402PostOn, POST_BODY_MAX_BYTES, POST_CONTENT_TYPES } from './x402-post.js';
@@ -332,7 +332,10 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     // from the agent's own account: preview what send_transaction enforces (account-management targets are refused)
     let agentFrom = null;
     try { agentFrom = signerConfigured() ? await agentAddress(chain) : null; } catch { agentFrom = null; }
-    const refusal = agentFrom && String(from).toLowerCase() === String(agentFrom).toLowerCase() ? await accountRefusal(ctx, chain, agentFrom, to, calldata).catch(() => null) : null;
+    const own = agentFrom && String(from).toLowerCase() === String(agentFrom).toLowerCase() ? await accountRefusal(ctx, chain, agentFrom, to, calldata).catch(() => null) : null;
+    // (1.13) an allowance or operator right to an anyCall public executor: send_transaction and the signers refuse it
+    const any = anyCallGrant(chain, [{ to, data: calldata }]) ?? anyCallSimGrant(chain, sim);
+    const refusal = own ?? (any ? `refused: ${anyCallGrantReason(any)}` : null);
     if (!refusal) return sim;
     return { ...sim, verdict: 'DO_NOT_SIGN', warnings: [...(sim.warnings || []), { severity: 'high', message: refusal }], policy: { ...(sim.policy || {}), decision: 'deny', reasons: [...(sim.policy?.reasons || []), refusal] } };
   }));
