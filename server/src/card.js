@@ -94,6 +94,13 @@ const argsOf = (d) => {
   const total = Number.isSafeInteger(d.arguments_bytes) ? d.arguments_bytes : 0;
   return { arguments: shown, arguments_not_shown: Math.max(0, total - Buffer.byteLength(shown)) };
 };
+// an x402 POST's request facts (1.13, approvals.js boundedDetails requestOf): server-written, re-checked here
+const requestOfCard = (d) => {
+  const r = d.request;
+  if (!r || typeof r !== 'object' || r.method !== 'POST' || !/^[0-9a-f]{64}$/.test(String(r.body_sha256 ?? '')) || !Number.isSafeInteger(r.body_bytes)) return {};
+  const names = [...(Array.isArray(r.hidden_keys) ? r.hidden_keys : []), ...(Array.isArray(r.hidden_kinds) ? r.hidden_kinds : [])].slice(0, 6).map((x) => cardText(x, 48));
+  return { request: { method: 'POST', body_bytes: r.body_bytes, body_sha256: r.body_sha256, content_type: r.content_type ? cardText(r.content_type, 48) : null, preview: ['full', 'redacted', 'none'].includes(r.preview) ? r.preview : 'none', hidden: Number.isSafeInteger(r.hidden) && r.hidden > 0 ? r.hidden : 0, hidden_names: names } };
+};
 const MANDATE_ID = /^M[0-9A-F]{16}$/;
 const APPROVAL_STATUSES = ['pending', 'approved', 'denied', 'expired', 'used'];
 // approval_status shows the effective status (approvals.js agentApprovalView): "used" for an approved request already
@@ -201,8 +208,9 @@ export function approvalCard(a, { notified = null, visible = null, tg, agent = n
     value_usd: d.value_unknown === true ? null : num(a.value_usd), counterparty: a.counterparty ? cardText(a.counterparty, 100) : null,
     out: assets(d.out), in: assets(d.in), allowances: list(d.approvals, 10, 160),
     risk: d.risk ? cardText(d.risk, 250) : null, warnings: list(d.warnings, 3, 160), onchain: d.onchain ? cardText(d.onchain, 300) : null,
-    // an MCP spend firewall call: its arguments, whatever the risk, and how many bytes the card does not show
-    ...argsOf(d),
+    // an MCP spend firewall call: its arguments, whatever the risk, and how many bytes the card does not show; an x402
+    // POST: its body preview the same way, and its request facts (method, size, digest, what the preview hides)
+    ...argsOf(d), ...requestOfCard(d),
     more: { out: more(d.out, d.out_total, 8), in: more(d.in, d.in_total, 8), allowances: more(d.approvals, d.approvals_total, 10), warnings: more(d.warnings, d.warnings_total, 3), reasons: more(a.reasons, null, 10) },
     reasons: list(a.reasons, 10, 300), agent: agentOf(a),
     created_at: iso(a.created_at), expires_at: iso(a.expires_at), use_by: iso(a.use_by), decided_by: a.decided_by ? cardText(a.decided_by, 64) : null,
@@ -591,7 +599,9 @@ function render() {
     row(dl, 'Arrives', assetText(m.in), 'mono', moreOf(m, 'in'));
     row(dl, 'Allowances', strings(m.allowances), 'mono', moreOf(m, 'allowances'));
     row(dl, 'Funding', m.onchain);
-    row(dl, 'Arguments (sent to the upstream as they are)', typeof m.arguments === 'string' ? m.arguments : null, 'mono', typeof m.arguments_not_shown === 'number' && m.arguments_not_shown > 0 ? ' (' + m.arguments_not_shown + ' bytes not shown)' : null);
+    var rq = m.request && typeof m.request === 'object' ? m.request : null;
+    row(dl, 'HTTP request (what the approval binds)', rq ? 'POST · body ' + rq.body_bytes + ' bytes' + (rq.content_type ? ' ' + rq.content_type : '') + ' · sha256 ' + rq.body_sha256 + (rq.preview === 'none' ? ' · no body preview (it could not be checked for secrets)' : rq.hidden > 0 ? ' · the preview hides ' + rq.hidden + ' secret-looking value' + (rq.hidden === 1 ? '' : 's') + (strings(rq.hidden_names).length ? ' (' + strings(rq.hidden_names).join(', ') + ')' : '') : '') : null, 'mono');
+    row(dl, rq ? 'Body (written by the agent' + (rq.hidden > 0 ? '; secret-looking values hidden' : '') + ')' : 'Arguments (sent to the upstream as they are)', typeof m.arguments === 'string' ? m.arguments : null, 'mono', typeof m.arguments_not_shown === 'number' && m.arguments_not_shown > 0 ? ' (' + m.arguments_not_shown + ' bytes not shown)' : null);
     row(dl, 'Risk', m.risk ? m.risk + (strings(m.warnings).length ? ' · ' + strings(m.warnings).join('; ') : '') : strings(m.warnings).join('; ') || null, 'risk', moreOf(m, 'warnings'));
     row(dl, 'Why (may quote the agent or merchant)', strings(m.reasons), null, moreOf(m, 'reasons'));
     row(dl, 'Budget session for this merchant (did not cover this request)', strings(m.sessions).length ? strings(m.sessions) : null, 'mono');

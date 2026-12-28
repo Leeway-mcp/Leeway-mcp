@@ -350,8 +350,22 @@ function boundedDetails(d) {
   const argsBytes = args == null ? null : Math.max(Number.isSafeInteger(d.arguments_bytes) && d.arguments_bytes > 0 ? d.arguments_bytes : 0, Buffer.byteLength(args));
   const argsKept = args != null && Number.isSafeInteger(d.arguments_kept) && d.arguments_kept > 0 ? Math.min(d.arguments_kept, argsBytes) : null;
   const keptSha = argsKept != null && typeof d.arguments_kept_sha256 === 'string' && /^[0-9a-f]{64}$/.test(d.arguments_kept_sha256) ? d.arguments_kept_sha256 : null;
-  const out = { out: assets(d.out), in: assets(d.in), approvals: texts(approvals, 10, 160), warnings: texts(d.warnings, 3, 160), ...totals, ...(d.value_unknown === true && { value_unknown: true }), ...(d.value_unknown === true && Number.isFinite(d.value_counted_usd) && d.value_counted_usd >= 0 && { value_counted_usd: d.value_counted_usd }), ...(d.risk != null && { risk: cutText(d.risk, 250) }), ...(d.onchain != null && { onchain: cutText(d.onchain, 300) }), ...(args != null && { arguments: args, arguments_bytes: argsBytes, ...(argsKept != null && { arguments_kept: argsKept, ...(keptSha && { arguments_kept_sha256: keptSha }) }) }) };
-  return out.out.length || out.in.length || out.approvals.length || out.warnings.length || out.risk || out.onchain || out.arguments != null || out.value_unknown ? out : null;
+  const request = requestOf(d.request);
+  const out = { out: assets(d.out), in: assets(d.in), approvals: texts(approvals, 10, 160), warnings: texts(d.warnings, 3, 160), ...totals, ...(d.value_unknown === true && { value_unknown: true }), ...(d.value_unknown === true && Number.isFinite(d.value_counted_usd) && d.value_counted_usd >= 0 && { value_counted_usd: d.value_counted_usd }), ...(d.risk != null && { risk: cutText(d.risk, 250) }), ...(d.onchain != null && { onchain: cutText(d.onchain, 300) }), ...(args != null && { arguments: args, arguments_bytes: argsBytes, ...(argsKept != null && { arguments_kept: argsKept, ...(keptSha && { arguments_kept_sha256: keptSha }) }) }), ...(request && { request }) };
+  return out.out.length || out.in.length || out.approvals.length || out.warnings.length || out.risk || out.onchain || out.arguments != null || out.value_unknown || out.request ? out : null;
+}
+// an x402 POST's request facts (1.13, x402-post.js requestFacts), for every card's Request line (content.js requestLine):
+// only the known fields, each of its shape; anything else drops the whole object (no line rather than a wrong one)
+const PREVIEWS = ['full', 'redacted', 'none'];
+const POST_TYPES = ['application/json', 'text/plain', 'application/x-www-form-urlencoded'];
+function requestOf(r) {
+  if (!r || typeof r !== 'object' || r.method !== 'POST') return null;
+  if (!Number.isSafeInteger(r.body_bytes) || r.body_bytes < 0 || typeof r.body_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(r.body_sha256)) return null;
+  if (r.content_type != null && !POST_TYPES.includes(r.content_type)) return null;
+  if (!PREVIEWS.includes(r.preview) || !Number.isSafeInteger(r.hidden) || r.hidden < 0) return null;
+  const keys = Array.isArray(r.hidden_keys) ? r.hidden_keys.filter((k) => typeof k === 'string' && /^[A-Za-z0-9_.-]{1,32}$/.test(k)).slice(0, 5) : [];
+  const kinds = Array.isArray(r.hidden_kinds) ? r.hidden_kinds.filter((k) => typeof k === 'string' && /^[A-Za-z0-9 ()-]{1,48}$/.test(k)).slice(0, 8) : [];
+  return { method: 'POST', body_bytes: r.body_bytes, body_sha256: r.body_sha256, content_type: r.content_type ?? null, preview: r.preview, hidden: r.hidden, hidden_keys: keys, hidden_kinds: kinds };
 }
 
 /**

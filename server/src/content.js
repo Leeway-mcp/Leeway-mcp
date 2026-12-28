@@ -68,6 +68,20 @@ export function argumentsLine(a, f = formats.plain) {
   return `Arguments: ${f.code(shown)}${hidden > 0 ? ` ${f.bold(`(${hidden} bytes not shown${where})`)}` : ''}`;
 }
 
+/**
+ * The request line of an x402 POST (1.13, details.request: x402-post.js requestFacts, checked by approvals.js
+ * boundedDetails), on every channel: the method, the body's size and content type, its full SHA-256 (what the approval
+ * binds) and what the preview below does not show. Every part is server-written. Null for every other request.
+ */
+export function requestLine(a, f = formats.plain) {
+  const r = a?.details?.request;
+  if (!r || r.method !== 'POST' || !/^[0-9a-f]{64}$/.test(String(r.body_sha256 ?? ''))) return null;
+  const names = [...(r.hidden_keys ?? []), ...(r.hidden_kinds ?? [])].slice(0, 6);
+  const hides = r.preview === 'none' ? 'no body preview (it could not be checked for secrets)'
+    : r.hidden > 0 ? `the preview hides ${r.hidden} secret-looking value${r.hidden === 1 ? '' : 's'}${names.length ? ` (${names.join(', ')})` : ''}` : null;
+  return `Request: ${f.bold('POST')} · ${f.esc(`body ${r.body_bytes} bytes${r.content_type ? ` ${r.content_type}` : ''}`)} · sha256 ${f.code(r.body_sha256)}${hides ? ` · ${f.esc(hides)}` : ''}`;
+}
+
 // the bounds of telegram.js approvalText: a request cannot make a message unbounded. Every field is one line: a line
 // break or tab in request-carried text (a summary, a reason, a merchant's text) becomes a space, so it cannot start a
 // line of its own that reads like one the server wrote (telegram.js cut and rcut do the same)
@@ -119,6 +133,7 @@ export function approvalLines(a, f = formats.plain) {
     d.in?.length ? `In: ${asset(d.in, 300, d.in_total)}` : null,
     d.approvals?.length ? `Allowances: ${f.esc(cut(cutList(d.approvals, 160, 10, d.approvals_total), 500))}` : null,
     d.onchain ? `On-chain: ${f.esc(cut(d.onchain, 300))}` : null,
+    requestLine(a, f),
     argumentsLine(a, f),
     d.risk ? `Risk: ${f.esc(cut(shownText(d.risk), 250))}${d.warnings?.length ? ` · ${f.esc(cut(cutList(d.warnings.map(shownText), 160, 3, d.warnings_total), 250))}` : ''}`
       : d.warnings?.length ? `Warnings: ${f.esc(cut(cutList(d.warnings.map(shownText), 160, 3, d.warnings_total), 250))}` : null,

@@ -32,8 +32,8 @@ import { coverByPortableMandate } from './mandates.js';
 import { randomBytes } from 'node:crypto';
 import { configErrors, unattendedSetting, UNATTENDED_REASON, passportHeaderSetting } from './config.js';
 import { isAddress, getAddress, parseSignature, encodeFunctionData, decodeFunctionData, keccak256, toBytes, domainSeparator } from 'viem';
-import { merchantFetch, merchantUrlVerdict, redirectOwnerText } from './outbound.js';
-import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails, requestKept, postHostRefusal, postHostOwnerText, sdkHostRefusal, sdkHostOwnerText, requestVerb, CLIENT_BODY_TEXT } from './x402-post.js';
+import { merchantFetch, merchantUrlVerdict, redirectOwnerText, MERCHANT_MAX_BYTES } from './outbound.js';
+import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails, requestKept, postHostRefusal, postHostOwnerText, sdkHostRefusal, sdkHostOwnerText, requestVerb, CLIENT_BODY_TEXT, responseBody, responseChars } from './x402-post.js';
 import { mppOn, MPP_DISABLED, MAX_CHALLENGES, readPaymentChallenges, checkChallenge, nonceFor, credentialFor, credentialHeader, readReceipt, problemTypeOf, merchantUrlProblem, cleanText, challengeRef } from './mpp.js';
 
 const lc = (s) => String(s).toLowerCase();
@@ -1396,7 +1396,10 @@ export async function quoteX402(ctx, { url, fetchImpl, method, body, contentType
  * which challenge of a dual-protocol 402 to pay; auto takes x402 first, then MPP, and never retries with the other
  * protocol in the same call (THREAT_MODEL S33).
  */
-export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto', fetchImpl, method, body, contentType, clientRequest }) {
+export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto', fetchImpl, method, body, contentType, clientRequest, maxResponseChars }) {
+  // max_response_chars (1.13): how much of the merchant's answer is returned (default 4000, at most 32000); a cut answer
+  // says truncated: true and its full length (x402-post.js responseBody). Not part of what is paid or approved
+  const cap = responseChars(maxResponseChars);
   // x402 POST (preview, x402-post.js): the exact bytes to send twice (unpaid, then paid), their digest bound below into
   // the approval's parameters and recorded in the ledger. Refused before anything is requested. `clientRequest`
   // (x402_authorize only, x402client.js; never from a tool's arguments): a POST the caller's own client sends, whose
@@ -1424,7 +1427,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   }
   const moved = redirectProblem(url, first);
   if (moved) { guardRefused(ctx, 'x402', url, redirectGuard(url, first)); discard(first); return { status: 'blocked', reason: moved }; }
-  if (first.status !== 402) return { status: 'free', http_status: first.status, ...(rq.post && { method: 'POST' }), body: (await first.text()).slice(0, 4000) };
+  if (first.status !== 402) return { status: 'free', http_status: first.status, ...(rq.post && { method: 'POST' }), ...(await responseBody(first, cap, MERCHANT_MAX_BYTES)) };
   const req = await readPaymentRequired(first);
   const mpp = protocol === 'x402' || rq.post ? [] : mppOptions(first, url);
   if (!req?.accepts?.length && !mpp.length) return { status: 'blocked', reason: protocol === 'x402' && readPaymentChallenges(first).length ? 'the 402 offers MPP challenges only and protocol "x402" was asked' : '402 response had no payment requirements' };
@@ -1451,7 +1454,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   if (!option) {
     // no payable x402 option: the first payable MPP challenge, else every reason (one protocol per call, x402 first)
     const m = mpp.find(mppPayable);
-    if (m) return payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challenge: m.c, f: m.f });
+    if (m) return payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challenge: m.c, f: m.f, maxResponseChars: cap });
     const reasons = [...new Set([...(req?.accepts?.length && protocol !== 'mpp' ? [noOptionReason(req, version)] : []), ...mpp.map((o) => `mpp ${o.c.params.method ?? '?'}/${o.c.params.intent ?? '?'}: ${mppProblem(o)}`)])];
     // a 402 that offers a scheme Leeway does not pay is recorded as x402_unsupported (its own ledger kind, shown in the
     // ledger export as a refusal), at $0 because the option was never priced; nothing was reserved or signed. Not
@@ -1731,7 +1734,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const common = { protocol: 'x402', ...(rq.post && { method: 'POST', ...(rq.digest && { body_sha256: rq.digest }) }), scheme: option.scheme, ...(gw && { rail: 'circle-gateway', authorization_valid_until: new Date(Number(validUntil) * 1000).toISOString(), recorded: 'before_sending' }), ...(gatewaySkipped && { gateway_skipped: gatewaySkipped }), amount_usd: usd, charged_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...view, ...(pull && { pull }) };
   // the body only after the record: a reset or stalled body loses the content, never the spend (1.5.4)
   const readBody = async (paid) => {
-    try { return { body: (await paid.text()).slice(0, 4000) }; } catch (e) { return { body: '', body_error: `the paid response body could not be read (${broadcastReason(e).slice(0, 120)}); the payment is recorded against the limits` }; }
+    try { return await responseBody(paid, cap, MERCHANT_MAX_BYTES); } catch (e) { return { body: '', body_error: `the paid response body could not be read (${broadcastReason(e).slice(0, 120)}); the payment is recorded against the limits` }; }
   };
   try {
     let paid;
@@ -1821,7 +1824,7 @@ const safeText = (s, n) => String(s ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0
  * signature with the challenge-derived nonce, a static call of the authorization before it leaves the process, the
  * ledger entry tagged `tool: mpp`. The receipt is information; settlement is read from the chain (authorizationState).
  */
-export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challenge, f }) {
+export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challenge, f, maxResponseChars }) {
   // the merchant URL is checked before anything else, whatever fetch is used: public https only (S49)
   const refused = urlRefusal(ctx, url, 'mpp');
   if (refused) return { status: 'blocked', reason: refused, protocol: 'mpp' };
@@ -1962,14 +1965,14 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challeng
     try { settlement = (await client.readContract({ address: asset, abi: EIP3009_ABI, functionName: 'authorizationState', args: [account.address, nonce] })) ? 'confirmed_onchain' : 'unconfirmed'; } catch { settlement = 'unknown'; }
     spent(paid.ok ? `${receipt?.reference ? `ref ${safeText(receipt.reference, 80)}` : 'no receipt'} settlement ${settlement}` : `unconfirmed: HTTP ${paid.status}, authorization valid until ${validUntil}`, !paid.ok);
     // the body only after the record
-    let body = '', bodyError = null;
-    try { body = (await paid.text()).slice(0, 4000); } catch (e) { bodyError = `the paid response body could not be read (${broadcastReason(e).slice(0, 120)}); the payment is recorded against the limits`; }
+    let body = '', bodyError = null, cut = {};
+    try { ({ body, ...cut } = await responseBody(paid, responseChars(maxResponseChars), MERCHANT_MAX_BYTES)); } catch (e) { bodyError = `the paid response body could not be read (${broadcastReason(e).slice(0, 120)}); the payment is recorded against the limits`; }
     if (paid.ok) {
-      return { status: 'paid', http_status: paid.status, ...common, settlement, ...(settlement !== 'confirmed_onchain' && { settlement_note: 'the merchant delivered the content; the authorization was not yet seen as executed on chain (the merchant submits it; it may land later). The spend is recorded either way' }), receipt, content_type: paid.headers.get('content-type'), body, ...(bodyError && { body_error: bodyError }) };
+      return { status: 'paid', http_status: paid.status, ...common, settlement, ...(settlement !== 'confirmed_onchain' && { settlement_note: 'the merchant delivered the content; the authorization was not yet seen as executed on chain (the merchant submits it; it may land later). The spend is recorded either way' }), receipt, content_type: paid.headers.get('content-type'), body, ...cut, ...(bodyError && { body_error: bodyError }) };
     }
     // a new 402 (fresh challenge, RFC 9457 problem) or any other error after payment: recorded, never retried here
     const problem = problemTypeOf(body);
-    return { status: 'payment_failed', http_status: paid.status, reason: paid.status === 402 ? `the merchant answered 402 again after the payment${problem ? ` (${problem})` : ''}: the authorization is recorded against the limits and is not retried with another protocol or challenge in this call` : `HTTP ${paid.status} after the payment: recorded as an unconfirmed spend`, ...common, settlement, ...(problem && { problem }), content_type: paid.headers.get('content-type'), body, ...(bodyError && { body_error: bodyError }) };
+    return { status: 'payment_failed', http_status: paid.status, reason: paid.status === 402 ? `the merchant answered 402 again after the payment${problem ? ` (${problem})` : ''}: the authorization is recorded against the limits and is not retried with another protocol or challenge in this call` : `HTTP ${paid.status} after the payment: recorded as an unconfirmed spend`, ...common, settlement, ...(problem && { problem }), content_type: paid.headers.get('content-type'), body, ...cut, ...(bodyError && { body_error: bodyError }) };
   } finally {
     if (!recorded) spent(`authorization sent, the merchant answer could not be read (valid until ${validUntil})`);
   }

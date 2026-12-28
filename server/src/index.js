@@ -689,7 +689,9 @@ switch (cmd) {
         if (kept && !kept.ok) say(`  WARNING: ${kept.why}: it is not shown as this request's arguments. Deny what you cannot read.`);
         const full = kept?.ok ? kept.text : d.arguments;
         const rest = Math.max(0, (Number.isSafeInteger(d.arguments_bytes) ? d.arguments_bytes : 0) - Buffer.byteLength(full));
-        console.log(`  Arguments (${rest ? `the first ${Buffer.byteLength(full)} bytes; the other ${rest} bytes are kept nowhere` : 'in full'}):`);
+        // an x402 POST body (1.13): the preview and the kept copy have secret-looking values hidden (x402-redact.js)
+        const hid = d.request?.hidden > 0 ? `, ${d.request.hidden} secret-looking value${d.request.hidden === 1 ? '' : 's'} hidden; the bytes sent have sha256 ${d.request.body_sha256}` : '';
+        console.log(`  Arguments (${rest ? `the first ${Buffer.byteLength(full)} bytes; the other ${rest} bytes are kept nowhere` : 'in full'}${hid}):`);
         say(full.replace(/[\r\n\t]+/g, ' '));
       }
       break;
