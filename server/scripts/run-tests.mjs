@@ -203,6 +203,7 @@ export const STEPS = [
   "node test/x402-post-rt.js",
   "node test/x402-post-rails.js",
   "node test/x402-post-ship.js",
+  "node test/x402-post-113.js",
   "node scripts/e2e-usdg-live.mjs --mock",
   "node test/balance-diff-09.js",
   "node test/redteam-09g.js",
