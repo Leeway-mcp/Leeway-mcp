@@ -2,6 +2,23 @@
 
 ## Server
 
+### Unreleased (1.13.0)
+
+Not on npm yet. Built on the 1.12.0 candidate.
+
+#### x402: paid POST requests and the response cap ([docs/X402_POST.md](docs/X402_POST.md), design: [docs/design/x402-post.md](docs/design/x402-post.md))
+
+**Added**
+- **`max_response_chars` on `x402_pay`** (GET and POST, with the POST preview on or off): how many characters of the merchant's answer are returned, 1 to 32,000, default 4,000 (the cut 1.9.1 always made). A cut answer comes with `truncated: true` and `body_chars` (the full length read); when Leeway's 1 MiB read cap ended the read, `body_capped_at_bytes` says so and `body_chars` is a lower bound. A cut never splits a surrogate pair. Applies to paid answers, "free" (non-402) answers and MPP payments. It is not part of the approval's parameters or the idempotency hash: the same key retried with another cap replays the recorded outcome. The paid body is still read only after the spend is recorded.
+- **A Request line on every approval card for an x402 POST** (Telegram, Slack, Discord, email, the decision page, the MCP Apps card, the Owner Console payload, `leeway-mcp approvals`): `Request: POST · body N bytes <content type> · sha256 <full digest>`, plus what the body preview hides. Server-written, from a structured `details.request` that the approval store checks field by field.
+- **The ledger records the body size** of an x402 POST (`bodyBytes`) next to its method and SHA-256, never the body. A hold booked after the paying process stopped keeps it too.
+
+**Changed**
+- **The body preview hides secret-looking values** (x402 POST preview). In the card and in the copy the approval keeps for `leeway-mcp approvals <id>`, values under names such as `password`, `api_key`, `private_key`, `mnemonic` or `authorization` (and a 16+ character value under `token`, `session` or `signature`), and anything shaped like a JWT, a provider API key, a bearer token, a 0x-prefixed 32-byte hex string or a 12-word seed phrase, are written as `[hidden: N chars]`; the Request line counts them and names the keys. The bytes sent, their size and their digest are unchanged, so the approval still binds the exact body. A body the redactor cannot read gets no preview at all, and the Request line says so.
+- **The POST body cap is 16 KiB** (16,384 bytes after serialisation; 64 KiB in the 1.10 preview): it narrows what one call can carry to a merchant, and the card's preview covers more of what is sent.
+- `method` other than `GET` or `POST` (`PUT`, `PATCH`, `DELETE`) is refused by name, nothing requested.
+- Tests: `test/x402-post-113.js` (a loopback merchant that sells on POST and echoes the SHA-256 of the body it received, and a second host that must never be reached: GET unchanged, POST paid with the same bytes twice, a body or URL other than the approved one refused, idempotency per body, the 16 KiB cap, the content-type and method allowlists, 303/307/308 on either request never followed, `max_response_chars` and the truncation flag, the ledger and the idempotency records with no body text, the Request line and redaction on Telegram, Slack, plain text, the MCP Apps card and the CLI, the adapters passing the arguments through); `test/x402-post.js` follows the new cap and schema
+
 ### Unreleased (1.12.0)
 
 Not on npm yet. Built on the 1.11.0 candidate.
@@ -186,7 +203,7 @@ Not on npm yet. New settings are off by default, except the x402 pay-to check (`
 #### x402 POST bodies (preview, `LEEWAY_X402_POST=preview`, off by default)
 
 **Added**
-- **x402 POST bodies** (`LEEWAY_X402_POST=preview`, [docs/X402_POST.md](docs/X402_POST.md)): `x402_quote` and `x402_pay` take `method` (`GET` or `POST`), `body` (a JSON object, sent as canonical JSON, or a string, at most 64 KiB) and `content_type` (`application/json`, `text/plain` or `application/x-www-form-urlencoded`), for merchants that sell x402 only on POST routes. The method, the SHA-256 of the exact bytes sent and the content type are bound into the approval; the card shows the method, size, digest and the body (escaped, cut per channel; `leeway-mcp approvals <id>` shows up to 64 Ki characters); the ledger records `httpMethod` and `bodyDigest`, never the body. The paid POST carries the same bytes and is sent once, never retried and never redirected. Works over x402 v2 and v1 `exact`, `upto` and Circle Gateway. `x402_quote` takes the POST arguments only where `x402_pay` is visible. With the flag off, the tool list, every request and every approval hash are as in 1.9.0.
+- **x402 POST bodies** (`LEEWAY_X402_POST=preview`, [docs/X402_POST.md](docs/X402_POST.md)): `x402_quote` and `x402_pay` take `method` (`GET` or `POST`), `body` (a JSON object, sent as canonical JSON, or a string, at most 64 KiB; 16 KiB since 1.13) and `content_type` (`application/json`, `text/plain` or `application/x-www-form-urlencoded`), for merchants that sell x402 only on POST routes. The method, the SHA-256 of the exact bytes sent and the content type are bound into the approval; the card shows the method, size, digest and the body (escaped, cut per channel; `leeway-mcp approvals <id>` shows up to 64 Ki characters); the ledger records `httpMethod` and `bodyDigest`, never the body. The paid POST carries the same bytes and is sent once, never retried and never redirected. Works over x402 v2 and v1 `exact`, `upto` and Circle Gateway. `x402_quote` takes the POST arguments only where `x402_pay` is visible. With the flag off, the tool list, every request and every approval hash are as in 1.9.0.
 - **`LEEWAY_X402_POST_HOSTS`:** the merchant hosts a POST may go to (`host` or `host:port`, comma separated, MCP client env only). Unset means no POST at all. A POST to another host is refused before anything is requested and recorded as `outbound_refused` with the new class `post_host` (spend radar shows it). `doctor` shows an `x402 POST` line when either setting is set.
 - **Policy file: `http_method`** (version 2): `when: { "action": "x402", "http_method": "POST" }` can park or refuse every POST. A tightened decision loses session cover, so with `needs_approval` a budget session no longer pays POSTs on its own. An x402 payment that names no method is a GET. `policy test` fixtures take `input.http_method`. The Claude plugin's `policy-from-goal` skill lists the condition (x402 POST preview only)
 - **Ledger export `leeway-ledger-export/v3`:** `http_method` and `body_sha256` appended after v2's 18 columns, which keep their names and order. `verify-export` verifies v2 and v3 exports (each rebuilt with its own columns).

@@ -1,7 +1,8 @@
 # x402 POST bodies · preview
 
-Status: **preview, off by default, not on npm yet (planned for 1.10).** With it off, the tool list, every request Leeway
-sends and every approval hash are the same as in 1.9.0.
+Status: **preview, off by default, not on npm yet (since 1.10; changed in 1.13, see below).** With it off, every request
+Leeway sends and every approval hash are the same as in 1.9.0, and `x402_pay` takes only the 1.13 `max_response_chars`
+in addition ([Response size](#response-size-max_response_chars), not part of the preview). Design: [design/x402-post.md](design/x402-post.md).
 
 Some merchants sell x402 only on a `POST` route that takes a JSON body (an image model, a transcription job). Before
 this preview `x402_pay` always sent a GET, so such a route answered 401, 404 or 405 and nothing could be paid. With the
@@ -47,13 +48,14 @@ server where `x402_pay` is visible too (not with `LEEWAY_PROFILE=readonly`, for 
 
 | Argument | Rule |
 |---|---|
-| `method` | `"GET"` (the default) or `"POST"`, exactly in that case. Nothing else |
-| `body` | POST only. A JSON object is sent as canonical JSON (keys sorted, no whitespace, at most 32 levels deep, no `__proto__`); a string is sent as written (UTF-8). At most **65,536 bytes** after serialisation |
+| `method` | `"GET"` (the default) or `"POST"`, exactly in that case. Nothing else: `PUT`, `PATCH` and `DELETE` are refused |
+| `body` | POST only. A JSON object is sent as canonical JSON (keys sorted, no whitespace, at most 32 levels deep, no `__proto__`); a string is sent as written (UTF-8). At most **16,384 bytes** after serialisation (64 KiB before 1.13) |
 | `content_type` | POST with a body only: `application/json` (the default), `text/plain` or `application/x-www-form-urlencoded`. Multipart and every other type are refused |
 
 Refused before anything is requested, with the reason:
 
-- a body or a content type without `method: "POST"`, a GET with a body, a content type off the list, a body over 64 KiB;
+- a body or a content type without `method: "POST"`, a GET with a body, a content type off the list, a body over 16 KiB,
+  a method other than GET or POST;
 - a POST to a host not in `LEEWAY_X402_POST_HOSTS` (recorded in the ledger as `outbound_refused`, class `post_host`,
   with the host only, so spend radar and `doctor` show an agent that tries to POST elsewhere);
 - a JSON body (or a `text/plain` body that is JSON) that two readers could read differently: a duplicate key, two keys
@@ -67,10 +69,10 @@ Refused before anything is requested, with the reason:
 | Where | A POST adds |
 |---|---|
 | The approval's bound parameters | `method: "POST"`, the SHA-256 of the exact bytes sent, the content type |
-| The approval card (every channel) | The summary says `for POST <url> (body N bytes <type>, sha256 0123…cdef)`; the first warning carries the full SHA-256 and says the body was written by the agent; the body itself is on the Arguments line, escaped (bidi, zero-width and line-separator characters are shown as `\uXXXX`) and cut per channel with the number of bytes not shown. `leeway-mcp approvals <id>` shows up to 64 Ki characters of it |
-| The ledger entry (spend, denial, parked request, reservation) | `httpMethod: "POST"` and `bodyDigest` (64 hex). Never the body |
+| The approval card (every channel) | The summary says `for POST <url> (body N bytes <type>, sha256 0123…cdef)`; a Request line (1.13) says `Request: POST · body N bytes <type> · sha256 <full digest>` and what the preview hides; the first warning carries the full SHA-256 and says the body was written by the agent; the body itself is on the Arguments line, escaped (bidi, zero-width and line-separator characters are shown as `\uXXXX`), with secret-looking values hidden (below), and cut per channel with the number of bytes not shown. `leeway-mcp approvals <id>` shows up to 64 Ki characters of it, redacted the same way |
+| The ledger entry (spend, denial, parked request, reservation) | `httpMethod: "POST"`, `bodyDigest` (64 hex) and, since 1.13, `bodyBytes` (the size). Never the body |
 | The tool result | `method: "POST"` and `body_sha256` |
-| The idempotency key | The body, method and content type are arguments: the same key with another body is refused |
+| The idempotency key | The body, method and content type are arguments: the same key with another body is refused (`max_response_chars` is not: the same key with another response cap replays the outcome) |
 
 An approved POST used with another body, another content type or as a GET is refused ("granted for different
 parameters"), and the approval is not used up, so it still pays its own body. Approvals are single use. An object body
@@ -78,6 +80,35 @@ given again with its keys in another order is the same canonical body.
 
 What the owner approves is the URL, the method and the body digest, plus the price, pay-to, asset and network the 402
 named. It is not "this body buys this output": the merchant decides what the body buys.
+
+### Secret-looking values in the preview (1.13)
+
+The body is written by the agent and may carry a secret (an API key the merchant asks for, a password, a key a prompt
+injection asked the agent to send). The preview goes to chat services and into the approval store, so Leeway replaces
+values that look like secrets with `[hidden: N chars]` there:
+
+- in a JSON body: every value under a name such as `password`, `secret`, `api_key`, `private_key`, `mnemonic`,
+  `seed_phrase`, `access_token`, `client_secret`, `authorization`, `cookie`, `credential`, `cvv`, `pin` or `otp`, at any
+  depth below it; and a value of 16 or more characters under `token`, `auth`, `session` or `signature` (not an address
+  or a number, so `"token": "USDC"` stays);
+- in a form body: the value of such a name;
+- anywhere: text shaped like a JWT, a provider API key (`sk-…`, GitHub, Slack, AWS, Google), a Telegram bot token,
+  `Bearer <token>`, a 0x-prefixed 32-byte hex string (the shape of a private key; not under a name like `tx_hash`) or a
+  run of 12 or more BIP-39 words.
+
+The Request line counts what was hidden and names the keys. The bytes sent, their size and their digest do not change,
+so the approval still binds the exact body, hidden values included. If the redactor cannot read a body, the card shows
+no preview at all and the Request line says so. The rules are a heuristic: a secret in an unexpected shape under an
+ordinary name is shown.
+
+## Response size: `max_response_chars`
+
+`x402_pay` returns at most `max_response_chars` characters of the merchant's answer: 1 to 32,000, default 4,000 (the cut
+1.9.1 always made). This works for GET and POST, with the preview on or off. A cut answer comes with `truncated: true`
+and `body_chars`, the full length read. Leeway reads at most 1 MiB of any answer; when that cap ended the read, the
+result also has `body_capped_at_bytes: 1048576` and `body_chars` is a lower bound. A cut never splits a character
+outside the Basic Multilingual Plane. The paid answer is read only after the spend is recorded, so a slow or broken
+answer loses content, never the record.
 
 ## How it is sent
 
@@ -125,8 +156,8 @@ condition, which is the contract method of a contract call.
 
 ## Scope and limits of the preview
 
-- Scoped to x402 v2 `exact` routes whose body fits 64 KiB: JSON image-generation routes, and transcription that takes an
-  audio URL. A base64 audio body larger than 64 KiB does not fit. Routes that need an authorization valid for hours
+- Scoped to x402 v2 `exact` routes whose body fits 16 KiB: JSON parameters for a backtest or a model, and transcription
+  that takes an audio URL. A base64 audio body does not fit. Routes that need an authorization valid for hours
   (Leeway signs at most 300 seconds) or a merchant-specific quote token in the body are out of scope for this preview.
 - With the preview on, `x402_quote` is not annotated read-only (`readOnlyHint: false`) where it takes a POST: it never
   pays, but it sends the unpaid POST, which may have effects at the merchant, so an MCP client that runs read-only tools
