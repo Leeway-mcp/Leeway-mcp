@@ -35,7 +35,7 @@ import crypto from 'node:crypto';
 import { parseTransaction, recoverTransactionAddress, keccak256, isAddress, getAddress } from 'viem';
 import { CHAINS } from './data.js';
 import { TOKENS } from './onchain.js';
-import { neverAPayee, X402_UPTO_PROXY } from './payees.js';
+import { neverAPayee, anyCallSpender, X402_UPTO_PROXY } from './payees.js';
 import { GATEWAY_WALLETS } from './circle.js';
 import { configErrors, numEnv } from './config.js';
 import { screenCallsDetail, screenPayloadDetail } from './sanctions.js';
@@ -593,6 +593,13 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       const signChain = c.chainId == null ? null : Object.entries(CHAINS).find(([, x]) => BigInt(x.id) === c.chainId)?.[0] ?? `eip155-${c.chainId}`;
       if (c.chainMismatch) forced.push(`the signature names chain id ${c.chainId}, not the proxied chain (${chainId})`);
       if (c.kind === 'permit' || c.kind === 'permit2') {
+        // (1.12) a permit whose spender calls any contract for any caller (payees.js anyCallSpender: the multicalls, Safe's
+        // MultiSendCallOnly, the forwarder) is refused outright, whatever the amount: anyone can make that spender use the
+        // allowance or the signed transfer. A router or a position manager as the spender is held for a human as before
+        for (const g of c.grants) {
+          const any = g.spender ? anyCallSpender(actChain, g.spender) : null;
+          if (any) throw refuse(`${g.standard} with the spender ${any.what}: ${any.hint}`);
+        }
         for (const g of c.grants) if (g.spender) parties.push(g.spender);
         counterparty = c.grants.find((g) => g.spender)?.spender ?? '';
         // (1.12) an x402 upto payment: a Permit2 witness transfer to the x402 upto proxy, which pays witness.to. A witness.to

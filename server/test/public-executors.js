@@ -1,14 +1,17 @@
 // 1.12 public executor contracts (server/src/public-executors.js, payees.js set 4): contracts anyone can make move the
-// tokens they hold (Multicall3 and the other multicalls, Safe's MultiSendCallOnly, the Uniswap routers' public sweeps,
-// Biconomy's forwarder) are never a payee, for every payee kind, on every chain:
-//   - the table: its pin (PUBLIC_EXECUTORS_SHA256) holds, and an edited table stops payees.js from loading;
+// tokens they hold (Multicall3 and the other multicalls, Safe's MultiSendCallOnly, the Uniswap and PancakeSwap routers'
+// and position managers' public sweeps, Biconomy's forwarder) are never a payee, for every payee kind, on every chain:
+//   - the table: its pin (PUBLIC_EXECUTORS_SHA256, and a second copy here) holds, and a table edited without its pin
+//     stops payees.js from loading; NEVER_A_PAYEE is a read-only view with frozen rows;
 //   - neverAPayee for every table entry on every chain it lists (and on the others), the row shape Guard's sync-core
 //     carries, no false positive on ordinary merchant addresses (near misses, 200,000 random addresses);
 //   - x402_pay / x402_quote (exact and upto, every pinned x402 chain where the entry exists), MPP, policy_explain, paid MCP,
 //     with the address and the merchant on the allowlist and LEEWAY_ALLOWLIST_PARTIES=on;
 //   - the Firewall: TransferWithAuthorization and ReceiveWithAuthorization to every entry on every chain where it exists,
 //     the x402 upto witness.to, ReceiveWithAuthorization to a burn or other never-a-payee address, Circle's GatewayWallet
-//     exemption for ReceiveWithAuthorization.
+//     exemption for ReceiveWithAuthorization; a permit (EIP-2612, DAI, Permit2 single, batch and witness transfer) whose
+//     spender is an entry that calls any contract (anyCall) is refused, one whose spender is a router or a position
+//     manager is held for the owner as before.
 // Offline: the merchants are in-process fetches, test/fixtures/chain-stub.mjs answers the token reads, the Firewall runs
 // against test/fixtures/proxy-harness.mjs (a fake upstream). Run isolated (HOME, APPDATA, TEMP and LEEWAY_* scratch).
 import fs from 'node:fs';
@@ -68,11 +71,15 @@ const js = (v) => JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? String(x)
 const DEPLOYMENTS = E.PUBLIC_EXECUTORS.flatMap((e) => Object.entries(e.deployments).flatMap(([a, chains]) => Object.keys(chains).map((chain) => ({ name: e.name, how: e.how, a, chain }))));
 const ADDRESSES = [...new Map(DEPLOYMENTS.map((d) => [d.a, d])).values()];
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const ANYCALL = ADDRESSES.filter((d) => E.PUBLIC_EXECUTORS.find((e) => e.name === d.name).anyCall);
+// the pin, copied here: a change to the table needs this line changed too (two edits a review sees)
+const PIN = '176e2894cd2591bf1f0cac3ec2a392221794e1b0b7af7a520cd6f77642a7b348';
 
 /* ================= the table and its pin ================= */
 section('the public-executor table: pinned, frozen, verified data only');
 {
   check(`the table lists ${ADDRESSES.length} addresses in ${DEPLOYMENTS.length} deployments, Multicall3 on base among them`, ADDRESSES.length >= 40 && DEPLOYMENTS.some((d) => d.a === MC3.toLowerCase() && d.chain === 'base'));
+  check('the pin in public-executors.js is the one copied in this test', E.PUBLIC_EXECUTORS_SHA256 === PIN, E.PUBLIC_EXECUTORS_SHA256);
   check('the pin holds: no problem with the shipped table', P.publicExecutorProblems(E.PUBLIC_EXECUTORS, E.PUBLIC_EXECUTORS_SHA256).length === 0 && P.publicExecutorsDigest(E.PUBLIC_EXECUTORS) === E.PUBLIC_EXECUTORS_SHA256, js(P.publicExecutorProblems(E.PUBLIC_EXECUTORS, E.PUBLIC_EXECUTORS_SHA256)));
   check('the table is frozen all the way down (entries, deployments, code hashes)', Object.isFrozen(E.PUBLIC_EXECUTORS) && E.PUBLIC_EXECUTORS.every((e) => Object.isFrozen(e) && Object.isFrozen(e.deployments) && Object.values(e.deployments).every(Object.isFrozen)));
   let threw = false;
@@ -86,14 +93,20 @@ section('the public-executor table: pinned, frozen, verified data only');
     'an entry dropped': (t) => t.slice(1),
     'a name changed': (t) => { t[0].name = 'Multicall4'; return t; },
     'the "how" changed': (t) => { t[0].how = 'harmless'; return t; },
+    'anyCall flipped': (t) => { t[0].anyCall = !t[0].anyCall; return t; },
   };
   for (const [what, edit] of Object.entries(tampered)) {
     const probs = P.publicExecutorProblems(edit(copy()), E.PUBLIC_EXECUTORS_SHA256);
     check(`the pin fails when ${what}`, probs.some((p) => /SHA-256 is [0-9a-f]{64}, the pinned value is/.test(p)), js(probs));
   }
-  const shape = P.publicExecutorProblems([{ name: 'Xy', how: 'y', deployments: { [MC3]: { base: '0x12' }, ['0x' + '5'.repeat(40)]: { nochain: '0x' + 'b'.repeat(64) } } }], 'x');
-  check('the shape checks: a mixed-case address, a short code hash, an unknown chain are named', shape.some((p) => /is not a lower-case address/.test(p)) && shape.some((p) => /code hash is not 32 bytes/.test(p)) && shape.some((p) => /names nochain, not a Leeway chain/.test(p)), js(shape));
+  const shape = P.publicExecutorProblems([{ name: 'Xy', how: 'y', anyCall: 'yes', deployments: { [MC3]: { base: '0x12' }, ['0x' + '5'.repeat(40)]: { nochain: '0x' + 'b'.repeat(64) } } }], 'x');
+  check('the shape checks: a mixed-case address, a short code hash, an unknown chain, a non-boolean anyCall are named', shape.some((p) => /is not a lower-case address/.test(p)) && shape.some((p) => /code hash is not 32 bytes/.test(p)) && shape.some((p) => /names nochain, not a Leeway chain/.test(p)) && shape.some((p) => /anyCall must be true or false/.test(p)), js(shape));
+  const tabs = ['a\tb', 'a\nb', 'a\rb', 'x'.repeat(201)].map((how) => P.publicExecutorProblems([{ name: 'Xy', how, anyCall: false, deployments: { ['0x' + '5'.repeat(40)]: { base: '0x' + 'b'.repeat(64) } } }], 'x'));
+  check('a "how" with a tab, a newline or a carriage return, or over 200 characters, is refused (the digest stays one line per deployment)', tabs.every((p) => p.some((x) => /a "how" \(one line, at most 200 characters\)/.test(x))), js(tabs));
   check('an empty table is refused', P.publicExecutorProblems([], 'x').length === 1);
+  // the maintenance script (not in CI): its offline --digest computes the same digest and reports the pin as matching
+  const pin = spawnSync(process.execPath, [path.join(HERE, '..', 'scripts', 'public-executors-pin.mjs'), '--digest'], { encoding: 'utf8', timeout: 60000 });
+  check('scripts/public-executors-pin.mjs --digest: the same digest as payees.js, the pin matches (exit 0)', pin.status === 0 && pin.stdout.includes(`digest       ${E.PUBLIC_EXECUTORS_SHA256}`) && /the pin matches and the table is sound/.test(pin.stdout), `${pin.status} ${pin.stdout.slice(0, 300)} ${pin.stderr.slice(0, 200)}`);
 
   // end to end: payees.js loaded with an edited public-executors.js (a module hook rewrites its source) refuses to load
   const hook = path.join(dir, 'tamper-hook.mjs');
@@ -130,17 +143,31 @@ section('neverAPayee: every entry, every chain it lists (and the others), the ro
   for (const d of DEPLOYMENTS) {
     for (const v of [d.a, d.a.toUpperCase().replace('0X', '0x')]) {
       const r = P.neverAPayee(d.chain, v);
-      if (!(r?.kind === 'public-executor' && r.what === `${d.name} (${d.a})` && r.hint.startsWith(`${d.name}: anyone can make it move tokens it holds (${d.how})`) && r.hint.endsWith('no approval, grant or limit can allow this') && !/its code was read on/.test(r.hint))) bad.push([d.chain, v, r]);
+      if (!(r?.kind === 'public-executor' && r.what === `${d.name} (${d.a})` && r.hint.startsWith(`${d.name}: anyone can make it move tokens it holds (${d.how})`) && r.hint.endsWith('no approval, grant or limit can allow this') && !/does not list it/.test(r.hint))) bad.push([d.chain, v, r]);
     }
   }
   check(`each of the ${DEPLOYMENTS.length} deployments is a public executor on its chain, in either case, named in the refusal`, bad.length === 0, js(bad.slice(0, 3)));
   const mc = P.neverAPayee('base', MC3);
   check('the refusal reads "Multicall3: anyone can make it move tokens it holds"', mc.what === `Multicall3 (${MC3.toLowerCase()})` && /^Multicall3: anyone can make it move tokens it holds \(it calls any contract for any caller/.test(mc.hint) && /taken by whoever calls it next/.test(mc.hint), js(mc));
   const elsewhere = ADDRESSES.map((d) => { const listed = DEPLOYMENTS.filter((x) => x.a === d.a).map((x) => x.chain); const other = Object.keys(CHAINS).find((c) => !listed.includes(c)); return [d, other]; }).filter(([, o]) => o);
-  check('on a chain where its code was not read, the address is still refused, and the refusal says where it was read', elsewhere.every(([d, other]) => { const r = P.neverAPayee(other, d.a); return r?.kind === 'public-executor' && r.hint.includes(`its code was read on `) && r.hint.includes(`not on ${other}, where the address is still a contract deployment's, never a merchant's account`); }), js(elsewhere.slice(0, 2).map(([d, o]) => P.neverAPayee(o, d.a))));
+  const unread = (d, other) => { const r = P.neverAPayee(other, d.a); const listed = DEPLOYMENTS.filter((x) => x.a === d.a).map((x) => x.chain).sort(); return r?.kind === 'public-executor' && r.what === `the ${d.name} address (${d.a})` && r.hint.startsWith(`this address holds ${d.name}, a public executor, on ${listed.join(', ')}: there anyone can make it move tokens it holds (${d.how}). On ${other} the table does not list it (its code there was not read, or is other code): the address may hold other code there, or none. It is never a payee on any chain.`) && !/merchant's account/.test(r.hint) && !r.hint.startsWith(`${d.name}: anyone`); };
+  check('on a chain where its code was not read, the address is still refused; the refusal names the chains where it holds the executor and says the table does not list it on this chain', elsewhere.every(([d, other]) => unread(d, other)), js(elsewhere.slice(0, 2).map(([d, o]) => P.neverAPayee(o, d.a))));
+  check('…with the wording checked on a real case: the SwapRouter address on base (other code lives there)', (() => { const r = P.neverAPayee('base', '0xe592427a0aece92de3edee1f18e0157c05861564'); return r?.kind === 'public-executor' && /^this address holds Uniswap SwapRouter, a public executor, on .*On base the table does not list it \(its code there was not read, or is other code\): the address may hold other code there, or none\./.test(r.hint); })(), js(P.neverAPayee('base', '0xe592427a0aece92de3edee1f18e0157c05861564')));
   check('with no chain named, every address is refused (fail closed)', ADDRESSES.every((d) => P.neverAPayee(null, d.a)?.kind === 'public-executor' && P.neverAPayee(undefined, d.a)?.kind === 'public-executor'));
   const row = P.NEVER_A_PAYEE.get(MC3.toLowerCase());
-  check('the NEVER_A_PAYEE row Guard reads: { kind: "public-executor", name, how, chains } (sync-core carries it)', js(Object.keys(row)) === js(['kind', 'name', 'how', 'chains']) && row.kind === 'public-executor' && row.name === 'Multicall3' && row.chains.includes('base') && row.chains.includes('robinhood'), js(row));
+  check('the NEVER_A_PAYEE row Guard reads: { kind: "public-executor", name, how, chains, anyCall } (sync-core carries it)', js(Object.keys(row)) === js(['kind', 'name', 'how', 'chains', 'anyCall']) && row.kind === 'public-executor' && row.name === 'Multicall3' && row.chains.includes('base') && row.chains.includes('robinhood') && row.anyCall === true, js(row));
+  // NEVER_A_PAYEE is a read-only view: the Map's read methods, no write method, frozen rows
+  const N = P.NEVER_A_PAYEE;
+  check('NEVER_A_PAYEE has the read methods callers use (get, has, keys, values, entries, forEach, size, spread)', typeof N.get === 'function' && N.has(MC3.toLowerCase()) && [...N.keys()].length === N.size && [...N.values()].length === N.size && [...N.entries()].length === N.size && [...N].length === N.size && (() => { let k = 0; N.forEach(() => k++); return k === N.size; })());
+  check('NEVER_A_PAYEE has no set, delete or clear, and is frozen', N.set === undefined && N.delete === undefined && N.clear === undefined && Object.isFrozen(N));
+  let wrote = 0;
+  for (const f of [() => { N.get = () => undefined; }, () => { N.delete = () => true; }, () => { row.kind = 'x'; }, () => { row.chains.push('x'); }, () => { N.get(PERMIT2.toLowerCase()).name = 'x'; }]) { try { f(); } catch { wrote++; } }
+  check('writing to it or to a row throws; Multicall3 is still refused afterwards', wrote === 5 && P.neverAPayee('base', MC3)?.kind === 'public-executor' && N.get(MC3.toLowerCase()).kind === 'public-executor', String(wrote));
+  check('every row is frozen (and the chains list of each public executor)', [...N.values()].every((v) => Object.isFrozen(v) && (v.kind !== 'public-executor' || Object.isFrozen(v.chains))));
+  // anyCallSpender: the entries that call any contract, never a router or a position manager
+  const anyNames = [...new Set(ANYCALL.map((d) => d.name))].sort();
+  check(`anyCallSpender: each of the ${ANYCALL.length} anyCall addresses (${anyNames.join(', ')}), on every chain`, ANYCALL.every((d) => ['base', d.chain, null].every((c) => P.anyCallSpender(c, d.a)?.what === `${d.name} (${d.a})`)) && anyNames.every((n) => /Multicall|Multicaller|MultiSendCallOnly|forwarder/.test(n)), js(anyNames));
+  check('anyCallSpender: no router or position manager, no other never-a-payee contract, no ordinary address', ADDRESSES.filter((d) => !ANYCALL.includes(d)).every((d) => P.anyCallSpender('base', d.a) === null) && ADDRESSES.some((d) => /Router|PositionManager/.test(d.name)) && [PERMIT2, UPTO, USDC_SEPOLIA, DEAD, REAL, 'not an address', null].every((a) => P.anyCallSpender('base', a) === null));
   check('the earlier sets are unchanged: Permit2 infrastructure, USDC base stablecoin, 0x…dEaD burn', P.neverAPayee('base', PERMIT2)?.kind === 'infrastructure' && P.neverAPayee('base', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913')?.kind === 'stablecoin' && P.neverAPayee('base', DEAD)?.kind === 'burn');
   check('the table and the earlier sets do not overlap', ADDRESSES.every((d) => P.NEVER_A_PAYEE.get(d.a).kind === 'public-executor') && [...P.NEVER_A_PAYEE].filter(([, v]) => v.kind === 'public-executor').length === ADDRESSES.length);
   // no false positives on ordinary merchant addresses
@@ -241,7 +268,7 @@ section('the Firewall: TransferWithAuthorization, ReceiveWithAuthorization and u
     primaryType, domain: { name: 'USDC', version: '2', chainId, verifyingContract: token },
     message: { from: h.sender.toLowerCase(), to, value: '10000', validAfter: String(nowS - 600), validBefore: String(nowS + 300), nonce: `0x${(++nonce).toString(16).padStart(64, '0')}` },
   });
-  const witness = (to, { chainId = 84532 } = {}) => ({
+  const witness = (to, { chainId = 84532, spender = UPTO } = {}) => ({
     types: {
       EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }],
       PermitWitnessTransferFrom: [{ name: 'permitted', type: 'TokenPermissions' }, { name: 'spender', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }, { name: 'witness', type: 'Witness' }],
@@ -249,8 +276,24 @@ section('the Firewall: TransferWithAuthorization, ReceiveWithAuthorization and u
       Witness: [{ name: 'to', type: 'address' }, { name: 'facilitator', type: 'address' }, { name: 'validAfter', type: 'uint256' }],
     },
     primaryType: 'PermitWitnessTransferFrom', domain: { name: 'Permit2', chainId, verifyingContract: PERMIT2 },
-    message: { permitted: { token: USDC_SEPOLIA, amount: '10000' }, spender: UPTO, nonce: String(++nonce), deadline: String(nowS + 300), witness: { to, facilitator: '0x3333333333333333333333333333333333333333', validAfter: String(nowS - 30) } },
+    message: { permitted: { token: USDC_SEPOLIA, amount: '10000' }, spender, nonce: String(++nonce), deadline: String(nowS + 300), witness: { to, facilitator: '0x3333333333333333333333333333333333333333', validAfter: String(nowS - 30) } },
   });
+  // EIP-2612 Permit, DAI-style Permit, Permit2 PermitSingle / PermitBatch / PermitTransferFrom
+  const permit = (spender, { chainId = 84532, dai = false } = {}) => ({
+    types: {
+      EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }],
+      Permit: dai ? [{ name: 'holder', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'expiry', type: 'uint256' }, { name: 'allowed', type: 'bool' }] : [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }],
+    },
+    primaryType: 'Permit', domain: { name: 'USDC', version: '2', chainId, verifyingContract: USDC_SEPOLIA },
+    message: dai ? { holder: h.sender.toLowerCase(), spender, nonce: String(++nonce), expiry: String(nowS + 300), allowed: true } : { owner: h.sender.toLowerCase(), spender, value: '10000', nonce: String(++nonce), deadline: String(nowS + 300) },
+  });
+  const permit2 = (spender, primaryType = 'PermitSingle', { chainId = 84532 } = {}) => {
+    const details = { token: USDC_SEPOLIA, amount: '10000', expiration: String(nowS + 3600), nonce: String(++nonce) };
+    const types = { EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }], PermitDetails: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint160' }, { name: 'expiration', type: 'uint48' }, { name: 'nonce', type: 'uint48' }], TokenPermissions: [{ name: 'token', type: 'address' }, { name: 'amount', type: 'uint256' }] };
+    if (primaryType === 'PermitSingle') return { types: { ...types, PermitSingle: [{ name: 'details', type: 'PermitDetails' }, { name: 'spender', type: 'address' }, { name: 'sigDeadline', type: 'uint256' }] }, primaryType, domain: { name: 'Permit2', chainId, verifyingContract: PERMIT2 }, message: { details, spender, sigDeadline: String(nowS + 300) } };
+    if (primaryType === 'PermitBatch') return { types: { ...types, PermitBatch: [{ name: 'details', type: 'PermitDetails[]' }, { name: 'spender', type: 'address' }, { name: 'sigDeadline', type: 'uint256' }] }, primaryType, domain: { name: 'Permit2', chainId, verifyingContract: PERMIT2 }, message: { details: [details], spender, sigDeadline: String(nowS + 300) } };
+    return { types: { ...types, PermitTransferFrom: [{ name: 'permitted', type: 'TokenPermissions' }, { name: 'spender', type: 'address' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] }, primaryType: 'PermitTransferFrom', domain: { name: 'Permit2', chainId, verifyingContract: PERMIT2 }, message: { permitted: { token: USDC_SEPOLIA, amount: '10000' }, spender, nonce: String(++nonce), deadline: String(nowS + 300) } };
+  };
   const forwarded = () => h.seen.filter((m) => m === 'eth_signTypedData_v4').length;
   const refused = async (typed, re) => { const sent = forwarded(); const r = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, typed]); return { ok: r.error?.code === -32041 && re.test(r.error.message) && !r.result && forwarded() === sent, r }; };
   let A;
@@ -292,6 +335,34 @@ section('the Firewall: TransferWithAuthorization, ReceiveWithAuthorization and u
     check('a TransferWithAuthorization to the GatewayWallet is still refused (unchanged)', gt.ok, js(gt.r.error).slice(0, 200));
     const wr = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, witness(REAL)]);
     check('control: an upto witness transfer to a real address is held for the owner (-32040), not refused', wr.error?.code === -32040, js(wr.error ?? wr.result).slice(0, 200));
+
+    // a permit whose spender calls any contract for any caller: refused, whatever the form; a router or a position
+    // manager as the spender: held for the owner (-32040), as before
+    const MSCO130 = '0x40a2accbd92bca938b02010e17a5b8929b49130d';
+    const spenderRe = (name, a) => new RegExp(`with the spender ${esc(name)} \\(${a}\\): ${esc(name)}: anyone can make it call any contract .*an allowance to it can be used by anyone .*A permit to it is never signed`);
+    for (const [form, make] of [['EIP-2612 Permit', (s) => permit(s)], ['DAI Permit', (s) => permit(s, { dai: true })], ['Permit2 PermitSingle', (s) => permit2(s, 'PermitSingle')], ['Permit2 PermitBatch', (s) => permit2(s, 'PermitBatch')], ['Permit2 PermitTransferFrom', (s) => permit2(s, 'PermitTransferFrom')], ['Permit2 PermitWitnessTransferFrom', (s) => witness(REAL, { spender: s })]]) {
+      const r = await refused(make(MC3), new RegExp(`^Leeway Firewall: refused: ${esc(form)} with the spender Multicall3 \\(0xca11`));
+      check(`${form} with the spender Multicall3: refused (-32041), not forwarded`, r.ok, js(r.r.error ?? r.r.result).slice(0, 300));
+    }
+    const fbad = [];
+    for (const d of ANYCALL) for (const make of [(s) => permit(s, { chainId: CHAINS[d.chain].id }), (s) => permit2(s, 'PermitSingle', { chainId: CHAINS[d.chain].id }), (s) => witness(REAL, { spender: s, chainId: CHAINS[d.chain].id })]) {
+      const r = await refused(make(d.a), spenderRe(d.name, d.a));
+      if (!r.ok) fbad.push([d.chain, d.a, r.r.error ?? r.r.result]);
+    }
+    check(`EIP-2612 Permit, Permit2 PermitSingle and witness transfer: each of the ${ANYCALL.length} anyCall addresses as the spender is refused (-32041), not forwarded`, fbad.length === 0, js(fbad.slice(0, 2)));
+    const ms = await refused(permit(MSCO130), spenderRe("Safe's MultiSendCallOnly 1.3.0", MSCO130));
+    check("EIP-2612 Permit with the spender Safe's MultiSendCallOnly 1.3.0: refused, named", ms.ok, js(ms.r.error ?? ms.r.result).slice(0, 300));
+    const routers = ADDRESSES.filter((d) => !ANYCALL.includes(d) && CHAINS[d.chain]);
+    const held = [];
+    for (const d of routers) for (const make of [(s) => permit(s, { chainId: CHAINS[d.chain].id }), (s) => permit2(s, 'PermitSingle', { chainId: CHAINS[d.chain].id })]) {
+      const r = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, make(d.a)]);
+      if (r.error?.code !== -32040 || /make it call any contract/.test(r.error?.message ?? '')) held.push([d.chain, d.a, r.error ?? r.result]);
+    }
+    check(`control: EIP-2612 Permit and Permit2 PermitSingle to each of the ${routers.length} routers and position managers are held for the owner (-32040) as before, not refused`, held.length === 0 && routers.some((d) => /Router/.test(d.name)) && routers.some((d) => /PositionManager/.test(d.name)), js(held.slice(0, 2)));
+    const ur = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, permit2('0x3fc91a3afd70395cd496c647d5a6cc9d4b2b7fad', 'PermitSingle', { chainId: 8453 })]);
+    check('control: a Permit2 PermitSingle to the Universal Router on base is held for the owner (-32040), not refused', ur.error?.code === -32040, js(ur.error ?? ur.result).slice(0, 200));
+    const pr = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, permit(REAL)]);
+    check('control: an EIP-2612 Permit to an ordinary spender is held for the owner (-32040)', pr.error?.code === -32040, js(pr.error ?? pr.result).slice(0, 200));
   } finally { await h.close(); }
 }
 

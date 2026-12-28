@@ -1,35 +1,46 @@
 // Public executor contracts (1.12): contracts that anyone can make move the tokens they hold. A token sent to one, by a
 // transfer or an EIP-3009 Transfer- or ReceiveWithAuthorization, is not a payment to any one merchant: it can be taken
-// by whoever calls the contract next. payees.js makes every address here never a payee, on every chain (set 4).
+// by whoever calls the contract next. payees.js makes every address here never a payee, on every chain (set 4). The
+// entries marked anyCall call any contract for any caller (the multicalls, Safe's MultiSendCallOnly, the forwarder): an
+// allowance to one can be used by anyone, so the firewall refuses a permit whose spender is one (payees.js
+// anyCallSpender). The routers and position managers pull only from their own caller: an allowance to one is ordinary.
 //
-// Each deployment was read on 2026-12-27, read-only, from the chain's public RPC in data.js CHAINS: eth_getCode, and the
+// Each deployment was read on 2026-12-28, read-only, from the chain's public RPC in data.js CHAINS: eth_getCode, and the
 // keccak256 of the runtime code is recorded below. A deployment is listed only when both hold on that chain:
 //   - the code: Sourcify (sourcify.dev, server API v2) verifies this address on this chain as the named contract, or the
 //     code hash equals a Sourcify-verified deployment of the same address, or (seven Universal Router deployments) the code
 //     has the size of a Sourcify-verified Universal Router and differs from it only in runs of at most 32 bytes
 //     (constructor immutables and the metadata hash);
-//   - the behaviour: from an arbitrary address, with nothing signed or sent (eth_call), the contract moved its whole balance
-//     of a token it holds on that chain to another arbitrary address, and the same request for one unit more reverted (on
-//     chains with no known token, the identical code passed this elsewhere). The two contracts that act only on a signed
-//     request (MulticallerWithSigner, BiconomyForwarder) were checked from their verified source: any key may sign (the
-//     signer is the request's own field), so anyone can make them call any contract.
+//   - the behaviour: an eth_call (nothing signed or sent) with a state override that credits the contract 1,000,000 units
+//     of a token on that chain (its balance slot set by the override; on Elysium, where no token is known, WETH9's code
+//     placed by the override; for the Universal Router on Elysium, one native coin): from an arbitrary address, the
+//     contract sent all of it to another arbitrary address, read in the same call, and the same request for one unit
+//     more reverted (UniswapInterfaceMulticall: its inner call failed and nothing moved; the V4 PositionManager's SWEEP
+//     takes the whole balance, so it has no such case). The two contracts that act only on a signed request
+//     (MulticallerWithSigner, BiconomyForwarder) were checked from their verified source: any key may sign (the signer
+//     is the request's own field), so anyone can make them call any contract.
 // Read at blocks:
-//   robinhood 147692399, ethereum 26721939, optimism 161389536, base 75937368, polygon 99781544, bsc 141799789
-//   arbitrum 537155858, sepolia 12423420, celo 86477089, base-sepolia 77279902, polygon-amoy 56554990, avalanche 104215583
-//   gnosis 50004790, hyperevm 55022576, mode 49105133, elysium 32349226, elysium-testnet 38574883
+//   robinhood 148381387, ethereum 26729211, base 76376336, arbitrum 537456612, polygon 99840072, optimism 161433432
+//   sepolia 12430262, avalanche 104299130, base-sepolia 77718870, celo 86564882, bsc 141994500, polygon-amoy 56642783
+//   gnosis 50021938, mode 49149029, hyperevm 55111832, elysium 32751557, elysium-testnet 38759404
 // Not listed (see the 1.12 notes in docs/POLICY.md): Safe's MultiSend (it refuses a direct call, so it can only be a
 // target of a Safe's delegatecall: tokens sent there are stuck, not taken), Gelato's ERC-2771 relays (only Gelato's
-// executors may call them), the same addresses on chains where other code lives there, deployments whose code could not be
-// verified, and chains whose public RPC did not answer (Arc).
+// executors may call them), the same addresses on chains where other code lives there or the probe failed, deployments
+// whose code could not be verified, and Arc (its public RPCs did not answer from where the table was read).
+// Maintenance: server/scripts/public-executors-pin.mjs prints the digest (--digest, offline) and re-reads every code hash
+// (--verify, read-only). A chain removed from data.js CHAINS must leave this table in the same change, or payees.js
+// refuses to load. Changing the table needs the new pin here and in test/public-executors.js.
 //
 // No imports: the table is data only. PUBLIC_EXECUTORS_SHA256 pins it (payees.js publicExecutorsDigest: one line per
-// deployment, "name\thow\taddress\tchain\tcodehash", sorted, joined by "\n"); payees.js refuses to load an edited table.
+// deployment, "name\thow\tanyCall\taddress\tchain\tcodehash", sorted, joined by "\n"); payees.js refuses to load a
+// table edited without its pin.
 const freeze = (o) => { for (const v of Object.values(o)) if (v && typeof v === 'object') freeze(v); return Object.freeze(o); };
-/** [{ name, how, deployments: { address (lower case): { chain: keccak256 of the runtime code } } }] */
+/** [{ name, how, anyCall, deployments: { address (lower case): { chain: keccak256 of the runtime code } } }] */
 export const PUBLIC_EXECUTORS = freeze([
  {
   name: "Multicall3",
   how: "it calls any contract for any caller: aggregate, aggregate3, tryAggregate",
+  anyCall: true,
   deployments: {
    '0xca11bde05977b3631167028862be2a173976ca11': {
     arbitrum: '0xd5c15df687b16f2ff992fc8d767b4216323184a2bbc6ee2f9c398c318e770891',
@@ -55,7 +66,11 @@ export const PUBLIC_EXECUTORS = freeze([
  {
   name: "Multicall2",
   how: "it calls any contract for any caller: aggregate, tryAggregate",
+  anyCall: true,
   deployments: {
+   '0x275617327c958bd06b5d6b871e7f491d76113dd8': {
+    polygon: '0xefc5b48820d264c7fb98c9e333035058166ab49a0bc5b537566b4275ca65233f',
+   },
    '0x5ba1e12693dc8f9c48aad8770482f4739beed696': {
     ethereum: '0x2eb09ed2a11f20b657388bed97188a4fb78804f99f4d1963e27f31e92da5f6cc',
    },
@@ -64,6 +79,7 @@ export const PUBLIC_EXECUTORS = freeze([
  {
   name: "Multicall (v1)",
   how: "it calls any contract for any caller: aggregate",
+  anyCall: true,
   deployments: {
    '0xeefba1e63905ef1d7acba5a8513c70307c1ce441': {
     ethereum: '0x88004e820ef1c3d1dab4dc3a2419967e640b9977c6dee6a60a03d7d10da54187',
@@ -73,6 +89,7 @@ export const PUBLIC_EXECUTORS = freeze([
  {
   name: "Vectorized's Multicaller",
   how: "it calls any contract for any caller: aggregate",
+  anyCall: true,
   deployments: {
    '0x0000000000002bdbf1bf3279983603ec279cc6df': {
     arbitrum: '0x769d3c23ac189c579d57ad681cc9e7d090ce7693494cdc22f8c3017e5c553db8',
@@ -95,6 +112,7 @@ export const PUBLIC_EXECUTORS = freeze([
  {
   name: "Vectorized's MulticallerWithSender",
   how: "it calls any contract for any caller: aggregateWithSender",
+  anyCall: true,
   deployments: {
    '0x00000000002fd5aeb385d324b580fca7c83823a0': {
     arbitrum: '0x9087468b015b423c114d30d2e44a33d0f5912f4dbbd3d54f9ca3f7f55e3875ee',
@@ -114,6 +132,7 @@ export const PUBLIC_EXECUTORS = freeze([
  {
   name: "Vectorized's MulticallerWithSigner",
   how: "it calls any contract for a request signed by any key: aggregateWithSigner",
+  anyCall: true,
   deployments: {
    '0x000000000000d9ecebf3c23529de49815dac1c4c': {
     arbitrum: '0x0f1320851cf5eaf2f7d5871a45d677c7ebb2a756e0e0d819b600d30493a4dba7',
@@ -130,6 +149,7 @@ export const PUBLIC_EXECUTORS = freeze([
  {
   name: "Safe's MultiSendCallOnly 1.3.0",
   how: "it calls any contract for any caller when called directly: multiSend",
+  anyCall: true,
   deployments: {
    '0x40a2accbd92bca938b02010e17a5b8929b49130d': {
     arbitrum: '0xa9865ac2d9c7a1591619b188c4d88167b50df6cc0c5327fcbd1c8c75f7c066ad',
@@ -173,6 +193,7 @@ export const PUBLIC_EXECUTORS = freeze([
  {
   name: "Safe's MultiSendCallOnly 1.4.1",
   how: "it calls any contract for any caller when called directly: multiSend",
+  anyCall: true,
   deployments: {
    '0x9641d764fc13c8b624c04430c7356c1c7c8102e2': {
     arbitrum: '0xecd5bd14a08c5d2122379900b2f272bdf107a7e92423c10dd5fe3254386c9939',
@@ -195,8 +216,171 @@ export const PUBLIC_EXECUTORS = freeze([
   },
  },
  {
+  name: "Safe's MultiSendCallOnly 1.5.0",
+  how: "it calls any contract for any caller when called directly: multiSend",
+  anyCall: true,
+  deployments: {
+   '0xa83c336b20401af773b6219ba5027174338d1836': {
+    arbitrum: '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    avalanche: '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    base: '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    'base-sepolia': '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    bsc: '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    celo: '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    elysium: '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    ethereum: '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    gnosis: '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    hyperevm: '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    mode: '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    optimism: '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    polygon: '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    'polygon-amoy': '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    robinhood: '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+    sepolia: '0xcdbdcec38d2f1c7d961b0029ff8416b7e86e9974d6f0e9c9580c7d17fcfb6663',
+   },
+  },
+ },
+ {
+  name: "Uniswap V3 NonfungiblePositionManager",
+  how: "its sweepToken sends any token it holds to any recipient, for any caller",
+  anyCall: false,
+  deployments: {
+   '0x03a520b32c04bf3beef7beb72e919cf822ed34f1': {
+    base: '0x9177a11768996e8f951e0f0013d7165134178b15b21fb9916108f995e6c564bf',
+   },
+   '0x1238536071e1c677a632429e3655c799b22cda52': {
+    sepolia: '0x390d49631aefbf890c9415457b4639243ff16092ded43ce8f885fde8a5a34868',
+   },
+   '0x27f971cb582bf9e50f397e4d29a5c7a34f11faa2': {
+    'base-sepolia': '0x60f3e548ae28f43dfdedd281dc9233b7135dcae55050662c985583df84bc453d',
+   },
+   '0x3d79edaabc0eab6f08ed885c05fc0b014290d95a': {
+    celo: '0x5be93c65c71abd9ced97ce6522beb801e340e9b3bb687a87d089116f58234922',
+   },
+   '0x655c406ebfa14ee2006250925e54ec43ad184f8b': {
+    avalanche: '0x205ff9899554c143a43f678aaed40fbdac7a6339dcfd4992a199314d52bb9ab0',
+   },
+   '0x7b8a01b39d58278b5de7e48c8449c9f4f5170613': {
+    bsc: '0xbc0177f23ffd65c41e41fb201e170cb253489d7d637f8f6a15743a1f861160f5',
+   },
+   '0xc36442b4a4522e871399cd717abdd847ab11fe88': {
+    arbitrum: '0x45b4bff8136324d175c01151fd0fb715c82bcc8923019a4faba3eafb0cc3a20b',
+    ethereum: '0x692e658b31cbe3407682854806658d315d61a58c7e4933a2f91d383dc00736c6',
+    optimism: '0x8ded00bd0e1fd41d3d876539253086023145272ec80fe30d3354a7c10fbc2523',
+    polygon: '0xdcffe49a687c3ea536e42193f2e0bc89c20282c7bd6106eddc2bfc19a091114e',
+   },
+  },
+ },
+ {
+  name: "Uniswap V4 PositionManager",
+  how: "its SWEEP action (modifyLiquidities) sends any token it holds to any recipient, for any caller",
+  anyCall: false,
+  deployments: {
+   '0x1ec2ebf4f37e7363fdfe3551602425af0b3ceef9': {
+    polygon: '0x876d8664907d1fa2b3f00e6f49671585abd614c836f110b36c1e76fd407e67ba',
+   },
+   '0x3c3ea4b57a46241e54610e5f022e5c45859a1017': {
+    optimism: '0xe4322627bfc2ef92e06ca70f93e897a78882ec7023c411c498846e87318f37de',
+   },
+   '0x429ba70129df741b2ca2a85bc3a2a3328e5c09b4': {
+    sepolia: '0xcffd746f78c2b50aafd19076bbe9c48f14446e5248fc5d76b9b4896610e51aab',
+   },
+   '0x4b2c77d209d3405f41a037ec6c77f7f5b8e2ca80': {
+    'base-sepolia': '0xe8329b35b8b34290b6cf03affc0836f7b23205229cc96ffdc66544b93112c076',
+   },
+   '0x7a4a5c919ae2541aed11041a1aeee68f1287f95b': {
+    bsc: '0x07867576e9a6a0fdcead21a487dce04eae6161fb350edc8c56954c09fa015ef0',
+   },
+   '0x7c5f5a4bbd8fd63184577525326123b519429bdc': {
+    base: '0x243f9e091ddf11c7c04e28059fdbbf1bab82b72d414fafb8e096c097aaeb622a',
+   },
+   '0xb74b1f14d2754acfcbbe1a221023a5cf50ab8acd': {
+    avalanche: '0xabd80e476783c8cf55c44af17dcc96990359b5999a61075fd2402858f92311ff',
+   },
+   '0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e': {
+    ethereum: '0x77e36c08b19959a30dde46dec9abe6208e371ff2f56884a56fe1e1a53615528b',
+   },
+   '0xd88f38f930b7952f2db2432cb002e7abbf3dd869': {
+    arbitrum: '0x6156ddaa1c8cd2c26d37455a5dc57b1761dc2848856426c0ac261ae0c7fecd68',
+   },
+  },
+ },
+ {
+  name: "UniswapInterfaceMulticall",
+  how: "it calls any contract for any caller: multicall",
+  anyCall: true,
+  deployments: {
+   '0x0139141cd4ee88df3cdb65881d411bae271ef0c2': {
+    avalanche: '0xaa2f42ac8eed7b6fce9828f68d29f3734387c3508e9a71fa83068cdff475cee8',
+   },
+   '0x091e99cb1c49331a94dd62755d168e941abd0693': {
+    base: '0xaa2f42ac8eed7b6fce9828f68d29f3734387c3508e9a71fa83068cdff475cee8',
+   },
+   '0x1f98415757620b543a52e61c46b32eb19261f984': {
+    arbitrum: '0xaa2f42ac8eed7b6fce9828f68d29f3734387c3508e9a71fa83068cdff475cee8',
+    ethereum: '0xaa2f42ac8eed7b6fce9828f68d29f3734387c3508e9a71fa83068cdff475cee8',
+    optimism: '0xaa2f42ac8eed7b6fce9828f68d29f3734387c3508e9a71fa83068cdff475cee8',
+    polygon: '0xaa2f42ac8eed7b6fce9828f68d29f3734387c3508e9a71fa83068cdff475cee8',
+   },
+   '0x633987602de5c4f337e3dbf265303a1080324204': {
+    celo: '0xaa2f42ac8eed7b6fce9828f68d29f3734387c3508e9a71fa83068cdff475cee8',
+   },
+   '0x963df249ed09c358a4819e39d9cd5736c3087184': {
+    bsc: '0xaa2f42ac8eed7b6fce9828f68d29f3734387c3508e9a71fa83068cdff475cee8',
+   },
+   '0xd7f33bcdb21b359c8ee6f0251d30e94832baad07': {
+    sepolia: '0xaa2f42ac8eed7b6fce9828f68d29f3734387c3508e9a71fa83068cdff475cee8',
+   },
+  },
+ },
+ {
+  name: "PancakeSwap SmartRouter",
+  how: "its sweepToken sends any token it holds to any recipient, for any caller",
+  anyCall: false,
+  deployments: {
+   '0x13f4ea83d0bd40e75c8222255bc855a974568dd4': {
+    bsc: '0x25cbde77f2ef6d474c31f738e67ab99e604471170d8a0ab4f544cbaba969d078',
+    ethereum: '0xfa83427988025833b0c71629cd232e3e8c7bdcc4fe34a5419ccc79b42aa7a637',
+   },
+   '0x678aa4bf4e210cf2166753e054d5b7c31cc7fa86': {
+    base: '0x507ee9a03347da689bb73439e40c475d9581bf9a99c0a5d1bdb780a18652b8c9',
+    'base-sepolia': '0xc63f1139d9b4e4ef356b7df10e105563389d14f7bda6081f00e5050e5c7df46d',
+    sepolia: '0xef434dd83e0538b2538365852c99448ded64b842ced0d4ddbd86c886a4c1d5bc',
+   },
+  },
+ },
+ {
+  name: "PancakeSwap V3 NonfungiblePositionManager",
+  how: "its sweepToken sends any token it holds to any recipient, for any caller",
+  anyCall: false,
+  deployments: {
+   '0x46a15b0b27311cedf172ab29e4f4766fbe7f4364': {
+    arbitrum: '0x377374dbbcb9d3e5f0c3bf7eda78ec6f0c363473958d34a662251e24fca26c0d',
+    base: '0xf7fdc94dde21d4b872e43bcdc8b5e92968c7640abb2bfa4852fbae910d7f6d5e',
+    'base-sepolia': '0xf7fdc94dde21d4b872e43bcdc8b5e92968c7640abb2bfa4852fbae910d7f6d5e',
+    bsc: '0xf64dd82357e77afddcd6dd56f4ba161f44fe90a6f72da5433f8fc6901440197f',
+    ethereum: '0x1b3c0226c7c3ea4fc4f411b82c2fd80da3e203f58768c08716c6f7bab9afd03d',
+    sepolia: '0x0a7f04cd9bbcd7648c9b1637a6713d4e90f77e9ae97d755a08afba1e23182350',
+   },
+  },
+ },
+ {
+  name: "PancakeSwap Universal Router",
+  how: "its SWEEP command sends any token it holds to any recipient, for any caller",
+  anyCall: false,
+  deployments: {
+   '0x1a0a18ac4becddbd6389559687d1a73d8927e416': {
+    bsc: '0xc5af5d1a2b8539337cdb6e3992026ccb3ba8e70f81b56ab471d13c1a268fd724',
+   },
+   '0x65b382653f7c31bc0af67f188122035461ec9c76': {
+    ethereum: '0xdb8dfdb9e10400c36fae415f58c5d4a6a573b28e2bd1e25a6328623a2112d3f6',
+   },
+  },
+ },
+ {
   name: "Uniswap SwapRouter",
   how: "its sweepToken sends any token it holds to any recipient, for any caller",
+  anyCall: false,
   deployments: {
    '0xe592427a0aece92de3edee1f18e0157c05861564': {
     arbitrum: '0x0c84ebe12118f30206a5dd66607005e72a85606f5e781c6ae99ab01bdae3bb4d',
@@ -209,6 +393,7 @@ export const PUBLIC_EXECUTORS = freeze([
  {
   name: "Uniswap SwapRouter02",
   how: "its sweepToken sends any token it holds to any recipient, for any caller",
+  anyCall: false,
   deployments: {
    '0x2626664c2603336e57b271c5c0b26f421741e481': {
     base: '0x38bd640f47df62b2fd5a6755a63f4976ad847dc9b946ae0d145d21d16bb124e4',
@@ -239,6 +424,7 @@ export const PUBLIC_EXECUTORS = freeze([
  {
   name: "Biconomy's trusted forwarder (BiconomyForwarder)",
   how: "it forwards a request signed by any key to any contract: executePersonalSign, executeEIP712",
+  anyCall: true,
   deployments: {
    '0x84a0856b038eaad1cc7e297cf34a7e72685a8693': {
     ethereum: '0x0b9cb88c85fa41c686717f34a7f9adf702c94bb6e3709a421ad198c031b52865',
@@ -253,6 +439,7 @@ export const PUBLIC_EXECUTORS = freeze([
  {
   name: "Uniswap Universal Router",
   how: "its SWEEP command sends any token it holds to any recipient, for any caller",
+  anyCall: false,
   deployments: {
    '0x1095692a6237d83c6a72f3f5efedb9a670c49223': {
     bsc: '0xcce7316a5fce11c6c4f929a17f94f9bb90c4bec70d84a264dbed476c92de9f95',
@@ -407,4 +594,4 @@ export const PUBLIC_EXECUTORS = freeze([
  },
 ]);
 /** SHA-256 of PUBLIC_EXECUTORS (payees.js publicExecutorsDigest). */
-export const PUBLIC_EXECUTORS_SHA256 = '7329aa66a911f1ab0d99510da82a8ea37d1c0192aa87b409e7f1d4df7a44cc7c';
+export const PUBLIC_EXECUTORS_SHA256 = '176e2894cd2591bf1f0cac3ec2a392221794e1b0b7af7a520cd6f77642a7b348';
