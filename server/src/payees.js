@@ -138,6 +138,6 @@ export function anyCallSpender(chain, address) {
   const a = lc(address);
   const c = /^0x[0-9a-f]{40}$/.test(a) ? ROWS.get(a) : null;
   if (c?.kind !== 'public-executor' || !c.anyCall) return null;
-  const unread = typeof chain === 'string' && chain && !c.chains.includes(chain) ? ` (on ${chain} its code was not read; the address is refused as a spender on every chain)` : '';
+  const unread = typeof chain === 'string' && chain && !c.chains.includes(chain) ? ` (on ${chain} the table does not list it: its code there was not read, or is other code; the address is refused as a spender on every chain)` : '';
   return { what: `${c.name} (${a})`, hint: `${c.name}: anyone can make it call any contract (${c.how}), so an allowance to it can be used by anyone to move the owner's tokens${unread}. A permit to it is never signed` };
 }

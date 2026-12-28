@@ -8,9 +8,9 @@
 // Each deployment was read on 2026-12-28, read-only, from the chain's public RPC in data.js CHAINS: eth_getCode, and the
 // keccak256 of the runtime code is recorded below. A deployment is listed only when both hold on that chain:
 //   - the code: Sourcify (sourcify.dev, server API v2) verifies this address on this chain as the named contract, or the
-//     code hash equals a Sourcify-verified deployment of the same address, or (seven Universal Router deployments) the code
-//     has the size of a Sourcify-verified Universal Router and differs from it only in runs of at most 32 bytes
-//     (constructor immutables and the metadata hash);
+//     code hash equals a Sourcify-verified deployment of the same address, or (seven Universal Router deployments and the
+//     V4 PositionManager on Celo) the code has the size of a Sourcify-verified one of the same contract and differs from
+//     it only in runs of at most 32 bytes (constructor immutables and the metadata hash);
 //   - the behaviour: an eth_call (nothing signed or sent) with a state override that credits the contract 1,000,000 units
 //     of a token on that chain (its balance slot set by the override; on Elysium, where no token is known, WETH9's code
 //     placed by the override; for the Universal Router on Elysium, one native coin): from an arbitrary address, the
@@ -276,6 +276,10 @@ export const PUBLIC_EXECUTORS = freeze([
   how: "its SWEEP action (modifyLiquidities) sends any token it holds to any recipient, for any caller",
   anyCall: false,
   deployments: {
+   '0x0b32f74f8365d535783949e014b7754047b64e31': {
+    'base-sepolia': '0x3c87fb51995d3b4c4e0a49b22ed3a2497d0e9ba24c29419a56c88c926ad9cbb1',
+    'polygon-amoy': '0x34cae68fd29d9b57da69338464bcbbf2f67f1e6fcafb94d6505e51908b2ef274',
+   },
    '0x1ec2ebf4f37e7363fdfe3551602425af0b3ceef9': {
     polygon: '0x876d8664907d1fa2b3f00e6f49671585abd614c836f110b36c1e76fd407e67ba',
    },
@@ -300,8 +304,14 @@ export const PUBLIC_EXECUTORS = freeze([
    '0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e': {
     ethereum: '0x77e36c08b19959a30dde46dec9abe6208e371ff2f56884a56fe1e1a53615528b',
    },
+   '0xc9baaaae1c3ca0263336f0a05c1969706df8338a': {
+    sepolia: '0x5f06079dd08c8ab66b0420fef286ea2d42eb4531d85d91d07ffe9208098bd549',
+   },
    '0xd88f38f930b7952f2db2432cb002e7abbf3dd869': {
     arbitrum: '0x6156ddaa1c8cd2c26d37455a5dc57b1761dc2848856426c0ac261ae0c7fecd68',
+   },
+   '0xf7965f3981e4d5bc383bfbcb61501763e9068ca9': {
+    celo: '0x65ed6522cbf9a8ee5de234f68f7fe798df9ba3aa56a233acf47fc530a595bd0f',
    },
   },
  },
@@ -594,4 +604,4 @@ export const PUBLIC_EXECUTORS = freeze([
  },
 ]);
 /** SHA-256 of PUBLIC_EXECUTORS (payees.js publicExecutorsDigest). */
-export const PUBLIC_EXECUTORS_SHA256 = '176e2894cd2591bf1f0cac3ec2a392221794e1b0b7af7a520cd6f77642a7b348';
+export const PUBLIC_EXECUTORS_SHA256 = '612c83356837c6cacf6df35565c261284d8d689fcfae404d6fda3b63d8874f36';

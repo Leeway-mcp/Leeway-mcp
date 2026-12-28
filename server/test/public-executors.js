@@ -73,7 +73,7 @@ const ADDRESSES = [...new Map(DEPLOYMENTS.map((d) => [d.a, d])).values()];
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const ANYCALL = ADDRESSES.filter((d) => E.PUBLIC_EXECUTORS.find((e) => e.name === d.name).anyCall);
 // the pin, copied here: a change to the table needs this line changed too (two edits a review sees)
-const PIN = '176e2894cd2591bf1f0cac3ec2a392221794e1b0b7af7a520cd6f77642a7b348';
+const PIN = '612c83356837c6cacf6df35565c261284d8d689fcfae404d6fda3b63d8874f36';
 
 /* ================= the table and its pin ================= */
 section('the public-executor table: pinned, frozen, verified data only');
@@ -167,6 +167,7 @@ section('neverAPayee: every entry, every chain it lists (and the others), the ro
   // anyCallSpender: the entries that call any contract, never a router or a position manager
   const anyNames = [...new Set(ANYCALL.map((d) => d.name))].sort();
   check(`anyCallSpender: each of the ${ANYCALL.length} anyCall addresses (${anyNames.join(', ')}), on every chain`, ANYCALL.every((d) => ['base', d.chain, null].every((c) => P.anyCallSpender(c, d.a)?.what === `${d.name} (${d.a})`)) && anyNames.every((n) => /Multicall|Multicaller|MultiSendCallOnly|forwarder/.test(n)), js(anyNames));
+  check('anyCallSpender on a chain the table does not list: refused, "not read, or is other code", as the payee hint says', (() => { const r = P.anyCallSpender('elysium', '0x1f98415757620b543a52e61c46b32eb19261f984'); return r?.what === 'UniswapInterfaceMulticall (0x1f98415757620b543a52e61c46b32eb19261f984)' && r.hint.includes('(on elysium the table does not list it: its code there was not read, or is other code; the address is refused as a spender on every chain)'); })(), js(P.anyCallSpender('elysium', '0x1f98415757620b543a52e61c46b32eb19261f984')));
   check('anyCallSpender: no router or position manager, no other never-a-payee contract, no ordinary address', ADDRESSES.filter((d) => !ANYCALL.includes(d)).every((d) => P.anyCallSpender('base', d.a) === null) && ADDRESSES.some((d) => /Router|PositionManager/.test(d.name)) && [PERMIT2, UPTO, USDC_SEPOLIA, DEAD, REAL, 'not an address', null].every((a) => P.anyCallSpender('base', a) === null));
   check('the earlier sets are unchanged: Permit2 infrastructure, USDC base stablecoin, 0x…dEaD burn', P.neverAPayee('base', PERMIT2)?.kind === 'infrastructure' && P.neverAPayee('base', '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913')?.kind === 'stablecoin' && P.neverAPayee('base', DEAD)?.kind === 'burn');
   check('the table and the earlier sets do not overlap', ADDRESSES.every((d) => P.NEVER_A_PAYEE.get(d.a).kind === 'public-executor') && [...P.NEVER_A_PAYEE].filter(([, v]) => v.kind === 'public-executor').length === ADDRESSES.length);
