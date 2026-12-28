@@ -98,8 +98,10 @@ const argsOf = (d) => {
 const requestOfCard = (d) => {
   const r = d.request;
   if (!r || typeof r !== 'object' || r.method !== 'POST' || !/^[0-9a-f]{64}$/.test(String(r.body_sha256 ?? '')) || !Number.isSafeInteger(r.body_bytes)) return {};
-  const names = [...(Array.isArray(r.hidden_keys) ? r.hidden_keys : []), ...(Array.isArray(r.hidden_kinds) ? r.hidden_kinds : [])].slice(0, 6).map((x) => cardText(x, 48));
-  return { request: { method: 'POST', body_bytes: r.body_bytes, body_sha256: r.body_sha256, content_type: r.content_type ? cardText(r.content_type, 48) : null, preview: ['full', 'redacted', 'none'].includes(r.preview) ? r.preview : 'none', hidden: Number.isSafeInteger(r.hidden) && r.hidden > 0 ? r.hidden : 0, hidden_names: names } };
+  // key names from the body (agent-written) apart from the server's shape labels, so the card can label them (round 2 L1)
+  const keys = (Array.isArray(r.hidden_keys) ? r.hidden_keys : []).filter((k) => typeof k === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(k)).slice(0, 5);
+  const kinds = (Array.isArray(r.hidden_kinds) ? r.hidden_kinds : []).filter((k) => typeof k === 'string' && /^[A-Za-z0-9 ()-]{1,48}$/.test(k)).slice(0, 4);
+  return { request: { method: 'POST', body_bytes: r.body_bytes, body_sha256: r.body_sha256, content_type: r.content_type ? cardText(r.content_type, 48) : null, preview: ['full', 'redacted', 'none'].includes(r.preview) ? r.preview : 'none', hidden: Number.isSafeInteger(r.hidden) && r.hidden > 0 ? r.hidden : 0, hidden_keys: keys, hidden_kinds: kinds } };
 };
 const MANDATE_ID = /^M[0-9A-F]{16}$/;
 const APPROVAL_STATUSES = ['pending', 'approved', 'denied', 'expired', 'used'];
@@ -600,7 +602,7 @@ function render() {
     row(dl, 'Allowances', strings(m.allowances), 'mono', moreOf(m, 'allowances'));
     row(dl, 'Funding', m.onchain);
     var rq = m.request && typeof m.request === 'object' ? m.request : null;
-    row(dl, 'HTTP request (what the approval binds)', rq ? 'POST · body ' + rq.body_bytes + ' bytes' + (rq.content_type ? ' ' + rq.content_type : '') + ' · sha256 ' + rq.body_sha256 + (rq.preview === 'none' ? ' · no body preview (it could not be checked for secrets)' : rq.hidden > 0 ? ' · the preview hides ' + rq.hidden + ' secret-looking value' + (rq.hidden === 1 ? '' : 's') + (strings(rq.hidden_names).length ? ' (' + strings(rq.hidden_names).join(', ') + ')' : '') : '') : null, 'mono');
+    row(dl, 'HTTP request (what the approval binds)', rq ? 'POST · body ' + rq.body_bytes + ' bytes' + (rq.content_type ? ' ' + rq.content_type : '') + ' · sha256 ' + rq.body_sha256 + (rq.preview === 'none' ? ' · no body preview (it could not be checked for secrets)' : rq.hidden > 0 ? ' · the preview hides ' + rq.hidden + ' secret-looking value' + (rq.hidden === 1 ? '' : 's') + (strings(rq.hidden_keys).length || strings(rq.hidden_kinds).length ? ' (' + [strings(rq.hidden_keys).length ? 'key names from the body: ' + strings(rq.hidden_keys).map(function (k) { return '"' + k + '"'; }).join(', ') : '', strings(rq.hidden_kinds).length ? 'shapes: ' + strings(rq.hidden_kinds).join(', ') : ''].filter(Boolean).join('; ') + ')' : '') : '') : null, 'mono');
     row(dl, rq ? 'Body (written by the agent' + (rq.hidden > 0 ? '; secret-looking values hidden' : '') + ')' : 'Arguments (sent to the upstream as they are)', typeof m.arguments === 'string' ? m.arguments : null, 'mono', typeof m.arguments_not_shown === 'number' && m.arguments_not_shown > 0 ? ' (' + m.arguments_not_shown + ' bytes not shown)' : null);
     row(dl, 'Risk', m.risk ? m.risk + (strings(m.warnings).length ? ' · ' + strings(m.warnings).join('; ') : '') : strings(m.warnings).join('; ') || null, 'risk', moreOf(m, 'warnings'));
     row(dl, 'Why (may quote the agent or merchant)', strings(m.reasons), null, moreOf(m, 'reasons'));

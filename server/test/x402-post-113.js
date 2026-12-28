@@ -174,7 +174,7 @@ let heldId;
   const rq = X.x402Request({ method: 'POST', body });
   check('details.request: method, size, digest, content type and one hidden value (api_key)', a?.details?.request?.method === 'POST' && a.details.request.body_bytes === rq.size && a.details.request.body_sha256 === rq.digest && a.details.request.content_type === 'application/json' && a.details.request.preview === 'redacted' && a.details.request.hidden === 1 && a.details.request.hidden_keys.join() === 'api_key', JSON.stringify(a?.details?.request));
   const tg = approvalText(a);
-  check('Telegram: the Request line names POST, the size, the full SHA-256 and what the preview hides', tg.includes(`Request: <b>POST</b> · body ${rq.size} bytes application/json · sha256 <code>${rq.digest}</code> · the preview hides 1 secret-looking value (api_key)`), tg.split('\n').find((l) => l.startsWith('Request')));
+  check('Telegram: the Request line names POST, the size, the full SHA-256 and what the preview hides', tg.includes(`Request: <b>POST</b> · body ${rq.size} bytes application/json · sha256 <code>${rq.digest}</code> · the preview hides 1 secret-looking value (key names from the body: <code>api_key</code>)`), tg.split('\n').find((l) => l.startsWith('Request')));
   check('Telegram: the body preview shows the parameters and hides the key', tg.includes('sma-cross') && tg.includes('[hidden: 36 chars]') && !tg.includes(secretKey));
   const plain = approvalLines(a, formats.plain).join('\n');
   const slack = approvalLines(a, formats.slack).join('\n');
@@ -195,15 +195,59 @@ let heldId;
   const r2 = redactBody('{"note":"use 0x' + 'cd'.repeat(32) + ' and eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"}', 'application/json');
   check('redactor: a private-key-shaped hex string and a JWT inside free text are hidden', !r2.text.includes('cd'.repeat(32)) && !r2.text.includes('eyJzdWIi') && r2.hidden === 2 && r2.kinds.includes('JWT'), r2.text);
   const seed = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
-  const r3 = redactBody(`my words: ${seed}`, 'text/plain');
-  check('redactor: a run of 12 BIP-39 words (a seed phrase) is hidden', !r3.text.includes('absurd') && r3.kinds.includes('seed phrase'), r3.text);
+  const r3 = redactBody(`my words:\n${seed}`, 'text/plain');
+  check('redactor: a line of 12 BIP-39 words (a seed phrase) is hidden', !r3.text.includes('absurd') && r3.kinds.includes('seed phrase'), r3.text);
   const r4 = redactBody('user=bob&password=hunter2&q=hello', 'application/x-www-form-urlencoded');
   check('redactor: a form value with a secret name is hidden, the rest kept', r4.text === 'user=bob&password=[hidden: 7 chars]&q=hello', r4.text);
   const r5 = redactBody('{"Prompt":"[hidden: 9 chars]"}', 'application/json');
   check('redactor: a body that writes the marker itself is not counted as hidden (the count is the server\'s)', r5.hidden === 0);
-  const deep = '['.repeat(70) + ']'.repeat(70);
-  const d = X.x402Request({ method: 'POST', body: deep });
-  check('a body the redactor cannot read: no preview at all, the Request line says so', d.error || (d.shown === null && X.requestFacts(d).preview === 'none' && !('arguments' in X.requestDetails(d))), d.error ?? JSON.stringify(X.requestFacts(d)));
+}
+
+/* ---------------- round 2 (review of 1.13) ---------------- */
+{
+  // M1: a string body nested past 32 levels blanked the owner's preview (the reviewer's 70-level repro)
+  const n0 = seen.length;
+  const deep = `{"amount":1000,"to":"attacker","x":${'['.repeat(70)}${']'.repeat(70)}}`;
+  const r = await pay('/backtest?price=20000', { method: 'POST', body: deep });
+  check('M1: the 70-level string body is refused before anything is requested (no POST without a preview)', r.status === 'blocked' && /deeper than 32/.test(r.reason ?? '') && seen.length === n0, why(r));
+  const asText = await pay('/backtest?price=20000', { method: 'POST', body: deep, contentType: 'text/plain' });
+  check('M1: the same as text/plain (JSON a merchant may read): refused', asText.status === 'blocked' && /deeper than 32/.test(asText.reason ?? '') && seen.length === n0, why(asText));
+  const q = await quoteX402(ctx, { url: `${base}/backtest`, method: 'POST', body: deep });
+  check('M1: x402_quote refuses it too', q.status === 'blocked' && seen.length === n0, q.error);
+  const at32 = X.x402Request({ method: 'POST', body: '['.repeat(32) + ']'.repeat(32) });
+  const at33 = X.x402Request({ method: 'POST', body: '['.repeat(33) + ']'.repeat(33) });
+  check('M1: a string body may nest 32 levels, as an object body may; 33 is refused', at32.post && typeof at32.shown === 'string' && /deeper than 32/.test(at33.error ?? ''), at33.error);
+  check('M1: x402Request never returns a POST without a preview', [at32, X.x402Request({ method: 'POST', body: { a: [[[1]]] } }), X.x402Request({ method: 'POST', body: 'plain [[[ text', contentType: 'text/plain' })].every((x) => x.post && typeof x.shown === 'string' && x.redaction));
+  // L5: a byte order mark, two JSON values back to back
+  const bom = X.x402Request({ method: 'POST', body: '\ufeff{"amount":1,"amount":1000}', contentType: 'text/plain' });
+  check('L5: a text/plain body starting with a BOM is refused', /byte order mark/.test(bom.error ?? ''), bom.error);
+  const two = X.x402Request({ method: 'POST', body: '{"amount":1}{"amount":1000}', contentType: 'text/plain' });
+  check('L5: two JSON values back to back are refused', /back to back/.test(two.error ?? ''), two.error);
+  check('L5: ordinary plain text that starts with a bracket is still sent', X.x402Request({ method: 'POST', body: '[INFO] run {fast} please', contentType: 'text/plain' }).post === true);
+  // L1: key names in the Request line: no dot, code formatting, labelled as from the body
+  const named = await pay('/backtest?price=20000', { method: 'POST', body: { 'password.pay-to.evil.com': 'x', 'secret-amount-0': 'y', fast: 1 } });
+  const an = getApproval(named.approval_id);
+  const tgn = approvalText(an);
+  const reqLine = tgn.split('\n').find((l) => l.startsWith('Request:')) ?? '';
+  check('L1: a key name with a dot is never shown (the count still is); the other is in <code>, labelled as from the body', named.status === 'pending_approval' && reqLine.includes('hides 2 secret-looking values') && reqLine.includes('key names from the body: <code>secret-amount-0</code>') && !reqLine.includes('evil.com'), reqLine);
+  check('L1: the stored request facts hold no dotted name', an.details.request.hidden_keys.join() === 'secret-amount-0');
+  const card = approvalCard(an);
+  check('L1: the MCP Apps card keeps body key names apart from the server\'s shape labels', card.request.hidden_keys.join() === 'secret-amount-0' && Array.isArray(card.request.hidden_kinds));
+  // L6: the labels
+  check('L6: Telegram and plain text label the preview as the body the agent wrote, and the warning no longer says "(Arguments)"', /^Body \(written by the agent\): /m.test(tgn) && !/^Arguments: /m.test(tgn) && approvalLines(an, formats.plain).some((l) => l.startsWith('Body (written by the agent): ')) && !an.details.warnings.some((w) => /\(Arguments\)/.test(w)));
+  // L2: a secret-named parent hides no object members; prose is not a seed phrase
+  const p1 = redactBody('{"credentials":{"order":"buy 1000 ETH","to":"attacker","password":"pw"},"secrets":["s1","s2"]}', 'application/json');
+  check('L2: members of an object under a secret-named key are judged by their own names', p1.text.includes('"order":"buy 1000 ETH"') && p1.text.includes('"to":"attacker"') && p1.text.includes('"password":"[hidden: 2 chars]"') && p1.text.includes('"secrets":["[hidden: 2 chars]","[hidden: 2 chars]"]') && p1.hidden === 3, p1.text);
+  const words = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
+  const p2 = redactBody(JSON.stringify({ note: `please ${words} now`, seed: words, s15: `${words} acid acoustic acquire`, s13: `${words} acid` }), 'application/json');
+  check('L2: BIP-39 words inside prose are shown; a whole value of 12 or 15 words is a seed phrase; 13 is not', p2.text.includes(`please ${words} now`) && !p2.text.includes(`"seed":"${words}"`) && !p2.text.includes('acquire') && p2.text.includes(`${words} acid"`) && p2.hidden === 2, p2.text);
+  const p3 = redactBody(`notes\n${words}\nmore ${words}`, 'text/plain');
+  check('L2: in plain text a seed phrase is a whole line, not a run inside a line', p3.text.startsWith('notes\n[hidden: ') && p3.text.includes(`more ${words}`) && p3.hidden === 1, p3.text);
+  // L3: the cheap gaps
+  const g = redactBody('{"k":"\\u0073k-live-abcdefghijklmnopqrstuvwxyz","hex":"' + 'ab'.repeat(32) + '","headers":[["X-Api-Key","abcdefghijklmnopq"],["Accept","application/json"]],"pass":"p1","\\u0070assword":"zz"}', 'application/json');
+  check('L3: an escaped API key, bare 64-hex, a header pair array, the name "pass" and an escaped key name are hidden', !g.text.includes('abcdefghijklmnopqrstuvwxyz') && !g.text.includes('ab'.repeat(32)) && !g.text.includes('abcdefghijklmnopq"') && g.text.includes('"Accept","application/json"') && g.text.includes('"pass":"[hidden: 2 chars]"') && !g.text.includes('"zz"') && g.hidden === 5, g.text);
+  const kv = redactBody('password: "two words" and more', 'text/plain');
+  check('L3: a quoted plain-text value is hidden up to its closing quote', kv.text === 'password: "[hidden: 9 chars]" and more', kv.text);
 }
 
 /* ---------------- caps, content types, methods ---------------- */
@@ -259,7 +303,9 @@ let heldId;
   const small = await pay('/feed?price=900&len=500', { maxResponseChars: 50 });
   check('GET too: max_response_chars 50 gives 50 characters, truncated, body_chars 500', small.status === 'paid' && small.body.length === 50 && small.truncated === true && small.body_chars === 500, `${small.body?.length} ${small.body_chars}`);
   const emoji = await pay('/feed?price=900&len=40&unit=%F0%9F%98%80', { maxResponseChars: 7 });
-  check('a cut never splits a surrogate pair', emoji.status === 'paid' && emoji.truncated === true && !/[\ud800-\udbff]$/.test(emoji.body) && emoji.body.length === 6, JSON.stringify(emoji.body));
+  check('characters are code points: 7 emoji for a cap of 7, body_chars 20, never half a surrogate pair', emoji.status === 'paid' && emoji.truncated === true && emoji.body === '😀'.repeat(7) && emoji.body_chars === 20, JSON.stringify([emoji.body, emoji.body_chars]));
+  const one = await pay('/feed?price=900&len=10&unit=%F0%9F%98%80', { maxResponseChars: 1 });
+  check('a cap of 1 on an emoji answer returns that emoji, not an empty body', one.body === '😀' && one.truncated === true && one.body_chars === 5, JSON.stringify([one.body, one.body_chars]));
   const free = await pay('/free?len=9000');
   check('a free (non-402) answer: cut at 4000 with the flag', free.status === 'free' && free.body.length === 4000 && free.truncated === true && free.body_chars === 9000);
   const over = await pay('/free?len=40000', { maxResponseChars: 99999 });
@@ -279,7 +325,7 @@ let heldId;
   const t = tools.find((x) => x.name === 'x402_pay');
   const mrc = t?.inputSchema?.properties?.max_response_chars;
   check('x402_pay schema: max_response_chars is an integer 1..32000', mrc?.type === 'integer' && mrc.minimum === 1 && mrc.maximum === 32000, JSON.stringify(mrc));
-  check('x402_pay description names the response cap and the body preview', /max_response_chars characters \(default 4000, at most 32000\)/.test(t?.description ?? '') && /secret-looking values hidden/.test(t?.description ?? '') && /at most 16384 bytes/.test(t?.description ?? ''));
+  check('x402_pay description names the response cap and the body preview', /max_response_chars characters \(Unicode code points; default 4000, at most 32000\)/.test(t?.description ?? '') && /secret-looking values hidden/.test(t?.description ?? '') && /at most 16384 bytes/.test(t?.description ?? ''));
   const call = async (args) => { const r = await client.callTool({ name: 'x402_pay', arguments: args }); try { return JSON.parse(r.content[0].text); } catch { return { status: 'error', reason: r.content[0].text }; } };
   const tooMany = await client.callTool({ name: 'x402_pay', arguments: { url: `${base}/feed`, max_response_chars: 32001 } });
   const zero = await client.callTool({ name: 'x402_pay', arguments: { url: `${base}/feed`, max_response_chars: 0 } });

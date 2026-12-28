@@ -44,6 +44,8 @@ export const formats = {
 // how much of a call's arguments each channel shows (argumentsLine): the stored text holds up to ARGS_SHOWN_MAX
 // characters; Telegram (4096 per message) and Discord (2000) show less. What is not shown is counted, never silent
 export const ARGS_SHOWN_MAX = 4096;
+/** The label of an x402 POST body on every channel (argumentsLine; the CLI's `approvals <id>` prints it in full). */
+export const BODY_LABEL = 'Body (written by the agent)';
 const ARGS_SHOWN = new Map([[formats.telegram, 1500], [formats.discord, 700]]);
 const utf8len = (s) => new TextEncoder().encode(s).length;
 
@@ -65,7 +67,8 @@ export function argumentsLine(a, f = formats.plain) {
   const kept = Number.isSafeInteger(d.arguments_kept) && d.arguments_kept > 0 ? d.arguments_kept : 0;
   const cmd = `leeway-mcp approvals${/^[0-9A-Za-z]{1,40}$/.test(String(a?.id ?? '')) ? ` ${a.id}` : ''}`;
   const where = hidden <= 0 ? '' : total - utf8len(s) <= 0 || kept >= total ? `; \`${cmd}\` shows them all` : kept > 0 ? `; \`${cmd}\` shows the first ${kept}, the rest is shown nowhere` : '';
-  return `Arguments: ${f.code(shown)}${hidden > 0 ? ` ${f.bold(`(${hidden} bytes not shown${where})`)}` : ''}`;
+  // an x402 POST body (details.request) is labelled as the body the agent wrote (round 2 L6), a firewall call's as arguments
+  return `${a?.details?.request ? BODY_LABEL : 'Arguments'}: ${f.code(shown)}${hidden > 0 ? ` ${f.bold(`(${hidden} bytes not shown${where})`)}` : ''}`;
 }
 
 /**
@@ -76,10 +79,14 @@ export function argumentsLine(a, f = formats.plain) {
 export function requestLine(a, f = formats.plain) {
   const r = a?.details?.request;
   if (!r || r.method !== 'POST' || !/^[0-9a-f]{64}$/.test(String(r.body_sha256 ?? ''))) return null;
-  const names = [...(r.hidden_keys ?? []), ...(r.hidden_kinds ?? [])].slice(0, 6);
-  const hides = r.preview === 'none' ? 'no body preview (it could not be checked for secrets)'
-    : r.hidden > 0 ? `the preview hides ${r.hidden} secret-looking value${r.hidden === 1 ? '' : 's'}${names.length ? ` (${names.join(', ')})` : ''}` : null;
-  return `Request: ${f.bold('POST')} · ${f.esc(`body ${r.body_bytes} bytes${r.content_type ? ` ${r.content_type}` : ''}`)} · sha256 ${f.code(r.body_sha256)}${hides ? ` · ${f.esc(hides)}` : ''}`;
+  // key names come from the body (agent-written): only [A-Za-z0-9_-] (no dot, so none reads as a domain or link), in
+  // code formatting on every channel and labelled as such (round 2 L1); the shapes are server-written labels
+  const keys = (r.hidden_keys ?? []).filter((k) => /^[A-Za-z0-9_-]{1,32}$/.test(String(k))).slice(0, 5);
+  const kinds = (r.hidden_kinds ?? []).filter((k) => /^[A-Za-z0-9 ()-]{1,48}$/.test(String(k))).slice(0, 4);
+  const detail = [...(keys.length ? [`${f.esc('key names from the body: ')}${keys.map((k) => f.code(k)).join(f.esc(', '))}`] : []), ...(kinds.length ? [f.esc(`shapes: ${kinds.join(', ')}`)] : [])];
+  const hides = r.preview === 'none' ? f.esc('no body preview (it could not be checked for secrets)')
+    : r.hidden > 0 ? `${f.esc(`the preview hides ${r.hidden} secret-looking value${r.hidden === 1 ? '' : 's'}`)}${detail.length ? ` (${detail.join(f.esc('; '))})` : ''}` : null;
+  return `Request: ${f.bold('POST')} · ${f.esc(`body ${r.body_bytes} bytes${r.content_type ? ` ${r.content_type}` : ''}`)} · sha256 ${f.code(r.body_sha256)}${hides ? ` · ${hides}` : ''}`;
 }
 
 // the bounds of telegram.js approvalText: a request cannot make a message unbounded. Every field is one line: a line

@@ -45,7 +45,7 @@ import { ownerTrustNow, ownerNoticeText } from './probation.js';
 // (the default): no POST argument and no POST wording (x402_pay's 1.13 max_response_chars is there either way)
 const POST_SENTENCE = ` x402 POST (preview): method "POST" with an optional body (a JSON object, sent as canonical JSON, or a string; at most ${POST_BODY_MAX_BYTES} bytes) and content_type (${POST_CONTENT_TYPES.join(', ')}) sends that exact request, unpaid and then paid, to a merchant host the owner listed (LEEWAY_X402_POST_HOSTS); an approval binds the method and the SHA-256 of the body, so an approved POST is paid only with the same body. The owner's card shows the method, size and SHA-256, and the body with secret-looking values hidden. POST is paid over x402 only.`;
 // max_response_chars (1.13, x402-post.js responseBody): how much of the merchant's answer x402_pay returns
-const RESPONSE_SENTENCE = ` The returned body is cut to max_response_chars characters (default ${RESPONSE_CHARS_DEFAULT}, at most ${RESPONSE_CHARS_MAX}); a cut body comes with truncated: true and body_chars, its full length.`;
+const RESPONSE_SENTENCE = ` The returned body is cut to max_response_chars characters (Unicode code points; default ${RESPONSE_CHARS_DEFAULT}, at most ${RESPONSE_CHARS_MAX}); a cut body comes with truncated: true and body_chars, its full length.`;
 const postArgs = () => (x402PostOn() ? {
   method: z.enum(['GET', 'POST']).optional().describe('HTTP method (default GET). POST sends `body` with the request and again with the payment'),
   body: z.union([z.record(z.string(), z.unknown()), z.string().max(POST_BODY_MAX_BYTES)]).optional().describe('POST only: the request body, a JSON object (sent as canonical JSON, keys sorted) or a string (sent as it is)'),
@@ -755,7 +755,7 @@ function registerExecutionTools(server, ctx, mine = {}) {
       approval_id: ApprovalId,
       idempotency_key: IdempotencyKey,
       ...(mpp && { protocol: z.enum(['auto', 'x402', 'mpp']).optional().describe('Which protocol to pay when the 402 offers several: auto (default) pays x402 first, then MPP; x402 or mpp pays that protocol only. Never both in one call') }),
-      max_response_chars: z.number().int().min(1).max(RESPONSE_CHARS_MAX).optional().describe(`How many characters of the merchant's answer to return (default ${RESPONSE_CHARS_DEFAULT}, at most ${RESPONSE_CHARS_MAX}). Not part of what is paid or approved`),
+      max_response_chars: z.number().int().min(1).max(RESPONSE_CHARS_MAX).optional().describe(`How many characters (Unicode code points) of the merchant's answer to return (default ${RESPONSE_CHARS_DEFAULT}, at most ${RESPONSE_CHARS_MAX}). Not part of what is paid or approved`),
       ...postArgs(),
     },
     annotations: WRITE,

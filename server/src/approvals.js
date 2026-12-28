@@ -363,7 +363,7 @@ function requestOf(r) {
   if (!Number.isSafeInteger(r.body_bytes) || r.body_bytes < 0 || typeof r.body_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(r.body_sha256)) return null;
   if (r.content_type != null && !POST_TYPES.includes(r.content_type)) return null;
   if (!PREVIEWS.includes(r.preview) || !Number.isSafeInteger(r.hidden) || r.hidden < 0) return null;
-  const keys = Array.isArray(r.hidden_keys) ? r.hidden_keys.filter((k) => typeof k === 'string' && /^[A-Za-z0-9_.-]{1,32}$/.test(k)).slice(0, 5) : [];
+  const keys = Array.isArray(r.hidden_keys) ? r.hidden_keys.filter((k) => typeof k === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(k)).slice(0, 5) : [];
   const kinds = Array.isArray(r.hidden_kinds) ? r.hidden_kinds.filter((k) => typeof k === 'string' && /^[A-Za-z0-9 ()-]{1,48}$/.test(k)).slice(0, 8) : [];
   return { method: 'POST', body_bytes: r.body_bytes, body_sha256: r.body_sha256, content_type: r.content_type ?? null, preview: r.preview, hidden: r.hidden, hidden_keys: keys, hidden_kinds: kinds };
 }

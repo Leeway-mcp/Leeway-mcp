@@ -106,6 +106,22 @@ function canonical(v, depth = 0) {
   throw new Error(`body holds a value JSON cannot carry (${typeof v})`);
 }
 
+// JSON text as written (a string body): the deepest nesting of [ and { outside strings, and where the first complete
+// value ends (index after it, or -1). Round 2 M1 (a string body nested past MAX_DEPTH blanked the owner's preview) and
+// L5 (two JSON values back to back: a reader that takes the first value reads another body than one that fails)
+function jsonShape(text) {
+  let depth = 0, max = 0, inStr = false, first = -1;
+  const start = text.search(/\S/);
+  for (let i = Math.max(0, start); i < text.length; i++) {
+    const c = text[i];
+    if (inStr) { if (c === '\\') i++; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '[' || c === '{') { depth++; if (depth > max) max = depth; }
+    else if (c === ']' || c === '}') { depth--; if (depth === 0 && first < 0) first = i + 1; }
+  }
+  return { max, first };
+}
+
 // why a form-encoded body can be read two ways, or null: names as URLSearchParams decodes them (+ is a space, %XX)
 function formAmbiguity(text) {
   if (text.includes(';')) return 'a raw ";" (some servers split on it as on "&"): percent-encode it as %3B';
@@ -150,6 +166,21 @@ export function x402Request({ method, body, contentType } = {}, { enabled = x402
   if (typeof body === 'string') {
     if (ct === 'application/json') { try { JSON.parse(body); } catch { return { error: 'body is a string that is not JSON, and content_type is application/json: send it as an object, or set content_type text/plain. Nothing was requested' }; } }
     if (/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(body)) return { error: 'body holds a lone surrogate (not valid UTF-8 text). Nothing was requested' };
+    // a byte order mark (round 2 L5): JSON.parse refuses it, so a text/plain body that is JSON after it skipped the
+    // duplicate-key check, while lenient merchant parsers strip it and read the JSON
+    if (body.startsWith('\ufeff')) return { error: 'body starts with a byte order mark (U+FEFF): send it without one. Nothing was requested' };
+    if (ct !== 'application/x-www-form-urlencoded' && /^\s*[[{]/.test(body)) {
+      const shape = jsonShape(body);
+      // the depth object bodies already have (canonical, MAX_DEPTH), for a body written as a string too (round 2 M1)
+      if (shape.max > MAX_DEPTH) return { error: `body nests deeper than ${MAX_DEPTH} levels. Nothing was requested` };
+      // two JSON values back to back (round 2 L5): a reader that takes the first value acts on another body than the
+      // owner reads
+      if (ct === 'text/plain' && shape.first > 0 && body.slice(shape.first).trim() !== '') {
+        let firstIsJson = false;
+        try { JSON.parse(body.slice(0, shape.first)); firstIsJson = true; } catch { /* not JSON at all: plain text */ }
+        if (firstIsJson) return { error: 'body is a JSON value followed by more text (two JSON values back to back read differently by different readers): send one JSON value. Nothing was requested' };
+      }
+    }
     text = body;
   } else if (body && typeof body === 'object' && !Array.isArray(body)) {
     if (ct !== 'application/json') return { error: 'an object body is sent as JSON: content_type must be application/json (or send a string). Nothing was requested' };
@@ -171,11 +202,11 @@ export function x402Request({ method, body, contentType } = {}, { enabled = x402
   const bytes = Buffer.from(text, 'utf8');
   if (bytes.length > POST_BODY_MAX_BYTES) return { error: `body is ${bytes.length} bytes; x402_pay sends at most ${POST_BODY_MAX_BYTES}. Nothing was requested` };
   // the preview (1.13): secret-looking values hidden (x402-redact.js), so a secret in the body reaches no chat service and
-  // no approval record. A body the redactor cannot read gets no preview at all (`redaction` null): the card still names
-  // the method, the size and the digest
+  // no approval record. A body the redactor cannot read is refused (round 2 M1, fail closed): a POST is never sent with
+  // a body the owner cannot be shown
   let red = null;
   try { red = redactBody(text, ct); } catch { red = null; }
-  if (!red) return { post: true, method: 'POST', bytes, contentType: ct, digest: bodyDigest(bytes), size: bytes.length, shown: null, shownBytes: 0, kept: null, redaction: null };
+  if (!red) return { error: 'the body cannot be shown to the owner (its preview could not be built): nothing was requested' };
   // `shown`: the first BODY_SHOWN_MAX characters of the escaped, redacted text; `shownBytes` its full size, so every
   // channel can count what it does not show; `kept`: a longer text, up to BODY_KEPT_MAX characters, kept with the
   // approval record
@@ -235,16 +266,31 @@ export const RESPONSE_CHARS_DEFAULT = 4000;
 export const RESPONSE_CHARS_MAX = 32000;
 /** The response cap a call asked for, bounded (an out-of-range value from a direct caller is clamped; the tool's schema refuses it). */
 export const responseChars = (n) => (Number.isSafeInteger(n) && n >= 1 ? Math.min(n, RESPONSE_CHARS_MAX) : RESPONSE_CHARS_DEFAULT);
+// characters as Unicode code points (round 2 L4: an emoji is one character, not two UTF-16 units): the count of `s`
+// and the index after its first `n` code points, so a cut never splits a surrogate pair and a cap of 1 on an emoji
+// answer returns that emoji
+function codePoints(s, n) {
+  let count = 0, cutAt = s.length;
+  for (let i = 0; i < s.length; i++) {
+    if (count === n && cutAt === s.length) cutAt = i;
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) { const d = s.charCodeAt(i + 1); if (d >= 0xdc00 && d <= 0xdfff) i++; }
+    count++;
+  }
+  return { count, cutAt };
+}
 /**
- * A merchant's answer as x402_pay returns it (1.13): { body } cut to `max` characters (never half a surrogate pair), with
- * `truncated: true` and `body_chars` (the full length read) when it was cut, and `body_capped_at_bytes` when Leeway's own
- * read cap (`readCap` bytes, outbound.js MERCHANT_MAX_BYTES) ended the read, so `body_chars` is a lower bound then.
+ * A merchant's answer as x402_pay returns it (1.13): { body } cut to `max` characters (Unicode code points, never half a
+ * surrogate pair), with `truncated: true` and `body_chars` (the full length read, in code points) when it was cut, and
+ * `body_capped_at_bytes` when Leeway's own read cap (`readCap` bytes, outbound.js MERCHANT_MAX_BYTES) ended the read,
+ * so `body_chars` is a lower bound then.
  */
 export async function responseBody(res, max = RESPONSE_CHARS_DEFAULT, readCap = 1 << 20) {
   // a fetch stand-in without arrayBuffer (some callers pass their own fetch): its text, counted in UTF-8 bytes
   const bytes = typeof res.arrayBuffer === 'function' ? Buffer.from(await res.arrayBuffer()) : null;
   const text = bytes ? new TextDecoder().decode(bytes) : String(await res.text());
   const capped = (bytes ? bytes.length : Buffer.byteLength(text)) >= readCap;
-  if (text.length <= max && !capped) return { body: text };
-  return { body: cutUnits(text, max), ...(text.length > max && { truncated: true }), body_chars: text.length, ...(capped && { body_capped_at_bytes: readCap }) };
+  const { count, cutAt } = codePoints(text, max);
+  if (count <= max && !capped) return { body: text };
+  return { body: text.slice(0, cutAt), ...(count > max && { truncated: true }), body_chars: count, ...(capped && { body_capped_at_bytes: readCap }) };
 }

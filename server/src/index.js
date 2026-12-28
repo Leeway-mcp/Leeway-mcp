@@ -169,7 +169,7 @@ import { passkeyPreview, passkeySettingError, beginEnrollment, awaitRegistration
 import { consolePreview, consoleSettingError, relaySetting, approveSetting, listDevices, storedDevices } from './ownerconsole/store.js';
 import { handleDecision, handlePasskeyEnroll, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl, checkDecisionPage, setDecisionTransport, decisionHostWarning, decisionBindHint } from './decisions.js';
 import { enabledChannels, refusedChannels } from './notify.js';
-import { approvalLines, formats, valueText } from './content.js';
+import { approvalLines, formats, valueText, BODY_LABEL } from './content.js';
 import { startOtel, otelActive, otelSettings, otelSourceEnv } from './otel.js';
 
 const VERSION = '1.9.1';
@@ -680,7 +680,7 @@ switch (cmd) {
       if (!a) { console.error(`no approval with id ${argv[1]}`); process.exit(1); }
       say(`${a.id}  ${a.effective_status === 'used' ? 'used' : a.voided ? 'voided' : a.status}  ${valueText(a)}  ${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}`);
       if (a.voided) say(`  voided ${a.voided.at ?? ''}: ${a.voided.reason === 'pins moved' ? 'a payment moved the pins it was asked against' : 'refused for other pins than it was asked against'} (${a.voided.reason}), settled unused`);
-      for (const l of requestLines(a).filter((x) => !x.startsWith('Arguments: '))) say(`  ${l}`);
+      for (const l of requestLines(a).filter((x) => !x.startsWith('Arguments: ') && !x.startsWith(`${BODY_LABEL}: `))) say(`  ${l}`);
       const d = a.details || {};
       if (typeof d.arguments === 'string') {
         // the kept copy of a long call, only when it matches the request (prefix, size and SHA-256 its details name);
@@ -691,7 +691,7 @@ switch (cmd) {
         const rest = Math.max(0, (Number.isSafeInteger(d.arguments_bytes) ? d.arguments_bytes : 0) - Buffer.byteLength(full));
         // an x402 POST body (1.13): the preview and the kept copy have secret-looking values hidden (x402-redact.js)
         const hid = d.request?.hidden > 0 ? `, ${d.request.hidden} secret-looking value${d.request.hidden === 1 ? '' : 's'} hidden; the bytes sent have sha256 ${d.request.body_sha256}` : '';
-        console.log(`  Arguments (${rest ? `the first ${Buffer.byteLength(full)} bytes; the other ${rest} bytes are kept nowhere` : 'in full'}${hid}):`);
+        console.log(`  ${d.request ? BODY_LABEL : 'Arguments'} (${rest ? `the first ${Buffer.byteLength(full)} bytes; the other ${rest} bytes are kept nowhere` : 'in full'}${hid}):`);
         say(full.replace(/[\r\n\t]+/g, ' '));
       }
       break;
