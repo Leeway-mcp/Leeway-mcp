@@ -139,7 +139,7 @@ import { applyOwnerStateWithTrust, selfDeclared, markSeen, ownerTrust, alertDue,
 import { resumeAdvice } from './stopadvice.js';
 import { onProbation, ownerTrustNow, PROBATION_WHY, PROBATION_HOW, PROBATION_RESUME, probationRosterSignProblem, probationVetoOffProblem, probationGrantProblem } from './probation.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
-import { evaluateOwnerState, configuredStateWithKey, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords, olderAckView, olderAckRefusal, olderAckRecords, olderAckRuns, olderReviewFrom, acknowledgeOlderRecord, olderRunsLine, resetRunsText, fold as foldOwnerState } from './ownerstate.js';
+import { evaluateOwnerState, newKeyOutlook, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords, olderAckView, olderAckRefusal, olderAckRecords, olderAckRuns, olderReviewFrom, acknowledgeOlderRecord, olderRunsLine, resetRunsText, fold as foldOwnerState } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
@@ -460,7 +460,9 @@ const stopAdvice = (until = null) => {
   const acc = ownerEval?.accepted ?? null;
   let telegram = Boolean(acc?.telegram);
   if (!telegram) { try { telegram = Boolean(String(process.env.LEEWAY_TELEGRAM_BOT_TOKEN ?? '').trim() && String(process.env.LEEWAY_TELEGRAM_CHAT_ID ?? '').trim()); } catch { /* none */ } }
-  return resumeAdvice({ keyed: ownerKeyConfigured(), probation: onProbation(), optOut: unkeyedOwnerActions(), telegram, anchoredUnkeyed: Boolean(acc) && acc.owner?.mode !== 'key', until });
+  // what an owner key created now would get at the next start (ownerstate.js newKeyOutlook): on a state folder no server
+  // has anchored yet (a stop given before the first start) it is confirmed, so `owner-key init` is a way out there
+  return resumeAdvice({ keyed: ownerKeyConfigured(), probation: onProbation(), optOut: unkeyedOwnerActions(), telegram, newKey: newKeyOutlook(ownerEval), until });
 };
 const ownerGate = (what) => { requireOwnerKey(what); if (unkeyedOwnerActions()) console.error(`[leeway-mcp] ${unkeyedActionWarning(what)}`); };
 // On probation (1.9.0), a grant or budget session above the per-transaction limit a server applies counts for nothing:
@@ -1581,12 +1583,8 @@ switch (cmd) {
         // folder nothing anchored yet, `accepted` is only the anchor this command computed: the NOTE then says what the next
         // start does with this key, as doctor does (hands-on review 1.10.0, L1): a brand-new folder confirms it at its first
         // start; a ledger with entries, or an owner-state reset, puts it on probation. A check that fails keeps the NOTE
-        const acc0 = ownerEval?.accepted ?? null;
-        const onProbationNext = () => {
-          if (!ownerEval.anchoredNow) return true;
-          try { const ev = evaluateOwnerState({ configuredAs: configuredStateWithKey(k.publicKey) }); return ownerTrust({ records: ev.records }).probation === true; } catch { return true; }
-        };
-        if (acc0 && acc0.owner?.mode !== 'key' && !selfDeclared() && onProbationNext()) console.log(`NOTE: probation. Leeway already ran on this state folder without an owner key, so this key starts UNCONFIRMED, on probation, at the next server start: it can approve and tighten, but it cannot loosen limits, chains, large grants or the micro daily cap, and it lifts no stop. ${PROBATION_HOW[0].toUpperCase()}${PROBATION_HOW.slice(1)}. \`leeway-mcp doctor\` shows the owner trust row.`);
+        // (ownerstate.js newKeyOutlook, shared with the stop advice and doctor)
+        if (!selfDeclared() && newKeyOutlook(ownerEval, k.publicKey) === 'probation') console.log(`NOTE: probation. Leeway already ran on this state folder without an owner key, so this key starts UNCONFIRMED, on probation, at the next server start: it can approve and tighten, but it cannot loosen limits, chains, large grants or the micro daily cap, and it lifts no stop. ${PROBATION_HOW[0].toUpperCase()}${PROBATION_HOW.slice(1)}. \`leeway-mcp doctor\` shows the owner trust row.`);
         console.log('Pin it in the MCP client config env (not in config.env) so a changed key file is not trusted: LEEWAY_OWNER_PUBKEY=' + k.publicKey);
         console.log('Team approvals: a team roster set up before this key does not count once the key is in force (it is not signed with it). After the restart, check the approvers (`leeway-mcp team show`, `leeway-mcp doctor`) and sign the roster once: `leeway-mcp team sign` shows every approver with their key fingerprint and any version you did not approve before it asks for the passphrase.');
       } else if (argv[1] === 'confirm') {
