@@ -75,19 +75,21 @@ secrets are replaced with `[hidden: N chars]` in the preview and in the copy the
 `leeway-mcp approvals <id>`. The bytes sent, their size and their digest are unchanged; only the text shown and stored
 is redacted, so a secret never reaches a chat service or the approval store. What is hidden:
 
-- In a JSON body (an object, or a string that is JSON): every scalar under a key whose name is a secret word (password,
-  passphrase, secret, api key, private key, mnemonic, seed phrase, access/refresh token, client secret, authorization,
-  cookie, credential, cvv, pin, otp, jwt), at any depth below it; and a value of 16+ characters under a weaker name
-  (token, auth, session, signature, sig), unless it is an EVM address or a plain number.
+- In a JSON body (an object, or a string that is JSON): the value under a key whose name is a secret word (password,
+  pass, passphrase, secret, api key, private key, mnemonic, seed phrase, access/refresh token, client secret,
+  authorization, cookie, credential, cvv, pin, otp, jwt): a scalar, or the items of an array under it; the members of an
+  object under it are judged by their own names (round 2). A value of 16+ characters under a weaker name (token, auth,
+  session, signature, sig), unless it is an EVM address or a plain number. A two-string array is a header pair.
 - In a form body: the value of a pair whose decoded name is a secret word, by the same rules.
 - In any body: substrings with a well-known credential shape: a JWT, `sk-`/`sk_live_`-style API keys, GitHub, Slack,
-  AWS and Google key prefixes, a Telegram bot token, `Bearer <token>`, a 0x-prefixed 32-byte hex string (a private key
-  has that shape; not under a key named like a hash, tx, block or root) and a run of 12 or more BIP-39 words.
+  AWS and Google key prefixes, a Telegram bot token, `Bearer <token>`, a 32-byte hex string with or without 0x (a
+  private key has that shape; not under a key named like a hash, tx, block or root), checked on the decoded value too;
+  and a whole value or line of 12, 15, 18, 21 or 24 BIP-39 words.
 
-"If safe": the preview is only shown when redaction ran. If the redactor fails on a body, the card shows no preview at
-all (the Request line still names method, size and digest, and says the preview is not shown). The redaction count and
-the hidden key names (only names made of `A-Z a-z 0-9 _ . -`, at most 32 characters, at most 5) are written by the
-server, so a body cannot fake them. The limit of this: the owner does not read the hidden values. The digest still binds
+"If safe" (round 2, fail closed): a POST is only sent when its preview was built. A body nested deeper than 32 levels
+(object or string) and any body the redactor fails on are refused before anything is requested. The count is the
+server's; the hidden key names come from the body, so only names of `A-Z a-z 0-9 _ -` (no dot: none reads as a link),
+at most 32 characters, at most 5, are shown, in code formatting and labelled as key names from the body. The limit of this: the owner does not read the hidden values. The digest still binds
 them, and the owner can deny.
 
 ### `x402_quote`
@@ -106,7 +108,7 @@ and neither the body nor the signature reaches the Location. The SSRF guard chec
 ### Response handling
 
 The paid body is read only after the spend is recorded (unchanged since 1.5.4: a reset or stalled body loses the content,
-never the spend). It is cut to `max_response_chars` characters (never half a surrogate pair); a cut result says
+never the spend). It is cut to `max_response_chars` characters, counted as Unicode code points (never half a surrogate pair); a cut result says
 `truncated: true` and `body_chars` (the full length read). Leeway reads at most 1 MiB of any merchant answer; when that
 read cap was hit, the result also says `body_capped_at_bytes: 1048576` and `body_chars` is a lower bound. The same rule
 applies to a "free" (non-402) answer and to an MPP payment.

@@ -69,7 +69,7 @@ Refused before anything is requested, with the reason:
 | Where | A POST adds |
 |---|---|
 | The approval's bound parameters | `method: "POST"`, the SHA-256 of the exact bytes sent, the content type |
-| The approval card (every channel) | The summary says `for POST <url> (body N bytes <type>, sha256 0123…cdef)`; a Request line (1.13) says `Request: POST · body N bytes <type> · sha256 <full digest>` and what the preview hides; the first warning carries the full SHA-256 and says the body was written by the agent; the body itself is on the Arguments line, escaped (bidi, zero-width and line-separator characters are shown as `\uXXXX`), with secret-looking values hidden (below), and cut per channel with the number of bytes not shown. `leeway-mcp approvals <id>` shows up to 64 Ki characters of it, redacted the same way |
+| The approval card (every channel) | The summary says `for POST <url> (body N bytes <type>, sha256 0123…cdef)`; a Request line (1.13) says `Request: POST · body N bytes <type> · sha256 <full digest>` and what the preview hides; the first warning carries the full SHA-256 and says the body was written by the agent; the body itself is on the "Body (written by the agent)" line, escaped (bidi, zero-width and line-separator characters are shown as `\uXXXX`), with secret-looking values hidden (below), and cut per channel with the number of bytes not shown. `leeway-mcp approvals <id>` shows up to 64 Ki characters of it, redacted the same way |
 | The ledger entry (spend, denial, parked request, reservation) | `httpMethod: "POST"`, `bodyDigest` (64 hex) and, since 1.13, `bodyBytes` (the size). Never the body |
 | The tool result | `method: "POST"` and `body_sha256` |
 | The idempotency key | The body, method and content type are arguments: the same key with another body is refused (`max_response_chars` is not: the same key with another response cap replays the outcome) |
@@ -87,27 +87,39 @@ The body is written by the agent and may carry a secret (an API key the merchant
 injection asked the agent to send). The preview goes to chat services and into the approval store, so Leeway replaces
 values that look like secrets with `[hidden: N chars]` there:
 
-- in a JSON body: every value under a name such as `password`, `secret`, `api_key`, `private_key`, `mnemonic`,
-  `seed_phrase`, `access_token`, `client_secret`, `authorization`, `cookie`, `credential`, `cvv`, `pin` or `otp`, at any
-  depth below it; and a value of 16 or more characters under `token`, `auth`, `session` or `signature` (not an address
-  or a number, so `"token": "USDC"` stays);
+- in a JSON body: the value under a name such as `password`, `pass`, `secret`, `api_key`, `private_key`, `mnemonic`,
+  `seed_phrase`, `access_token`, `client_secret`, `authorization`, `cookie`, `credential`, `cvv`, `pin` or `otp` (names
+  written with `\u` escapes are read decoded): a scalar, or the items of an array under it. The members of an object
+  under such a name are judged by their own names, so `{"credentials": {"order": …}}` still shows the order. A value of
+  16 or more characters under `token`, `auth`, `session` or `signature` is hidden too (not an address or a number, so
+  `"token": "USDC"` stays). A header pair written as an array (`["X-Api-Key", "…"]`) uses its first item as the name;
 - in a form body: the value of such a name;
-- anywhere: text shaped like a JWT, a provider API key (`sk-…`, GitHub, Slack, AWS, Google), a Telegram bot token,
-  `Bearer <token>`, a 0x-prefixed 32-byte hex string (the shape of a private key; not under a name like `tx_hash`) or a
-  run of 12 or more BIP-39 words.
+- anywhere (also once a `\u`- or percent-escaped value is decoded): text shaped like a JWT, a provider API key (`sk-…`,
+  GitHub, Slack, AWS, Google), a Telegram bot token, `Bearer <token>` or a 32-byte hex string with or without `0x` (the
+  shape of a private key; not under a name like `tx_hash`);
+- a seed phrase: a whole value, or a whole line of plain text, of 12, 15, 18, 21 or 24 BIP-39 words. BIP-39 words
+  inside prose are shown.
 
-The Request line counts what was hidden and names the keys. The bytes sent, their size and their digest do not change,
-so the approval still binds the exact body, hidden values included. If the redactor cannot read a body, the card shows
-no preview at all and the Request line says so. The rules are a heuristic: a secret in an unexpected shape under an
-ordinary name is shown.
+The Request line counts what was hidden. It names the body's key names whose values it hid only when they are made of
+letters, digits, `_` and `-` (never a dot, so no name reads as a link), in code formatting and labelled "key names from
+the body"; the count always includes every hidden value. The bytes sent, their size and their digest do not change, so
+the approval still binds the exact body, hidden values included.
+
+A body that cannot be shown to the owner is not sent: a body (object or string) that nests deeper than 32 levels is
+refused, and so is any body the preview cannot be built for. A `text/plain` body that starts with a byte order mark, or
+holds a JSON value followed by more text (two JSON values back to back), is refused too.
+
+The rules are a heuristic, not a boundary (the digest is). Known gaps: a secret in an unusual shape under an ordinary
+name is shown; a 32-byte hex value under a name such as `id`, `hash` or `root` is taken for a hash and shown; key names
+that only look alike (a Cyrillic `а` in `аmount` next to `amount`) are shown as written, so the owner sees two keys that
+look the same.
 
 ## Response size: `max_response_chars`
 
-`x402_pay` returns at most `max_response_chars` characters of the merchant's answer: 1 to 32,000, default 4,000 (the cut
-1.9.1 always made). This works for GET and POST, with the preview on or off. A cut answer comes with `truncated: true`
-and `body_chars`, the full length read. Leeway reads at most 1 MiB of any answer; when that cap ended the read, the
-result also has `body_capped_at_bytes: 1048576` and `body_chars` is a lower bound. A cut never splits a character
-outside the Basic Multilingual Plane. The paid answer is read only after the spend is recorded, so a slow or broken
+`x402_pay` returns at most `max_response_chars` characters (Unicode code points: an emoji is one) of the merchant's
+answer: 1 to 32,000, default 4,000 (1.9.1 always cut at 4,000 UTF-16 units). This works for GET and POST, with the preview on or off. A cut answer comes with `truncated: true`
+and `body_chars`, the full length read in code points. Leeway reads at most 1 MiB of any answer; when that cap ended the read, the
+result also has `body_capped_at_bytes: 1048576` and `body_chars` is a lower bound. A cut never splits a character. The paid answer is read only after the spend is recorded, so a slow or broken
 answer loses content, never the record.
 
 ## How it is sent
