@@ -190,6 +190,7 @@ export const STEPS = [
   "node test/firewall.js",
   "node test/r1-firewall-reads.js",
   "node test/r1-firewall-3009.js",
+  "node test/agentkit-style-guard.js",
   "node test/r1-personal-sign.js",
   "node test/eip7702-5792.js",
   "node test/hex-bounds.js",

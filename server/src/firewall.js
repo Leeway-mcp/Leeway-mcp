@@ -287,6 +287,11 @@ export function passThrough(method) {
   if (/^(eth|net|web3)_/.test(method)) return { ok: false, why: 'it is not on the firewall\'s list of read methods (eth_decrypt and eth_getEncryptionPublicKey use the node\'s key; private-transaction, mining and other methods that are not reads are refused)' };
   if (/^personal_/.test(method)) return { ok: false, why: 'personal_* methods unlock, import or use node-held keys' };
   if (/^(anvil|hardhat|evm|ganache|tenderly)_/.test(method)) return { ok: false, why: 'development-node methods can impersonate accounts or rewrite state' };
+  // viem (a JSON-RPC account) sends eth_sendTransaction and, when that fails with invalid input, invalid params, method
+  // not found or not supported, tries wallet_sendTransaction and reports THAT answer. A -32042 here hid the real reason
+  // (the firewall's own invalid-params refusal, the upstream's "unknown account"). Method not found makes viem report the
+  // eth_sendTransaction error and stop trying the wallet namespace. Never forwarded either way
+  if (method === 'wallet_sendTransaction') return { ok: false, code: -32601, why: 'the firewall evaluates sends as eth_sendTransaction; send the transaction with eth_sendTransaction' };
   if (/^wallet_/.test(method)) return { ok: false, why: 'wallet methods that change chains, permissions or accounts are not passed through' };
   return { ok: false, why: 'it is not on the pass-through list (the eth_*, net_* and web3_* read methods, debug_trace*, trace_*, txpool_*)' };
 }
@@ -725,7 +730,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       } else if (Object.hasOwn(INTERCEPT, method)) r = await INTERCEPT[method](req, { approvalId: approvalId == null ? null : String(approvalId).toUpperCase(), idempotencyKey, client: rq.client, agent: rq.agent ?? null });
       else {
         const p = passThrough(method);
-        r = p.ok ? (await forward(build(el.params))).resp : rpcErr(rid, PROXY_CODES.METHOD_REFUSED, `Leeway Firewall: ${method} is not allowed through the firewall: ${p.why}`, { leeway: 'method_refused', reason: p.why });
+        r = p.ok ? (await forward(build(el.params))).resp : rpcErr(rid, p.code ?? PROXY_CODES.METHOD_REFUSED, `Leeway Firewall: ${method} is not allowed through the firewall: ${p.why}`, { leeway: 'method_refused', reason: p.why });
       }
     } catch (e0) {
       const e = asRefusal(e0);

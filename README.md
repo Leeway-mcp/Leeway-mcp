@@ -558,6 +558,8 @@ npx leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com     # li
 
 Integration snippets for viem, ethers v6, Coinbase AgentKit and MetaMask, error codes, approval binding, settings and the full threat model: [docs/FIREWALL.md](docs/FIREWALL.md).
 
+Using Coinbase AgentKit or a viem/ethers bot? Put Leeway's firewall in front of it: which wallet modes send through your RPC URL (and which sign and send through a vendor API the firewall never sees), the two-URL change for AgentKit's `ViemWalletProvider`, and an offline example: [docs/GUARD_COINBASE_AGENTKIT.md](docs/GUARD_COINBASE_AGENTKIT.md).
+
 ## MCP spend firewall (preview, since 1.9.0)
 
 _Since 1.9.0 (built as 1.6.0, with the wallet presets built as 1.8.0): a preview, off until you run it, red-teamed with four re-tests (2026-12-21 and 22; remaining limits in the [1.8.0 notes](docs/releases/v1.8.0.md#known-limits)), not tried with a real MCP host and upstream platform._ Guide: [docs/SPEND_FIREWALL.md](docs/SPEND_FIREWALL.md) · examples: [examples/spend-firewall/](examples/spend-firewall/).
