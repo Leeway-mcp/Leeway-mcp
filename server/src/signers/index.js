@@ -28,7 +28,7 @@ import { safeRolesSigner } from './safe-roles.js';
 import { signerError } from './common.js';
 import { screenCalls, screenPayload } from '../sanctions.js';
 import { stopCalls, stopTyped } from '../stopguard.js';
-import { anyCallGrant, anyCallGrantReason, anyCallTypedParty } from '../payees.js';
+import { anyCallGrant, anyCallGrantReason, anyCallTypedParty, anyCallTypedReason } from '../payees.js';
 
 export { signerConfig } from './config.js';
 
@@ -79,7 +79,7 @@ const checkTyped = (t) => { const why = screenPayload(t); if (why) refuseListed(
 // at the last step too, whatever path reached the signer (a revocation passes; a router is not such an executor)
 const refuseAnyCall = (why) => { throw signerError(`refused before signing: ${why}`, 'not_sent', { kind: 'any_call_grant' }); };
 const checkAnyCall = (chain, xs) => { const hit = anyCallGrant(chain, xs); if (hit) refuseAnyCall(anyCallGrantReason(hit)); };
-const checkAnyCallTyped = (chain, t) => { const hit = anyCallTypedParty(chain, t); if (hit) refuseAnyCall(`the typed data names ${hit.what} as its ${hit.field}: ${hit.hint}`); };
+const checkAnyCallTyped = (chain, t) => { const hit = anyCallTypedParty(chain, t); if (hit) refuseAnyCall(anyCallTypedReason(hit)); };
 // The stop switch at the last step (stopguard.js; red team R1 P3-2, R2-3): every transaction, batch and typed-data
 // signature is refused while spending is stopped (revokes and the agent's kill switch excepted). A batch sent call by call
 // is checked again before each call (signers/common.js sendSequentially).

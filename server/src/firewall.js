@@ -35,7 +35,7 @@ import crypto from 'node:crypto';
 import { parseTransaction, recoverTransactionAddress, keccak256, isAddress, getAddress } from 'viem';
 import { CHAINS } from './data.js';
 import { TOKENS } from './onchain.js';
-import { neverAPayee, anyCallSpender, anyCallGrant, anyCallGrantReason, anyCallTypedParty, X402_UPTO_PROXY } from './payees.js';
+import { neverAPayee, anyCallSpender, anyCallGrant, anyCallGrantReason, anyCallTypedParty, anyCallTypedReason, X402_UPTO_PROXY } from './payees.js';
 import { GATEWAY_WALLETS } from './circle.js';
 import { configErrors, numEnv } from './config.js';
 import { screenCallsDetail, screenPayloadDetail } from './sanctions.js';
@@ -611,11 +611,12 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
           if (any) throw refuse(`${g.standard} with the spender ${any.what}: ${any.hint}`);
         }
       }
-      // (1.13) any other typed data that names such an executor in a spender or operator field (a permit the classifier
+      // (1.13) any other typed data that names such an executor in a party field (spender, operator, or a delegation field:
+      // manager, authorized, delegatee, delegate, masterContract, relayer) of a struct that grants (a permit the classifier
       // does not decode, such as PermitForAll(owner, operator, …), or a nested struct) is refused the same way, rather than
-      // held as "cannot decode"
+      // held as "cannot decode"; a struct whose approved / isAllowed / isAuthorized flags are false is a revocation
       const anyParty = anyCallTypedParty(actChain, canonTyped);
-      if (anyParty) throw refuse(`typed-data signature ${label} names ${anyParty.what} as its ${anyParty.field}: ${anyParty.hint}`);
+      if (anyParty) throw refuse(anyCallTypedReason(anyParty, `typed-data signature ${label}`));
       if (c.kind === 'permit' || c.kind === 'permit2') {
         for (const g of c.grants) if (g.spender) parties.push(g.spender);
         counterparty = c.grants.find((g) => g.spender)?.spender ?? '';

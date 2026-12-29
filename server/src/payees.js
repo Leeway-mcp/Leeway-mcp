@@ -36,6 +36,7 @@ import { X402_USDC, pinSymbol, CHAINS } from './data.js';
 import { GATEWAY_WALLETS, ARC_X402_USDC, ARC_CHAINS } from './circle.js';
 import { PUBLIC_EXECUTORS, PUBLIC_EXECUTORS_SHA256 } from './public-executors.js';
 import { TOKENS, approvalCalls } from './onchain.js';
+import { knownToken } from './contracts.js';
 import { burnPayToName, BURN_PAY_TO_HINT } from './x402index.js';
 
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -149,22 +150,58 @@ export function anyCallSpender(chain, address) {
  * (1.13) The first allowance or operator right that these transaction calls grant to an anyCall public executor, or null.
  * Read from the calldata (onchain.js approvalCalls, the same decoder the simulation uses: approve, increaseAllowance and
  * the other allowance setters, Permit2 approve(token, spender, amount, expiration), setApprovalForAll(operator, true),
- * the on-chain permit calls, and the same calls inside a contract's own multicall or an execution container: a smart
- * account's execute / executeBatch, a Safe's execTransaction and multiSend). Every address argument of a call that
- * grants is checked: for these calls that is the spender or operator, the granting owner and the token, and the owner
- * and the token are never an anyCall executor. A revocation grants nothing (approve(spender, 0),
- * setApprovalForAll(operator, false), a Permit2 approve of 0, decreaseAllowance) and is never refused here. A router or
- * a position manager is not anyCall (anyCallSpender): an allowance to one is judged as before.
- * @param {string|null} chain  a Leeway chain name (only the wording of the hint)
+ * the on-chain permit calls (Permit2 permit(batch) included: the spender behind its tuple offset), and the same calls
+ * inside a contract's own multicall or an execution container: a smart account's execute / executeBatch, a Safe's
+ * execTransaction and multiSend). Every address argument of a call that grants is checked: for these calls that is the
+ * spender or operator, the granting owner and the token, and the owner and the token are never an anyCall executor.
+ * - `approve(executor, 0)` is a revocation only on an ERC-20: on an ERC-721 it approves token id 0. It passes only when
+ *   the contract it runs on is a token Leeway knows on this chain (`erc20`, default contracts.js knownToken); on any
+ *   other contract, or when the contract is not known (an inner call whose target the decoder does not see), it is
+ *   refused (fail closed: such a revocation can be made in the wallet itself).
+ * - A wrapper the decoder cannot read or that nests calls deeper than it reads (a multicall or execution container more
+ *   than four levels deep, an undecodable batch, a truncated or dirty argument, an unreadable Permit2 batch tuple) is
+ *   refused when its raw calldata names an anyCall executor's 20-byte address anywhere (at a byte boundary).
+ * Other revocations grant nothing (setApprovalForAll(operator, false), a Permit2 approve of 0, decreaseAllowance) and
+ * are never refused here. A router or a position manager is not anyCall (anyCallSpender): an allowance to one is judged
+ * as before.
+ * @param {string|null} chain  a Leeway chain name (the known-token lookup, and the wording of the hint)
  * @param {{to?: string, data?: string}[]} calls
- * @returns {{ label: string, to: string, what: string, hint: string } | null}
+ * @param {{ erc20?: (address: string) => boolean }} [opts]  whether a contract is a known ERC-20 on this chain
+ * @returns {{ label: string, to: string, what: string, hint: string, malformed?: string } | null}
  */
-export function anyCallGrant(chain, calls) {
+export function anyCallGrant(chain, calls, { erc20 = (a) => knownToken(chain, a) } = {}) {
   for (const c of Array.isArray(calls) ? calls : []) {
-    for (const g of approvalCalls(c?.data ?? '0x')) {
-      if (!g.grant || !Array.isArray(g.parties)) continue;
-      for (const p of g.parties) { const any = anyCallSpender(chain, p); if (any) return { label: g.label, to: lc(c?.to), ...any }; }
+    const to = lc(c?.to);
+    const items = approvalCalls(c?.data ?? '0x', 0, /^0x[0-9a-f]{40}$/.test(to) ? to : null);
+    for (const g of items) {
+      if (!Array.isArray(g.parties)) continue;
+      if (g.grant) { for (const p of g.parties) { const any = anyCallSpender(chain, p); if (any) return { label: g.label, to: g.target ?? to, ...any }; } continue; }
+      // approve(executor, 0): a revocation on an ERC-20, an approval of token id 0 on an ERC-721
+      if (g.label === 'approve(address,uint256)' && g.amount === 0n) {
+        const any = anyCallSpender(chain, g.parties[0]);
+        let isErc20 = false;
+        try { isErc20 = typeof g.target === 'string' && Boolean(erc20(g.target)); } catch { isErc20 = false; }
+        if (any && !isErc20) return { label: `approve(address,uint256) of 0 (on an ERC-721 it approves token id 0; ${g.target ? 'the contract is not a token Leeway knows on this chain' : 'the contract it runs on is not known'})`, to: g.target ?? to, ...any };
+      }
     }
+    // a wrapper the decoder could not read (or that nests deeper than it reads): its raw calldata decides
+    if (items.some((g) => g.malformed)) {
+      const g = items.find((x) => x.malformed);
+      const any = anyCallInRaw(chain, c?.data);
+      if (any) return { label: g.label, malformed: g.malformed, to, ...any };
+    }
+  }
+  return null;
+}
+
+// every anyCall executor address (lower case, no 0x): the raw calldata scan for wrappers the decoder cannot read
+const ANYCALL_HEX = [...ROWS].filter(([, c]) => c.kind === 'public-executor' && c.anyCall).map(([a]) => a.slice(2));
+/** The first anyCall executor whose 20-byte address appears in this calldata at a byte boundary, or null. */
+function anyCallInRaw(chain, data) {
+  const d = lc(data ?? '');
+  if (!/^0x[0-9a-f]*$/.test(d)) return null;
+  for (const h of ANYCALL_HEX) {
+    for (let i = d.indexOf(h, 2); i !== -1; i = d.indexOf(h, i + 1)) if (i % 2 === 0) return anyCallSpender(chain, '0x' + h);
   }
   return null;
 }
@@ -186,31 +223,57 @@ export function anyCallSimGrant(chain, sim) {
   return null;
 }
 
-/** The refusal text for an anyCallGrant / anyCallSimGrant hit: what grants the right, on which contract, and why. */
-export const anyCallGrantReason = (hit) => `${hit.label}${/^0x[0-9a-f]{40}$/.test(hit.to ?? '') ? ` on ${hit.to}` : ''} grants an allowance or operator right to ${hit.what}: ${hit.hint}`;
+/** The refusal text for an anyCallGrant / anyCallSimGrant hit: what grants the right, on which contract, and why (for a
+ *  wrapper the decoder cannot read: that it cannot be read, and that its calldata names the executor). */
+export const anyCallGrantReason = (hit) => `${hit.label}${/^0x[0-9a-f]{40}$/.test(hit.to ?? '') ? ` on ${hit.to}` : ''} ${hit.malformed ? `cannot be read (${hit.malformed}) and its calldata names ${hit.what}, so it may grant an allowance or operator right to it` : `grants an allowance or operator right to ${hit.what}`}: ${hit.hint}`;
 
-// typed-data fields that name whom a signature gives a right to
-const TYPED_PARTY = /^(spender|operator)$/i;
+// typed-data fields that name whom a signature gives a right to: a spender or operator, and the delegation fields of the
+// on-chain signature calls the calldata table decodes (Compound III manager, Morpho authorized, Aave credit delegation
+// delegatee, BentoBox masterContract, Balancer relayer, ERC-7710 delegate); a leading underscore and the case are ignored
+const TYPED_PARTY = /^_?(spender|operator|manager|authorized|delegatee|delegate|mastercontract|relayer)$/i;
+// the flag that says whether the right is given (PermitForAll and BentoBox approved, Compound III isAllowed, Morpho
+// isAuthorized): a struct whose flags are all JSON false gives nothing to the party fields beside it (a signed
+// revocation). A permit the firewall decodes (EIP-2612, DAI, Permit2) is judged before this, whatever its amount or flag
+const TYPED_FLAG = /^_?(approved|isallowed|isauthorized)$/i;
+// the walk's bounds: well above the typed-data validator's own (canonical.js: 32 levels, 1,024 list entries, 64 fields);
+// typed data beyond them is refused (fail closed), never passed unread
+const TYPED_MAX_DEPTH = 64, TYPED_MAX_VALUES = 1_000_000;
 /**
- * (1.13) A typed-data signature whose message names an anyCall public executor in a field called spender or operator, at
- * any depth up to four (a permit the firewall does not decode, such as PermitForAll(owner, operator, …), a nested
- * details struct), or null. Legacy eth_signTypedData (v1, a list of {type, name, value}) is read the same way. The
- * firewall and the signers refuse such a signature, as they refuse a decoded permit to one.
- * @returns {{ field: string, what: string, hint: string } | null}
+ * (1.13) A typed-data signature whose message names an anyCall public executor in a party field (spender, operator,
+ * manager, authorized, delegatee, delegate, masterContract, relayer; any case, an optional leading underscore), at any
+ * depth (a permit the firewall does not decode, such as PermitForAll(owner, operator, …), a nested details struct), or
+ * null. A struct whose approved / isAllowed / isAuthorized flags are all `false` is a signed revocation: its own party
+ * fields are not refused. Legacy eth_signTypedData (v1, a list of {type, name, value}) is read
+ * the same way. Typed data nested deeper than 64 levels or holding more than 1,000,000 values is refused unread
+ * (`unread: true`). The firewall and the signers refuse such a signature, as they refuse a decoded permit to one.
+ * @returns {{ field: string, what: string, hint: string, unread?: boolean } | null}
  */
 export function anyCallTypedParty(chain, typed) {
   const hit = (field, v) => { const any = typeof v === 'string' ? anyCallSpender(chain, v) : null; return any ? { field: String(field).slice(0, 64), ...any } : null; };
+  const revoked = (entries) => { const f = entries.filter(([k]) => TYPED_FLAG.test(String(k))); return f.length > 0 && f.every(([, v]) => v === false); };
   if (Array.isArray(typed)) {
-    for (const f of typed.slice(0, 1024)) if (f && typeof f === 'object' && TYPED_PARTY.test(String(f.name ?? ''))) { const h = hit(f.name, f.value); if (h) return h; }
+    const list = typed.slice(0, 1024).filter((f) => f && typeof f === 'object');
+    if (revoked(list.map((f) => [f.name, f.value]))) return null;
+    for (const f of list) if (TYPED_PARTY.test(String(f.name ?? ''))) { const h = hit(f.name, f.value); if (h) return h; }
     return null;
   }
+  const UNREAD = { field: 'message', what: 'typed data too large to read for anyCall executors', hint: `the message is nested more than ${TYPED_MAX_DEPTH} levels deep or holds more than ${TYPED_MAX_VALUES} values, so it is not read for a spender or operator that calls any contract for any caller; it is never signed`, unread: true };
+  let seen = 0;
   const walk = (v, depth, key) => {
-    if (v == null || depth > 4) return null;
+    if (v == null) return null;
+    if (++seen > TYPED_MAX_VALUES || depth > TYPED_MAX_DEPTH) return UNREAD;
     if (typeof v === 'string') return key != null && TYPED_PARTY.test(key) ? hit(key, v) : null;
-    if (Array.isArray(v)) { for (const x of v.slice(0, 1024)) { const h = walk(x, depth + 1, key); if (h) return h; } return null; }
-    if (typeof v === 'object') { for (const [k, x] of Object.entries(v)) { const h = walk(x, depth + 1, k); if (h) return h; } }
+    if (Array.isArray(v)) { for (const x of v) { const h = walk(x, depth + 1, key); if (h) return h; } return null; }
+    if (typeof v === 'object') {
+      const entries = Object.entries(v);
+      const off = revoked(entries);
+      for (const [k, x] of entries) { if (off && typeof x === 'string') continue; const h = walk(x, depth + 1, k); if (h) return h; }
+    }
     return null;
   };
   const m = typed && typeof typed === 'object' ? typed.message : null;
   return walk(m, 0, null);
 }
+
+/** The refusal text for an anyCallTypedParty hit. */
+export const anyCallTypedReason = (hit, label = 'the typed data') => (hit.unread ? `${label}: ${hit.what}: ${hit.hint}` : `${label} names ${hit.what} as its ${hit.field}: ${hit.hint}`);

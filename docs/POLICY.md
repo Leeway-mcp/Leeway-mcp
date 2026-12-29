@@ -554,13 +554,26 @@ From 1.13 the same holds for transactions. `send_transaction`, the Firewall (`et
 `eth_signTransaction`, `eth_sendRawTransaction`, every call of a `wallet_sendCalls` batch) and every signer at the last
 step refuse a call that grants such a contract an allowance or an operator right: ERC-20 `approve` and
 `increaseAllowance` (and the other allowance setters Leeway decodes), Permit2 `approve(token, spender, amount,
-expiration)`, ERC-721 / ERC-1155 `setApprovalForAll(operator, true)`, ERC-721 `approve(spender, tokenId)`, also inside a
-smart account's `execute` / `executeBatch` or a Safe's `execTransaction` and `multiSend`. What the simulation sees granted
-counts too (an `Approval` or `ApprovalForAll` of the agent's account to such a contract, whatever call made it). The
-refusal names the call, the token contract and the executor; no approval, grant or limit allows it. A revocation is never
-refused for it (`approve(spender, 0)`, `setApprovalForAll(operator, false)`, a Permit2 `approve` of 0, `decreaseAllowance`).
-Typed data the Firewall does not decode (such as `PermitForAll(owner, operator, …)`) whose `spender` or `operator` field
-names such a contract is refused with `-32041` instead of being held as "cannot decode". An allowance to a router or a
+expiration)` and the on-chain Permit2 `permit` (single and batch), ERC-721 / ERC-1155 `setApprovalForAll(operator,
+true)`, ERC-721 `approve(spender, tokenId)` (token id 0 included), also inside a smart account's `execute` /
+`executeBatch` or a Safe's `execTransaction` and `multiSend`. A wrapper the decoder cannot read, or one that nests calls
+more than four levels deep, is refused when its calldata names such a contract's address anywhere. What the simulation
+sees granted counts too (an `Approval` or `ApprovalForAll` of the agent's account to such a contract, whatever call made
+it). The refusal names the call, the token contract and the executor; no approval, grant or limit allows it.
+
+A revocation is not refused for it: `setApprovalForAll(operator, false)`, a Permit2 `approve` of 0, `decreaseAllowance`,
+and `approve(spender, 0)` on a token Leeway knows on that chain. `approve(spender, 0)` on any other contract is refused,
+since on an ERC-721 it approves token id 0 and the calldata does not say which kind of token the contract is; the same
+holds inside a wrapper whose inner target is not a known token, and on a chain where Leeway knows no token. Such a
+revocation can be made in the wallet itself.
+
+Typed data the Firewall does not decode (such as `PermitForAll(owner, operator, …)`) is refused with `-32041` instead of
+being held as "cannot decode" when a party field names such a contract: `spender`, `operator`, or a delegation field
+(`manager`, `authorized`, `delegatee`, `masterContract`, `relayer`, `delegate`), in any case and with an optional leading
+underscore. The fields are read at any depth up to 64 levels and 1,000,000 values (the typed-data validator allows 32
+levels); a message beyond those bounds is refused unread. A struct whose `approved`, `isAllowed` or `isAuthorized` flags
+are all `false` is a signed revocation and is not refused for its own party fields. A permit the Firewall decodes
+(EIP-2612, DAI, Permit2) to such a contract is refused whatever its amount or flag (1.12). An allowance to a router or a
 position manager is judged as before.
 
 Exact addresses and fixed ranges only: a real merchant's address cannot fall into any of them by chance (outside the
@@ -574,6 +587,8 @@ Not covered:
   public RPC did not answer when the table was read (Arc: HTTP 403 from where it was read);
 - an allowance transaction to a public executor that is not `anyCall` (a router, a position manager): it is judged as any
   other transaction (an allowance always needs a human);
+- typed data that names an `anyCall` executor in a field other than the party fields above (such as `operatorAddress`):
+  held for the owner as typed data the Firewall cannot decode;
 - plain transfers and MCP gateway spends, where the payee is the agent's own argument and the limits decide.
 
 ### Effects and budgets

@@ -144,7 +144,8 @@ const ZERO_WORD = '0'.repeat(64);
 // address word with dirty upper bits counts as a grant (old tokens read missing bytes as zeros).
 const word = (args, i) => args.slice(i * 64, i * 64 + 64);
 const nonZero = (w) => w.length === 64 && w !== ZERO_WORD;
-// selector -> [label, static words it needs, address word indexes, grant test on the words, ERC-20 [spender, amount] indexes]
+// selector -> [label, static words it needs, address word indexes, grant test on the words, ERC-20 [spender, amount] indexes,
+// more address arguments (a, w) -> words behind an offset (a dynamic tuple), or null when they cannot be read]
 const APPROVAL_CALLS = {
   '0x095ea7b3': ['approve(address,uint256)', 2, [0], (w) => nonZero(w[0]) && nonZero(w[1]), [0, 1]], // ERC-20 amount / ERC-721 tokenId
   '0x39509351': ['increaseAllowance(address,uint256)', 2, [0], (w) => nonZero(w[1])],
@@ -156,7 +157,7 @@ const APPROVAL_CALLS = {
   '0x8fcbaf0c': ['permit(...) · DAI', 8, [0, 1], (w) => nonZero(w[4])],
   '0x87517c45': ['approve(...) · Permit2', 4, [0, 1], (w) => nonZero(w[2])],
   '0x2b67b570': ['permit(single) · Permit2', 8, [0, 1, 5], () => true],
-  '0x2a2d80d1': ['permit(batch) · Permit2', 3, [0], () => true],
+  '0x2a2d80d1': ['permit(batch) · Permit2', 3, [0], () => true, null, (a, w) => permit2BatchSpender(a, w[1])],
   '0x7ac2ff7b': ['permit(spender,tokenId,...) · Uniswap v3 positions', 6, [0], (w) => nonZero(w[0])],
   '0x745a41bc': ['permit(spender,tokenId,deadline,bytes) · ERC-4494', 4, [0], (w) => nonZero(w[0])],
   '0x0f5730f1': ['permit(spender,tokenId,...) · Uniswap v4 positions', 5, [0], (w) => nonZero(w[0])],
@@ -187,6 +188,15 @@ const APPROVAL_CALLS = {
   '0x3177029f': ['approveAndCall(address,uint256) · ERC-1363', 2, [0], (w) => nonZero(w[1])],
   '0xda46098c': ['setAllowance(address,address,uint256)', 3, [0, 1], (w) => nonZero(w[2])],
 };
+// Permit2 permit(owner, PermitBatch, signature): PermitBatch (PermitDetails[] details, address spender, uint256 sigDeadline)
+// is a dynamic tuple, so its head sits behind the offset in word 1; the spender is its second word. [spender word], or
+// null when the offset does not point at a whole head inside the arguments (read where the contract reads it)
+function permit2BatchSpender(a, offWord) {
+  if (!/^0{48}/.test(offWord)) return null;
+  const off = Number(BigInt('0x' + offWord));
+  if (off + 96 > a.length / 2) return null;
+  return [a.slice((off + 32) * 2, (off + 64) * 2)];
+}
 // Calls that change who controls a contract or account: ownership, admin, roles, guardians, code. On any
 // target they move $0, yet they can hand a contract (or a smart account / Safe the agent controls) to
 // someone else, or take rights away for good. Always a grant: a human decides, no micro-allowance or
@@ -510,10 +520,12 @@ export function touchedTokens(chain, calls, candidates, tokens = []) {
 /**
  * The allowance / operator grants and authority changes in this calldata, recursing into the contract's own
  * multicall and into execution containers (smart account, Safe, multisig, EntryPoint, EVC, multiSend).
- * Each item: { label, grant, authority?, malformed?, spender?, amount? } (spender/amount only for a well-formed
- * approve(address,uint256)). Unknown selectors yield nothing.
+ * Each item: { label, grant, authority?, malformed?, spender?, amount?, parties?, target? } (spender/amount only for a
+ * well-formed approve(address,uint256); `target` (1.13), the contract the allowance call runs on, only when the caller
+ * passes the address the calldata is sent to: an inner call's own target, the account itself for a call to SELF or a
+ * delegatecall). Unknown selectors yield nothing.
  */
-export function approvalCalls(data, depth = 0) {
+export function approvalCalls(data, depth = 0, target = null) {
   const d = lc(data || '0x');
   if (!hexBytes(d) || d.length < 10) return [];
   const sel = d.slice(0, 10), a = d.slice(10);
@@ -521,25 +533,30 @@ export function approvalCalls(data, depth = 0) {
     const inner = depth < MAX_MULTICALL_DEPTH ? decodeBytesArray(a, SELF_MULTICALLS[sel]) : null;
     // a multicall that cannot be decoded may hide anything: count it as a grant (fail closed)
     if (!inner) return [{ label: 'multicall(bytes[])', grant: true, malformed: depth < MAX_MULTICALL_DEPTH ? 'undecodable multicall' : 'multicall nested too deep' }];
-    return inner.flatMap((c) => approvalCalls(c, depth + 1));
+    return inner.flatMap((c) => approvalCalls(c, depth + 1, target));
   }
   const u = containerCalls(sel, a, depth >= MAX_MULTICALL_DEPTH);
   if (u) {
     if (u.malformed) return [{ label: u.label, grant: true, malformed: u.malformed }];
-    return u.calls.flatMap((c) => innerFindings(c, depth, c.entry ? 'multiSend entry' : u.label));
+    return u.calls.flatMap((c) => innerFindings(c, depth, c.entry ? 'multiSend entry' : u.label, target));
   }
   const auth = AUTHORITY_CALLS[sel];
   if (auth) return [{ label: auth[0], grant: true, authority: true, ...(a.length < auth[1] * 64 && { malformed: 'truncated arguments' }) }];
   const spec = APPROVAL_CALLS[sel];
   if (!spec) return [];
-  const [label, words, addrs, grants, erc20] = spec;
-  if (a.length < words * 64) return [{ label, grant: true, malformed: 'truncated arguments' }];
+  const [label, words, addrs, grants, erc20, more] = spec;
+  const at = typeof target === 'string' && target !== SELF ? { target: lc(target) } : {};
+  if (a.length < words * 64) return [{ label, grant: true, malformed: 'truncated arguments', ...at }];
   const w = Array.from({ length: words }, (_, i) => word(a, i));
   // `parties` (1.13): the address arguments (spender, operator, owner, token: the low 20 bytes, which is what an ABI coder
-  // v1 contract reads from a word with dirty upper bits), so a host can check whom the right goes to
-  const parties = addrs.map((i) => '0x' + w[i].slice(24));
-  if (addrs.some((i) => !w[i].startsWith('0'.repeat(24)))) return [{ label, grant: true, malformed: 'address argument with dirty upper bits', parties }];
-  const out = { label, grant: Boolean(grants(w)), parties };
+  // v1 contract reads from a word with dirty upper bits), so a host can check whom the right goes to; a dynamic tuple's
+  // address words too (Permit2 permit(batch): the spender)
+  const extra = more ? more(a, w) : [];
+  const aw = [...addrs.map((i) => w[i]), ...(extra ?? [])];
+  const parties = aw.map((x) => '0x' + x.slice(24));
+  if (!extra) return [{ label, grant: true, malformed: 'undecodable tuple argument', parties, ...at }];
+  if (aw.some((x) => !x.startsWith('0'.repeat(24)))) return [{ label, grant: true, malformed: 'address argument with dirty upper bits', parties, ...at }];
+  const out = { label, grant: Boolean(grants(w)), parties, ...at };
   if (erc20) { out.spender = '0x' + w[erc20[0]].slice(24); out.amount = BigInt('0x' + w[erc20[1]]); }
   return [out];
 }
@@ -1062,14 +1079,15 @@ export function bridgeRecipients(data, depth = 0) {
 // findings for one call a container runs: a CALL is decoded like a top-level call; a delegatecall is an authority
 // change (its calldata still decoded, so the owner sees what the foreign code was asked to do), except a delegatecall
 // into a pinned MultiSendCallOnly from the account itself, whose entries are checked one by one
-function innerFindings(c, depth, label) {
-  if (c.op !== 1) return approvalCalls(c.data, depth + 1);
+// (`self`: the account that runs the container call, when known: the target of an inner call to SELF and of a delegatecall)
+function innerFindings(c, depth, label, self = null) {
+  if (c.op !== 1) return approvalCalls(c.data, depth + 1, c.to === SELF ? self : c.to);
   if (!c.entry && MULTISEND_CALL_ONLY.has(c.to) && depth + 1 < MAX_MULTICALL_DEPTH) {
     const m = multiSendEntries(c.data);
     if (m.malformed) return [{ label: `${label} → multiSend(bytes)`, grant: true, malformed: m.malformed }];
-    return m.calls.flatMap((x) => innerFindings({ ...x, entry: true }, depth + 1, 'multiSend entry'));
+    return m.calls.flatMap((x) => innerFindings({ ...x, entry: true }, depth + 1, 'multiSend entry', self));
   }
-  return [DELEGATECALL(label, `delegatecall to ${c.to}`), ...approvalCalls(c.data, depth + 1)];
+  return [DELEGATECALL(label, `delegatecall to ${c.to}`), ...approvalCalls(c.data, depth + 1, self)];
 }
 
 /**

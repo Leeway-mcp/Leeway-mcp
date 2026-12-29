@@ -12,7 +12,11 @@
 //     refuses at the last step (signers/index.js), for transactions, batches and typed data;
 //   - the Firewall: eth_sendTransaction, eth_signTransaction, eth_sendRawTransaction, wallet_sendCalls (a batch with one
 //     such call among others) and eth_signTypedData_v4 (PermitForAll) are refused (-32041) and nothing is forwarded;
-//   - R2-4: an ERC-721 position permit (spender, tokenId) is labelled "ERC-721 Permit", not "DAI Permit".
+//   - R2-4: an ERC-721 position permit (spender, tokenId) is labelled "ERC-721 Permit", not "DAI Permit";
+//   - review wave 6: F1 approve(executor, 0) passes only on a known ERC-20 (on an ERC-721 it approves token id 0), F2 a
+//     wrapper too deep or undecodable whose calldata names an executor is refused, F3 Permit2 permit(batch) names its
+//     spender, F4 the typed-data delegation fields (manager, authorized, delegatee, masterContract, relayer, delegate) at
+//     any depth up to the walk's bounds, F5 a signed revocation (approved / isAllowed / isAuthorized false) is not refused.
 // Offline: test/fixtures/signer-mocks.mjs answers the chain in-process, the Firewall runs against
 // test/fixtures/proxy-harness.mjs (a fake upstream). Run isolated (HOME, APPDATA, TEMP and LEEWAY_* scratch).
 import fs from 'node:fs';
@@ -44,6 +48,7 @@ Object.assign(process.env, {
 });
 
 const O = await import('../src/onchain.js');
+const C = await import('../src/contracts.js');
 const P = await import('../src/payees.js');
 const E = await import('../src/public-executors.js');
 const F = await import('../src/firewall.js');
@@ -77,6 +82,8 @@ const executeBatch = (calls) => enc('executeBatch', [calls.map(([to, data]) => (
 const msEntry = (to, data) => encodePacked(['uint8', 'address', 'uint256', 'uint256', 'bytes'], [0, getAddress(to), 0n, BigInt((data.length - 2) / 2), data]);
 const safeMulti = (entries) => enc('execTransaction', [getAddress(MSCO130), 0n, enc('multiSend', [`0x${entries.map((e) => e.slice(2)).join('')}`]), 1, 0n, 0n, 0n, getAddress('0x' + '0'.repeat(40)), getAddress('0x' + '0'.repeat(40)), '0x']);
 const upperHex = (d) => '0x' + d.slice(2).toUpperCase();
+// a token Leeway knows on `chain` (contracts.js knownToken), or undefined
+const knownOn = (chain) => [...Object.values(O.TOKENS[chain] ?? {}).map(([t]) => t), ...C.knownTokenList(chain)].find((t) => C.knownToken(chain, t));
 // the address word with dirty upper bits (an ABI coder v1 token reads the low 20 bytes)
 const dirty = (s) => { const d = approve(s); return d.slice(0, 10) + 'ff'.repeat(12) + d.slice(34); };
 
@@ -118,9 +125,18 @@ section('decoder: approvalCalls parties, anyCallGrant, anyCallSimGrant, anyCallT
   check(`anyCallGrant: each of ${FORMS.length} forms x ${ANYCALL.length} anyCall addresses x 3 address casings x 2 calldata casings is found and named`, bad.length === 0 && ANYCALL.length >= 19, js(bad.slice(0, 2)));
   check('anyCallGrant: an approve with dirty upper bits whose low 20 bytes are Multicall3 is found', P.anyCallGrant('base', [{ to: USDC, data: dirty(MC3) }])?.what?.startsWith('Multicall3'));
   check('anyCallGrant: one such call in a batch of ordinary calls is found', P.anyCallGrant('base', [{ to: USDC, data: enc('transfer', [getAddress(REAL), 1n]) }, { to: USDC, data: approve(UR_BASE) }, { to: NFT, data: sfa(MSCO130) }])?.what?.startsWith("Safe's MultiSendCallOnly 1.3.0"));
+  // (wave 6 F1) approve(spender, 0) is a revocation only on a token Leeway knows on the chain: the control runs each form
+  // on that chain's known token (chains without one are checked in the F1 section)
   const rv = [];
-  for (const [form, make] of REVOKES) for (const x of ANYCALL) { const h = P.anyCallGrant(x.chain, [{ to: USDC, data: make(x.a) }]); if (h) rv.push([form, x.a, h.label]); }
-  check(`control: the ${REVOKES.length} revocation forms to every anyCall address grant nothing and are not refused`, rv.length === 0, js(rv.slice(0, 2)));
+  let rvn = 0;
+  for (const x of ANYCALL) {
+    const tk = knownOn(x.chain);
+    if (!tk) continue;
+    rvn++;
+    const forms = [['approve(spender, 0)', tk, approve(x.a, 0n)], ['setApprovalForAll(operator, false)', NFT, sfa(x.a, false)], ['Permit2 approve(token, spender, 0, 0)', PERMIT2, p2(x.a, 0n, 0)], ['decreaseAllowance', tk, enc('decreaseAllowance', [getAddress(x.a), 5n])], ['approve(spender, 0) inside execute', SMART, execute(tk, approve(x.a, 0n))]];
+    for (const [form, to, data] of forms) { const h = P.anyCallGrant(x.chain, [{ to, data }]); if (h) rv.push([form, x.chain, x.a, h.label]); }
+  }
+  check(`control: the ${REVOKES.length} revocation forms to every anyCall address on a chain with a known token (${rvn} deployments) grant nothing and are not refused`, rv.length === 0 && rvn >= 10, js(rv.slice(0, 2)));
   const rt = [];
   for (const [form, make] of FORMS) for (const x of ROUTERS) { const h = P.anyCallGrant(x.chain, [{ to: USDC, data: make(x.a) }]); if (h) rt.push([form, x.a, h.label]); }
   check(`control: every form to each of the ${ROUTERS.length} routers and position managers is not an anyCall grant (judged as before)`, rt.length === 0 && ROUTERS.some((d) => /Router/.test(d.name)) && ROUTERS.some((d) => /PositionManager/.test(d.name)), js(rt.slice(0, 2)));
@@ -307,6 +323,137 @@ section('the MCP server (stdio, chain stub): simulate_tx and send_transaction');
     const st2 = await call('send_transaction', { chain: 'base-sepolia', to: PERMIT2, data: p2(MSCO130) });
     check('send_transaction over MCP: setApprovalForAll(Multicall3, true) and Permit2 approve to MultiSendCallOnly are refused, nothing broadcast', st.status === 'blocked' && /Multicall3/.test(st.reason ?? '') && st2.status === 'blocked' && /MultiSendCallOnly 1\.3\.0/.test(st2.reason ?? '') && broadcasts() === b0, js([st, st2]).slice(0, 500));
   } finally { await client.close().catch(() => {}); }
+}
+
+/* ================= independent review, wave 6: F1 to F5 ================= */
+section('wave 6 F1: approve(anyCall executor, 0) is a revocation only on a known ERC-20');
+{
+  const z = approve(MC3, 0n);
+  const nft0 = P.anyCallGrant('base-sepolia', [{ to: NFT, data: z }]);
+  check('F1: approve(Multicall3, 0) on a contract that is not a known token (an ERC-721: token id 0) is refused, the token id named', nft0?.what?.startsWith('Multicall3') && /token id 0/.test(nft0.label) && nft0.to === lc(NFT), js(nft0));
+  check('F1: approve(Multicall3, 0) on the known USDC (a real revocation) passes', !P.anyCallGrant('base-sepolia', [{ to: USDC, data: z }]));
+  check('F1: inside execute: on the known USDC it passes, on the ERC-721 it is refused (the inner target decides)', !P.anyCallGrant('base-sepolia', [{ to: SMART, data: execute(USDC, z) }]) && /token id 0/.test(P.anyCallGrant('base-sepolia', [{ to: SMART, data: execute(NFT, z) }])?.label ?? ''));
+  check('F1: inside a Safe multiSend: on the known USDC it passes, on the ERC-721 it is refused', !P.anyCallGrant('base-sepolia', [{ to: SMART, data: safeMulti([msEntry(USDC, z)]) }]) && Boolean(P.anyCallGrant('base-sepolia', [{ to: SMART, data: safeMulti([msEntry(NFT, z)]) }])));
+  check('F1: with no target (the contract is not known) it is refused (fail closed)', /not known/.test(P.anyCallGrant('base-sepolia', [{ data: z }])?.label ?? ''));
+  check('F1: the host can name the known ERC-20s (opts.erc20)', !P.anyCallGrant('base-sepolia', [{ to: NFT, data: z }], { erc20: (a) => a === lc(NFT) }) && Boolean(P.anyCallGrant('base-sepolia', [{ to: USDC, data: z }], { erc20: () => false })));
+  check('F1 control: approve(ordinary address, 0) on the ERC-721 is not an anyCall grant', !P.anyCallGrant('base-sepolia', [{ to: NFT, data: approve(REAL, 0n) }]));
+  const noTok = ANYCALL.find((x) => !knownOn(x.chain));
+  check('F1: on a chain with no token Leeway knows, approve(executor, 0) is refused (fail closed)', !noTok || Boolean(P.anyCallGrant(noTok.chain, [{ to: USDC, data: approve(noTok.a, 0n) }])), js(noTok));
+  const g = O.approvalCalls(execute(NFT, z), 0, lc(SMART));
+  check('F1: approvalCalls names the target of an inner allowance call (target) when the caller passes the outer one', g[0]?.target === lc(NFT) && g[0]?.amount === 0n, js(g));
+  check('F1: approvalCalls without a target carries none (other callers unchanged)', O.approvalCalls(z).every((x) => !('target' in x)), js(O.approvalCalls(z)));
+}
+section('wave 6 F2: a wrapper too deep or undecodable that names an anyCall executor is refused');
+{
+  let d = approve(MC3), m = approve(MC3);
+  const MC = parseAbi(['function multicall(bytes[] data)']);
+  for (let i = 1; i <= 6; i++) {
+    d = execute(USDC, d); m = encodeFunctionData({ abi: MC, functionName: 'multicall', args: [[m]] });
+    if (i < 5) continue;
+    const hd = P.anyCallGrant('base', [{ to: SMART, data: d }]), hm = P.anyCallGrant('base', [{ to: USDC, data: m }]);
+    check(`F2: execute nested ${i} levels and self multicall nested ${i} levels are refused, the executor named`, hd?.what?.startsWith('Multicall3') && /too deep/.test(hd.malformed ?? '') && hm?.what?.startsWith('Multicall3') && /too deep/.test(hm.malformed ?? ''), js([hd, hm]));
+  }
+  const reason = P.anyCallGrantReason(P.anyCallGrant('base', [{ to: SMART, data: d }]));
+  check('F2: the refusal says the wrapper cannot be read and that its calldata names the executor', /cannot be read \(wrapped calls nested too deep\) and its calldata names Multicall3 \(0xca11bde05977b3631167028862be2a173976ca11\)/.test(reason), reason);
+  let dirtyDeep = dirty(MC3);
+  for (let i = 0; i < 5; i++) dirtyDeep = execute(USDC, dirtyDeep);
+  check('F2: an approve with dirty upper bits nested 5 levels deep is refused (the 20-byte address is matched)', Boolean(P.anyCallGrant('base', [{ to: SMART, data: dirtyDeep }])));
+  const undec = '0xac9650d8' + '00'.repeat(31) + 'ff' + '000000000000000000000000' + lc(MC3).slice(2);
+  check('F2: an undecodable multicall naming Multicall3 is refused', /undecodable/.test(P.anyCallGrant('base', [{ to: USDC, data: undec }])?.malformed ?? ''), js(O.approvalCalls(undec)));
+  let ok = approve(REAL);
+  for (let i = 0; i < 5; i++) ok = execute(USDC, ok);
+  check('F2 control: the same depth naming no anyCall executor is not refused by this rule (held for the owner as before)', !P.anyCallGrant('base', [{ to: SMART, data: ok }]) && O.approvalCalls(ok).some((x) => x.malformed));
+}
+section('wave 6 F3: on-chain Permit2 permit(batch): the spender is a party');
+{
+  const PB = parseAbi(['function permit(address owner, ((address token, uint160 amount, uint48 expiration, uint48 nonce)[] details, address spender, uint256 sigDeadline) permitBatch, bytes signature)']);
+  const pb = (spender) => encodeFunctionData({ abi: PB, functionName: 'permit', args: [getAddress(FROM), { details: [{ token: getAddress(USDC), amount: 5n, expiration: 2_000_000_000, nonce: 0 }], spender: getAddress(spender), sigDeadline: 2_000_000_000n }, '0x'] });
+  const g = O.approvalCalls(pb(MC3));
+  check('F3: approvalCalls(permit(batch)) names [owner, spender]', g.length === 1 && g[0].grant && js(g[0].parties) === js([lc(FROM), lc(MC3)]), js(g));
+  const h = P.anyCallGrant('base', [{ to: PERMIT2, data: pb(MC3) }]);
+  check('F3: permit(batch) with the spender Multicall3 is refused', h?.label === 'permit(batch) · Permit2' && h.what.startsWith('Multicall3'), js(h));
+  check('F3: the same inside execute is refused; a MultiSendCallOnly spender too', Boolean(P.anyCallGrant('base', [{ to: SMART, data: execute(PERMIT2, pb(MC3)) }])) && Boolean(P.anyCallGrant('base', [{ to: PERMIT2, data: pb(MSCO130) }])));
+  check('F3 control: permit(batch) to an ordinary spender is a grant but not an anyCall one', !P.anyCallGrant('base', [{ to: PERMIT2, data: pb(REAL) }]) && O.approvalCalls(pb(REAL))[0]?.grant === true);
+  const bad = pb(MC3).slice(0, 10 + 64) + 'f'.repeat(64) + pb(MC3).slice(10 + 128);
+  const gb = O.approvalCalls(bad);
+  check('F3: a tuple offset outside the arguments is a malformed grant, and the raw calldata naming Multicall3 is refused', gb[0]?.malformed === 'undecodable tuple argument' && gb[0].grant && Boolean(P.anyCallGrant('base', [{ to: PERMIT2, data: bad }])), js(gb));
+}
+section('wave 6 F4 and F5: typed-data delegation fields, depth, signed revocations');
+{
+  const t = (message) => ({ primaryType: 'X', domain: { name: 'X', chainId: 8453 }, message });
+  const fields = [['manager', { owner: FROM, isAllowed: true }], ['authorized', { authorizer: FROM, isAuthorized: true }], ['delegatee', { value: '1' }], ['masterContract', { user: FROM, approved: true }], ['relayer', { approved: true }], ['delegate', { delegator: FROM }], ['_spender', {}], ['Manager', {}]];
+  const miss = fields.filter(([f, rest]) => P.anyCallTypedParty('base', t({ ...rest, [f]: MC3 }))?.field !== f);
+  check(`F4: each of ${fields.length} delegation fields (manager, authorized, delegatee, masterContract, relayer, delegate, _spender, any case) naming Multicall3 is found`, miss.length === 0, js(miss));
+  check('F4: a legacy v1 list with a manager field is found', P.anyCallTypedParty('base', [{ type: 'address', name: 'manager', value: MC3 }])?.field === 'manager');
+  const deep = (n) => { let o = { spender: MC3 }; for (let i = 0; i < n; i++) o = { a: o }; return o; };
+  check('F4: a spender nested 5, 10, 31 and 60 levels deep is found (no four-level cap)', [5, 10, 31, 60].every((n) => P.anyCallTypedParty('base', t(deep(n)))?.field === 'spender'));
+  const over = P.anyCallTypedParty('base', t(deep(80)));
+  check('F4: a message nested deeper than 64 levels is refused unread (fail closed)', over?.unread === true && /too large to read/.test(P.anyCallTypedReason(over)), js(over));
+  const wide = P.anyCallTypedParty('base', t({ items: Array.from({ length: 1_000_001 }, () => 1) }));
+  check('F4: a message holding more than 1,000,000 values is refused unread', wide?.unread === true);
+  check('F4 control: delegation fields naming an ordinary address, and Multicall3 in another field (operatorAddress), are not refused', fields.every(([f, rest]) => !P.anyCallTypedParty('base', t({ ...rest, [f]: REAL }))) && !P.anyCallTypedParty('base', t({ operatorAddress: MC3 })));
+  const pfaRev = { primaryType: 'PermitForAll', domain: { name: 'x', chainId: 84532, verifyingContract: NFT }, message: { owner: FROM, operator: MC3, approved: false, nonce: '1', deadline: '2000000000' } };
+  check('F5: PermitForAll(operator Multicall3, approved: false) is a revocation and is not refused', !P.anyCallTypedParty('base', pfaRev));
+  check('F5: Compound isAllowed: false, Morpho isAuthorized: false, BentoBox approved: false to Multicall3 are not refused', !P.anyCallTypedParty('base', t({ owner: FROM, manager: MC3, isAllowed: false })) && !P.anyCallTypedParty('base', t({ authorizer: FROM, authorized: MC3, isAuthorized: false })) && !P.anyCallTypedParty('base', t({ user: FROM, masterContract: MC3, approved: false })));
+  check('F5: a legacy v1 list with approved false is not refused', !P.anyCallTypedParty('base', [{ type: 'address', name: 'operator', value: MC3 }, { type: 'bool', name: 'approved', value: false }]));
+  check('F5: only a JSON false counts: approved "false" (a string), 0, or a true flag beside a false one is still refused', Boolean(P.anyCallTypedParty('base', t({ operator: MC3, approved: 'false' }))) && Boolean(P.anyCallTypedParty('base', t({ operator: MC3, approved: 0 }))) && Boolean(P.anyCallTypedParty('base', t({ operator: MC3, approved: false, isAuthorized: true }))));
+  check('F5: the flag covers only its own struct: approved: false beside a nested struct whose spender is Multicall3 is refused', Boolean(P.anyCallTypedParty('base', t({ approved: false, details: { spender: MC3 } }))));
+  // the last step
+  const S = await import('../src/signers/index.js');
+  const w = S.screened({ name: 'stub', capabilities: { sendTransaction: true }, getAddress: async () => FROM, sendTransaction: async () => ({ hash: '0x1' }), sendCalls: async (c, xs) => xs.map(() => ({ hash: '0x1' })), signTypedData: async () => '0xsig', signTransaction: async () => '0xraw' });
+  const err = async (fn) => { try { await fn(); return null; } catch (e) { return e; } };
+  let deep5 = approve(MC3);
+  for (let i = 0; i < 5; i++) deep5 = execute(USDC, deep5);
+  const s1 = await err(() => w.sendTransaction('base-sepolia', { to: NFT, data: approve(MC3, 0n), valueWei: 0n }));
+  const s2 = await err(() => w.sendTransaction('base-sepolia', { to: SMART, data: deep5, valueWei: 0n }));
+  const s3 = await err(() => w.signTypedData('base-sepolia', t({ owner: FROM, manager: MC3, isAllowed: true })));
+  check('signers: approve(Multicall3, 0) on an ERC-721, a 5-level nested approve and a Compound manager signature are refused before signing', [s1, s2, s3].every((e) => e?.kind === 'any_call_grant' && e.broadcast === 'not_sent'), js([s1, s2, s3].map((e) => e?.message?.slice(0, 160))));
+  const s4 = await err(() => w.signTypedData('base-sepolia', pfaRev));
+  const s5 = await err(() => w.sendTransaction('base-sepolia', { to: USDC, data: approve(MC3, 0n), valueWei: 0n }));
+  check('signers control: the signed revocation PermitForAll(approved: false) and approve(Multicall3, 0) on the known USDC are signed', !s4 && !s5, js([s4, s5].map((e) => e?.message)));
+}
+section('wave 6 fixes through the Firewall');
+{
+  const { proxyHarness } = await import('./fixtures/proxy-harness.mjs');
+  const h = await proxyHarness('leeway-anycall-w6-');
+  const fwd = (m) => h.seen.filter((x) => x === m).length;
+  let A;
+  try {
+    A = await h.start('a');
+    const tx = (to, data) => ({ from: h.sender, to, data, value: '0x0' });
+    const refused = async (method, params, re = /make it call any contract/) => { const n = fwd(method); const r = await h.rpc(A.port, method, params); return { ok: r.error?.code === -32041 && re.test(r.error.message) && !r.result && fwd(method) === n, r }; };
+    const f1 = await refused('eth_sendTransaction', [tx(NFT, approve(MC3, 0n))], /token id 0/);
+    check('Firewall F1: approve(Multicall3, 0) on an ERC-721 is refused (-32041), not forwarded', f1.ok, js(f1.r.error ?? f1.r.result).slice(0, 300));
+    const r0 = await h.rpc(A.port, 'eth_sendTransaction', [tx(USDC, approve(MC3, 0n))]);
+    check('Firewall F1 control: approve(Multicall3, 0) on the known USDC is not refused by the anyCall rule', !/make it call any contract/.test(js(r0.error ?? '')), js(r0.error ?? r0.result).slice(0, 300));
+    let d = approve(MC3);
+    for (let i = 0; i < 5; i++) d = execute(USDC, d);
+    const f2 = await refused('eth_sendTransaction', [tx(SMART, d)], /cannot be read \(wrapped calls nested too deep\) and its calldata names Multicall3/);
+    check('Firewall F2: an approve to Multicall3 nested 5 levels deep is refused (-32041), not forwarded', f2.ok, js(f2.r.error ?? f2.r.result).slice(0, 300));
+    const PB = parseAbi(['function permit(address owner, ((address token, uint160 amount, uint48 expiration, uint48 nonce)[] details, address spender, uint256 sigDeadline) permitBatch, bytes signature)']);
+    const pb = encodeFunctionData({ abi: PB, functionName: 'permit', args: [getAddress(h.sender), { details: [{ token: getAddress(USDC), amount: 5n, expiration: 2_000_000_000, nonce: 0 }], spender: getAddress(MC3), sigDeadline: 2_000_000_000n }, '0x'] });
+    const f3 = await refused('eth_sendTransaction', [tx(PERMIT2, pb)]);
+    check('Firewall F3: Permit2 permit(batch) with the spender Multicall3 is refused (-32041), not forwarded', f3.ok, js(f3.r.error ?? f3.r.result).slice(0, 300));
+    const D712 = [{ name: 'name', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }];
+    const comet = (manager, isAllowed) => ({ types: { EIP712Domain: D712, Authorization: [{ name: 'owner', type: 'address' }, { name: 'manager', type: 'address' }, { name: 'isAllowed', type: 'bool' }, { name: 'nonce', type: 'uint256' }, { name: 'expiry', type: 'uint256' }] }, primaryType: 'Authorization', domain: { name: 'Compound USDC', chainId: 84532, verifyingContract: NFT }, message: { owner: lc(h.sender), manager, isAllowed, nonce: '0', expiry: '2000000000' } });
+    const f4 = await refused('eth_signTypedData_v4', [h.sender, comet(MC3, true)], /names Multicall3 .* as its manager/);
+    check('Firewall F4: a Compound III Authorization with the manager Multicall3 is refused (-32041), not forwarded', f4.ok, js(f4.r.error ?? f4.r.result).slice(0, 300));
+    const del = { types: { EIP712Domain: D712, Caveat: [{ name: 'enforcer', type: 'address' }, { name: 'terms', type: 'bytes' }], Delegation: [{ name: 'delegate', type: 'address' }, { name: 'delegator', type: 'address' }, { name: 'authority', type: 'bytes32' }, { name: 'caveats', type: 'Caveat[]' }, { name: 'salt', type: 'uint256' }] }, primaryType: 'Delegation', domain: { name: 'DelegationManager', chainId: 84532, verifyingContract: NFT }, message: { delegate: MC3, delegator: lc(h.sender), authority: '0x' + 'ff'.repeat(32), caveats: [], salt: '1' } };
+    const f4d = await refused('eth_signTypedData_v4', [h.sender, del], /names Multicall3 .* as its delegate/);
+    check('Firewall F4: an ERC-7710 Delegation to Multicall3 is refused (-32041), not held', f4d.ok, js(f4d.r.error ?? f4d.r.result).slice(0, 300));
+    const types = { EIP712Domain: D712, PermitForAll: [{ name: 'owner', type: 'address' }, { name: 'operator', type: 'address' }, { name: 'approved', type: 'bool' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] };
+    const nt = { ...types, W0: [{ name: 'inner', type: 'PermitForAll' }] };
+    let msg = { inner: { owner: lc(h.sender), operator: MC3, approved: true, nonce: '1', deadline: '2000000000' } };
+    for (let i = 1; i < 8; i++) { nt[`W${i}`] = [{ name: 'inner', type: `W${i - 1}` }]; msg = { inner: msg }; }
+    const deepTyped = { types: nt, primaryType: 'W7', domain: { name: 'x', chainId: 84532, verifyingContract: NFT }, message: msg };
+    const f4n = await refused('eth_signTypedData_v4', [h.sender, deepTyped], /as its operator/);
+    check('Firewall F4: an operator nested 9 structs deep is refused (-32041)', f4n.ok, js(f4n.r.error ?? f4n.r.result).slice(0, 300));
+    const pfaRev = { types, primaryType: 'PermitForAll', domain: { name: 'Positions NFT', chainId: 84532, verifyingContract: NFT }, message: { owner: lc(h.sender), operator: MC3, approved: false, nonce: '1', deadline: '2000000000' } };
+    const f5 = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, pfaRev]);
+    check('Firewall F5: PermitForAll(Multicall3, approved: false) is not refused; held for the owner as typed data it cannot decode (-32040)', f5.error?.code === -32040 && /cannot decode/.test(f5.error.message), js(f5.error ?? f5.result).slice(0, 300));
+    const f5c = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, comet(MC3, false)]);
+    check('Firewall F5: a Compound Authorization with isAllowed: false to Multicall3 is not refused (-32040)', f5c.error?.code === -32040, js(f5c.error ?? f5c.result).slice(0, 300));
+  } finally { await h.close(); }
 }
 
 fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
