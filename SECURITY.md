@@ -6,16 +6,16 @@ The design and its known limits are written up in [docs/THREAT_MODEL.md](docs/TH
 
 ## Supported versions
 
-Leeway is in beta testing (`leeway-mcp` 1.5.x). Only the latest release of each component gets security fixes. Fixes ship as a new release, not as patches to old ones.
+Leeway is in beta testing (`leeway-mcp` 1.9.x). Only the latest release of each component gets security fixes. Fixes ship as a new release, not as patches to old ones.
 
 | Component | Where | Supported |
 |---|---|---|
-| Leeway MCP server, including Leeway Firewall (`leeway-mcp proxy`) | [`leeway-mcp` on npm](https://www.npmjs.com/package/leeway-mcp), [`server/`](server/) | latest release: the 1.5.x line (1.5.2 is `latest` on npm today) |
+| Leeway MCP server, including Leeway Firewall (`leeway-mcp proxy`) | [`leeway-mcp` on npm](https://www.npmjs.com/package/leeway-mcp), [`server/`](server/) | latest release: the 1.9.x line (1.9.1 is `latest` on npm today) |
 | Leeway Guard extension | Chrome Web Store, Firefox Add-ons, [`extension/`](extension/) | latest store version (0.4.2 in both stores today) |
 | Website | [leeway.icu](https://leeway.icu), [`site/`](site/) | the live site |
 | Community payout tools | [`community/`](community/) (contest draw, payout runner for contest, season and bounty prizes) | `main` |
 
-Older versions get no fixes: that includes 1.4.0, the 1.0.x line and everything before it on npm. Please upgrade first and check whether the problem is still there.
+Older versions get no fixes: that includes 1.9.0, the 1.5.x line, 1.4.0, the 1.0.x line and everything before it on npm. Please upgrade first and check whether the problem is still there.
 
 ## Reporting a vulnerability
 
