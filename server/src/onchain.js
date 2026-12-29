@@ -322,6 +322,13 @@ const MULTISEND = '0x8d80ff0a'; // multiSend(bytes): packed (operation, to, valu
 // with the account's storage (owners, modules, guard): an authority change, whatever the inner calldata says.
 const MULTISEND_CALL_ONLY = new Set(['0x40a2accbd92bca938b02010e17a5b8929b49130d', '0xa1dabef33b3b82c7814b6d82a79e50f4ac44102b', '0x9641d764fc13c8b624c04430c7356c1c7c8102e2', '0xa83c336b20401af773b6219ba5027174338d1836']);
 const MAX_MULTICALL_DEPTH = 4;
+// Entries a batch decoder reads (a batch, a bytes[] multicall, a multiSend payload): more is undecodable (fail closed).
+// approvalScan lifts it for its own synchronous pass and restores it; nothing else changes it.
+const ENTRY_LIMIT = 64, SCAN_ENTRY_LIMIT = 4096;
+let ENTRY_CAP = ENTRY_LIMIT;
+// approvalScan only: each malformed item carries `raw`, the calldata the decoder could not read
+let SCAN_RAW = false;
+const rawOf = (x) => (SCAN_RAW ? { raw: x } : {});
 // 0x-prefixed whole bytes. A plain character class plus a length check: a repeated group (/^0x([0-9a-f]{2})*$/)
 // overflows the regex stack on megabytes of calldata and throws a RangeError instead of answering false.
 function hexBytes(s, anyCase = false) { return typeof s === 'string' && s.length % 2 === 0 && (anyCase ? /^0x[0-9a-fA-F]*$/ : /^0x[0-9a-f]*$/).test(s); }
@@ -337,7 +344,7 @@ function decodeTupleCalls(args, index, words, toAt, bytesAt) {
   const head = smallAt(args, index * 32);
   if (head < 0 || head % 32 || head + 32 > size) return null;
   const count = smallAt(args, head);
-  if (count < 0 || count > 64 || head + 32 + count * 32 > size) return null;
+  if (count < 0 || count > ENTRY_CAP || head + 32 + count * 32 > size) return null;
   const out = [];
   for (let i = 0; i < count; i++) {
     const off = smallAt(args, head + 32 + i * 32);
@@ -358,7 +365,7 @@ function decodeWordArray(args, index) {
   const head = smallAt(args, index * 32);
   if (head < 0 || head % 32 || head + 32 > size) return null;
   const count = smallAt(args, head);
-  if (count < 0 || count > 64 || head + 32 + count * 32 > size) return null;
+  if (count < 0 || count > ENTRY_CAP || head + 32 + count * 32 > size) return null;
   return Array.from({ length: count }, (_, i) => args.slice((head + 32 + i * 32) * 2, (head + 64 + i * 32) * 2));
 }
 // parallel arrays: address[] at `toIdx`, bytes[] at `dataIdx`, optional uint8[] operations at `opIdx` (same length)
@@ -373,7 +380,7 @@ function decodeMultiSend(hex) {
   const b = lc(hex).replace(/^0x/, '');
   const out = [];
   for (let p = 0; p < b.length;) {
-    if (b.length - p < (1 + 20 + 32 + 32) * 2 || out.length >= 64) return null;
+    if (b.length - p < (1 + 20 + 32 + 32) * 2 || out.length >= ENTRY_CAP) return null;
     const op = parseInt(b.slice(p, p + 2), 16), to = '0x' + b.slice(p + 2, p + 42);
     const lenWord = b.slice(p + 106, p + 170);
     if (!/^0{48}/.test(lenWord)) return null;
@@ -412,7 +419,7 @@ function decodeBytesArray(args, index) {
   const head = smallAt(args, index * 32);
   if (head < 0 || head % 32 || head + 32 > size) return null;
   const count = smallAt(args, head);
-  if (count < 0 || count > 64 || head + 32 + count * 32 > size) return null;
+  if (count < 0 || count > ENTRY_CAP || head + 32 + count * 32 > size) return null;
   const out = [];
   for (let i = 0; i < count; i++) {
     const off = smallAt(args, head + 32 + i * 32);
@@ -530,21 +537,22 @@ export function approvalCalls(data, depth = 0, target = null) {
   if (sel in SELF_MULTICALLS) {
     const inner = depth < MAX_MULTICALL_DEPTH ? decodeBytesArray(a, SELF_MULTICALLS[sel]) : null;
     // a multicall that cannot be decoded may hide anything: count it as a grant (fail closed)
-    if (!inner) return [{ label: 'multicall(bytes[])', grant: true, malformed: depth < MAX_MULTICALL_DEPTH ? 'undecodable multicall' : 'multicall nested too deep' }];
+    if (!inner) return [{ label: 'multicall(bytes[])', grant: true, malformed: depth < MAX_MULTICALL_DEPTH ? 'undecodable multicall' : 'multicall nested too deep', ...rawOf(d) }];
     return inner.flatMap((c) => approvalCalls(c, depth + 1, target));
   }
   const u = containerCalls(sel, a, depth >= MAX_MULTICALL_DEPTH);
   if (u) {
-    if (u.malformed) return [{ label: u.label, grant: true, malformed: u.malformed }];
+    // the unread part of a single-call container leaves out its own `to` word: calling a contract grants it nothing
+    if (u.malformed) return [{ label: u.label, grant: true, malformed: u.malformed, ...rawOf(sel in SINGLE_CALLS ? sel + a.slice(0, SINGLE_CALLS[sel][2] * 64) + ZERO_WORD + a.slice(SINGLE_CALLS[sel][2] * 64 + 64) : d) }];
     return u.calls.flatMap((c) => innerFindings(c, depth, c.entry ? 'multiSend entry' : u.label, target));
   }
   const auth = AUTHORITY_CALLS[sel];
-  if (auth) return [{ label: auth[0], grant: true, authority: true, ...(a.length < auth[1] * 64 && { malformed: 'truncated arguments' }) }];
+  if (auth) return [{ label: auth[0], grant: true, authority: true, ...(a.length < auth[1] * 64 && { malformed: 'truncated arguments', ...rawOf(d) }) }];
   const spec = APPROVAL_CALLS[sel];
   if (!spec) return [];
   const [label, words, addrs, grants, erc20, more] = spec;
   const at = typeof target === 'string' && target !== SELF ? { target: lc(target) } : {};
-  if (a.length < words * 64) return [{ label, grant: true, malformed: 'truncated arguments', ...at }];
+  if (a.length < words * 64) return [{ label, grant: true, malformed: 'truncated arguments', ...at, ...rawOf(d) }];
   const w = Array.from({ length: words }, (_, i) => word(a, i));
   // `parties` (1.13): the address arguments (spender, operator, owner, token: the low 20 bytes, which is what an ABI coder
   // v1 contract reads from a word with dirty upper bits), so a host can check whom the right goes to; a dynamic tuple's
@@ -552,11 +560,21 @@ export function approvalCalls(data, depth = 0, target = null) {
   const extra = more ? more(a, w) : [];
   const aw = [...addrs.map((i) => w[i]), ...(extra ?? [])];
   const parties = aw.map((x) => '0x' + x.slice(24));
-  if (!extra) return [{ label, grant: true, malformed: 'undecodable tuple argument', parties, ...at }];
-  if (aw.some((x) => !x.startsWith('0'.repeat(24)))) return [{ label, grant: true, malformed: 'address argument with dirty upper bits', parties, ...at }];
+  if (!extra) return [{ label, grant: true, malformed: 'undecodable tuple argument', parties, ...at, ...rawOf(d) }];
+  if (aw.some((x) => !x.startsWith('0'.repeat(24)))) return [{ label, grant: true, malformed: 'address argument with dirty upper bits', parties, ...at, ...rawOf(d) }];
   const out = { label, grant: Boolean(grants(w)), parties, ...at };
   if (erc20) { out.spender = '0x' + w[erc20[0]].slice(24); out.amount = BigInt('0x' + w[erc20[1]]); }
   return [out];
+}
+/**
+ * approvalCalls for the anyCall check (payees.js anyCallGrant): batches of up to 4,096 entries are read (approvalCalls
+ * reads 64 and counts a longer batch as undecodable), and every malformed item carries `raw`, the calldata the decoder
+ * could not read (a single-call container's own `to` word left out), so the caller scans only that part.
+ */
+export function approvalScan(data, target = null) {
+  const cap = ENTRY_CAP, raw = SCAN_RAW;
+  ENTRY_CAP = SCAN_ENTRY_LIMIT; SCAN_RAW = true;
+  try { return approvalCalls(data, 0, target); } finally { ENTRY_CAP = cap; SCAN_RAW = raw; }
 }
 /**
  * Address-shaped words anywhere in calldata, for the look-alike check (policy.js): 12 zero bytes followed by 20 bytes, at
@@ -1082,7 +1100,7 @@ function innerFindings(c, depth, label, self = null) {
   if (c.op !== 1) return approvalCalls(c.data, depth + 1, c.to === SELF ? self : c.to);
   if (!c.entry && MULTISEND_CALL_ONLY.has(c.to) && depth + 1 < MAX_MULTICALL_DEPTH) {
     const m = multiSendEntries(c.data);
-    if (m.malformed) return [{ label: `${label} → multiSend(bytes)`, grant: true, malformed: m.malformed }];
+    if (m.malformed) return [{ label: `${label} → multiSend(bytes)`, grant: true, malformed: m.malformed, ...rawOf(lc(c.data)) }];
     return m.calls.flatMap((x) => innerFindings({ ...x, entry: true }, depth + 1, 'multiSend entry', self));
   }
   return [DELEGATECALL(label, `delegatecall to ${c.to}`), ...approvalCalls(c.data, depth + 1, self)];
