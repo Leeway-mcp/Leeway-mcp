@@ -85,7 +85,7 @@ async function serve(env, cases = []) {
 const readCfg = (H) => { try { return fs.readFileSync(H.cfg, 'utf8'); } catch { return null; } };
 const valuesOf = (text) => Object.fromEntries(String(text ?? '').split('\n').filter((l) => /^LEEWAY_/.test(l)).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
 
-const NAMES = ['devops-agent', 'dex-trading-guard', 'exchange-trading-guard', 'read-only', 'research-agent', 'shopping-agent', 'trading-bot'];
+const NAMES = ['devops-agent', 'dex-trading-guard', 'exchange-trading-guard', 'read-only', 'research-agent', 'shopping-agent', 'trading', 'trading-bot'];
 
 /* ---------- 1. the templates and the schema ---------- */
 const all = await T.listAgentTemplates();

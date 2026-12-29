@@ -9,7 +9,9 @@ import { ACTIONS, methodSelector } from './policyfile.js';
 import { scoreToken, simulateTx, swapQuote, parseUnits, onchainTokenScan, unsupported } from './onchain.js';
 import { loadAccount, execution, accountMode, agentAddress } from './wallet.js';
 import { activeSigner, signerConfigured, signerProblem } from './signers/index.js';
-import { executeTx, executeSwap, payX402, quoteX402, accountRefusal, revokeOnchainPermission } from './execute.js';
+import { executeTx, executeSwap, payX402, quoteX402, accountRefusal, revokeOnchainPermission, tradingGate } from './execute.js';
+import { tradingConfig, checkTrade, applyTrade, tradingSummary } from './trading.js';
+import { tradeLossToday } from './policy.js';
 import { getApproval, getApprovalRecord, listApprovals, agentApprovalView } from './approvals.js';
 import { listAllowances, revokeAllowance } from './allowances.js';
 import { contractCallCheck, accountTargets, knownTokenList, touchedOnlyTokenList } from './contracts.js';
@@ -328,7 +330,13 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     },
     annotations: READ,
   }, safe(async ({ chain, from, to, data: calldata, value, fund_sender }) => {
-    const sim = await simulateTx(ctx, { chain, from, to, data: calldata, valueWei: parseUnits(value, 18), fundSender: fund_sender });
+    let sim = await simulateTx(ctx, { chain, from, to, data: calldata, valueWei: parseUnits(value, 18), fundSender: fund_sender });
+    // trading limits (trading.js): previewed as send_transaction and the Firewall enforce them (a preview never pulls the
+    // daily loss stop)
+    if (tradingConfig.active && sim?.policy && sim.status !== 'unavailable') {
+      const p = tradingGate(sim.policy, { chain, calls: [{ to, data: calldata }], sim });
+      if (p.trading_limits) sim = { ...sim, policy: p, verdict: p.decision === 'deny' ? 'DO_NOT_SIGN' : p.decision === 'needs_approval' && ['SAFE_TO_SIGN', 'REVIEW'].includes(sim.verdict) ? 'NEEDS_APPROVAL' : sim.verdict };
+    }
     // from the agent's own account: preview what send_transaction enforces (account-management targets are refused)
     let agentFrom = null;
     try { agentFrom = signerConfigured() ? await agentAddress(chain) : null; } catch { agentFrom = null; }
@@ -358,9 +366,18 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
       value_usd: z.number().nonnegative().describe('USD value of the proposed spend'),
       recipient: Address.optional().describe('Recipient address, if any. Its reputation is checked automatically.'),
       merchant: z.string().optional().describe('Merchant / domain / protocol name, e.g. "uniswap" or "api.example.com"'),
+      trade: z.object({
+        chain: z.enum(data.CHAIN_NAMES).describe('Chain of the trade'),
+        router: z.string().regex(/^0x[0-9a-fA-F]{40}$/, 'must be a 0x address').describe('Contract the trade calls (router or pool)'),
+        tokens: z.array(z.object({
+          token: z.string().regex(/^(native|0x[0-9a-fA-F]{40})$/, 'must be "native" or a 0x token address'),
+          side: z.enum(['sell', 'buy']),
+          value_usd: z.number().nonnegative().max(1e12).nullable().describe('USD value of this leg; null when unknown'),
+        })).max(16).default([]).describe('The tokens the trade sells and buys, with their USD values'),
+      }).optional().describe('A trade a bot would send: checks the trading limits (LEEWAY_TRADE_ROUTERS, LEEWAY_TRADE_TOKEN_CAPS, LEEWAY_TRADE_MAX_LOSS_PCT, LEEWAY_TRADE_DAILY_LOSS_USD) and says which one triggered. Execution measures the legs by simulation; here they are what you state'),
     },
     annotations: READ,
-  }, safe(async ({ value_usd, recipient, merchant }) => {
+  }, safe(async ({ value_usd, recipient, merchant, trade }) => {
     let flagged = false, flags = [], reputationUnavailable = false;
     if (recipient) {
       try {
@@ -369,7 +386,19 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
         flagged = flags.length > 0;
       } catch { reputationUnavailable = true; } // reputation service down: unknown, so a human decides
     }
-    return { ...ctx.evaluate({ valueUsd: value_usd, recipient, merchant, flagged, reputationUnavailable, recipients: [] }), recipient_flags: flags, ...(recipient && { reputation: reputationUnavailable ? 'unavailable' : 'checked' }) };
+    let decision = ctx.evaluate({ valueUsd: value_usd, recipient, merchant, flagged, reputationUnavailable, recipients: [] });
+    // trading limits (trading.js): the trade as stated, the same check execution makes on the simulated legs
+    let trading = null;
+    if (trade) {
+      const facts = { chain: trade.chain, calls: [{ to: trade.router.toLowerCase(), data: '0x00000000' }], legs: trade.tokens.map((t) => ({ token: t.token.toLowerCase(), symbol: t.token === 'native' ? 'native' : t.token.toLowerCase(), direction: t.side === 'sell' ? 'out' : 'in', usd: t.value_usd ?? null })), granted: [], trade: true };
+      const today = tradingConfig.dailyLossUsd != null ? tradeLossToday() : null;
+      const check = checkTrade(facts, { lossToday: tradingConfig.dailyLossUsd != null ? (today ? today.usd : null) : 0 });
+      decision = applyTrade(decision, check);
+      const { trade: _t, trading_limits: _l, ...rest } = decision;
+      decision = rest;
+      trading = { configured: tradingConfig.active, settings: tradingSummary(), decision: check.decision, triggered: check.triggered, loss_usd: check.lossUsd, ...(tradingConfig.dailyLossUsd != null && { loss_today_usd: today ? today.usd : null }) };
+    }
+    return { ...decision, ...(trading && { trading_limits: trading }), recipient_flags: flags, ...(recipient && { reputation: reputationUnavailable ? 'unavailable' : 'checked' }) };
   }));
 
   server.registerTool('policy_explain', {

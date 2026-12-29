@@ -523,7 +523,7 @@ export function paidMcpRecord(x) {
   return Object.freeze({ terms: x.terms, server: x.server, price: x.price, pins: Object.freeze({ payTo: pins.payTo ?? null, price: pins.price ?? null }) });
 }
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), paidMcpBy: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, mk: { first: null, since: null, open: false, runs: [], resets: [] } });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), paidMcpBy: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, tradeLoss: [], mk: { first: null, since: null, open: false, runs: [], resets: [] } });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -1028,6 +1028,9 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
       // process's, each folded once here; nothing is kept while the breaker is off
       // `brkEv`: the last entry that can change a trip (a spend, a refusal, a resume), for breakerCheckNow
       if (breakerConfig.enabled) { breakerFold(c.brk, e); if (e.kind === 'policy_denied' || e.kind === 'spend_resume' || ((!e.kind || e.kind === 'mandate_used') && typeof e.valueUsd === 'number')) c.brkEv = e.seq; }
+      // trading limits (trading.js, 1.14): the simulated loss of each signed trade, per UTC day, for the daily loss stop
+      // (tradeLossToday). Verified spend entries only, each folded once here
+      { const t = tradeLossOf(e); if (t) c.tradeLoss.push(t); }
       // the 1.12 ledger marker (LEDGER_MARK): decision entries without it after the first marked entry (or the era
       // recorded outside the ledger)
       noteMark(c, e);
@@ -1749,7 +1752,7 @@ export function ensureLedgerMarker(now = Date.now()) {
 // mandate, approval, approvedBy, journaled and rules) are never cut: when the line cannot fit without cutting one, the
 // entry is refused (nothing is written) instead. Callers bound what outside parties control at the source; this is the
 // backstop.
-const ENTRY_KEEP = new Set(['seq', LEDGER_MARK, 'at', 'day', 'kind', 'valueUsd', 'prev', 'counterparty', 'grant', 'session', 'mandate', 'mandateDigest', 'allowanceUsd', 'approval', 'approvedBy', 'journaled', 'rules', 'agentId', 'reservation', 'reservationFinal', 'usd', 'until']);
+const ENTRY_KEEP = new Set(['seq', LEDGER_MARK, 'at', 'day', 'kind', 'valueUsd', 'prev', 'counterparty', 'grant', 'session', 'mandate', 'mandateDigest', 'allowanceUsd', 'approval', 'approvedBy', 'journaled', 'rules', 'agentId', 'reservation', 'reservationFinal', 'usd', 'until', 'trade']);
 const ENTRY_CLIP_TEXT = 256, ENTRY_CLIP_ITEMS = 16, ENTRY_CLIP_DEPTH = 4;
 const jsonBytes = (v) => Buffer.byteLength(JSON.stringify(v) ?? '');
 function clipValue(v, depth = 0) {
@@ -2400,8 +2403,8 @@ const memoText = (m) => { const s = String(m ?? ''); return (s.length > MEMO_MAX
 // a mandate_used entry's `allowanceUsd` (1.5.4): the USD of the pinned allowances the spend granted, charged to the mandate
 // (its budget and LEEWAY_INTENT_DAILY_CAP_USD) on top of valueUsd, never to the daily spend; older entries have none
 function allowanceOf(e) { return e?.kind === 'mandate_used' && Number.isFinite(e.allowanceUsd) && e.allowanceUsd > 0 ? e.allowanceUsd : 0; }
-function append({ at, valueUsd, counterparty, counterpartyExact, memo, grant, session, mandate, mandateDigest, rail, payee, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, screened, confirmed, journaled, reservation, reservationFinal, bookedAt, allowanceUsd }) {
-  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate), ...(Number(allowanceUsd) > 0 && { allowanceUsd: Number(allowanceUsd) }) }), ...(mandate && typeof mandateDigest === 'string' && /^[0-9a-f]{64}$/.test(mandateDigest) && { mandateDigest }), ...(mandate && typeof rail === 'string' && rail && { rail: rail.slice(0, 16) }), ...(mandate && typeof payee === 'string' && payee && { payee: payee.slice(0, 260) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), ...((v) => v && { counterpartyExact: v })(cpExact(counterpartyExact, counterparty) ?? cpExact(counterparty)), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(RESERVATION_RE.test(String(reservation ?? '')) && { reservation: String(reservation), reservationFinal: reservationFinal !== false }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(screened && typeof screened === 'object' && { screened }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId), ...(typeof journaled === 'string' && JOURNAL_ID_RE.test(journaled) && { journaled }), ...(typeof bookedAt === 'string' && Number.isFinite(Date.parse(bookedAt)) && { bookedAt }) });
+function append({ at, valueUsd, counterparty, counterpartyExact, memo, grant, session, mandate, mandateDigest, rail, payee, funding, action, rules, meta, agentId, safeTx, approvedBy, approval, sim, envDigest, screened, confirmed, journaled, reservation, reservationFinal, bookedAt, allowanceUsd, trade }) {
+  return appendEntry({ ...(mandate && { kind: 'mandate_used', mandate: String(mandate), ...(Number(allowanceUsd) > 0 && { allowanceUsd: Number(allowanceUsd) }) }), ...(mandate && typeof mandateDigest === 'string' && /^[0-9a-f]{64}$/.test(mandateDigest) && { mandateDigest }), ...(mandate && typeof rail === 'string' && rail && { rail: rail.slice(0, 16) }), ...(mandate && typeof payee === 'string' && payee && { payee: payee.slice(0, 260) }), at, day: dayOf(at), valueUsd, counterparty: cpText(counterparty), ...((v) => v && { counterpartyExact: v })(cpExact(counterpartyExact, counterparty) ?? cpExact(counterparty)), memo: memoText(memo), ...(grant && { grant: String(grant) }), ...(session && { session: String(session) }), ...(RESERVATION_RE.test(String(reservation ?? '')) && { reservation: String(reservation), reservationFinal: reservationFinal !== false }), ...(funding && { funding }), ...(action && { action }), ...(rules && { rules }), ...((t) => t && { trade: t })(tradeTag(trade)), ...(safeTx && { safeTx }), ...(approvedBy && { approvedBy }), ...(approval && { approval }), ...(sim && { sim }), ...(envDigest && { envDigest }), ...(screened && typeof screened === 'object' && { screened }), ...(confirmed?.length && { confirmed }), ...cleanMeta(meta), ...agentTag(agentId), ...(typeof journaled === 'string' && JOURNAL_ID_RE.test(journaled) && { journaled }), ...(typeof bookedAt === 'string' && Number.isFinite(Date.parse(bookedAt)) && { bookedAt }) });
 }
 /**
  * SHA-256 (hex) of the limits that guard a spend of `agentId` now (the live policy; in multi-agent mode the agent's own
@@ -3153,6 +3156,48 @@ export function breakerAlertPlan(seq) {
 // The breaker's evidence cutoff: the seq of the latest resume that verifies and lifted a breaker stop (0: none). A resume
 // of another stop (the CLI's, Telegram's, the agent's own) leaves it where it was: the evidence the owner saw when lifting
 // it was not the breaker's (red team R1 A-8). A resume lifts every stop up to the one it names (stopIn).
+/*
+ * Trading limits (trading.js, docs/TRADING_LIMITS.md, 1.14): the daily loss stop. Each signed trade's spend entry carries
+ * `trade: { lossUsd }`, the value it gave away at the simulation's prices (never cut from the entry: ENTRY_KEEP). The
+ * cache folds verified spend entries (ingest); the day's total counts only entries after the owner's last valid resume
+ * of a stop Leeway wrote itself (the breaker's cutoff, resumeCutoff), so a resume is not undone by losses the owner saw.
+ */
+function tradeTag(t) {
+  const n = Number(t?.lossUsd);
+  return t && typeof t === 'object' && Number.isFinite(n) && n >= 0 && n <= 1e12 ? { lossUsd: Number(n.toFixed(6)) } : null;
+}
+function tradeLossOf(e) {
+  if (!e || !((!e.kind || e.kind === 'mandate_used') && typeof e.valueUsd === 'number')) return null;
+  const t = tradeTag(e.trade);
+  if (!t || !(t.lossUsd > 0) || typeof e.at !== 'string' || !Number.isFinite(Date.parse(e.at))) return null;
+  return { seq: e.seq, day: dayOf(e.at), usd: t.lossUsd };
+}
+/**
+ * Today's (UTC) recorded trade losses: { usd, seqs }, counted after the owner's last valid resume of a stop Leeway wrote
+ * (the breaker's or the trading loss stop's). null when the ledger cannot be trusted (the caller then holds the trade).
+ */
+export function tradeLossToday(now = Date.now()) {
+  let c;
+  try { c = readLog(); } catch { return null; }
+  if (!c?.chainOk || ledgerDistrust(c)) return null;
+  const day = dayOf(now), cut = resumeCutoff(c);
+  let usd = 0;
+  const seqs = [];
+  for (const x of c.tradeLoss) if (x.day === day && x.seq > cut) { usd += x.usd; seqs.push(x.seq); }
+  return { usd: Number(usd.toFixed(6)), seqs };
+}
+/**
+ * The trading daily loss stop: writes a stop by `breaker` (signal trade_loss, the evidence seqs) unless a stop is in force.
+ * Only the owner resumes it, as every stop. Returns the stop written, or null.
+ */
+export function tradeLossStop({ reason = '', evidence = [] } = {}, now = Date.now()) {
+  return withLock(() => {
+    const c = sync();
+    if (!c.lines) importLegacy();
+    if (stopIn(sync(), now)) return null;
+    return stopLocked({ by: BREAKER_STOP_BY, reason: `trading daily loss stop: ${reason}`, breaker: { signal: 'trade_loss', evidence: (Array.isArray(evidence) ? evidence : []).filter(Number.isInteger).slice(-16) } }, now);
+  });
+}
 function resumeCutoff(c) {
   let k = 0, lifted = -1;
   for (const r of [...c.resumes].sort((a, b) => a.seq - b.seq)) {
@@ -4604,7 +4649,9 @@ function spendSpec({ valueUsd, counterparty = '', memo, grant, session, mandate,
   const agentId = agent ?? held?.agent ?? null;
   // a mandate claim that covered pinned allowances: their USD goes to the entry (allowanceOf), so the mandate stays charged
   const allowanceUsd = mandate && held?.mandate === String(mandate) && Number(held.allowanceUsd) > 0 ? round(Number(held.allowanceUsd)) : 0;
-  return { at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, ...(allowanceUsd > 0 && { allowanceUsd }), funding, ...tags, meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId), screened: screeningTag(), confirmed, claim: claim ?? null, ...(isReservationId(claim) && { reservationFinal: reservationFinal !== false }), pid: process.pid };
+  // trading limits (trading.js, 1.14): the trade's simulated loss, which the daily loss stop sums (tradeLossOf)
+  const trade = tradeTag(decision?.trade);
+  return { at, valueUsd: Number(valueUsd) || 0, counterparty, memo, grant, session, mandate, ...(allowanceUsd > 0 && { allowanceUsd }), funding, ...tags, ...(trade && { trade }), meta, agentId, approvedBy: approvedByTag({ approvedBy, grant, session, mandate }), approval: approvalId, sim: simTag, envDigest: envPolicyDigest(agentId), screened: screeningTag(), confirmed, claim: claim ?? null, ...(isReservationId(claim) && { reservationFinal: reservationFinal !== false }), pid: process.pid };
 }
 export function record(args) {
   const spec = spendSpec(args);
@@ -4695,7 +4742,7 @@ const JOURNAL_SET_ASIDE_MAX = 64 * 1024; // characters of an unreadable line kep
 const bigintSafe = (k, v) => (typeof v === 'bigint' ? v.toString() : v);
 let journalTimer = null, draining = false;
 // What decides what a journalled spend counts against and who it was for: never cut (as ENTRY_KEEP for ledger entries)
-const JOURNAL_KEEP = new Set(['at', 'valueUsd', 'counterparty', 'counterpartyExact', 'grant', 'session', 'mandate', 'allowanceUsd', 'approval', 'approvedBy', 'rules', 'agentId', 'claim', 'pid', 'reservationFinal']);
+const JOURNAL_KEEP = new Set(['at', 'valueUsd', 'counterparty', 'counterpartyExact', 'grant', 'session', 'mandate', 'allowanceUsd', 'approval', 'approvedBy', 'rules', 'agentId', 'claim', 'pid', 'reservationFinal', 'trade']);
 function boundJournalSpec(spec) {
   const exact = cpExact(spec.counterpartyExact, spec.counterparty) ?? cpExact(spec.counterparty);
   const s = { ...spec, counterparty: cpText(spec.counterparty), ...(exact && { counterpartyExact: exact }), memo: memoText(spec.memo), ...(spec.meta && { meta: cleanMeta(spec.meta) }) };

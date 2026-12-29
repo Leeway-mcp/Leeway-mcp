@@ -106,6 +106,7 @@
     "test:team": "node test/team-approvals.js && node test/team-1.0.js && node test/team-grants.js",
     "test:multi-agent": "node test/multi-agent.js && node test/multi-agent-09.js",
     "test:firewall": "node test/firewall.js",
+    "test:trading-limits": "node test/trading-limits.js",
     "test:redteam-075d": "node test/redteam-075d.js",
     "test:redteam-075e": "node test/redteam-075e.js",
     "test:redteam-075f": "node test/redteam-075f.js",

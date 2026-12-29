@@ -1,0 +1,75 @@
+{
+  "schema": "leeway-agent-template/v1",
+  "name": "trading",
+  "title": "Trading bot behind the Firewall: listed routers, per-token caps, a loss cap per trade and a daily loss stop",
+  "for": "A trading or DeFi bot that builds its own transactions and reaches the chain only through Leeway Firewall (leeway-mcp proxy) or send_transaction. Every trade is simulated: it may call only listed routers, each token it trades is capped per trade, a trade that gives away too much value is refused, and a day of losing trades stops everything until you resume. It limits the blast radius of a bad or hijacked bot: it does not protect against losses from market moves.",
+  "settings": {
+    "LEEWAY_PER_TX_LIMIT_USD": {
+      "value": "20",
+      "why": "Above $20 a trade is over the per-transaction limit: no grant, session or mandate covers it, it asks you."
+    },
+    "LEEWAY_DAILY_LIMIT_USD": {
+      "value": "50",
+      "why": "At most $50 of value sold a UTC day passes without asking you; the grant, session and mandate caps follow it."
+    },
+    "LEEWAY_HARD_CAP_USD": {
+      "value": "100",
+      "why": "A single transaction above $100 is refused outright, even with your approval: a wrong-magnitude order is valued in USD before signing and stops here."
+    },
+    "LEEWAY_MAX_TX_PER_HOUR": {
+      "value": "20",
+      "why": "More than 20 transactions in an hour surface to you instead of going through: a runaway loop stops early."
+    },
+    "LEEWAY_NEW_RECIPIENT": {
+      "value": "deny",
+      "why": "A first transfer or payment to anyone you never dealt with is refused, whoever asks for it. A router call that sends the bought token to a stranger is seen by the simulation's recipient tracing too."
+    },
+    "LEEWAY_TRADE_ROUTERS": {
+      "value": "base:0x6131b5fae19ea4f9d964eac0408e4408b66337b5",
+      "why": "The only contract a trade may call: the KyberSwap router on Base that Leeway's own swap uses. Replace it with the routers and pools your bot uses (chain:0xaddress). Any other contract, a multicall or smart account in front of a router, and an allowance to anyone else are refused, whoever approves."
+    },
+    "LEEWAY_TRADE_TOKEN_CAPS": {
+      "value": "base:0x4200000000000000000000000000000000000006=50,base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913=50,base:0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf=25,base:native=50",
+      "why": "A cap per token per trade, in USD, on both sides of a trade: ETH and WETH $50, USDC $50, cbBTC $25, on Base. Any other token is refused, and a listed token without a price waits for you. Replace the list with your own (chain:token=usd, chain:*=usd for a default)."
+    },
+    "LEEWAY_TRADE_MAX_LOSS_PCT": {
+      "value": "3",
+      "why": "A trade that gets back less than 97% of the value it sells (at the simulation's prices, before it is signed) is refused: a bad route, a thin or manipulated pool, or output sent elsewhere."
+    },
+    "LEEWAY_TRADE_DAILY_LOSS_USD": {
+      "value": "10",
+      "why": "Once the trades of a UTC day have given away $10 in all (summed from their simulations), the next trade that loses value is refused and Leeway stops all spending by itself. Only you resume."
+    },
+    "LEEWAY_BREAKER": {
+      "value": "on",
+      "why": "The circuit breaker: Leeway stops every spend by itself when a signal crosses its threshold, and tells you on your owner channels, the daily loss stop included."
+    },
+    "LEEWAY_BREAKER_DENIALS": {
+      "value": "8",
+      "why": "8 refused attempts trip the breaker (the default is 15): a bot that keeps calling unlisted contracts or trading unlisted tokens is broken or being steered."
+    },
+    "LEEWAY_BREAKER_DENIALS_MIN": {
+      "value": "30",
+      "why": "Counted over 30 minutes (the default is 10)."
+    },
+    "LEEWAY_RADAR_PAUSE_ON": {
+      "value": "spend_spike,denial_burst,limit_probing",
+      "why": "When the spend radar sees a spike, a burst of refusals or the bot probing its limits, every trade that would pass asks you for the pause period instead."
+    }
+  },
+  "prompts": [],
+  "companions": [
+    {
+      "kind": "policy-template",
+      "name": "trading-guard",
+      "why": "Per-asset daily budgets and slippage caps for trades through Leeway's own guarded swap (execute_swap), as a policy file."
+    }
+  ],
+  "not_covered": [
+    "Profit and loss or drawdown: the loss counted is the value each trade gives away at the moment it is checked (USD out minus USD in at the simulation's prices). Leeway tracks no positions and marks nothing to market.",
+    "Slippage tolerance: Leeway does not read minOut from router calldata. The loss cap per trade bounds what a trade loses when it is checked, not what MEV can take within the bot's own minOut.",
+    "Leverage: no perpetuals protocol is decoded; HyperCore actions always wait for you.",
+    "Trading without a human above the micro-allowance: LEEWAY_REQUIRE_APPROVAL stays on and strict contract calls hold a router that is not on LEEWAY_CONTRACT_ALLOWLIST. Both loosen, so they are set in the MCP client or proxy env, never by a template.",
+    "Trades decided at the same moment are each checked against the day's losses before either is recorded: the loss cap per trade bounds each of them."
+  ]
+}
