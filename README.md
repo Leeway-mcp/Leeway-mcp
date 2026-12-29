@@ -556,9 +556,9 @@ npx leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com     # li
 - **Multi-agent mode:** each client authenticates with its own agent token; its requests count against that agent's limits, its approvals are bound to it and its ledger entries carry its id.
 - **Honest limits:** it protects only the traffic that goes through it. An agent that holds its own key can sign and send elsewhere, unless it is isolated (a container whose only route out is the proxy) or the key lives behind the proxy (the upstream signs).
 
-Integration snippets for viem, ethers v6, Coinbase AgentKit and MetaMask, error codes, approval binding, settings and the full threat model: [docs/FIREWALL.md](docs/FIREWALL.md).
-
 Using Coinbase AgentKit or a viem/ethers bot? Put Leeway's firewall in front of it: which wallet modes send through your RPC URL (and which sign and send through a vendor API the firewall never sees), the two-URL change for AgentKit's `ViemWalletProvider`, and an offline example: [docs/GUARD_COINBASE_AGENTKIT.md](docs/GUARD_COINBASE_AGENTKIT.md).
+
+Integration snippets for viem, ethers v6, Coinbase AgentKit and MetaMask, error codes, approval binding, settings and the full threat model: [docs/FIREWALL.md](docs/FIREWALL.md).
 
 ## MCP spend firewall (preview, since 1.9.0)
 
