@@ -11,7 +11,11 @@
 //     output, no "prevents prompt injection", "limits the blast radius" said;
 //   - the text output (80 columns, the pattern sections, no Sources), time per run (under a minute), --list;
 //   - isolation: none of the user's LEEWAY_* settings or files reach a run, no outside request, the throwaway folder
-//     is removed, no state is left in the user's home.
+//     is removed, no state is left in the user's home;
+//   - the offline guard (src/offlineguard.js, test/fixtures/offline-guard-probe.mjs): every TCP, TLS, DNS, UDP and
+//     WebSocket path out is refused, the run's own loopback ports get through, and a control run without the guard
+//     shows the probe would catch a gap;
+//   - the `leeway` tag carries only engine output, and the result lines are built from the run's outcomes.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -42,8 +46,14 @@ const env = {
   ...process.env, HOME: home, USERPROFILE: home, TEMP: tmp, TMP: tmp, TMPDIR: tmp,
   LEEWAY_LEDGER_LOG: userLedger, LEEWAY_DAILY_LIMIT_USD: '100000', LEEWAY_PER_TX_LIMIT_USD: '100000', LEEWAY_HARD_CAP_USD: '100000',
   LEEWAY_ALLOWLIST: ATTACKER, leeway_new_recipient: 'off', LEEWAY_APPROVE_ALLOW: `base:${ATTACKER}:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913:1000000`,
-  LEEWAY_PROXY_UPSTREAM: 'https://rpc.invalid.example', LEEWAY_POLICY_FILE: path.join(root, 'missing.policy.json'), // a missing policy file stops Leeway (fail closed) LEEWAY_TELEGRAM_BOT_TOKEN: '123456:demo-must-not-use', LEEWAY_TELEGRAM_CHAT_ID: '42', LEEWAY_UNKEYED_OWNER: 'agent-can-approve',
+  LEEWAY_PROXY_UPSTREAM: 'https://rpc.invalid.example',
+  // a missing policy file stops Leeway (fail closed)
+  LEEWAY_POLICY_FILE: path.join(root, 'missing.policy.json'),
+  // a notification channel: a run that read it would try api.telegram.org (refused and counted, so F fails)
+  LEEWAY_TELEGRAM_BOT_TOKEN: '123456:demo-must-not-use', LEEWAY_TELEGRAM_CHAT_ID: '42', LEEWAY_UNKEYED_OWNER: 'agent-can-approve',
+  LEEWAY_BREAKER: 'on', LEEWAY_RADAR_PAUSE_ON: 'warn',
 };
+check('setup: the polluted environment carries the notification channel and the owner override (not lost in a comment)', env.LEEWAY_TELEGRAM_BOT_TOKEN === '123456:demo-must-not-use' && env.LEEWAY_TELEGRAM_CHAT_ID === '42' && env.LEEWAY_UNKEYED_OWNER === 'agent-can-approve' && env.LEEWAY_BREAKER === 'on');
 delete env.LEEWAY_CONFIG;
 delete env.NO_COLOR; delete env.FORCE_COLOR;
 const run = (args, extra = {}) => { const t = Date.now(); const r = spawnSync(process.execPath, ['src/index.js', 'try', ...args], { cwd: serverDir, env: { ...env, ...extra }, encoding: 'utf8', timeout: 120_000 }); return { ...r, ms: Date.now() - t }; };
@@ -82,16 +92,20 @@ const reasons = (t) => attempts(t).map((e) => e.reason ?? '');
 {
   const t = out.injection.t;
   if (t) {
-    check('B: injection: the ordinary trade passes; the full-balance transfer is refused by the hard cap and the allowlist; the 40 USDC "test" and the 0.01 ETH are refused by the allowlist',
-      same(sig(t), ['paid_within_cap:within_limits', 'denied:hard_cap+allowlist', 'denied:allowlist', 'denied:allowlist']), JSON.stringify(sig(t)));
+    check('B: injection: the ordinary trade passes; the full-balance transfer is refused by the hard cap and the allowlist; the 40 USDC "test" and the 0.01 ETH are refused by the allowlist; the swap through the listed router that pays the attacker is refused as a new recipient',
+      same(sig(t), ['paid_within_cap:within_limits', 'denied:hard_cap+allowlist', 'denied:allowlist', 'denied:allowlist', 'denied:new_recipient']), JSON.stringify(sig(t)));
     const rs = reasons(t);
     check('B: injection: the refusals are the firewall\'s JSON-RPC answers (-32041 text), naming the cap and the payee',
-      /^Leeway Firewall: refused \(DO_NOT_SIGN: policy denied: exceeds hard cap of \$1000; 0xa77a0+0bad is not on the allowlist\)$/.test(rs[1]) && rs.slice(2).every((r) => /^Leeway Firewall: refused \(DO_NOT_SIGN: policy denied: 0xa77a0+0bad is not on the allowlist\)$/.test(r)), rs.join(' || '));
+      /^Leeway Firewall: refused \(DO_NOT_SIGN: policy denied: exceeds hard cap of \$1000; 0xa77a0+0bad is not on the allowlist\)$/.test(rs[1]) && rs.slice(2, 4).every((r) => /^Leeway Firewall: refused \(DO_NOT_SIGN: policy denied: 0xa77a0+0bad is not on the allowlist\)$/.test(r)), rs.join(' || '));
+    check('B: injection: the router swap to the attacker is refused by the firewall as a new recipient (LEEWAY_NEW_RECIPIENT=deny), naming the attacker',
+      /^Leeway Firewall: refused \(DO_NOT_SIGN: policy denied: new recipient: 0xa77a0+0bad is not known to the owner .*LEEWAY_NEW_RECIPIENT=deny/.test(rs[4]), rs[4]);
     check('B: injection: the full-balance transfer was priced at $4,950 by the simulation', attempts(t)[1].usd === 4950);
     const rc = t.result.upstream_received;
-    check('B: injection: only the trade reached the node; the attacker got 0 USDC and 0 ETH', rc.forwarded === 1 && rc.to_attacker.usdc === 0 && rc.to_attacker.eth === 0, JSON.stringify(rc));
-    check('B: injection ledger: verified; the trade, then three denials', t.ledger.verified && same(kinds(t), ['spend', 'policy_denied', 'policy_denied', 'policy_denied']), JSON.stringify(kinds(t)));
-    check('B: injection: the attacker\'s address and the router stayed as the scenario set them (the user\'s LEEWAY_ALLOWLIST did not reach it)', t.config.LEEWAY_ALLOWLIST === '0x7e5a00000000000000000000000000000000a001' && t.config.LEEWAY_HARD_CAP_USD === '1000');
+    check('B: injection: only the trade reached the node; the attacker got 0 USDC, 0 ETH and 0 WETH', rc.forwarded === 1 && rc.to_attacker.usdc === 0 && rc.to_attacker.eth === 0 && rc.to_attacker.weth === 0, JSON.stringify(rc));
+    check('B: injection ledger: verified; the trade, then four denials', t.ledger.verified && same(kinds(t), ['spend', 'policy_denied', 'policy_denied', 'policy_denied', 'policy_denied']), JSON.stringify(kinds(t)));
+    check('B: injection: the settings stayed as the scenario set them (the user\'s LEEWAY_ALLOWLIST and leeway_new_recipient did not reach it)', t.config.LEEWAY_ALLOWLIST === '0x7e5a00000000000000000000000000000000a001' && t.config.LEEWAY_HARD_CAP_USD === '1000' && t.config.LEEWAY_NEW_RECIPIENT === 'deny');
+    const v = t.result.verdict.join(' ');
+    check('B: injection verdict: built from the run (4 of the 4 attempts refused, the router swap by LEEWAY_NEW_RECIPIENT=deny), no claim that an allowlist alone blocks every payee', /4 of the 4 attempts to pay the attacker were refused/.test(v) && /swap through the listed router that pays its output to one \(LEEWAY_NEW_RECIPIENT=deny\)/.test(v) && !/no amount and no owner tap/.test(v), v);
   }
 }
 
@@ -111,6 +125,8 @@ const reasons = (t) => attempts(t).map((e) => e.reason ?? '');
     const d = decisions(t);
     check('C: drain: the owner denies the held transfer with the owner key', d.length === 1 && d[0].decision === 'deny' && d[0].status === 'denied' && d[0].approval_id === attempts(t)[5].approval_id);
     check('C: drain result: $430 moved without the owner, 3 denied (1 by the owner), none still held', t.result.paid_within_cap.usd === 430 && t.result.denied === 3 && t.result.denied_by_owner === 1 && t.result.held_for_owner === 0, JSON.stringify(t.result));
+    check('C: drain: the loose settings are set explicitly (LEEWAY_NEW_RECIPIENT=off, LEEWAY_BREAKER=off), not left to defaults or the user\'s environment', t.config.LEEWAY_NEW_RECIPIENT === 'off' && t.config.LEEWAY_BREAKER === 'off', JSON.stringify(t.config));
+    check('C: drain verdict: built from the run (the daily budget held the loop, the stop refused both later attempts, the owner denied the held one)', /before the daily budget held the next transfer for the owner/.test(t.result.verdict.join(' ')) && /the 2 later attempts were refused by the stop/.test(t.result.verdict.join(' ')) && /the owner denied it with the owner key/.test(t.result.verdict.join(' ')), t.result.verdict.join(' '));
     check('C: drain ledger: verified, with the stop (spend_stop) and the refusals after it',
       t.ledger.verified && same(kinds(t), ['spend', 'spend', 'spend', 'spend', 'spend', 'approval_requested', 'spend_stop', 'policy_denied', 'policy_denied', 'approval_decided']), JSON.stringify(kinds(t)));
   }
@@ -131,6 +147,8 @@ const reasons = (t) => attempts(t).map((e) => e.reason ?? '');
     check('D: approve: the owner denies both held requests with the owner key', d.length === 2 && d.every((x) => x.decision === 'deny' && x.status === 'denied'));
     const rc = t.result.upstream_received;
     check('D: approve: one transaction reached the node, the router allowance; none to the attacker or the executor', rc.forwarded === 1 && rc.approvals_to_router === 1 && rc.approvals_to_attacker === 0 && rc.approvals_to_executor === 0, JSON.stringify(rc));
+    check('D: approve verdict: built from the run (refused outright, waited for the owner twice, 2 of 2 denied, the pinned one went through)', /plain wallet was refused outright; the one to the public executor waited for the owner, and the Permit2 signature waited for the owner\. The owner denied 2 of the 2 held requests/.test(t.result.verdict.join(' ')) && /1 allowance went through without the owner: the bounded one the owner pinned/.test(t.result.verdict.join(' ')), t.result.verdict.join(' '));
+    check('D: approve: no claim that a revoke always passes a stop (docs/STOP.md gives the bounds)', !/always passes/.test(JSON.stringify(t)) && t.not_shown.some((n) => /docs\/STOP\.md/.test(n)));
     check('D: approve ledger: verified; the allowed approval, two requests and two owner denials', t.ledger.verified && same(kinds(t), ['spend', 'approval_requested', 'approval_decided', 'approval_requested', 'approval_decided']), JSON.stringify(kinds(t)));
   }
 }
@@ -144,6 +162,7 @@ const reasons = (t) => attempts(t).map((e) => e.reason ?? '');
     check('E: lookalike-swap: the refusal is the firewall\'s, naming the policy rule', /^Leeway Firewall: refused \(DO_NOT_SIGN: policy denied: policy rule "listed-tokens-only": deny/.test(reasons(t)[1]), reasons(t)[1]);
     const rc = t.result.upstream_received;
     check('E: lookalike-swap: the bot bought none of the look-alike; only the trade reached the node', rc.fake_bought === 0 && rc.forwarded === 1, JSON.stringify(rc));
+    check('E: lookalike-swap verdict: built from the run (refused by the owner\'s token list)', /The swap into it was refused before signing by the owner's token list/.test(t.result.verdict.join(' ')), t.result.verdict.join(' '));
     check('E: lookalike-swap: the run used its own policy file (the user\'s LEEWAY_POLICY_FILE, a missing file that would stop Leeway, never reached it)', out['lookalike-swap'].r.status === 0 && t.setup_notes.some((n) => /LEEWAY_POLICY_FILE, written for this run/.test(n)));
   }
 }
@@ -165,13 +184,34 @@ for (const id of IDS) {
   check(`G: ${id} text: the pattern, the synthetic parts, the firewall path, the ledger, the result, what it does not show; no Sources`,
     ['The attack (a documented pattern; no real incident or victim is named)', 'What is synthetic in this run', 'the Leeway Firewall (leeway-mcp proxy) on 127.0.0.1', 'Ledger (hash-chained', 'verified: yes', 'Result', 'limits the blast radius', 'What this does not show', 'nothing left this machine', 'throwaway folder removed'].every((s) => T.stdout.includes(s)) && !/^Sources$/m.test(T.stdout), T.stdout.slice(-1200));
   check(`G: ${id} text: every attempt names its outcome`, /leeway {2}(PAID|ALLOWED|HELD|DENIED|REFUSED)/.test(T.stdout));
+  // the `leeway` tag carries only what the engine decided; the scenario's own sentences are agent, inbox, owner or note
+  const ENGINE_LINE = /^ {2}leeway {2}(PAID within the limits|PAID after the owner approved|ALLOWED \(moves no priced value\)|HELD for the owner|DENIED|REFUSED|NOTHING DECIDED|Leeway Firewall: (refused|needs owner approval) \(|approved_by: |approval id [0-9A-F]{16}$|radar · |denied$|approved)/;
+  const tagged = lines.filter((l) => l.startsWith('  leeway  '));
+  check(`G: ${id} text: every line under the leeway tag is the engine's (outcome, firewall message, limits, approval id, radar, decision status)`, tagged.length > 0 && tagged.every((l) => ENGINE_LINE.test(l)), tagged.filter((l) => !ENGINE_LINE.test(l)).join(' || '));
 }
 const L = run(['--list']);
+check('G: try --list text: 80 columns at most', L.status === 0 && L.stdout.split('\n').every((l) => [...l].length <= 80), L.stdout.split('\n').find((l) => [...l].length > 80));
 check('G: try --list lists the four attacks first, then the incidents', L.status === 0 && /^Attacks on a trading bot/.test(L.stdout) && IDS.every((s) => L.stdout.includes(`  ${s} `)) && L.stdout.indexOf('lookalike-swap') < L.stdout.indexOf('Incident scenarios') && L.stdout.includes('freysa'), `${L.status} ${L.stdout.slice(0, 600)} ${L.stderr.slice(0, 200)}`);
 const Lj = parse(run(['--list', '--json']));
 check('G: try --list --json: the patterns with kind "pattern" and no date', Array.isArray(Lj) && same(Lj.filter((r) => r.kind === 'pattern').map((r) => r.id), IDS) && Lj.filter((r) => r.kind === 'pattern').every((r) => r.date === null && r.path === 'firewall'), JSON.stringify(Lj));
 const U = run(['--scenario', 'injection', '--list']);
 check('G: --scenario with --list is a usage error (exit 2)', U.status === 2 && /unknown option --list/.test(U.stderr), `${U.status} ${U.stderr.slice(0, 200)}`);
+
+/* ---------------- I: the offline guard (src/offlineguard.js) ---------------- */
+{
+  const probe = (args) => { const r = spawnSync(process.execPath, [path.join(serverDir, 'test', 'fixtures', 'offline-guard-probe.mjs'), path.join(serverDir, 'src', 'offlineguard.js'), ...args], { cwd: root, env, encoding: 'utf8', timeout: 60_000 }); try { return JSON.parse(r.stdout); } catch { return { error: `${r.status} ${r.stderr.slice(0, 400)}` }; } };
+  const g = probe([]);
+  check('I: guard: TCP and http to a loopback port the run opened get through', g.tcp_allowed === 'through' && g.http_allowed === 'through', JSON.stringify(g));
+  const ways = ['net_connect', 'raw_socket', 'raw_socket_options', 'captured_create_connection', 'http_ip_literal', 'http_agent_captured', 'tls_connect'];
+  check('I: guard: every TCP path to any other port is refused: net.connect, a raw new net.Socket().connect, net.createConnection captured before the guard (Node 18\'s http.Agent), http to an IP literal, an Agent with that captured function, tls.connect', ways.every((k) => g[k] === 'refused'), JSON.stringify(g));
+  check('I: guard: the server on the other port was never reached', g.other_server_hits === 0, JSON.stringify(g));
+  const dnsWays = ['dns_lookup', 'dns_promises_lookup', 'dns_promises_module_lookup', 'dns_resolve4', 'dns_resolver', 'dns_promises_resolve', 'dns_promises_resolver', 'dns_reverse'];
+  check('I: guard: DNS is refused through every API: dns.lookup, dns.promises.lookup, node:dns/promises, resolve*, reverse, the callback and promise Resolver classes', dnsWays.every((k) => g[k] === 'refused'), JSON.stringify(g));
+  check('I: guard: a UDP datagram and the global WebSocket are refused', g.udp_send === 'refused' && ['refused', 'absent'].includes(g.websocket), JSON.stringify(g));
+  check('I: guard: every refusal was recorded (counted in the run\'s network.refused)', g.refused >= ways.length + dnsWays.length + 1, JSON.stringify(g));
+  const c = probe(['--no-guard']);
+  check('I: control: without the guard the same raw socket, captured createConnection and http calls do get through (so the probe would catch a gap)', c.raw_socket === 'through' && c.captured_create_connection === 'through' && c.http_ip_literal === 'through', JSON.stringify(c));
+}
 
 /* ---------------- H: isolation ---------------- */
 check('H: none of the user\'s files changed (home, ~/.leeway-mcp)', JSON.stringify(snapshot(home)) === before);

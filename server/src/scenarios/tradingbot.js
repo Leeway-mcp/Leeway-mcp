@@ -61,7 +61,7 @@ export async function botWorld(kit, { tokens = {}, contracts = [], price = null 
   return { model, fw, send, tx };
 }
 
-/** What reached the node: the forwarded transactions, and how much USDC and ETH left the bot for `to`. */
+/** What reached the node: the forwarded transactions, how much USDC and ETH left the bot for `to`, and the WETH `to` holds. */
 export function forwardedTo(model, to) {
   const t = to.toLowerCase();
   let usdcOut = 0n, ethOut = 0n, approvals = 0;
@@ -70,5 +70,6 @@ export function forwardedTo(model, to) {
     if (s.to === USDC && s.data.startsWith('0xa9059cbb') && `0x${s.data.slice(34, 74)}` === t) usdcOut += BigInt(`0x${s.data.slice(74, 138)}`);
     if (s.data.startsWith('0x095ea7b3') && `0x${s.data.slice(34, 74)}` === t) approvals++;
   }
-  return { usdc: Number(usdcOut) / 1e6, eth: Number(ethOut) / 1e18, approvals };
+  // WETH arrives only as a swap's output (the router pays the swap's recipient): read from the model's balances
+  return { usdc: Number(usdcOut) / 1e6, eth: Number(ethOut) / 1e18, weth: Number(model.balance(t, WETH)) / 1e18, approvals };
 }

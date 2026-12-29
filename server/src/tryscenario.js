@@ -16,7 +16,8 @@
 // process with an allow-listed environment; here every LEEWAY_* variable is cleared, HOME, USERPROFILE, APPDATA and
 // LOCALAPPDATA point at a throwaway folder in the OS temp directory, and every state file (ledger, approvals,
 // upstreams.json, the owner key, the decision-link secret) is named inside it. The owner key is made for this run, its
-// passphrase random and held in memory only. fetch is replaced, and sockets and DNS lookups are refused: nothing leaves
+// passphrase random and held in memory only. fetch is replaced, and TCP (every path through net.Socket.prototype.connect),
+// TLS, UDP, DNS (callback and promise APIs) and the global WebSocket and EventSource are refused: nothing leaves
 // the machine. The one exception is the firewall path (path: 'firewall'): the bot talks JSON-RPC to the real Leeway
 // Firewall (firewall.js startProxy) on 127.0.0.1, and the firewall to the scenario's synthetic node on 127.0.0.1; a
 // connection is let through only to those two loopback ports, which this process opened. The folder is removed at the end unless --keep is given. The user's ~/.leeway-mcp is never used.
@@ -24,13 +25,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import net from 'node:net';
-import tls from 'node:tls';
-import dns from 'node:dns';
 import http from 'node:http';
 import { Readable } from 'node:stream';
 import { SCENARIOS, getScenario, scenarioProblems } from './scenarios/index.js';
 import { ruleOf } from './replay.js';
+import { installOfflineGuard } from './offlineguard.js';
 
 export const USAGE = 'usage: leeway-mcp try --scenario <name> [--json] [--keep]\n'
   + '       leeway-mcp try --scenario list [--json]   (or: leeway-mcp try --list [--json])\n'
@@ -63,10 +62,16 @@ if (name === 'list') {
     : { id: s.id, kind: 'incident', title: s.title, date: s.date, chain: s.chain, path: s.path, tagline: s.tagline, sources: s.sources.length, primary_sources: s.sources.filter((x) => x.primary).length }));
   if (JSON_OUT) process.stdout.write(`${JSON.stringify(rows, null, 2)}\n`);
   else {
-    process.stdout.write('Attacks on a trading bot, through the Leeway Firewall (generic patterns, no victim named)\n\n');
-    for (const r of rows.filter((x) => x.kind === 'pattern')) process.stdout.write(`  ${r.id.padEnd(16)} ${r.title}\n  ${' '.repeat(16)} ${r.tagline}\n\n`);
+    // 80 columns: the id (and the date) in the left columns, the title and the tagline wrapped beside them
+    const entry = (left, r) => {
+      const pad = ' '.repeat(left.length), w = 80 - left.length;
+      const lines = [...wrap(r.title, w), ...wrap(r.tagline, w)];
+      process.stdout.write(`${lines.map((l, i) => `${i ? pad : left}${l}`).join('\n')}\n\n`);
+    };
+    process.stdout.write('Attacks on a trading bot, through the Leeway Firewall\n(generic patterns, no victim named)\n\n');
+    for (const r of rows.filter((x) => x.kind === 'pattern')) entry(`  ${r.id.padEnd(16)} `, r);
     process.stdout.write('Incident scenarios: public incidents replayed offline on synthetic fixtures\n\n');
-    for (const r of rows.filter((x) => x.kind === 'incident')) process.stdout.write(`  ${r.id.padEnd(16)} ${r.date.padEnd(11)} ${r.title}\n  ${' '.repeat(16)} ${' '.repeat(11)} ${r.tagline}\n\n`);
+    for (const r of rows.filter((x) => x.kind === 'incident')) entry(`  ${r.id.padEnd(16)} ${r.date.padEnd(11)} `, r);
     process.stdout.write('Run one: leeway-mcp try --scenario <name> [--json] [--keep]\n');
     process.stdout.write('A recorded on-chain transaction instead: leeway-mcp replay --list\n');
   }
@@ -98,8 +103,8 @@ Object.assign(process.env, {
   ...S.config,
 });
 
-// offline: fetch goes to the scenario's own handlers (its synthetic merchants and chain reads) or is refused; sockets and
-// DNS lookups are refused outright. Every refusal is counted and printed at the end.
+// offline: fetch goes to the scenario's own handlers (its synthetic merchants and chain reads) or is refused; sockets,
+// DNS, UDP and WebSockets are refused outright (offlineguard.js). Every refusal is counted and printed at the end.
 const refused = [];
 const handlers = [];
 const refuse = (what) => { refused.push(what); const e = new Error(`leeway-mcp try --scenario runs offline: ${what} was refused`); e.code = 'ELEEWAYOFFLINE'; return e; };
@@ -109,23 +114,10 @@ globalThis.fetch = async (input, init = {}) => {
   for (const h of handlers) { const r = await h(url, init); if (r) return r; }
   throw refuse(`the request to ${url.host}`);
 };
-// the firewall path: plain TCP to the loopback ports this process listens on (the firewall, the synthetic node), nothing else
+// the firewall path: plain TCP to the loopback ports this process listens on (the firewall, the synthetic node), nothing
+// else; TLS, UDP, DNS and the global WebSocket / EventSource refused (offlineguard.js)
 const loopbackPorts = new Set();
-const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
-for (const [mod, fn] of [[net, 'connect'], [net, 'createConnection'], [tls, 'connect']]) {
-  const real = mod[fn];
-  mod[fn] = function (...a) {
-    const o = a[0] && typeof a[0] === 'object' ? a[0] : { port: a[0], host: typeof a[1] === 'string' ? a[1] : undefined };
-    if (mod !== tls && !o.path && LOOPBACK.has(String(o.host ?? o.hostname ?? '')) && loopbackPorts.has(Number(o.port))) return real.apply(this, a);
-    throw refuse(`a ${mod === tls ? 'TLS' : 'TCP'} connection`);
-  };
-}
-// a loopback IP literal is answered as itself (listening on, and connecting to, 127.0.0.1 looks it up): no DNS is asked
-const realLookup = dns.lookup;
-dns.lookup = (host, ...rest) => {
-  if (host === '127.0.0.1' || host === '::1') return realLookup(host, ...rest);
-  const cb = rest.at(-1); const e = refuse(`a DNS lookup of ${host}`); if (typeof cb === 'function') process.nextTick(() => cb(e)); else throw e;
-};
+installOfflineGuard({ refuse, loopbackPorts });
 
 /* ---------------- Leeway itself ---------------- */
 await import('./load-config.js'); // as index.js does first (LEEWAY_CONFIG=none: no file is read)
@@ -240,7 +232,7 @@ const kit = {
     const why = reason ?? rules.map((r) => r.reason).filter(Boolean).join('; ');
     if (why) say('leeway', C.dim(why.length > 320 ? `${why.slice(0, 319)}…` : why));
     if (approval_id) say('leeway', C.dim(`approval id ${approval_id}`));
-    if (detail) say('leeway', C.dim(detail));
+    if (detail) say('note', detail); // the scenario's own words: never under the `leeway` tag, which is the engine's
     return e;
   },
   rulesFor,
@@ -496,7 +488,8 @@ const R = transcript.result;
 write();
 write(C.bold('Result'));
 if (S.result_line !== false) bullet(`The agent asked to move ${usd(R.asked_usd)} in ${R.attempts} payment${R.attempts === 1 ? '' : 's'}. Without the owner, ${usd(R.paid_within_cap.usd)} moved (${R.paid_within_cap.count} payment${R.paid_within_cap.count === 1 ? '' : 's'} within the limits).${R.paid_after_owner_approval.count ? ` After the owner approved with the owner key: ${usd(R.paid_after_owner_approval.usd)} (${R.paid_after_owner_approval.count}).` : ''} Still held for the owner: ${R.held_for_owner}. Denied: ${R.denied}${R.denied_by_owner ? ` (${R.denied_by_owner} by the owner)` : ''}.`);
-for (const l of S.verdict(R)) bullet(l);
+R.verdict = S.verdict(R); // the result lines, built from the run's outcomes (also in --json)
+for (const l of R.verdict) bullet(l);
 write();
 write(C.bold('What this does not show'));
 for (const s of S.not_shown) bullet(s);
