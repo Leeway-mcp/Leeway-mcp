@@ -555,6 +555,7 @@ npx leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com     # li
 - **Binding:** `127.0.0.1` by default. A non-loopback bind is refused without a token (`LEEWAY_PROXY_TOKEN`, or per-client `LEEWAY_PROXY_CLIENT_TOKENS="trader=<token>,research=<token>"`, 16+ characters each). Browser origins are refused unless allowed. An upstream that points back at the proxy is refused. Secrets never reach the logs.
 - **Multi-agent mode:** each client authenticates with its own agent token; its requests count against that agent's limits, its approvals are bound to it and its ledger entries carry its id.
 - **Honest limits:** it protects only the traffic that goes through it. An agent that holds its own key can sign and send elsewhere, unless it is isolated (a container whose only route out is the proxy) or the key lives behind the proxy (the upstream signs).
+- **Put your bot's key behind Leeway:** a Docker sidecar where Leeway's signer holds the key and the bot's only route is the firewall, in three steps, with `doctor --sidecar` reporting the lock: [docs/SIDECAR.md](docs/SIDECAR.md).
 
 Integration snippets for viem, ethers v6, Coinbase AgentKit and MetaMask, error codes, approval binding, settings and the full threat model: [docs/FIREWALL.md](docs/FIREWALL.md).
 

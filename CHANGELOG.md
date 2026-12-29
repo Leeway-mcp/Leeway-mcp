@@ -2,6 +2,38 @@
 
 ## Server
 
+### Unreleased (1.14.0)
+
+Not on npm yet. Built on the 1.12 integration line.
+
+#### Put your bot's key behind Leeway: the sidecar ([docs/SIDECAR.md](docs/SIDECAR.md))
+
+**Added**
+- **`leeway-mcp signer-rpc`**, the key holder behind Leeway Firewall. It is a JSON-RPC endpoint that holds the agent wallet key (`init-wallet`, `LEEWAY_AGENT_KEY_FILE`) and signs what the firewall forwards to it as its upstream.
+  - It fills the nonce, gas and fees from the real RPC (`LEEWAY_SIGNER_RPC_UPSTREAM`) and broadcasts. Fee fields the client set, which the firewall valued, are used as given.
+  - It signs one transaction at a time, only for its own address, only on the chain the upstream serves, and only when that chain is in `LEEWAY_EXECUTION_CHAINS`.
+  - It refuses contract creations, EIP-7702 delegations (an `authorizationList`, type `0x4`, a `personal_sign` of an authorization pre-image), `eth_sign`, batches and every method that is not a known read.
+  - Every request needs `LEEWAY_SIGNER_RPC_TOKEN` (16+ characters; Bearer, or in the URL path as the firewall's upstream URL carries it). The token is refused when it equals a firewall client, agent or owner token. JSON is parsed strictly, and browser origins are refused. `--health` checks its `/health`. The new settings (`LEEWAY_SIGNER_RPC_UPSTREAM`, `_TOKEN`, `_HOST`, `_PORT`, `_CHAIN`) are environment only.
+- **`deploy/sidecar`**, a compose recipe in which the bot never holds the key.
+  - **signer:** the key, in a volume nothing else mounts. It sits on an internal `signer-net` and on egress.
+  - **firewall:** `proxy` with the limits, Telegram approvals, the stop and the ledger, and no key. It sits on `bot-net`, `signer-net` and egress.
+  - **bot:** on the internal `bot-net` only, where the firewall is the only other container.
+  - The signer and the firewall run hardened (read-only root, every capability dropped, uid 65532) with healthchecks.
+  - `init.sh` writes the three env files with fresh tokens. The `leeway` CLI service runs `stop` with one command, and the `owner` service holds the owner key.
+  - No image is published: the recipe builds `leeway-mcp:local` from `server/Dockerfile`.
+- **`leeway-mcp doctor --sidecar [--project <name>]`** runs on the Docker host and reads the running sidecar (`docker inspect`, `docker network inspect`; containers labelled `io.leeway.sidecar.role`). It reports the lock:
+  - **key:** the key volume is mounted by the signer only, and a key in a bot's environment is named, never shown;
+  - **network:** every network a bot is on is internal, with the firewall the only other container;
+  - **isolation:** the firewall and the signer are hardened, and no bot has the Docker socket;
+  - **firewall:** it is healthy and forwards to the signer.
+
+  The verdict is `LOCKED` (exit 0) or `NOT LOCKED` with the reasons (exit 1).
+- **`examples/trading-bot-sidecar`**, a viem bot with no key. It runs a capped trade, an over-limit trade that waits for the owner's tap and is resent, then small trades until the owner stops Leeway. `demo-offline.mjs` runs the whole story with no Docker, no network and no funds: a mock chain, real `signer-rpc` and `proxy` processes and the repository's chain stub.
+
+**Not covered:** the Docker path itself (build, healthchecks and internal networks on a real daemon, `doctor --sidecar` against live containers) and a live Base Sepolia run with Telegram have not been run yet (docs/SIDECAR.md, "Status").
+
+Tests: `test/sidecar.js` (the lock and each way to break it on recorded inspect shapes, and the CLI; `signer-rpc`'s signing, refusals, token and health against the mock chain; the compose recipe and env examples against the guide; the offline end-to-end demo).
+
 ### Unreleased (1.12.0)
 
 Not on npm yet. Built on the 1.11.0 candidate.

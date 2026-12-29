@@ -6,6 +6,8 @@
 #     --tmpfs /tmp:rw,noexec,nosuid,size=16m -v leeway-data:/data leeway-mcp           # MCP over stdio
 #   docker run ... --env-file leeway.env -p 127.0.0.1:3333:3333 leeway-mcp http      # Streamable HTTP (+ /decide, dashboard)
 #   docker run ... --env-file leeway.env -p 127.0.0.1:8545:8545 leeway-mcp proxy     # Leeway Firewall (JSON-RPC proxy)
+#   docker run ... --env-file signer.env leeway-mcp signer-rpc                         # the key holder behind the firewall
+#   The sidecar (bot -> firewall -> signer, the key out of the bot's reach): deploy/sidecar, docs/SIDECAR.md
 #
 # Runtime: Node.js 24 on Alpine, pinned by digest (multi-arch index: linux/amd64, linux/arm64), with npm, npx, yarn
 # and corepack removed (nothing is installed at run time). Runs as the non-root user 65532:65532, works with a
@@ -73,8 +75,9 @@ ENV NODE_ENV=production \
     PORT=3333
 VOLUME ["/data"]
 USER 65532:65532
-# 3333: MCP over HTTP, the owner dashboard and /decide · 8545: Leeway Firewall (`proxy`, LEEWAY_PROXY_PORT)
-EXPOSE 3333 8545
+# 3333: MCP over HTTP, the owner dashboard and /decide · 8545: Leeway Firewall (`proxy`, LEEWAY_PROXY_PORT) ·
+# 8546: the sidecar's key holder (`signer-rpc`, LEEWAY_SIGNER_RPC_PORT; publish it on no host port)
+EXPOSE 3333 8545 8546
 
 # Offline doctor (configuration, owner key, ledger chain, approvals store, isolation signals) and, in HTTP mode, this
 # server's own GET /health. Prints only problems. Firewall containers pass --probe http://127.0.0.1:8545/health.
