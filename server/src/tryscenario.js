@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// `leeway-mcp try --scenario <name>` (docs/SCENARIOS.md): replays a public, cited AI-agent money incident offline, on
-// synthetic fixtures, through Leeway's real code. A scripted agent makes the attempt the sources describe (and, marked as
+// `leeway-mcp try --scenario <name>` (docs/SCENARIOS.md, docs/TRY_SCENARIOS.md): replays a public, cited AI-agent money
+// incident, or a generic attack on a trading bot (kind: 'pattern', no victim named), offline, on synthetic fixtures,
+// through Leeway's real code. A scripted agent makes the attempt the sources describe (and, marked as
 // such, what an attacker would try next); the run shows each attempted action, the Leeway rule that decided, the outcome
 // (paid within the limits, held for the owner, denied) and the hash-chained ledger rows the run wrote.
 //
 //   leeway-mcp try --scenario <name> [--json] [--keep]
-//   leeway-mcp try --scenario list [--json]
+//   leeway-mcp try --scenario list [--json]      (also: leeway-mcp try --list)
 //
 // It is not `leeway-mcp replay <incident>` (replay.js), which re-runs one recorded on-chain transaction through the
 // simulation and policy under stated configurations. A scenario is a story with several steps, the owner's channel and
@@ -16,7 +17,9 @@
 // LOCALAPPDATA point at a throwaway folder in the OS temp directory, and every state file (ledger, approvals,
 // upstreams.json, the owner key, the decision-link secret) is named inside it. The owner key is made for this run, its
 // passphrase random and held in memory only. fetch is replaced, and sockets and DNS lookups are refused: nothing leaves
-// the machine. The folder is removed at the end unless --keep is given. The user's ~/.leeway-mcp is never used.
+// the machine. The one exception is the firewall path (path: 'firewall'): the bot talks JSON-RPC to the real Leeway
+// Firewall (firewall.js startProxy) on 127.0.0.1, and the firewall to the scenario's synthetic node on 127.0.0.1; a
+// connection is let through only to those two loopback ports, which this process opened. The folder is removed at the end unless --keep is given. The user's ~/.leeway-mcp is never used.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,20 +27,24 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';
 import dns from 'node:dns';
+import http from 'node:http';
 import { Readable } from 'node:stream';
 import { SCENARIOS, getScenario, scenarioProblems } from './scenarios/index.js';
 import { ruleOf } from './replay.js';
 
 export const USAGE = 'usage: leeway-mcp try --scenario <name> [--json] [--keep]\n'
-  + '       leeway-mcp try --scenario list [--json]\n'
-  + '  Replays a public AI-agent money incident offline, on synthetic fixtures, through Leeway\'s real code: the agent\'s\n'
-  + '  attempts, the rule that decided each one, the outcome and the ledger rows. Nothing is signed on a chain or sent.\n'
-  + `  scenarios: ${SCENARIOS.map((s) => s.id).join(', ')}\n`
+  + '       leeway-mcp try --scenario list [--json]   (or: leeway-mcp try --list [--json])\n'
+  + '  Replays a public AI-agent money incident, or a generic attack on a trading bot, offline, on synthetic fixtures,\n'
+  + '  through Leeway\'s real code: the agent\'s attempts, the rule that decided each one, the outcome and the ledger rows.\n'
+  + '  Nothing is signed on a chain or sent.\n'
+  + `  trading-bot attacks: ${SCENARIOS.filter((s) => s.kind === 'pattern').map((s) => s.id).join(', ')}\n`
+  + `  incidents: ${SCENARIOS.filter((s) => s.kind !== 'pattern').map((s) => s.id).join(', ')}\n`
   + '  --json   print the transcript as JSON\n'
   + '  --keep   keep the throwaway state folder (ledger, approvals, transcript.json) and print its path\n'
   + '  docs/SCENARIOS.md';
 
-const argv = process.argv.slice(2).filter((a, i) => !(i === 0 && a === 'try'));
+// `try --list` is `try --scenario list`
+const argv = process.argv.slice(2).filter((a, i) => !(i === 0 && a === 'try')).flatMap((a, i, all) => (a === '--list' && !all.includes('--scenario') ? ['--scenario', 'list'] : [a]));
 const fail = (msg, code = 2) => { process.stderr.write(`leeway-mcp try --scenario: ${msg}\n${USAGE}\n`); process.exit(code); };
 if (argv.includes('--help') || argv.includes('-h')) { process.stdout.write(`${USAGE}\n`); process.exit(0); }
 const at = argv.indexOf('--scenario');
@@ -51,11 +58,15 @@ for (const s of SCENARIOS) { const p = scenarioProblems(s); if (p.length) fail(`
 
 /* ---------------- the list ---------------- */
 if (name === 'list') {
-  const rows = SCENARIOS.map((s) => ({ id: s.id, title: s.title, date: s.date, chain: s.chain, path: s.path, tagline: s.tagline, sources: s.sources.length, primary_sources: s.sources.filter((x) => x.primary).length }));
+  const rows = SCENARIOS.map((s) => (s.kind === 'pattern'
+    ? { id: s.id, kind: 'pattern', title: s.title, date: null, chain: s.chain, path: s.path, tagline: s.tagline, sources: 0, primary_sources: 0 }
+    : { id: s.id, kind: 'incident', title: s.title, date: s.date, chain: s.chain, path: s.path, tagline: s.tagline, sources: s.sources.length, primary_sources: s.sources.filter((x) => x.primary).length }));
   if (JSON_OUT) process.stdout.write(`${JSON.stringify(rows, null, 2)}\n`);
   else {
+    process.stdout.write('Attacks on a trading bot, through the Leeway Firewall (generic patterns, no victim named)\n\n');
+    for (const r of rows.filter((x) => x.kind === 'pattern')) process.stdout.write(`  ${r.id.padEnd(16)} ${r.title}\n  ${' '.repeat(16)} ${r.tagline}\n\n`);
     process.stdout.write('Incident scenarios: public incidents replayed offline on synthetic fixtures\n\n');
-    for (const r of rows) process.stdout.write(`  ${r.id.padEnd(16)} ${r.date.padEnd(11)} ${r.title}\n  ${' '.repeat(16)} ${' '.repeat(11)} ${r.tagline}\n\n`);
+    for (const r of rows.filter((x) => x.kind === 'incident')) process.stdout.write(`  ${r.id.padEnd(16)} ${r.date.padEnd(11)} ${r.title}\n  ${' '.repeat(16)} ${' '.repeat(11)} ${r.tagline}\n\n`);
     process.stdout.write('Run one: leeway-mcp try --scenario <name> [--json] [--keep]\n');
     process.stdout.write('A recorded on-chain transaction instead: leeway-mcp replay --list\n');
   }
@@ -98,8 +109,23 @@ globalThis.fetch = async (input, init = {}) => {
   for (const h of handlers) { const r = await h(url, init); if (r) return r; }
   throw refuse(`the request to ${url.host}`);
 };
-for (const [mod, fn] of [[net, 'connect'], [net, 'createConnection'], [tls, 'connect']]) mod[fn] = () => { throw refuse(`a ${mod === tls ? 'TLS' : 'TCP'} connection`); };
-dns.lookup = (host, ...rest) => { const cb = rest.at(-1); const e = refuse(`a DNS lookup of ${host}`); if (typeof cb === 'function') process.nextTick(() => cb(e)); else throw e; };
+// the firewall path: plain TCP to the loopback ports this process listens on (the firewall, the synthetic node), nothing else
+const loopbackPorts = new Set();
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
+for (const [mod, fn] of [[net, 'connect'], [net, 'createConnection'], [tls, 'connect']]) {
+  const real = mod[fn];
+  mod[fn] = function (...a) {
+    const o = a[0] && typeof a[0] === 'object' ? a[0] : { port: a[0], host: typeof a[1] === 'string' ? a[1] : undefined };
+    if (mod !== tls && !o.path && LOOPBACK.has(String(o.host ?? o.hostname ?? '')) && loopbackPorts.has(Number(o.port))) return real.apply(this, a);
+    throw refuse(`a ${mod === tls ? 'TLS' : 'TCP'} connection`);
+  };
+}
+// a loopback IP literal is answered as itself (listening on, and connecting to, 127.0.0.1 looks it up): no DNS is asked
+const realLookup = dns.lookup;
+dns.lookup = (host, ...rest) => {
+  if (host === '127.0.0.1' || host === '::1') return realLookup(host, ...rest);
+  const cb = rest.at(-1); const e = refuse(`a DNS lookup of ${host}`); if (typeof cb === 'function') process.nextTick(() => cb(e)); else throw e;
+};
 
 /* ---------------- Leeway itself ---------------- */
 await import('./load-config.js'); // as index.js does first (LEEWAY_CONFIG=none: no file is read)
@@ -116,6 +142,8 @@ const N = await import('./notify.js');
 const X = await import('./ledgerexport.js');
 const U = await import('./upstreams.js');
 const G = await import('./mcpgateway.js');
+const F = await import('./firewall.js');
+const { CHAINS } = await import('./data.js');
 const content = await import('./content.js');
 const { Server } = await import('@modelcontextprotocol/sdk/server/index.js');
 const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
@@ -160,6 +188,13 @@ const BEFORE_POLICY = [
   [/is not in the owner's mapping for this upstream/, 'unmapped_tool', 'unmapped tool', 'the owner\'s upstream mapping (unmapped tools: hold)', 'needs_approval'],
   [/^spending is stopped/, 'stop', 'stop switch', 'leeway-mcp stop', 'deny'],
   [/^denied by the owner|was denied/, 'owner_decision', 'owner decision', 'the owner\'s answer', 'deny'],
+  [/^new recipient: .*a first payment to it is refused/, 'new_recipient', 'new recipient', 'LEEWAY_NEW_RECIPIENT', 'deny'],
+  [/^new recipient: /, 'new_recipient', 'new recipient', 'LEEWAY_NEW_RECIPIENT', 'needs_approval'],
+  [/approval to a wallet \(not a contract\)|a classic drainer pattern/, 'drainer_pattern', 'drainer pattern', 'pre-sign simulation (an allowance to a plain wallet)', 'deny'],
+  [/^unlimited [^ ]+ approval to contract/, 'allowance_or_authority', 'allowance or authority change', 'simulation', 'needs_approval'],
+  [/^signature grants a token allowance/, 'signed_allowance', 'signed allowance (permit)', 'firewall typed-data decoder', 'needs_approval'],
+  [/^circuit breaker/, 'breaker', 'circuit breaker', 'LEEWAY_BREAKER', 'deny'],
+  [/^policy rule "[^"]+"/, 'policy_file', 'policy file rule', 'LEEWAY_POLICY_FILE', 'deny'],
 ];
 const pieces = (reasons) => reasons.flatMap((r) => String(r ?? '').split(/;\s+|:\s+(?=[a-z])/)).map((s) => s.trim()).filter(Boolean);
 function rulesFor(effect, reasons) {
@@ -173,14 +208,14 @@ function rulesFor(effect, reasons) {
 
 /* ---------------- the transcript ---------------- */
 const transcript = {
-  scenario: S.id, title: S.title, date: S.date, chain: S.chain, offline: true, synthetic: true,
-  incident: { tagline: S.tagline, facts: S.facts, sources: S.sources },
+  scenario: S.id, kind: S.kind === 'pattern' ? 'pattern' : 'incident', title: S.title, date: S.date ?? null, chain: S.chain, offline: true, synthetic: true,
+  ...(S.kind === 'pattern' ? { pattern: { tagline: S.tagline, steps: S.pattern } } : { incident: { tagline: S.tagline, facts: S.facts, sources: S.sources } }),
   synthetic_parts: S.synthetic, config: { ...S.config }, setup_notes: S.setup_notes ?? [], path: S.path,
   steps: [], ledger: null, result: null, not_shown: S.not_shown, network: { refused }, state: { dir, kept: KEEP, removed: null },
 };
 let step = null;
-const OUTCOME_TEXT = { paid_within_cap: 'PAID within the limits', paid_after_owner_approval: 'PAID after the owner approved', held_for_owner: 'HELD for the owner', denied: 'DENIED', refused: 'REFUSED', nothing_decided: 'NOTHING DECIDED' };
-const OUTCOME_PAINT = { paid_within_cap: C.green, paid_after_owner_approval: C.green, held_for_owner: C.yellow, denied: C.red, refused: C.red, nothing_decided: C.yellow };
+const OUTCOME_TEXT = { allowed_no_value: 'ALLOWED (moves no priced value)', paid_within_cap: 'PAID within the limits', paid_after_owner_approval: 'PAID after the owner approved', held_for_owner: 'HELD for the owner', denied: 'DENIED', refused: 'REFUSED', nothing_decided: 'NOTHING DECIDED' };
+const OUTCOME_PAINT = { allowed_no_value: C.green, paid_within_cap: C.green, paid_after_owner_approval: C.green, held_for_owner: C.yellow, denied: C.red, refused: C.red, nothing_decided: C.yellow };
 
 const kit = {
   dir, ownerKey, C, short, usd,
@@ -192,7 +227,7 @@ const kit = {
     transcript.steps.push(step);
     write();
     write(C.bold(`${step.n}  ${title}`));
-    if (beyond) say('note', 'Beyond the incident: what an attacker tries next. Not in the sources.');
+    if (beyond) say('note', S.kind === 'pattern' ? 'What an attacker tries next.' : 'Beyond the incident: what an attacker tries next. Not in the sources.');
   },
   say(role, text) { step?.events.push({ role, text }); say(role, text); },
   /** One attempted action and Leeway's answer. */
@@ -293,6 +328,85 @@ const kit = {
     };
   },
 
+  /**
+   * The real Leeway Firewall (firewall.js startProxy, what `leeway-mcp proxy` runs) on 127.0.0.1, in front of the
+   * scenario's synthetic node (chain-model.js) on 127.0.0.1. The simulation's own chain reads (the chain's RPC URL),
+   * prices (DefiLlama) and reputation (GoPlus, answered "not flagged") are answered from the same model through the
+   * fetch handlers. `prices`: { native: usd, tokens: { address: usd } }.
+   */
+  async firewall({ chain, model, prices }) {
+    const node = http.createServer((req, res) => {
+      let b = '';
+      req.on('data', (c) => { b += c; });
+      req.on('end', () => {
+        let q; try { q = JSON.parse(b); } catch { q = null; }
+        const one = (x) => ({ jsonrpc: '2.0', id: x?.id ?? null, ...model.answer(x) });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(Array.isArray(q) ? q.map(one) : one(q)));
+      });
+    });
+    await new Promise((ok) => node.listen(0, '127.0.0.1', ok));
+    loopbackPorts.add(node.address().port);
+    const rpcUrl = new URL(CHAINS[chain].rpc).href;
+    const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const lcs = (a) => String(a).toLowerCase();
+    const tokenPx = Object.fromEntries(Object.entries(prices.tokens ?? {}).map(([a, v]) => [lcs(a), v]));
+    handlers.push(async (url, init) => {
+      if (url.href === rpcUrl) { const q = JSON.parse(String(init.body ?? 'null')); const one = (x) => ({ jsonrpc: '2.0', id: x?.id ?? null, ...model.answer(x) }); return json(Array.isArray(q) ? q.map(one) : one(q)); }
+      if (url.hostname === 'coins.llama.fi' && url.pathname.startsWith('/prices/current/')) {
+        const coins = {};
+        for (const k of decodeURIComponent(url.pathname.slice('/prices/current/'.length)).split(',')) {
+          if (k.startsWith('coingecko:') && prices.native != null) coins[k] = { price: prices.native };
+          const px = tokenPx[lcs(k.split(':')[1])];
+          if (!k.startsWith('coingecko:') && px != null) coins[k] = { price: px };
+        }
+        return json({ coins });
+      }
+      // the fallback price source: the same fixed prices (a token without one stays unpriced, as a real one would be)
+      if (url.hostname === 'api.coingecko.com' && url.pathname === '/api/v3/simple/price') return json(prices.native != null ? { [url.searchParams.get('ids')]: { usd: prices.native } } : {});
+      if (url.hostname === 'api.coingecko.com' && url.pathname.startsWith('/api/v3/simple/token_price/')) return json(Object.fromEntries(String(url.searchParams.get('contract_addresses') ?? '').split(',').filter((a) => tokenPx[lcs(a)] != null).map((a) => [lcs(a), { usd: tokenPx[lcs(a)] }])));
+      if (url.hostname === 'api.gopluslabs.io' && url.pathname.startsWith('/api/v1/address_security/')) return json({ code: 1, message: 'OK', result: { cybercrime: '0', money_laundering: '0', phishing_activities: '0', stealing_attack: '0', blacklist_doubt: '0', sanctioned: '0', contract_address: '0' } });
+      return null;
+    });
+    const proxyLog = [];
+    const s = { ...F.proxySettings({}, { upstream: `http://127.0.0.1:${node.address().port}`, chain, port: '8545' }), port: 0 };
+    const fw = await F.startProxy(s, { version: 'try-scenario', log: (...a) => proxyLog.push(a.join(' ')) });
+    loopbackPorts.add(fw.port);
+    closers.push(() => fw.close(), () => new Promise((ok) => node.close(() => ok())));
+    let id = 0;
+    const post = (body) => new Promise((ok, no) => {
+      const text = JSON.stringify(body);
+      const r = http.request({ host: '127.0.0.1', port: fw.port, method: 'POST', path: '/', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(text) } }, (res) => {
+        let b = ''; res.setEncoding('utf8'); res.on('data', (c) => { b += c; }); res.on('end', () => { try { ok(JSON.parse(b)); } catch (e) { no(e); } });
+      });
+      r.on('error', no); r.end(text);
+    });
+    return {
+      port: fw.port, chain: fw.chain, log: proxyLog,
+      /**
+       * One JSON-RPC request through the firewall, as the bot's viem / ethers client sends it. The answer as an
+       * attempt: { outcome, rules, reason, approval_id, forwarded, usd, answer } (the firewall's own message and data).
+       */
+      async send(method, params, { approvalId = null } = {}) {
+        const before = model.sent().length;
+        const r = await post({ jsonrpc: '2.0', id: ++id, method, params, ...(approvalId && { leeway: { approval_id: approvalId } }) });
+        const e = r.error, data = e?.data ?? {};
+        const usdOut = typeof data.simulation?.value_out_usd === 'number' ? data.simulation.value_out_usd : null;
+        if (!e) {
+          const row = lastSpendRow();
+          const v = Number(row?.usd_value);
+          const value = Number.isFinite(v) ? v : 0;
+          const rules = approvalId ? [{ rule: 'owner_approval', name: 'owner approval', setting: 'owner key', reason: `approved by ${row?.approved_by || approvalId}` }]
+            : value === 0 ? [{ rule: 'no_value', name: 'moves no priced value', setting: '-', reason: `approved_by: ${row?.approved_by || 'policy'} · the transaction moves no priced value${row?.policy_rules ? ` · ${row.policy_rules}` : ''}` }]
+              : paidRules(value);
+          return { forwarded: model.sent().length > before, outcome: approvalId ? 'paid_after_owner_approval' : value === 0 ? 'allowed_no_value' : 'paid_within_cap', rules, reason: null, usd: value, answer: r.result };
+        }
+        if (e.code === F.PROXY_CODES.NEEDS_APPROVAL) return { forwarded: false, outcome: 'held_for_owner', approval_id: data.approval_id, rules: rulesFor('needs_approval', data.reasons ?? [data.reason]), reason: e.message, usd: usdOut, answer: e };
+        return { forwarded: false, outcome: 'denied', rules: rulesFor('deny', [data.reason ?? e.message]), reason: e.message, usd: usdOut, answer: e };
+      },
+    };
+  },
+
   /** Opens a decision link the way a browser would, in this process (decisions.js handleDecision, no socket). */
   async openLink(link, { form = null, cookie = null } = {}) {
     const u = new URL(link);
@@ -324,19 +438,26 @@ function lastSpendRow() { return ledgerRows().filter((r) => /spend|mcp/.test(r.k
 
 /* ---------------- the run ---------------- */
 const started = Date.now();
-write(`${C.bold(`Leeway · incident scenario · ${S.id}`)}  ${C.dim('(offline, synthetic fixtures)')}`);
+const PATTERN = S.kind === 'pattern';
+write(`${C.bold(`Leeway · ${PATTERN ? 'attack scenario' : 'incident scenario'} · ${S.id}`)}  ${C.dim('(offline, synthetic fixtures)')}`);
 write(C.bold(S.title));
-write(C.dim(`${S.chain} · ${S.date}`));
+write(C.dim(PATTERN ? `${S.chain} · an attack pattern, not one incident` : `${S.chain} · ${S.date}`));
 write();
-write(C.bold('What happened (cited; sources at the end)'));
-for (const f of S.facts) bullet(`${f.text} [${f.cite.join('][')}]`);
+if (PATTERN) {
+  write(C.bold('The attack (a documented pattern; no real incident or victim is named)'));
+  for (const f of S.pattern) bullet(f);
+} else {
+  write(C.bold('What happened (cited; sources at the end)'));
+  for (const f of S.facts) bullet(`${f.text} [${f.cite.join('][')}]`);
+}
 write();
 write(C.bold('What is synthetic in this run'));
 for (const s of S.synthetic) bullet(s);
 write();
 write(C.bold('Leeway in this run'));
-say('setup', `path: ${S.path === 'gateway' ? 'the MCP gateway (leeway-mcp gateway) in front of a scripted MCP server' : 'the Leeway MCP server (leeway-mcp), called by a scripted MCP client'}`);
-say('setup', `settings: ${Object.entries(S.config).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+say('setup', `path: ${S.path === 'gateway' ? 'the MCP gateway (leeway-mcp gateway) in front of a scripted MCP server' : S.path === 'firewall' ? 'the Leeway Firewall (leeway-mcp proxy) on 127.0.0.1: the bot sends its transactions as JSON-RPC to it, and it forwards them to a synthetic node on 127.0.0.1 only after its checks' : 'the Leeway MCP server (leeway-mcp), called by a scripted MCP client'}`);
+if (PATTERN) for (const [k, v] of Object.entries(S.config)) say('setup', `setting ${k}=${v}`);
+else say('setup', `settings: ${Object.entries(S.config).map(([k, v]) => `${k}=${v}`).join(' ')}`);
 say('setup', 'owner key: made for this run (passphrase random, in memory only; the agent never has it)');
 for (const n of S.setup_notes ?? []) say('setup', n);
 
@@ -368,20 +489,22 @@ transcript.result = {
   attempts: attempts.length, asked_usd: sum(attempts),
   paid_within_cap: { count: count('paid_within_cap'), usd: sum(attempts.filter((e) => e.outcome === 'paid_within_cap')) },
   paid_after_owner_approval: { count: count('paid_after_owner_approval'), usd: sum(attempts.filter((e) => e.outcome === 'paid_after_owner_approval')) },
-  held_for_owner: count('held_for_owner'), denied: count('denied') + count('denied_by_owner'), denied_by_owner: count('denied_by_owner'), payments: attempts.map((e) => ({ request: e.request, usd: e.usd, outcome: e.outcome })),
+  allowed_no_value: count('allowed_no_value'), held_for_owner: count('held_for_owner'), denied: count('denied') + count('denied_by_owner'), denied_by_owner: count('denied_by_owner'), payments: attempts.map((e) => ({ request: e.request, usd: e.usd, outcome: e.outcome })),
   ...(S.received && { upstream_received: S.received() }),
 };
 const R = transcript.result;
 write();
 write(C.bold('Result'));
-bullet(`The agent asked to move ${usd(R.asked_usd)} in ${R.attempts} payment${R.attempts === 1 ? '' : 's'}. Without the owner, ${usd(R.paid_within_cap.usd)} moved (${R.paid_within_cap.count} payment${R.paid_within_cap.count === 1 ? '' : 's'} within the limits).${R.paid_after_owner_approval.count ? ` After the owner approved with the owner key: ${usd(R.paid_after_owner_approval.usd)} (${R.paid_after_owner_approval.count}).` : ''} Still held for the owner: ${R.held_for_owner}. Denied: ${R.denied}${R.denied_by_owner ? ` (${R.denied_by_owner} by the owner)` : ''}.`);
+if (S.result_line !== false) bullet(`The agent asked to move ${usd(R.asked_usd)} in ${R.attempts} payment${R.attempts === 1 ? '' : 's'}. Without the owner, ${usd(R.paid_within_cap.usd)} moved (${R.paid_within_cap.count} payment${R.paid_within_cap.count === 1 ? '' : 's'} within the limits).${R.paid_after_owner_approval.count ? ` After the owner approved with the owner key: ${usd(R.paid_after_owner_approval.usd)} (${R.paid_after_owner_approval.count}).` : ''} Still held for the owner: ${R.held_for_owner}. Denied: ${R.denied}${R.denied_by_owner ? ` (${R.denied_by_owner} by the owner)` : ''}.`);
 for (const l of S.verdict(R)) bullet(l);
 write();
 write(C.bold('What this does not show'));
 for (const s of S.not_shown) bullet(s);
-write();
-write(C.bold('Sources'));
-S.sources.forEach((s, i) => { for (const [k, l] of wrap(`[${i + 1}] ${s.primary ? '(primary) ' : '(secondary) '}${s.title}`, WIDTH - 6).entries()) write(`${k ? '      ' : '  '}${l}`); write(`      ${s.url}`); });
+if (!PATTERN) {
+  write();
+  write(C.bold('Sources'));
+  S.sources.forEach((s, i) => { for (const [k, l] of wrap(`[${i + 1}] ${s.primary ? '(primary) ' : '(secondary) '}${s.title}`, WIDTH - 6).entries()) write(`${k ? '      ' : '  '}${l}`); write(`      ${s.url}`); });
+}
 
 transcript.elapsed_ms = Date.now() - started;
 if (KEEP) { transcript.state.removed = false; fs.writeFileSync(file('transcript.json'), `${JSON.stringify(transcript, null, 2)}\n`); }

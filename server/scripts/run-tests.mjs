@@ -319,6 +319,7 @@ export const STEPS = [
   "node test/try.js",
   "node test/try-gateway.js",
   "node test/try-scenario.js",
+  "node test/try-trading-scenarios.js",
   "node test/new.js",
   "node test/template-x402-agent.js",
   "node test/template-mcp-budget.js",

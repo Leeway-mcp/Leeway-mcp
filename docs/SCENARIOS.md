@@ -13,6 +13,9 @@ npx -y leeway-mcp try --scenario x402-overcharge --keep
 npx -y leeway-mcp try --scenario aixbt-dashboard
 ```
 
+For attacks on a trading bot behind the Leeway Firewall (`injection`, `drain`, `approve`, `lookalike-swap`: generic
+patterns, no victim named), see [TRY_SCENARIOS.md](TRY_SCENARIOS.md). `--scenario list` (or `try --list`) lists both.
+
 Everything runs offline on synthetic fixtures. The merchants, wallets, addresses and inboxes are made up. Nothing is
 signed on a chain, sent or emailed, and no third-party system is called. Each run uses a throwaway state folder with
 its own owner key, the same isolation as `leeway-mcp try` ([TRY.md](TRY.md)). Your `~/.leeway-mcp` is never read.
