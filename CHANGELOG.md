@@ -2,6 +2,29 @@
 
 ## Server
 
+### Unreleased (1.14.0)
+
+Not on npm yet. Built on the 1.12.0 candidate.
+
+#### Trading limits and the `trading` template ([docs/TRADING_LIMITS.md](docs/TRADING_LIMITS.md))
+
+**Added**
+- **`LEEWAY_TRADE_ROUTERS`:** the only contracts a call with calldata may go to (`chain:0xaddress`; `none` allows none). A multicall, a smart account or any other contract in front of a router is refused. So is every allowance the simulation sees granted to a spender off the list (an operator, approval for all, authority change or unreadable spender included). Approvals to a listed router, an ERC-20 approve to Permit2, revokes, wrapping on the wrapped native token and plain token transfers pass.
+- **`LEEWAY_TRADE_TOKEN_CAPS`:** a USD cap per token per trade, on the larger of what leaves and what arrives (`chain:token`, then `chain:*`, then `*`). A token no entry matches is refused; a listed token without a price waits for the owner.
+- **`LEEWAY_TRADE_MAX_LOSS_PCT`:** a trade that loses more than this share of the value it sells is refused. The loss is USD out minus USD in, at the simulation's prices.
+- **`LEEWAY_TRADE_DAILY_LOSS_USD`:** the losses of a UTC day's signed trades may not go above this cap. A trade that would is refused, and Leeway pulls the stop switch itself (a `breaker` stop, signal `trade_loss`). Only the owner resumes.
+- With a loss limit set, a trade with a leg that has no price, a simulation that did not measure the balances, or a ledger whose day's losses cannot be read waits for the owner. An invalid setting is a startup error, and the strictest value applies.
+- The limits run in the Firewall (`-32041` refused, `-32040` held), `send_transaction` and `execute_swap` (also on the fresh route before signing). `simulate_tx` previews them. `policy_check` takes an optional `trade` and returns `trading_limits`, which names each limit that triggered and its setting.
+- Ledger spend entries of a trade with a loss carry `trade: {lossUsd}`.
+- **`trading` agent template:** the four settings (the KyberSwap router on Base; ETH, WETH and USDC at $50 and cbBTC at $25 on Base; 3% per trade; $10 a day); $20 / $50 / $100 limits; new recipients refused; the circuit breaker on; a radar pause.
+
+**Changed**
+- A config file and an agent template can only tighten the four settings: the router list is intersected, token caps take the lower cap for each token, and the loss settings take the lower number.
+
+**Not covered** (docs/TRADING_LIMITS.md, "Not covered"): profit and loss or drawdown; slippage tolerance in router calldata; leverage; a count of open approvals; trades decided at the same moment; owner-state anchoring of the four settings.
+
+Docs: docs/TRADING_LIMITS.md, docs/TEMPLATES.md. Tests: `test/trading-limits.js` (settings, config-file merge and template; the check with bypass attempts such as a nested multicall, a smart account, an approve to an attacker in a batch, an unlisted router, output sent elsewhere and missing prices; the Firewall end to end with the daily loss stop; `policy_check`).
+
 ### Unreleased (1.12.0)
 
 Not on npm yet. Built on the 1.11.0 candidate.

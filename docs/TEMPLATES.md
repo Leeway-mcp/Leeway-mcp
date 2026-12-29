@@ -28,6 +28,7 @@ These are not the policy-file templates of `leeway-mcp policy templates` ([POLIC
 | `shopping-agent` | An agent that buys from a few merchants you name | Profile `payments`; asks for the merchant allowlist; every purchase asks; $20 per purchase, $40 a day; above $100 refused; first payments to new recipients parked |
 | `trading-bot` | An agent that trades through the guarded swap | A tool list with `execute_swap` and no transfers or x402; trades up to $1 pass (Leeway's default micro-allowance), every trade above $1 asks (above $20 it is also over the per-trade limit); $50 a day; above $200 refused; 12 trades an hour; radar pause; companions for slippage caps and a gateway preset |
 | `dex-trading-guard` (1.11) | A trading agent that swaps on its own, usually under an intent mandate | The `trading-bot` tool list; $20 a trade, $50 a day, above $100 refused; mandates of 12 hours and $50 at most; new recipients refused; the circuit breaker on (40% of the daily limit sold in an hour, or 8 refusals in 30 minutes, stops everything); companion: the `trading-guard` policy template ([TRADING.md](TRADING.md)) |
+| `trading` (unreleased) | A trading or DeFi bot that builds its own transactions and sends them through the Firewall | Calls only to listed routers; a USD cap per token per trade; a trade that loses more than 3% of what it sells is refused; a $10 daily loss stop; $20 a trade, $50 a day, above $100 refused; new recipients refused; the circuit breaker on ([TRADING_LIMITS.md](TRADING_LIMITS.md)) |
 | `exchange-trading-guard` (1.11) | A trading agent on an exchange, behind the MCP spend firewall | Leeway signs nothing; every exchange order waits for you; withdrawals, transfers and leverage refused; the circuit breaker on (5 refusals in 30 minutes stop everything); companions: the `ccxt-mcp` and `okx-trade-mcp` gateway presets ([TRADING.md](TRADING.md)) |
 | `devops-agent` | An agent that pays cloud and API usage, and may loop | Profile `payments`; asks for a daily budget per provider; charges up to $0.25 pass, every charge above $0.25 asks (above $10 it is also over the per-charge limit); $25 a day; above $50 refused; velocity limits; radar pause |
 
@@ -142,6 +143,31 @@ Not covered: a stop on realized profit and loss (the breaker counts what is sold
 check of the order size in token units against the agent's stated intent (sizes are bounded in USD); who instructed
 the agent; signing on a mainnet. The breaker is owner-protected once a start has recorded it: turning it off or
 loosening it is held until the owner key confirms it ([BREAKER.md](BREAKER.md#owner-protected-1110)), so set an owner key.
+
+### trading
+
+Unreleased. For a trading or DeFi bot that builds its own transactions and reaches the chain through Leeway Firewall
+(`leeway-mcp proxy`) or `send_transaction`. It uses the trading limits ([TRADING_LIMITS.md](TRADING_LIMITS.md)), which
+read each trade's simulation. Like the other trading templates, it limits the blast radius of a bad or hijacked bot. It
+does not protect against losses from market moves.
+
+| Setting | Value | Why |
+|---|---|---|
+| `LEEWAY_PER_TX_LIMIT_USD`, `LEEWAY_DAILY_LIMIT_USD`, `LEEWAY_HARD_CAP_USD` | `20`, `50`, `100` | Above $20 a trade asks you; $50 a UTC day; above $100 refused |
+| `LEEWAY_MAX_TX_PER_HOUR` | `20` | A runaway loop surfaces to you |
+| `LEEWAY_NEW_RECIPIENT` | `deny` | A first transfer or payment to a new address is refused |
+| `LEEWAY_TRADE_ROUTERS` | `base:0x6131…37b5` (the KyberSwap router on Base) | The only contract a trade may call; replace it with your routers and pools |
+| `LEEWAY_TRADE_TOKEN_CAPS` | ETH, WETH, USDC $50; cbBTC $25; on Base | A cap per token per trade; any other token is refused; replace it with your list |
+| `LEEWAY_TRADE_MAX_LOSS_PCT` | `3` | A trade that gets back less than 97% of the value it sells is refused |
+| `LEEWAY_TRADE_DAILY_LOSS_USD` | `10` | After $10 of losing trades in a UTC day, Leeway refuses the next one and stops all spending; only you resume |
+| `LEEWAY_BREAKER`, `LEEWAY_BREAKER_DENIALS`, `LEEWAY_BREAKER_DENIALS_MIN` | `on`, `8`, `30` | 8 refused attempts in 30 minutes stop everything; you are told about a stop on your owner channels |
+| `LEEWAY_RADAR_PAUSE_ON` | `spend_spike,denial_burst,limit_probing` | A spike, a burst of refusals or limit probing pauses every trade that would pass |
+
+Companion: the `trading-guard` policy template, for trades through `execute_swap`.
+
+Not covered: profit and loss or drawdown; the slippage tolerance in router calldata; leverage; trades decided at the
+same moment, which are each checked against the day's losses before the other is recorded. The approval rule and strict
+contract calls stay on, so a trade above the micro-allowance asks you unless you loosen them in the client or proxy env.
 
 ### exchange-trading-guard
 

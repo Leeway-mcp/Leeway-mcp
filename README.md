@@ -558,6 +558,8 @@ npx leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com     # li
 
 Integration snippets for viem, ethers v6, Coinbase AgentKit and MetaMask, error codes, approval binding, settings and the full threat model: [docs/FIREWALL.md](docs/FIREWALL.md).
 
+For a trading bot behind the Firewall (unreleased): the router allowlist, per-token caps and loss limits in [docs/TRADING_LIMITS.md](docs/TRADING_LIMITS.md).
+
 ## MCP spend firewall (preview, since 1.9.0)
 
 _Since 1.9.0 (built as 1.6.0, with the wallet presets built as 1.8.0): a preview, off until you run it, red-teamed with four re-tests (2026-12-21 and 22; remaining limits in the [1.8.0 notes](docs/releases/v1.8.0.md#known-limits)), not tried with a real MCP host and upstream platform._ Guide: [docs/SPEND_FIREWALL.md](docs/SPEND_FIREWALL.md) · examples: [examples/spend-firewall/](examples/spend-firewall/).
