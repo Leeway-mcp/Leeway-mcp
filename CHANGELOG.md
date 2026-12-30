@@ -31,7 +31,7 @@ Not on npm yet. Built on the 1.12 integration line.
   - **isolation:** the firewall and the signer are hardened, and no bot reaches the Docker daemon (sockets, rootless ones included, `DOCKER_HOST`, host folders with Docker's data or sockets), the host's or the signer's namespaces, runs as root, as the signer's user or group, or as a user given by name (its uid cannot be told), or adds capabilities or devices;
   - **firewall:** it runs `proxy`, is healthy and forwards to the signer (its `--upstream` flag, else its environment).
 
-  The verdict is `LOCKED` (exit 0) or `NOT LOCKED` with the reasons (exit 1). `--accept <container>` (repeatable) keeps an audited host-level agent such as node-exporter or cadvisor on the report as a warning: `LOCKED with accepted exceptions: …`.
+  The verdict is `LOCKED` (exit 0) or `NOT LOCKED` with the reasons (exit 1). `--accept <container>` (repeatable) keeps an audited host-level agent such as node-exporter or cadvisor on the report as a warning: `LOCKED with accepted exceptions: …`. It covers only a host-wide bind, never a container that mounts a Leeway volume itself, joins the signer's namespaces or carries a sidecar role label, and matches one container exactly (name, or an id prefix of 12+ characters). User and group ids are compared as numbers (`00` is root, `065532` the signer).
 - **`examples/trading-bot-sidecar`**, a viem bot with no key. It runs a capped trade, an over-limit trade that waits for the owner's tap and is resent, then small trades until the owner stops Leeway. `demo-offline.mjs` runs the whole story with no Docker, no network and no funds: a mock chain, real `signer-rpc` and `proxy` processes and the repository's chain stub.
 
 **Changed**

@@ -136,6 +136,22 @@ const a2 = lock((w) => { w.extra.push(exporter, cadvisor); }, { accept: ['node-e
 check('R2-3: only the one accepted: cadvisor still ✗, NOT LOCKED', !a2.locked && /cadvisor is a host-level agent/.test(keyRows(a2)));
 const a3 = lock((w) => { w.bot.Mounts = [vol('leeway-sidecar_leeway-key', '/k')]; }, { accept: ['bot', 'leeway-sidecar-bot-1'] });
 check('R2-3: a bot is never accepted: NOT LOCKED, and the --accept that matched nothing is named', !a3.locked && /mounted by the bot/.test(keyRows(a3)) && rowsOf(a3, 'sidecar').some((x) => x[0] === '!' && /--accept bot matches no container/.test(x[2])));
+// R3-2 / R3-3: what --accept never covers
+const nodeEx = { Id: 'ne0123456789abcdef', Name: '/node-exporter', State: { Running: true }, Config: { User: '65534', Labels: {} }, HostConfig: { NetworkMode: 'host', PidMode: 'host' }, Mounts: [bind('/', '/host')], NetworkSettings: { Networks: {} } };
+const a5 = lock((w) => { w.extra.push(nodeEx); }, { accept: ['ne0123456789'] });
+check('R3-3: accepted by a 12-character id prefix: LOCKED with accepted exceptions', a5.locked && /accepted exceptions: ne0123456789/.test(row(a5, 'sidecar lock')?.[2] ?? ''), text(a5));
+const a6 = lock((w) => { w.extra.push(nodeEx); }, { accept: ['ne012345678'] });
+check('R3-3: an 11-character id prefix accepts nothing', !a6.locked);
+const a7 = lock((w) => { w.extra.push(nodeEx, { ...backup, Id: 'zz9', Name: '/ne0123456789', Mounts: [vol('leeway-sidecar_leeway-key', '/k')] }); }, { accept: ['ne0123456789'] });
+check('R3-3: a container named like the accepted id prefix: ambiguous, accepts nothing, NOT LOCKED, said so', !a7.locked && rowsOf(a7, 'sidecar').some((x) => /matches 2 containers/.test(x[2])), text(a7));
+const a8 = lock((w) => { w.extra.push({ ...backup, Id: 'x10', Name: '/backup2' }); }, { accept: ['backup2'] });
+check('R3-3: a container that mounts the key volume itself is never accepted', !a8.locked && rowsOf(a8, 'sidecar').some((x) => /not a host-wide bind/.test(x[2])), text(a8));
+const a9 = lock((w) => { w.extra.push({ ...backup, Id: 'dbg', Name: '/debug', Mounts: [], HostConfig: { PidMode: 'container:sig1' } }); }, { accept: ['debug'] });
+check('R3-3: a container in the signer\'s pid namespace is never accepted', !a9.locked && /debug shares the signer's pid namespace/.test(keyRows(a9)) && rowsOf(a9, 'sidecar').some((x) => /not a host-wide bind/.test(x[2])));
+const a10 = lock((w) => { w.extra.push({ ...nodeEx, Id: 'bx1', Name: '/other-bot', Config: { User: '65534', Labels: { [ROLE_LABEL]: 'bot', 'com.docker.compose.project': 'elsewhere' } } }); }, { accept: ['other-bot'] });
+check('R3-2: a container labelled bot in another project is never accepted', !a10.locked && rowsOf(a10, 'sidecar').some((x) => /sidecar role, which is never accepted/.test(x[2])), text(a10));
+const a11 = lock((w) => { w.extra.push({ ...nodeEx, Mounts: [bind('/', '/host'), vol('leeway-sidecar_leeway-key', '/k')] }); }, { accept: ['node-exporter'] });
+check('R3-3: a host-wide agent that also mounts the key volume itself: not accepted', !a11.locked);
 const a4 = lock(() => {}, { accept: ['ghost'] });
 check('R2-3: --accept of a name with no finding: a warning, the verdict stays plain LOCKED', a4.locked && /^LOCKED in compose project/.test(row(a4, 'sidecar lock')?.[2] ?? '') && rowsOf(a4, 'sidecar').some((x) => /--accept ghost matches no container/.test(x[2])));
 const h12 = lock((w) => { w.extra.push({ ...backup, Id: 'x3', Name: '/debug', Mounts: [], HostConfig: { PidMode: 'container:leeway-sidecar-signer-1' } }); });
@@ -155,6 +171,12 @@ const u3 = lock((w) => { w.bot.HostConfig.GroupAdd = ['65532']; });
 check('R2-1: group_add 65532: ✗', !u3.locked && /its group is the signer's/.test(iso(u3)));
 const u4 = lock((w) => { w.bot.HostConfig.GroupAdd = ['docker']; });
 check('R2-1: group_add by name: ✗, cannot tell the gid', !u4.locked && /group docker is a name/.test(iso(u4)));
+// R3-1: Docker reads leading zeros: compared as numbers
+for (const [u, ga, re] of [['00', null, /runs as root/], ['00:0', null, /runs as root/], ['065532', null, /signer's user \(065532\)/], ['10000:065532', null, /its group is the signer's \(065532\)/], ['10000:10000', ['065532'], /its group is the signer's \(065532\)/]]) {
+  const r = lock((w) => { w.bot.Config.User = u; if (ga) w.bot.HostConfig.GroupAdd = ga; });
+  check(`R3-1: bot user "${u}"${ga ? ` with group_add ${JSON.stringify(ga)}` : ''}: NOT LOCKED`, !r.locked && re.test(iso(r)), text(r));
+}
+check('R3-1: a firewall running as "00": hardening ✗ root', !lock((w) => { w.firewall.Config.User = '00'; }).locked);
 const u5 = lock((w) => { w.bot.Config.User = '10000'; });
 check('R2-1: a numeric uid without a group: LOCKED', u5.locked, text(u5));
 const u6 = lock((w) => { w.bot.HostConfig.SecurityOpt = ['no-new-privileges:true', 'seccomp=unconfined']; });

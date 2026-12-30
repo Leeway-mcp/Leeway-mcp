@@ -128,7 +128,10 @@ A host-level monitoring agent such as node-exporter (`/:/host`) or cadvisor (`/v
 on the host, the key volume included, so doctor reports it as ✗. That is true, not a false alarm. If you audited the
 agent and keep its image pinned, accept it by name: `leeway-mcp doctor --sidecar --accept node-exporter` (repeat
 `--accept` for each). Its row stays on the report as a warning, and the verdict reads `LOCKED with accepted exceptions:
-node-exporter`. A container of the sidecar itself (firewall, signer, bot) is never accepted.
+node-exporter`. `--accept` covers only that finding: a bind of the host's `/` or of Docker's data folder. It never
+accepts a container that mounts the key or state volume itself or joins the signer's namespaces, nor any container
+with a sidecar role label (firewall, signer, bot) of any project. It matches the exact container name, or an id prefix
+of 12 or more characters, and accepts nothing when more than one container matches.
 Before 1.14 is on npm, run it from this checkout: `(cd server && npm ci) && node server/src/index.js doctor --sidecar`.
 
 Inside the containers, the image's own checks still run: `docker compose exec firewall node /app/src/index.js doctor`.
