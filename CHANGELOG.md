@@ -40,6 +40,18 @@ Docs: docs/STOP.md, docs/THREAT_MODEL.md (S79). Tests: `test/reduce-only-stop.js
 
 The owner-state records and heads are unchanged: older versions take the same records, and they do not wait (one version per state folder). Docs: docs/LOOSEN_DELAY.md, docs/THREAT_MODEL.md (S80), docs/TEMPLATES.md, docs/AGENT_PROOF.md. Tests: `test/loosen-delay.js` (the setting and the config-file merge, the template; the owner-state comparison; the floors on hand-built records and ledger views: the ledger clock, a backdated record, an older version's confirmation, an undated one, a shorter delay then a raise, a cancel that tightens less than the floor; in process: the queued entry first, the state in force before and after the time, cancel, `owner_loosen_applied` once; the CLI: `owner-key changes`, `doctor`, `owner-state cancel`, a server start).
 
+#### Policy locks ([docs/POLICY_LOCK.md](docs/POLICY_LOCK.md))
+
+**Added**
+- **`leeway-mcp lock add <SETTING>[=<value>]... --until <date>`**: an owner-signed promise that a setting is not loosened before a date, not even by the owner. A setting alone locks its value now as a ceiling; `SETTING=<value>` sets the ceiling (below the value now, it tightens at once). Lockable: the per-transaction, daily, hard cap and micro limits, the transactions per hour, `LEEWAY_REQUIRE_APPROVAL` (stays on), `LEEWAY_EXECUTION_CHAINS` (no chain added), the four trading limits, `LEEWAY_LOOSEN_DELAY` (no shorter) and `LEEWAY_REDUCE_EXITS` (no exit added); `all` locks every one that is set. At most 366 days ahead.
+- **`leeway-mcp lock extend <id> --until <later date>`** (only later) and **`leeway-mcp lock list [--json]`**.
+- `doctor` has a `policy lock` row per lock in force, and a `!` row per lock entry that does not count.
+- Leeway Verified statements carry the locks in force in `limits.locks` (`[{id, until, rules}]`, address lists hashed unless `--disclose lists`), and the summary line says "locked until <date>: ...". Older verifiers ignore the field.
+
+**How it works:** a lock is an `owner_policy_lock` ledger entry (a non-spend for every version) with the owner key's signature over `{t: "leeway-policy-lock", v: 1, lock, op, rules, until, at}`. It counts when it verifies under an owner key of the owner-state history (a rotated-away key included); its date is the latest valid `until`. Until then the state in force is clamped to the lock's ceilings (a running server re-reads the owner state within a minute of a new lock and at a lock's date), and a held change that loosens a locked setting past its ceiling is refused by `owner-key confirm` and the Telegram button, the owner key included (the held line says `LOCKED`, and the Telegram card has no Confirm button). Only a confirmed owner key in a terminal creates or extends one: not a Telegram owner chat, not a key on probation.
+
+Off-chain for now: an `owner-state reset` ends the history the locks are checked against (it is loud). Docs: docs/POLICY_LOCK.md (with the planned on-chain anchor), docs/VERIFIED.md, docs/THREAT_MODEL.md (S81). Tests: `test/policy-lock.js` (the rules and the date; the clamp; signed entries, keys outside the history, a rotated key, extend only later, other rules, a forged signature; the held change refused and a raise within a ceiling allowed; in process: add with the owner key and not another, the clamp at once, extend, a lock the agent wrote ignored, the Verified statement and its shape check; the CLI: `lock list`, `lock add` without a terminal, `doctor`).
+
 ### Unreleased (1.14.0)
 
 Not on npm yet. Built on the 1.12.0 candidate.

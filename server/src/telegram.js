@@ -245,6 +245,12 @@ export function ownerChangeMessage(h, older = null) {
       `To remove the owner key on purpose, run <code>leeway-mcp owner-key confirm ${esc(h.change)}</code> in your own terminal with the anchored owner key. There is no Confirm button for this.`, ...olderLines, '', 'If you did not start such a client, something running as your OS user (the agent?) did: see docs/AGENT_PROOF.md.'].join('\n');
     return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [keep] } };
   }
+  // a change that loosens a setting a policy lock holds (1.15): nobody confirms it before the lock's date, no button
+  if (h.locked?.length) {
+    const text = [`<b>Leeway · locked setting loosened in a client</b>  <code>${esc(h.change)}</code>`, 'A server started with settings that loosen what a policy lock holds. The change is <b>held</b> and cannot be confirmed before the lock\'s date, not even with the owner key.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '', ...h.locked.map((x) => `🔒 <code>${esc(x.lock)}</code> until ${esc(String(x.until).slice(0, 16).replace('T', ' '))} UTC`), '',
+      'To undo it, set the old value back and restart: that withdraws it.', ...olderLines, '', 'If you did not change it, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
+    return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [keep] } };
+  }
   // loosening the circuit breaker while an owner key is anchored (1.11): confirmed with the owner key only, no button
   if (h.breakerKey) {
     const text = [`<b>Leeway · circuit breaker loosened in a client</b>  <code>${esc(h.change)}</code>`, 'A server started with settings that turn the circuit breaker off or loosen it. The change is <b>held</b>: the anchored settings stay in force.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '',
@@ -289,6 +295,7 @@ function handleOwnerChangeCallback(op, id, tag, by) {
   if (op === 'oc' && h.breakerKey) return `Loosening the circuit breaker is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
   if (op === 'oc' && h.tradingKey) return `Loosening the trading limits is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
   if (op === 'oc' && h.reduceKey) return `Widening the reduce-only exit list is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
+  if (op === 'oc' && h.locked?.length) return `This change loosens a setting a policy lock holds until ${String(h.locked[0].until).slice(0, 10)}: it cannot be confirmed before then (leeway-mcp lock list)`;
   if (op === 'oc' && h.delayKey) return `Shortening or turning off the loosen delay is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
   if (op === 'oc' && h.flagKey) return `Turning LEEWAY_ALLOWLIST_PARTIES off is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
   if (op === 'oc' && h.keyDowngrade) return `Removing the owner key is not confirmed in Telegram. If a client or service started without your owner key settings, give it the same LEEWAY_OWNER_PUBKEY${h.ownerKey ? ` (${h.ownerKey})` : ''} and restart it: that withdraws ${h.change}. To remove the owner key on purpose: leeway-mcp owner-key confirm ${h.change}, in your own terminal`;

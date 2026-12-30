@@ -50,6 +50,7 @@ export const OPTIONS = Object.freeze({
   intent: { bare: 'list', subs: { list: NONE, show: NONE, end: NONE, approve: TEAM_VOTE, deny: TEAM_VOTE } },
   upstream: { value: V('agents', 'timeout-ms', 'name', 'via', 'command', 'url', 'env-from', 'bearer-env', 'days', 'preset', 'mapping'), flag: V('json', 'replace', 'no-pin', 'require-idempotency-key', 'confirm-unverified', 'trust-read-only-hint', 'deny-unmapped', 'accept-schema', 'stderr'), raw: V('arg') },
   gateway: {},
+  lock: { bare: 'list', subs: { list: { flag: V('json') }, add: { value: V('until', 'key-file') }, extend: { value: V('until', 'key-file') } } },
   'owner-state': { subs: { reset: NONE, cancel: NONE, 'accept-reset': { value: V('key-file') }, 'acknowledge-setup': { value: V('key-file') }, 'acknowledge-older': { value: V('key-file') } } },
   'owner-key': { subs: { init: { value: V('out'), flag: V('rotate') }, show: NONE, changes: NONE, confirm: { value: V('key-file') } } },
   agents: { bare: 'list', subs: { list: NONE, rotate: NONE, disable: NONE, add: { value: V('name', 'profile', 'tools', 'daily', 'per-tx', 'hard-cap', 'max-tx-per-hour', 'max-micro-per-hour', 'allowlist', 'chains') } } },

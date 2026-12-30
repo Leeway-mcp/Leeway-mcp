@@ -74,6 +74,11 @@ is the entry right after the head the statement attests, so a ledger export show
 is emptied or rewound while a statement is stored is detected like any other rewind, and attestations can name the
 statement that was in force when a payment was recorded.
 
+**Policy locks (1.15).** A statement issued while a [policy lock](POLICY_LOCK.md) is in force carries it in
+`limits.locks` (`[{id, until, rules}]`): a promise you signed that those settings are not loosened before that date,
+not even by you. Address lists in a lock (routers, token caps, exits) are shown as their SHA-256 unless you issue with
+`--disclose lists`. The summary line says `locked until <date>: ...`. Older verifiers ignore the field.
+
 `leeway-mcp verified show` prints the current statement and checks it locally (signature, your pinned owner key and
 key document, expiry, whether this ledger still holds its `verified_issued` record, how many ledger entries were added
 since). `--json` prints the statement itself.

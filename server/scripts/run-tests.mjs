@@ -116,6 +116,7 @@ export const STEPS = [
   "node test/trading-ownerstate.js",
   "node test/reduce-only-stop.js",
   "node test/loosen-delay.js",
+  "node test/policy-lock.js",
   "node test/micro-daily.js",
   "node test/older-versions.js",
   "node test/ownerstate-parity.js",

@@ -60,6 +60,7 @@ import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { ownerConsoleChecks, consoleSecrets } from './ownerconsole/doctor.js';
 import { listIntents } from './intents.js';
 import { waitingLoosenings, pendingLine } from './ownerstate.js';
+import { rulesText } from './policylock.js';
 import { delayOf, formatDelay } from './ownersafety-core.js';
 import { ADOPTED_WARNING_RE, flagOn, olderAckRow, evaluateOwnerState, breakerProtection, flagProtection, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
 import { ownerTrust, probationEffective, PROBATION_EXECUTION_OFF, trustView } from './ownertrust.js';
@@ -1081,6 +1082,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       for (const p of waitingLoosenings(ev)) warn(`pending loosening ${p.change}`, pendingLine(p), `if you did not confirm it, cancel it now: \`leeway-mcp owner-state cancel ${p.change}\`, then change your owner passphrase (docs/LOOSEN_DELAY.md)`);
       // the Firewall-only gap (DESIGN Q6): a state anchored after an owner-state reset keeps the longest delay the ledger
       // recorded, and only a server other than the Firewall proxy records it
+      // policy locks (1.15, docs/POLICY_LOCK.md): each one in force, and each lock entry that does not count
+      for (const l of (ev.locks?.locks ?? []).filter((x) => x.active)) ok('policy lock', `${l.id} until ${String(l.until).slice(0, 16).replace('T', ' ')} UTC${l.extended ? ` (extended ${l.extended}x)` : ''}: ${rulesText(l.rules)} · not loosened before then, not even with the owner key`);
+      for (const p of ev.locks?.problems ?? []) warn('policy lock', `${p.lock ?? 'a lock entry'} (ledger entry ${p.seq}): ${p.why}`, 'Leeway writes lock entries signed with the owner key only (`leeway-mcp lock add`): if you did not write this one, something running as your OS user (the agent?) appended it to the ledger; it is ignored (docs/POLICY_LOCK.md)');
       if (d) { let lt = null; try { lt = ledger.ledgerOwnerTrust(); } catch { lt = null; } if (lt && !lt.bounds.some((b) => Number.isInteger(b?.ld) && b.ld > 0)) warn('loosen delay', 'no server start recorded it in the ledger yet (the Firewall proxy never records the limits in force): after an `owner-state reset`, nothing in the ledger would keep it', 'start the MCP server (leeway-mcp stdio, http or gateway) once with these settings; a Firewall-only install: see docs/LOOSEN_DELAY.md'); }
     }
     // a custom ledger path with an owner key and no LEEWAY_OWNER_PUBKEY pin (1.5.3): only the pin keeps the key there. Not

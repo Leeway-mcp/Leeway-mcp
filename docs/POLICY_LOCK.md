@@ -1,0 +1,109 @@
+# Policy locks (`leeway-mcp lock`, 1.15)
+
+Not on npm yet (Unreleased 1.15.0).
+
+A policy lock is a promise you sign with your owner key: **"this setting will not be loosened before this date, not even
+by me."** For example, "the per-transaction limit stays at most $25 until 2027-03-01". A teammate, a merchant or a fund
+can check it: it is shown in `doctor`, in `leeway-mcp lock list` and in your Leeway Verified statements.
+
+A lock only restricts what *you* can do later. It does not lock anyone's tokens or funds, and it earns nothing.
+
+```bash
+leeway-mcp lock add LEEWAY_PER_TX_LIMIT_USD --until 2027-03-01           # the value in force now, as a ceiling
+leeway-mcp lock add LEEWAY_DAILY_LIMIT_USD=40 LEEWAY_TRADE_ROUTERS --until 90d
+leeway-mcp lock add all --until 2027-06-30                                # every lockable setting that is set
+leeway-mcp lock extend pl_0123456789abcdef --until 2027-09-30             # only later
+leeway-mcp lock list [--json]
+```
+
+`add` and `extend` sign with the owner key, in your own terminal. `add` asks you to type the date back, because a lock
+cannot be undone. `list` is for everyone.
+
+## What can be locked
+
+| Setting | `SETTING` alone | `SETTING=<value>` |
+|---|---|---|
+| `LEEWAY_PER_TX_LIMIT_USD`, `LEEWAY_DAILY_LIMIT_USD`, `LEEWAY_HARD_CAP_USD`, `LEEWAY_MICRO_ALLOWANCE_USD`, `LEEWAY_MAX_TX_PER_HOUR` | cannot go above the value in force now | cannot go above `<value>` (lower than now: it tightens at once) |
+| `LEEWAY_REQUIRE_APPROVAL` | stays on | `=true`: turned on now, and stays on |
+| `LEEWAY_EXECUTION_CHAINS` | no chain can be added; execution off stays off | (not allowed) |
+| `LEEWAY_TRADE_ROUTERS`, `LEEWAY_TRADE_TOKEN_CAPS` | no router or token can be added, no cap raised | a list of your own, as a ceiling |
+| `LEEWAY_TRADE_MAX_LOSS_PCT`, `LEEWAY_TRADE_DAILY_LOSS_USD` | cannot go above the value now | cannot go above `<value>` |
+| `LEEWAY_LOOSEN_DELAY` | cannot get shorter | `=<N>h` (or m, d): at least that long |
+| `LEEWAY_REDUCE_EXITS` | no exit can be added (unset: none can be) | (not allowed) |
+
+A setting that is not set (no trading routers, no loosen delay) cannot be locked alone: name a value.
+
+`--until` takes `YYYY-MM-DD` (the start of that day, UTC), an ISO time with its zone (`2027-03-01T12:00:00Z`) or
+`<N>d` from now. At most 366 days ahead; a lock can be extended later.
+
+## What a lock does
+
+Until its date:
+
+- **The state in force is clamped.** Whatever the owner state says, nothing a lock holds goes past its ceiling. A
+  ceiling below the value in force applies at once: a running server picks a new lock up within a minute.
+- **A loosening of a locked setting is refused outright.** A server start with a looser value holds it as usual, and
+  the held line says `LOCKED: lock pl_… holds LEEWAY_PER_TX_LIMIT_USD until <date>`. `owner-key confirm` refuses it,
+  even with the owner key, and the Telegram card has no Confirm button. A change that stays within the ceiling is not
+  refused (with `LEEWAY_PER_TX_LIMIT_USD=40` locked, a raise from $25 to $35 is held and confirmed as usual).
+- **A confirmation written by hand is clamped anyway.**
+
+After the date the lock is gone: the normal hold, confirmation and [loosen delay](LOOSEN_DELAY.md) apply.
+
+## The record
+
+A lock is an `owner_policy_lock` entry in the hash-chained ledger:
+
+```
+{ kind: "owner_policy_lock", policyLock: { lock: "pl_<16 hex>", op: "add" | "extend", rules, until, at, key, sig } }
+signed payload (canonical JSON): { t: "leeway-policy-lock", v: 1, lock, op, rules, until, at }
+```
+
+- It is append-only: nothing removes an entry from the ledger.
+- A lock counts when its signature verifies under `key` and that key is an owner key of the owner-state history (the
+  owner key in force, or one you rotated away from: rotating the key does not end your locks).
+- Its date is the latest `until` of its valid entries. An `extend` to an earlier date changes nothing; one with other
+  rules is ignored.
+- Any other lock entry (not signed by an owner key of this history, a bad signature, rules Leeway never writes, a date
+  more than 366 days after signing) is ignored, and `doctor` shows it as a `!` row.
+
+## Who can create one
+
+Only the owner key, in a terminal, and only while it is confirmed:
+
+- **No owner key** (a Telegram owner chat only): refused. Anyone who reads the bot token could sign a Telegram
+  attestation, so a lock could be forced on you.
+- **An owner key on probation** (unconfirmed): refused. A lock cannot be undone, and Leeway cannot tell you from the
+  agent until the key is confirmed.
+
+## Leeway Verified
+
+A statement issued while a lock is in force carries it in `limits.locks`:
+
+```json
+"locks": [{ "id": "pl_0123456789abcdef", "until": "2027-03-01T00:00:00.000Z",
+            "rules": { "LEEWAY_PER_TX_LIMIT_USD": 25, "LEEWAY_TRADE_ROUTERS": "sha256:…" } }]
+```
+
+and the summary line says `locked until 2027-03-01: LEEWAY_PER_TX_LIMIT_USD <= 25, ...`. A list that names addresses
+(routers, token caps, exits) is shown as the SHA-256 of its text unless you issue with `--disclose lists` (not salted: someone who guesses a short list of well-known routers can confirm the guess). Older
+verifiers ignore the field. See [VERIFIED.md](VERIFIED.md).
+
+## Limits
+
+- **Off-chain.** A lock lives in your ledger. Anything running as your OS user can run `leeway-mcp owner-state reset`:
+  the owner-state history starts over, and locks signed by its keys no longer verify. A reset is loud (a ledger entry,
+  a warning at every start, `doctor`), and a Verified statement issued after it shows no lock. An on-chain anchor that
+  survives a reset is planned (below).
+- **A lock binds Leeway, not your key.** Someone with your owner key and your machine could run an older Leeway that
+  does not read locks (one version per state folder: [AGENT_PROOF.md](AGENT_PROOF.md)).
+- **A lock entry copied to another install** of the same owner counts there too: it is your own signature.
+
+## Planned: an on-chain anchor
+
+A tiny contract with no admin and no early exit: `lock(bytes32 rulesHash, uint64 unlockAt)`, `extend(id, later)`,
+events only. The owner key (or the owner's wallet) sends the hash of the signed lock payload. Verified statements then
+name `chain:contract:id`, and a verifier checks on chain that the lock exists, has not expired and has the same hash,
+without trusting your ledger. That also survives an `owner-state reset`.
+
+See also: [THREAT_MODEL.md](THREAT_MODEL.md) (S81), [LOOSEN_DELAY.md](LOOSEN_DELAY.md), [VERIFIED.md](VERIFIED.md).

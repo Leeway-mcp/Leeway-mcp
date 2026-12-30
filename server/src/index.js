@@ -139,14 +139,15 @@ import { applyOwnerStateWithTrust, selfDeclared, markSeen, ownerTrust, alertDue,
 import { resumeAdvice } from './stopadvice.js';
 import { onProbation, ownerTrustNow, PROBATION_WHY, PROBATION_HOW, PROBATION_RESUME, probationRosterSignProblem, probationVetoOffProblem, probationGrantProblem } from './probation.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
-import { evaluateOwnerState, configuredStateWithKey, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords, olderAckView, olderAckRefusal, olderAckRecords, olderAckRuns, olderReviewFrom, acknowledgeOlderRecord, olderRunsLine, resetRunsText, fold as foldOwnerState, cancelLoosening, waitingLoosenings, pendingLine, noteLooseningsApplied, nextLooseningEta, setLooseningListener } from './ownerstate.js';
+import { evaluateOwnerState, configuredStateWithKey, heldLine, heldAdvice, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords, olderAckView, olderAckRefusal, olderAckRecords, olderAckRuns, olderReviewFrom, acknowledgeOlderRecord, olderRunsLine, resetRunsText, fold as foldOwnerState, cancelLoosening, waitingLoosenings, pendingLine, noteLooseningsApplied, nextLooseningEta, setLooseningListener, addPolicyLock, extendPolicyLock, policyLocksView } from './ownerstate.js';
 import { formatDelay, whenText } from './ownersafety-core.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { linkCanApprove } from './team.js';
 import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster, rosterToSign, signRoster, nothingApprovedText, rosterStartWarning, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, vetoText, vetoStartWarning, recordDenyVeto, rosterLegacyNote, rosterToRebind, walkDenyVeto } from './team.js';
-import { recordApproverEvent, ledgerSnapshot, ensureRosterCutover, rotateLedger, joinLedger } from './policy.js';
+import { recordApproverEvent, ledgerSnapshot, ensureRosterCutover, rotateLedger, joinLedger, ledgerOwnerSafety } from './policy.js';
+import { rulesText, LOCKABLE, parseUntil } from './policylock.js';
 import { handleTeamHttp, proposeRoster, defaultTeamServer, saveTeamServer, fetchServerKey, teamServerKey, remotePending, remoteVote, remoteRoster, remotePropose } from './teamhttp.js';
 import { readTeamLog, formatTeamLog, parseLedger, exitCodeOf, printable, printableText, terminalJson } from './teamlog.js';
 // What the 1.6-1.8 commands (upstream, gateway, ledger anchor, mandate) print: text from the ledger, upstreams.json, a
@@ -181,7 +182,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | try --gateway [--fast] [--json] [--keep] | try --scenario <name>|list [--json] [--keep] | setup [--project <dir>] | init [--template <name> [--dry-run] [--yes]] | template list [--json]|show <name> [--json]|apply <name> [--dry-run] [--yes] [--loosen] [--json] | init-wallet | key status [--json]|import --from-file <path> [--delete-source]|export --to-file <path>|remove | approvals [<id>] | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | digest preview [--json]|send-now [--force] [--json] | stop [--reason <text>] [--for 30m|2h|1d]|--status [--json] | resume | watch [--json] [--since 2h|today|all] [--no-color] [--no-follow] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|accept-reset [--key-file <file>]|acknowledge-setup [--key-file <file>]|acknowledge-older [--key-file <file>] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|rotate [--json]|join --out <file> [--force] [--json]|anchor [--seq N] [--chain <name>] [--to 0x..] [--record|--tx <hash>|--send [--mainnet] [--approval <id>]] [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | gateway | upstream list [--json]|add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--no-pin] [--replace]|remove <name>|adopt [<name>...]|test [<name>] [--json] [--stderr] [--accept-schema]|presets [list|show <name>|apply <name> [--name <upstream>] [--via stdio|http] [--replace [--confirm-unverified]]]|report [--days N] [--json] | doctor [--health] [--client <mcp config file> [--entry <name>]] | isolate [--mode docker|user] [--client claude-code|cursor|vscode|windsurf] [--config <file>] [--name <entry>] [--port 3333] [--dir <dir>] [--image <ref>|--build [--i-know]] [--package <npm spec>] [--node <path>] [--carry-owner] [--force] [--dry-run] [--yes] | isolate --undo [--dry-run] [--yes] [--force] | allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]... [--max-requests 200] [--json] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | passport issue [--days 7] [--label <text>] [--agent <id>] [--out <file>]|show [--agent <id>] [--json] [--link]|verify <file|link|token> [--key <fingerprint>] [--local] [--json] | merchant init|sign|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | try --gateway [--fast] [--json] [--keep] | try --scenario <name>|list [--json] [--keep] | setup [--project <dir>] | init [--template <name> [--dry-run] [--yes]] | template list [--json]|show <name> [--json]|apply <name> [--dry-run] [--yes] [--loosen] [--json] | init-wallet | key status [--json]|import --from-file <path> [--delete-source]|export --to-file <path>|remove | approvals [<id>] | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | digest preview [--json]|send-now [--force] [--json] | stop [--reason <text>] [--for 30m|2h|1d]|--status [--json] | resume | watch [--json] [--since 2h|today|all] [--no-color] [--no-follow] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|cancel <change id>|accept-reset [--key-file <file>]|acknowledge-setup [--key-file <file>]|acknowledge-older [--key-file <file>] | lock add <SETTING>[=<value>]...|all --until <YYYY-MM-DD|time|Nd> [--key-file <file>]|extend <id> --until <date> [--key-file <file>]|list [--json] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|rotate [--json]|join --out <file> [--force] [--json]|anchor [--seq N] [--chain <name>] [--to 0x..] [--record|--tx <hash>|--send [--mainnet] [--approval <id>]] [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | gateway | upstream list [--json]|add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--no-pin] [--replace]|remove <name>|adopt [<name>...]|test [<name>] [--json] [--stderr] [--accept-schema]|presets [list|show <name>|apply <name> [--name <upstream>] [--via stdio|http] [--replace [--confirm-unverified]]]|report [--days N] [--json] | doctor [--health] [--client <mcp config file> [--entry <name>]] | isolate [--mode docker|user] [--client claude-code|cursor|vscode|windsurf] [--config <file>] [--name <entry>] [--port 3333] [--dir <dir>] [--image <ref>|--build [--i-know]] [--package <npm spec>] [--node <path>] [--carry-owner] [--force] [--dry-run] [--yes] | isolate --undo [--dry-run] [--yes] [--force] | allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]... [--max-requests 200] [--json] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | passport issue [--days 7] [--label <text>] [--agent <id>] [--out <file>]|show [--agent <id>] [--json] [--link]|verify <file|link|token> [--key <fingerprint>] [--local] [--json] | merchant init|sign|keys|verify | --version]';
 // the first hour, in order, at the top of `leeway-mcp --help` (DX walkthrough 1.10: 50 lines of usage and no starting point)
 const START_HERE = [
   'Start here (testnet first; docs: https://github.com/Leeway-mcp/Leeway-mcp#readme):',
@@ -245,7 +246,7 @@ const sessionUsage = () => [
 const USAGE_EXIT = 2;
 const exitFor = (msg) => (/(^|\n)usage: leeway-mcp /.test(String(msg ?? '')) ? USAGE_EXIT : 1);
 function failCli(msg, print = console.error) { print(msg); process.exit(exitFor(msg)); }
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'template', 'init-wallet', 'key', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'digest', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'decision-secret', 'decisions', 'passkey', 'console', 'policy', 'replay', 'verified', 'passport', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'isolate', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'template', 'init-wallet', 'key', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'digest', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'lock', 'decision-secret', 'decisions', 'passkey', 'console', 'policy', 'replay', 'verified', 'passport', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'isolate', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(USAGE_EXIT);
@@ -358,11 +359,23 @@ function commitOwnerState(prefix = '[leeway-mcp]', { follow = false } = {}) {
 // owner state at the nearest ETA and applies it then, without a restart (the floor it ran with is lifted), records it once
 // in the ledger (owner_loosen_applied) and tells the owner channels. A confirmation or a cancel made in this process
 // reschedules it (setLooseningListener); one made by another process is seen at the next ETA or restart
-let looseningTimer = null;
+// Policy locks (1.15, docs/POLICY_LOCK.md) the same way: a server re-reads the owner state when a lock entry appears in
+// the ledger (checked every minute: a new ceiling below the value in force applies without a restart) and when a lock in
+// force reaches its date
+let looseningTimer = null, lockPoll = null, locksSeen = -1;
 function scheduleLoosenings(logf) {
   if (looseningTimer) { clearTimeout(looseningTimer); looseningTimer = null; }
+  if (!lockPoll) {
+    try { locksSeen = ledgerOwnerSafety().locks.length; } catch { locksSeen = -1; }
+    lockPoll = setInterval(() => { let n = -1; try { n = ledgerOwnerSafety().locks.length; } catch { return; } if (n !== locksSeen) { locksSeen = n; applyDueLoosenings(logf); } }, 60_000);
+    lockPoll.unref?.();
+  }
   let at = null;
-  try { at = nextLooseningEta(evaluateOwnerState({ follow: ownerEval?.follow === true })); } catch { at = null; }
+  try {
+    const ev = evaluateOwnerState({ follow: ownerEval?.follow === true });
+    const ends = (ev.locks?.locks ?? []).filter((l) => l.active).map((l) => Date.parse(l.until));
+    at = [nextLooseningEta(ev), ...ends].filter((x) => Number.isFinite(x) && x > Date.now()).reduce((a, b) => (a == null || b < a ? b : a), null);
+  } catch { at = null; }
   if (at == null) return;
   // setTimeout's limit is about 24.8 days: a later ETA is re-checked then
   const wait = Math.min(Math.max(at - Date.now() + 1000, 1000), 2 ** 31 - 1);
@@ -1475,6 +1488,45 @@ switch (cmd) {
     process.exitCode = await isolateMain(argv.slice(1));
     break;
   }
+  case 'lock': {
+    // policy locks (1.15, docs/POLICY_LOCK.md): add and extend sign with the owner key, in a terminal; list is for everyone
+    try {
+      const sub = argv[1] || 'list';
+      if (sub === 'list') {
+        const v = policyLocksView();
+        if (argv.includes('--json')) { console.log(JSON.stringify({ locks: v.locks.map((l) => ({ id: l.id, active: l.active, until: l.until, created: l.at, extended: l.extended, rules: l.rules, text: rulesText(l.rules) })), problems: v.problems }, null, 2)); break; }
+        if (!v.locks.length) console.log('No policy lock. `leeway-mcp lock add <SETTING>[=<value>] --until <date>` creates one (owner key, docs/POLICY_LOCK.md).');
+        for (const l of v.locks) console.log(`${l.active ? 'IN FORCE' : 'expired '} ${l.id} until ${whenText(Date.parse(l.until))}${l.extended ? ` (extended ${l.extended}x)` : ''}: ${rulesText(l.rules)}`);
+        for (const p of v.problems) console.log(printableText(`IGNORED ${p.lock ?? '(no id)'} (ledger entry ${p.seq}): ${p.why}`));
+        break;
+      }
+      if (sub !== 'add' && sub !== 'extend') throw new Error(`usage: leeway-mcp lock add <SETTING>[=<value>]...|all --until <YYYY-MM-DD|ISO time|Nd> [--key-file <file>] | extend <id> --until <later date> [--key-file <file>] | list [--json]   (lockable: ${LOCKABLE.join(', ')})`);
+      const until = opt('until');
+      if (!until) throw new Error(`usage: leeway-mcp lock ${sub} ${sub === 'add' ? '<SETTING>[=<value>]...' : '<id>'} --until <YYYY-MM-DD|ISO time|Nd>`);
+      if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error(`lock ${sub} is read from a terminal only (stdin is not a TTY): a lock cannot be undone, so run this command yourself in a terminal`);
+      const keyFile = opt('key-file') || ownerKeyFile;
+      if (sub === 'add') {
+        const wanted = argv.slice(2).filter((a, i, all) => !a.startsWith('--') && !(i > 0 && /^--(until|key-file)$/.test(all[i - 1]))).map((a) => { const i = a.indexOf('='); return i > 0 ? { name: a.slice(0, i), value: a.slice(i + 1) } : { name: a, value: null }; });
+        if (!wanted.length) throw new Error(`name what to lock: ${LOCKABLE.join(', ')}, or all`);
+        const u = parseUntil(until).slice(0, 10);
+        console.error(`This creates a POLICY LOCK until ${u} (${until}). Before then the settings it holds cannot be loosened, not even with your owner key; you can only extend it. Settings: ${wanted.map((w) => (w.value == null ? w.name : `${w.name}=${w.value}`)).join(' ')}`);
+        const answer = await promptLine(`Type "lock until ${u}" to go on: `);
+        if (answer.trim() !== `lock until ${u}`) throw new Error('not locked: nothing was changed');
+        const signer = unlockKeyFile(await promptPassphrase(`Owner passphrase (${keyFile}; signs this lock): `), keyFile);
+        const r = addPolicyLock(wanted, { signer, until });
+        const text = `policy lock ${r.lock} until ${whenText(Date.parse(r.until))}: ${rulesText(r.rules)} (ledger entry ${r.seq}, signed with the owner key)`;
+        await Promise.race([notifyOwner({ html: `<b>Leeway · policy lock</b>\n${printableText(text).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [printableText(text)] } }).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
+        console.log(`Locked: ${text}. A running server applies it within a minute.`);
+      } else {
+        const id = argv[2];
+        if (!id || id.startsWith('--')) throw new Error('usage: leeway-mcp lock extend <id> --until <later date>');
+        const signer = unlockKeyFile(await promptPassphrase(`Owner passphrase (${keyFile}; signs this extension): `), keyFile);
+        const r = extendPolicyLock(id, { signer, until });
+        console.log(`Extended: policy lock ${r.lock} now holds until ${whenText(Date.parse(r.until))} (was ${whenText(Date.parse(r.was))}): ${rulesText(r.rules)} (ledger entry ${r.seq})`);
+      }
+    } catch (e) { failCli(e.message); }
+    break;
+  }
   case 'owner-state': {
     // the owner's reset (hands-on review 1.5.2, P2-b): a terminal, a typed confirmation, and a loud ledger entry
     try {
@@ -1677,6 +1729,8 @@ switch (cmd) {
         // probation (1.9.0): an unconfirmed owner key confirms only a new Telegram owner chat or another key, never a loosening
         // (decideChange checks it again, against the owner state as it is then)
         if (onProbation() && !probationMayConfirm(h)) throw new Error(`not confirmed: ${PROBATION_WHY}. A loosening is never confirmed with this key while it is on probation${ownerTrustNow()?.confirm_in === 'telegram' ? ': confirm it with the button in the Telegram owner chat (anchored before the key appeared), or press Confirm on the key message there first' : ''}. The change stays held; to undo it, set the old value back and restart. ${PROBATION_HOW}`);
+        // a policy lock in force (1.15): refused before the passphrase is asked (decideChange refuses it too)
+        if (h.locked?.length) throw new Error(`not confirmed: ${heldAdvice(h)}`);
         const keyFile = opt('key-file') || ownerKeyFile;
         const key = unlockKeyFile(await promptPassphrase(`Passphrase of the anchored owner key (${keyFile}; signs this change): `), keyFile);
         const r = decideChange(h.change, { signer: key, by: 'cli', ev });

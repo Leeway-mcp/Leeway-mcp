@@ -174,7 +174,7 @@ const BOGUS = '--bogus-option';
 const calls = [
   ['init-wallet'], ['key', 'status'], ['approvals'], ['approve', 'X'], ['deny', 'X'], ['grants'], ['grant', 'api.example.com', '5', '2'], ['revoke-grant', 'G1'],
   ['session', 'list'], ['sessions'], ['radar'], ['digest', 'preview'], ['stop', '--status'], ['resume'], ['intent', 'list'], ['intents'], ['upstream', 'list'],
-  ['gateway'], ['owner-state', 'reset'], ['owner-key', 'show'], ['agents', 'list'], ['ledger', 'verify'], ['ledger', 'export', '--format', 'csv'], ['sanctions', 'status'],
+  ['gateway'], ['owner-state', 'reset'], ['lock', 'list'], ['owner-key', 'show'], ['agents', 'list'], ['ledger', 'verify'], ['ledger', 'export', '--format', 'csv'], ['sanctions', 'status'],
   ['mandate', 'verify', 'x.json'], ['mandates'], ['verified', 'show'], ['verified', 'verify', 'x.json'], ['passport', 'show'], ['approver-key', 'show', 'a'], ['approvers', 'list'],
   ['team', 'show'], ['setup'], ['init'], ['onchain-limits', 'status'], ['policy', 'check'], ['version'], ['decision-secret', 'show'], ['passkey', 'list'], ['console', 'status'],
   ['decisions'], ['safe-proposals'], ['http'], ['proxy', '--upstream', 'http://127.0.0.1:9'], ['firewall', '--upstream', 'http://127.0.0.1:9'], ['merchant', 'verify', 'x.json'],

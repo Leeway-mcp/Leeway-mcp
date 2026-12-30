@@ -50,6 +50,7 @@ import { reduceStateConfigured, reduceLooserOf, reduceStricterOf, reduceStateInv
 import { ledgerOwnerSafety } from './policy.js';
 import { configErrors } from './config.js';
 import { parseDelay, formatDelay, delayStateInvalid, delayOf, whenText, DELAY_ENV } from './ownersafety-core.js';
+import { clampState, locksOf, lockedItems, rulesFor, parseUntil, signLock, rulesText, LOCK_ID_RE } from './policylock.js';
 // LEEWAY_LOOSEN_DELAY (1.15, docs/LOOSEN_DELAY.md), as this process configures it; an invalid value is a configuration
 // error (the server refuses to start) and reads as off here
 const DELAY_CFG = parseDelay(process.env[DELAY_ENV]);
@@ -1397,17 +1398,23 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   // 1.9.0 probation (ownertrust.js): a held loosening an unconfirmed owner key cannot confirm says so, and what works
   let trustNow = null;
   try { trustNow = ownerTrust({ records }); } catch { trustNow = null; }
+  // policy locks (1.15, policylock.js): the ledger's lock entries signed with an owner key of the recorded history
+  const lockView = policyLocksOf(fRec, now);
+  const activeLocks = lockView.locks.filter((l) => l.active);
+  const lockedOf = (ff, r) => (activeLocks.length && ff.accepted ? lockedItems(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state, activeLocks, looser) : []);
   const probationOf = (items) => (trustNow?.probation && !probationMayConfirm({ items }) ? (trustNow.telegramCounts && trustNow.telegramAnchored ? 'telegram' : 'bound') : null);
   // the loosening items of a held record, read as its version reads it (readState, 1.5.3 parity)
   // (a circuit breaker value Leeway never writes is listed too, as not read: G-1, the owner sees it before confirming)
   const heldOf = (ff, r) => { const br = breakerRead(ff.accepted, r.state); return [...heldItems(ff.accepted, readState(ff.accepted, br.state, r).state), ...(br.bad ? [BREAKER_NOT_READ_ITEM] : []), ...(br.tradingBad ? [TRADING_NOT_READ_ITEM] : []), ...(br.reduceBad ? [REDUCE_NOT_READ_ITEM] : []), ...(br.delayBad ? [DELAY_NOT_READ_ITEM] : [])]; };
-  const view = (ff) => (r) => { const items = heldOf(ff, r), pr = probationOf(items); return { change: r.change, nonce: r.nonce, base: r.base, at: r.at, ...itemsOf(items, r, ff), ...(pr && { probation: pr }), from: r.from, to: r.to, state: r.state, ...(knownOf(r).length && { knows: knownOf(r) }), rejected: ff.rejected.has(r.nonce), ...(r.alert === false && { alert: false }), ...(keyDowngrade(ff.accepted, r.state) && { keyDowngrade: true, ownerKey: ff.accepted.owner.key }), ...(breakerNeedsKey(ff.accepted, readState(ff.accepted, r.state, r).state) && { breakerKey: true }), ...(flagNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { flagKey: true }), ...(tradingNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { tradingKey: true }), ...(reduceNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { reduceKey: true }), ...(delayNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { delayKey: true }), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) }; };
+  const view = (ff) => (r) => { const items = heldOf(ff, r), pr = probationOf(items); return { change: r.change, nonce: r.nonce, base: r.base, at: r.at, ...itemsOf(items, r, ff), ...(pr && { probation: pr }), from: r.from, to: r.to, state: r.state, ...(knownOf(r).length && { knows: knownOf(r) }), rejected: ff.rejected.has(r.nonce), ...(r.alert === false && { alert: false }), ...(keyDowngrade(ff.accepted, r.state) && { keyDowngrade: true, ownerKey: ff.accepted.owner.key }), ...(breakerNeedsKey(ff.accepted, readState(ff.accepted, r.state, r).state) && { breakerKey: true }), ...(flagNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { flagKey: true }), ...(tradingNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { tradingKey: true }), ...(reduceNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { reduceKey: true }), ...(delayNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { delayKey: true }), ...((() => { const lk = lockedOf(ff, r); return lk.length ? { locked: lk } : {}; })()), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) }; };
   const held = [...f.held.values()].filter((r) => r.to === curHash).map(view(f));
   let effective = held.length ? stricterOf(f.accepted, cur) : cur;
   // delayed loosening (1.15, docs/LOOSEN_DELAY.md): a confirmed loosening waits its delay; until then the limits and
   // execution of the state accepted before it are in force too (the stricter of each part)
   const delayed = pendingLoosenings(records.filter((r) => !r.computedHere), { now });
   for (const p of delayed) if (p.status === 'pending' || p.status === 'undated') effective = withFloor(effective, p.floor);
+  // and the policy locks in force: nothing they hold goes past its ceiling before its date, whatever the owner state says
+  if (activeLocks.length) effective = clampState(effective, activeLocks.map((l) => l.rules));
   if (write && HWM_ON) writeOwnerCopy(ledgerLog, records.filter((r) => !r.computedHere));
   // every held change recorded against the anchored state, whatever settings this process has (doctor runs with the
   // terminal's settings, not the MCP client's)
@@ -1432,7 +1439,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
     reset = { seq: L.resetSeq, at: L.resetAt, by: L.resetBy, accepted: seen >= L.resetSeq };
     if (write && !reset.accepted) warnings.push(`the owner state was reset at ${String(L.resetAt ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${L.resetSeq}), and the settings anchored after it are in force: ${describe(fRec.accepted ?? cur)}${resetBreakerNote(fRec.accepted ?? cur)}. If you did not run \`leeway-mcp owner-state reset\`, something running as your OS user (the agent?) replaced what the owner set up: stop the agent and see docs/AGENT_PROOF.md. Once you have checked these settings, run \`leeway-mcp owner-state accept-reset\` in your own terminal (this warning repeats at every start until then)${resetRunsText(older, L.resetSeq)}`);
   }
-  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, acceptedHash: fRec.acceptedHash, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, delayed, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow, exemptAlert, ...(olderAt && { olderUnenforced: olderAt }), ...((older.pending.length || older.allRuns.length) && { olderRecord: older }) };
+  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, acceptedHash: fRec.acceptedHash, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, delayed, locks: lockView, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow, exemptAlert, ...(olderAt && { olderUnenforced: olderAt }), ...((older.pending.length || older.allRuns.length) && { olderRecord: older }) };
 }
 
 // Owner states anchored for other ledgers of this OS user (their copies outside the state folder), looked up in the anchor
@@ -1969,7 +1976,8 @@ const FOLLOW = 'this firewall runs with the anchored settings and records nothin
 // 1.9.0 probation (hands-on review 1.9.0, P3): `owner-key confirm` refuses a loosening while the owner key is on probation,
 // so the advice names what works: the Telegram owner chat anchored before the key, or withdrawing the change
 const ON_PROBATION = (id, how) => `the owner key is on probation (unconfirmed), so \`leeway-mcp owner-key confirm\` cannot confirm this loosening${how === 'telegram' ? `: if you made this change, confirm it with the button in the Telegram owner chat (anchored before the key appeared), then restart your MCP client` : ''}; to undo it, set the old value back and restart (a start with the anchored settings withdraws it). ${how === 'telegram' ? 'To lift probation, press Confirm on the key message in that chat' : PROBATION_HOW}; if you did not make this change, something running as your OS user (the agent?) changed Leeway's settings (${id}): see docs/AGENT_PROOF.md`;
-export const heldAdvice = (h) => (h.follow ? FOLLOW : h.keyDowngrade || h.items.some((i) => /^the owner key \S+ was removed/.test(i)) ? KEY_REMOVED(h.change, h.ownerKey) : h.probation ? ON_PROBATION(h.change, h.probation) : h.noConfirmer ? NO_CONFIRMER(h.change) : h.breakerKey ? BREAKER_KEY(h.change) : h.flagKey ? FLAG_KEY(h.change) : h.tradingKey ? TRADING_KEY(h.change) : h.reduceKey ? REDUCE_KEY(h.change) : h.delayKey ? DELAY_KEY(h.change) : h.kept ? HOW_TO_CONFIRM_KEPT(h.change) : HOW_TO_CONFIRM(h.change));
+const LOCKED = (h) => `LOCKED: ${h.locked.map((x) => `lock ${x.lock} holds ${x.items.map((i) => i.split(' ')[0]).join(', ')} until ${whenText(Date.parse(x.until))}`).join('; ')}. A locked setting is not loosened before its date, not even with the owner key (docs/POLICY_LOCK.md): \`owner-key confirm\` and the Telegram button refuse this change. To withdraw it, set the old value back and restart; if you did not make it, something running as your OS user (the agent?) changed Leeway's settings: see docs/AGENT_PROOF.md`;
+export const heldAdvice = (h) => (h.locked?.length ? LOCKED(h) : h.follow ? FOLLOW : h.keyDowngrade || h.items.some((i) => /^the owner key \S+ was removed/.test(i)) ? KEY_REMOVED(h.change, h.ownerKey) : h.probation ? ON_PROBATION(h.change, h.probation) : h.noConfirmer ? NO_CONFIRMER(h.change) : h.breakerKey ? BREAKER_KEY(h.change) : h.flagKey ? FLAG_KEY(h.change) : h.tradingKey ? TRADING_KEY(h.change) : h.reduceKey ? REDUCE_KEY(h.change) : h.delayKey ? DELAY_KEY(h.change) : h.kept ? HOW_TO_CONFIRM_KEPT(h.change) : HOW_TO_CONFIRM(h.change));
 /** The startup and doctor lines for held changes. */
 export const heldLine = (h) => `owner change ${h.change} HELD (not applied${h.rejected ? '; rejected in the Telegram owner chat' : ''}${h.kept ? `; ${h.kept}` : ''}): ${h.items.join('; ')}. Leeway keeps the anchored settings; ${heldAdvice(h)}`;
 
@@ -2141,7 +2149,7 @@ export function flagProtection(ev, k = 'allowlistParties') {
 export function decideChange(id, { signer, by = 'cli', decision = 'confirm', ev = null, now = Date.now(), file = ownerStateFile } = {}) {
   return withLock(() => {
     // under the ledger lock, against the owner state as it is now (another process may have moved it meanwhile)
-    const cur = evaluateUnlocked({ file });
+    const cur = evaluateUnlocked({ file, now });
     if (ev && ev.head !== cur.head) throw new Error('the owner state changed meanwhile: run the command again');
     const acc = cur.recorded.accepted;
     // only a change a server recorded (its held record and nonce are in the file) can be confirmed
@@ -2164,6 +2172,8 @@ export function decideChange(id, { signer, by = 'cli', decision = 'confirm', ev 
     if (signer === 'telegram' && decision === 'confirm' && tradingNeedsKey(acc, readState(acc, breakerRead(acc, h.state).state, h).state)) throw new Error(TRADING_TG(h.change));
     if (signer === 'telegram' && decision === 'confirm' && reduceNeedsKey(acc, readState(acc, breakerRead(acc, h.state).state, h).state)) throw new Error(REDUCE_TG(h.change));
     if (signer === 'telegram' && decision === 'confirm' && delayNeedsKey(acc, readState(acc, breakerRead(acc, h.state).state, h).state)) throw new Error(DELAY_TG(h.change));
+    // a policy lock in force (1.15): no confirmation of a change that loosens a locked setting, with any proof
+    if (decision === 'confirm' && h.locked?.length) throw new Error(`not confirmed: ${LOCKED(h)}`);
     // v2 always (the one 1.5.x checks); v3, which binds `knows`, when the held record has it (changePayload: the fields
     // 1.6.0 to 1.10 know, which they check); v4 when it names a 1.11 switch too (decisionKnows)
     // and the v2 payload with SHOWS (what this version shows the owner beyond 1.5.2: keepUnshown), on every decision
@@ -2197,6 +2207,66 @@ export function decideChange(id, { signer, by = 'cli', decision = 'confirm', ev 
     const queued = delayItems.length ? pendingLoosenings([...cur.records.filter((x) => !x.computedHere), r], { now }).find((p) => p.id === h.nonce) ?? null : null;
     if (queued) looseningChanged();
     return { change: h.change, items: h.items, via: proof.via, ...(queued && { queued }) };
+  });
+}
+
+/* ---------------- policy locks (1.15, docs/POLICY_LOCK.md) ---------------- */
+
+/** The owner keys of a fold's history (base64 SPKI): the keys whose locks count. */
+const historyKeys = (f) => new Set([...(f?.history ?? []).map((h) => h.key).filter(Boolean), ...(f?.accepted?.owner?.mode === 'key' && f.accepted.owner.key ? [f.accepted.owner.key] : [])]);
+/** The policy locks of the ledger for the owner state folded in `f`: {locks, problems} (policylock.js locksOf). */
+function policyLocksOf(f, now = Date.now()) {
+  let entries = [];
+  try { entries = ledgerOwnerSafety().locks ?? []; } catch { entries = []; }
+  return locksOf(entries, historyKeys(f), now);
+}
+/** The policy locks as the owner state in force reads them (doctor, `lock list`, Leeway Verified). */
+export function policyLocksView({ now = Date.now(), file = ownerStateFile } = {}) {
+  const ev = evaluateOwnerState({ now, file });
+  return ev.locks ?? { locks: [], problems: [] };
+}
+// what a lock needs from the owner key: in force, confirmed (a lock cannot be undone, and Leeway cannot tell the owner
+// from the agent while the key is on probation)
+function lockSignerCheck(cur, signer) {
+  const acc = cur.recorded.accepted;
+  if (!acc || acc.owner.mode !== 'key') throw new Error('a policy lock is signed with the owner key, and no owner key is anchored (a Telegram owner chat cannot sign one: anyone who reads the bot token could force a lock on you)');
+  const pub = crypto.createPublicKey(signer).export({ format: 'der', type: 'spki' }).toString('base64');
+  if (pub !== acc.owner.key) throw new Error(`this key (${fp(pub)}) is not the anchored owner key (${fp(acc.owner.key)}): use --key-file with the anchored key's file`);
+  let tr = null;
+  try { tr = ownerTrust({ records: cur.records }); } catch (e) { throw new Error(`the owner trust cannot be read (${e.message})`); }
+  if (tr?.probation) throw new Error(`the owner key is on probation (unconfirmed): it cannot create or extend a lock, which nobody can undo. ${PROBATION_HOW}`);
+}
+/**
+ * A new policy lock (`leeway-mcp lock add`): `wanted` ([{name, value}]) against the state in force as the anchored
+ * settings are run (held changes, delay floors and the locks already in force applied), until `until` (--until text),
+ * signed with the owner key and written to the ledger. Returns {lock, rules, until, seq}.
+ */
+export function addPolicyLock(wanted, { signer, until, now = Date.now(), file = ownerStateFile } = {}) {
+  return withLock(() => {
+    const cur0 = evaluateUnlocked({ file, now });
+    lockSignerCheck(cur0, signer);
+    const inForce = evaluateUnlocked({ file, now, configuredAs: cur0.recorded.accepted }).effective;
+    const rules = rulesFor(wanted, inForce);
+    const u = parseUntil(until, now);
+    const body = signLock({ lock: `pl_${crypto.randomBytes(8).toString('hex')}`, op: 'add', rules, until: u, at: new Date(now).toISOString() }, signer);
+    const e = recordEvent('owner_policy_lock', { policyLock: body, reason: `lock until ${u.slice(0, 16)}: ${rulesText(rules)}`.slice(0, 160) }, now);
+    if (!e) throw new Error(`the lock could not be written to the ledger (${ledgerLog}): nothing is locked`);
+    return { lock: body.lock, rules, until: u, seq: e.seq, inForce };
+  });
+}
+/** Moves lock `id`'s date later (`leeway-mcp lock extend`), with its own rules. Returns {lock, rules, until, was, seq}. */
+export function extendPolicyLock(id, { signer, until, now = Date.now(), file = ownerStateFile } = {}) {
+  return withLock(() => {
+    const cur = evaluateUnlocked({ file, now });
+    lockSignerCheck(cur, signer);
+    const l = (cur.locks?.locks ?? []).find((x) => x.id === String(id ?? '').trim().toLowerCase());
+    if (!LOCK_ID_RE.test(String(id ?? '').trim().toLowerCase()) || !l) throw new Error(`no policy lock ${String(id ?? '').slice(0, 30)} (\`leeway-mcp lock list\` lists them)`);
+    const u = parseUntil(until, now);
+    if (Date.parse(u) <= Date.parse(l.until)) throw new Error(`--until must be later than the lock's date now (${whenText(Date.parse(l.until))}): a lock only moves later`);
+    const body = signLock({ lock: l.id, op: 'extend', rules: l.rules, until: u, at: new Date(now).toISOString() }, signer);
+    const e = recordEvent('owner_policy_lock', { policyLock: body, reason: `lock ${l.id} extended to ${u.slice(0, 16)}` }, now);
+    if (!e) throw new Error(`the extension could not be written to the ledger (${ledgerLog}): the lock keeps its date`);
+    return { lock: l.id, rules: l.rules, until: u, was: l.until, seq: e.seq };
   });
 }
 

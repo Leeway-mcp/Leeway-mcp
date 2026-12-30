@@ -38,6 +38,8 @@ import { onchainLimitsOn } from './profiles.js';
 import { ownerTrustNow } from './probation.js';
 import { STATEMENT_TYPE, STATEMENT_VERSION, SIGNING_CONTEXT, DISCLOSE_OPTIONS, ATTEST_DISCLOSE_OPTIONS, MAX_VALIDITY_SECONDS, ATTESTATION_TYPE, ATTESTATION_VERSION, KEYS_TYPE, KEYS_VERSION, KEYS_WELL_KNOWN_PATH, canonicalize, signingBytes, walletCommitment, verifyStatement, verifyAttestation, verifyKeyDocument, summarize, summarizeAttestation, channelOf, formatNeed } from './verified-core.js';
 import { nodeVerifyEd25519, nodeSha256Hex } from './verified-verify.js';
+import { policyLocksView } from './ownerstate.js';
+import { rulesForStatement } from './policylock.js';
 
 const env = process.env;
 /** Where issued statements are kept: one file per agent. Environment only (configfile.js ENV_ONLY). */
@@ -200,6 +202,13 @@ export async function buildStatement({ agent, expires = '7d', disclose = [], now
     velocity: { max_tx_per_hour: lim.maxTxPerHour, max_micro_per_hour: lim.maxMicroPerHour },
     ...(who.mode === 'multi-agent' && { treasury: { daily_usd: T.dailyLimitUsd } }),
   };
+  // policy locks in force (1.15, docs/POLICY_LOCK.md): owner-signed ledger entries, so they hold whatever the environment
+  // says; each is the lock's id, its date and its rules by setting name. Older verifiers ignore the field
+  try {
+    const lv = policyLocksView({ now });
+    const act = lv.locks.filter((l) => l.active);
+    if (act.length) limits.locks = act.map((l) => ({ id: l.id, until: l.until, rules: rulesForStatement(l.rules, { lists: show.has('lists') }) }));
+  } catch (e) { notes.push(`the policy locks could not be read (${String(e.message).split('\n')[0].slice(0, 160)}): the statement shows none`); }
   const st = loaded.status;
   if (st?.exists && !st.trusted && (st.applied.length || st.tightened.length)) notes.push(`the config file ${st.file} is not trusted (the agent can edit it): its ${[...st.applied, ...st.tightened].join(', ')} are not attested; the statement shows the environment limits (Leeway Verified attests environment limits only)`);
 

@@ -197,6 +197,8 @@ export function shapeErrors(env) {
   const L = p.limits;
   if (!isObj(L) || L.currency !== 'USD' || !['per_tx_usd', 'daily_usd', 'hard_cap_usd', 'micro_allowance_usd'].every((k) => isUsd(L[k])) || !isObj(L.velocity) || !isInt(L.velocity.max_tx_per_hour) || !isInt(L.velocity.max_micro_per_hour)) e.push('limits must have currency USD, per_tx_usd, daily_usd, hard_cap_usd, micro_allowance_usd and velocity {max_tx_per_hour, max_micro_per_hour}');
   else if (L.treasury != null && (!isObj(L.treasury) || !isUsd(L.treasury.daily_usd))) e.push('limits.treasury must be {daily_usd}');
+  // policy locks (1.15): [{id: pl_<16 hex>, until: an ISO time, rules: {setting: value}}]
+  if (isObj(L) && L.locks != null && (!Array.isArray(L.locks) || L.locks.length > 64 || !L.locks.every((x) => isObj(x) && /^pl_[0-9a-f]{16}$/.test(String(x.id)) && typeof x.until === 'string' && Number.isFinite(Date.parse(x.until)) && isObj(x.rules) && Object.keys(x.rules).length > 0))) e.push('limits.locks must be a list of {id, until, rules}');
   const A = p.approval;
   if (!isObj(A) || !['above-micro-allowance', 'above-per-tx-limit'].includes(A.mode) || !isUsd(A.required_above_usd) || !isUsd(A.denied_above_usd) || typeof A.owner_signature_required !== 'boolean' || !Array.isArray(A.channels)) e.push('approval must have mode, required_above_usd, denied_above_usd, owner_signature_required and channels');
   else if (A.channels.length > 16 || A.channels.some((c) => typeof c !== 'string' || c.length > 64)) e.push('approval.channels must be at most 16 short strings');
@@ -245,6 +247,7 @@ export function summarize(p) {
   const L = p.limits, A = p.approval;
   const parts = [`${usd(L.daily_usd)}/day`, `per-tx ${usd(L.per_tx_usd)}`, `human approval above ${usd(A.required_above_usd)}`, `refused above ${usd(A.denied_above_usd)}`, `max ${L.velocity.max_tx_per_hour} tx/hour`];
   if (L.treasury) parts.push(`shared daily cap ${usd(L.treasury.daily_usd)}`);
+  if (Array.isArray(L.locks)) for (const l of L.locks) parts.push(`locked until ${String(l.until).slice(0, 10)}: ${Object.entries(l.rules ?? {}).map(([k, v]) => `${k} ${typeof v === 'number' ? `<= ${v}` : v === true ? 'on' : Array.isArray(v) ? `within ${v.join(',') || 'none'}` : String(v)}`).join(', ')}`);
   if (A.owner && A.owner.label !== 'confirmed') parts.push(A.owner.label === 'self-declared' ? 'owner self-declared (the agent may be its own owner)' : `owner key unconfirmed${A.owner.probation ? ' (probation: it cannot loosen)' : ''}`);
   if (A.team) parts.push(`team approvals: quorum ${A.team.quorum.join(', ')} (${A.team.approvers_active} active approver${A.team.approvers_active === 1 ? '' : 's'}; no owner signature required)`);
   if (p.policy_file) parts.push(`policy file ${p.policy_file.sha256.slice(0, 12)}… (${p.policy_file.rules} rules)`);

@@ -96,6 +96,17 @@ opts in per item. Wallet commitments are
 `"sha256:" + hex(SHA-256("leeway-verified/v0/wallet\n" + salt_hex + "\n" + lowercase(address)))` with a fresh 16-byte
 salt per address; the tag did not change because the scheme did not.
 
+### 4.1a Policy locks (`limits.locks`, OPTIONAL, 1.15)
+
+`limits.locks` lists the owner's policy locks in force when the statement was issued: `[{id, until, rules}]`, `id`
+`pl_` + 16 hex, `until` an ISO 8601 UTC time, `rules` an object from setting names to values (a number is a ceiling,
+`true` keeps the approval rule on, a list of chains bounds execution, a duration text is the shortest loosen delay).
+A lock is an owner-signed ledger entry that the issuer checked against the owner keys of its owner-state history
+(docs/POLICY_LOCK.md). Lists that name addresses (`LEEWAY_TRADE_ROUTERS`, `LEEWAY_TRADE_TOKEN_CAPS`,
+`LEEWAY_REDUCE_EXITS`) are `"sha256:" + hex(SHA-256(list text))` unless `lists` is disclosed: a verifier who holds the
+list can check it, but the hash is not salted, so a short list of well-known contracts can be guessed. Verifiers that do
+not know the member show it as an unknown member of `limits`.
+
 ### 4.2 The `verified_issued` ledger record
 
 Unchanged: the issuer appends entry `seq + 1`, kind `verified_issued`, with the statement `id`, `statementHash`
