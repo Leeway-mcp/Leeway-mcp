@@ -118,7 +118,7 @@ async function mcp(opts = {}) {
   const ctl = `{"p":"${'\u0085'.repeat(3000)}"}`;
   const r2 = await pay('/gen?price=50000', { method: 'POST', body: ctl });
   const a2 = getApproval(r2.approval_id);
-  const plain = approvalLines(a2, formats.plain).find((l) => l.startsWith('Arguments: ')) ?? '';
+  const plain = approvalLines(a2, formats.plain).find((l) => l.startsWith('Body (written by the agent): ')) ?? '';
   check('F1: an escaped body longer than the card says how much is not shown', /bytes not shown/.test(plain), plain.slice(-120));
 }
 
@@ -200,7 +200,7 @@ async function mcp(opts = {}) {
   check('F5 setup: parked, the card shows only the first 4096 characters', r.status === 'pending_approval' && a.details.arguments.length === X.BODY_SHOWN_MAX && !a.details.arguments.includes('dEaD'), why(r));
   const kept = approvalArguments(r.approval_id);
   check('F5: `leeway-mcp approvals <id>` can show the whole body (a kept copy, bound by size and SHA-256)', kept?.ok === true && kept.text.includes(tail), JSON.stringify(kept)?.slice(0, 160));
-  const line = approvalLines(a, formats.plain).find((l) => l.startsWith('Arguments: ')) ?? '';
+  const line = approvalLines(a, formats.plain).find((l) => l.startsWith('Body (written by the agent): ')) ?? '';
   check('F5: the card says where the rest can be read', /leeway-mcp approvals .*shows them all/.test(line), line.slice(-140));
 }
 

@@ -358,7 +358,9 @@ export function sealedState(dev, now = Date.now(), shared = null) {
   let env = seal({ kind: 'state', from: m.id, to: dev, seq: nextSeq(dev), body, signPriv: m.signPriv, toBoxPub: d.boxPub, now, ttlMs: NOTE_MAX_MS });
   // too large (long MCP arguments): drop the details of the pending requests, then say so
   if (Buffer.byteLength(JSON.stringify(env)) > STATE_MAX) {
-    body.pending = body.pending.map((x) => ({ ...x, details: null, truncated: true }));
+    // an x402 POST keeps its request facts (method, size, digest, what the preview hides: about 300 bytes), so the Mini
+    // App never shows less than the other channels about what the approval binds (round 2 L6)
+    body.pending = body.pending.map((x) => ({ ...x, details: x.details?.request ? { request: x.details.request } : null, truncated: true }));
     env = seal({ kind: 'state', from: m.id, to: dev, seq: nextSeq(dev), body, signPriv: m.signPriv, toBoxPub: d.boxPub, now, ttlMs: NOTE_MAX_MS });
     // still too large (up to 50 long summaries): fewer of them, the most important kept; pending_total still counts all
     while (Buffer.byteLength(JSON.stringify(env)) > STATE_MAX && body.pending.length > 1) {
