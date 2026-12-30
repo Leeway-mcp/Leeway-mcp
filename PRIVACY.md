@@ -34,7 +34,7 @@ Because requests go directly from your browser, these services can see your IP a
 **Firefox data-collection label.** Firefox asks add-ons to declare what kind of data they transmit. Leeway Guard declares `financialAndPaymentInfo` because the transaction or signature being checked (addresses, amounts, calldata) is sent to the RPC and API endpoints listed in the table above so it can be checked. From version 0.4.2 it also declares `websiteContent`: when a page links a Leeway agent profile (`https://leeway.icu/agent/<slug>`), the extension reads that link and fetches the public profile file `leeway.icu/agent/<slug>.json`, which sends the profile name taken from the link and nothing else about the page.
 
 ### What is stored on your device
-Your settings (on/off, paused sites), local counters of checks, warnings, rejections and checks that could not run, the last five checks (site, verdict and request type), the addresses you sent to or approved through the extension (up to 200, used only to spot look-alike addresses), and the extension version on which you dismissed the survey card, kept in the browser's extension storage. They never leave your device. You can clear them from the extension popup or by removing the extension.
+Your settings (on/off, paused sites), local counters of checks, warnings, rejections and checks that could not run, the last five checks (site, verdict and request type), the addresses you sent to or approved through the extension (up to 200, each with the site where you first used it and when, used only to spot look-alike addresses and to keep one site from filling the list), and the extension version on which you dismissed the survey card, kept in the browser's extension storage. They never leave your device. You can clear them from the extension popup or by removing the extension.
 
 The survey card in the popup is only a link to leeway.icu: the extension sends nothing when it is shown, dismissed or clicked. Opening it is the same as visiting the website yourself.
 
@@ -78,7 +78,7 @@ The feedback form sends a ticket to our own server only when you press *Send*.
 - **How long.** Spam is deleted after 30 days; contact details 180 days after the ticket is closed (unless you agreed to be credited); closed reports and their notes 2 years after closing.
 - **Notice to the maintainer.** A Telegram message with the ticket number, kind, page, rating, length and whether a contact was left; never your message or contact.
 - **Credit** only with your consent.
-- **Security issues** go via [GitHub private reporting](https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new) or security@leeway.icu, not the form. A *Security* ticket sent anyway is stored as restricted: only the maintainer can open it, and it is never exported to a public issue. Never send keys or seed phrases.
+- **Security issues** go via [GitHub private reporting](https://github.com/Leeway-mcp/Leeway-mcp/security/advisories/new), not the form (the security@leeway.icu mailbox is not confirmed working; see [SECURITY.md](SECURITY.md#reporting-a-vulnerability)). A *Security* ticket sent anyway is stored as restricted: only the maintainer can open it, and it is never exported to a public issue. Never send keys or seed phrases.
 - **Legal basis:** legitimate interest.
 - **Deletion.** Write to support@leeway.icu with the ticket number (`T-xxxxxx`).
 

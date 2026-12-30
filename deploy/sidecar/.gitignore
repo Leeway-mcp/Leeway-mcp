@@ -1,0 +1,2 @@
+# real env files hold tokens: only the .example files are committed
+*.env

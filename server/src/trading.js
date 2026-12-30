@@ -153,11 +153,11 @@ const valuedOf = (v) => { try { return v != null && v !== '' && BigInt(v) > 0n; 
 export function tradeFacts({ chain, calls = [], sim = null, cfg = tradingConfig }) {
   // `valueWei` / `value`: native value the call carries (review 1.14 F1: a call with value is never an approve or a revoke)
   const cs = (Array.isArray(calls) ? calls : []).map((c) => ({ to: lc(c?.to), data: lc(c?.data || '0x'), valued: valuedOf(c?.valueWei ?? c?.value) }));
-  // a token whose metadata could not be read (simulateTx falls back to 18 decimals and the symbol "???") has no
+  // a token whose metadata could not be read (simulateTx marks it `decimals_unread`, with the symbol "???") has no
   // trustworthy amount: its leg counts as unpriced (review 1.14 F7)
   const legs = (Array.isArray(sim?.asset_changes) ? sim.asset_changes : []).filter((x) => x && (x.direction === 'in' || x.direction === 'out')).map((x) => ({
     token: lc(x.token === 'native' ? 'native' : x.token), symbol: String(x.symbol ?? '???').slice(0, 32), direction: x.direction,
-    usd: x.value_usd == null || !Number.isFinite(Number(x.value_usd)) || (x.token !== 'native' && String(x.symbol ?? '???') === '???') ? null : Number(x.value_usd),
+    usd: x.value_usd == null || !Number.isFinite(Number(x.value_usd)) || x.decimals_unread === true || (x.token !== 'native' && String(x.symbol ?? '???') === '???') ? null : Number(x.value_usd),
   }));
   const granted = (Array.isArray(sim?.granted_allowances) ? sim.granted_allowances : []).map((g) => ({
     token: lc(g?.token), spender: g?.spender ? lc(g.spender) : null, kind: g?.all ? 'all' : g?.operator ? 'operator' : g?.authority ? 'authority' : g?.token_id != null ? 'nft' : g?.malformed ? 'malformed' : 'amount',

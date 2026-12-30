@@ -412,7 +412,7 @@ const A1 = mk(12);
   const pairNoTty = run(['console', 'pair']);
   check('CLI: console pair needs a terminal', pairNoTty.status === 1 && /terminal/.test(pairNoTty.stderr));
   const help = run(['help'], { LEEWAY_CONSOLE: '' });
-  check('CLI: the console command is not listed with the flag off', help.status === 0 && !/console pair/.test(help.stdout), `status ${help.status} ${help.error?.code ?? ''} ${String(help.stderr ?? '').slice(0, 160)}`);
+  check('CLI: with the flag off, help names console only as one preview line', help.status === 0 && (help.stdout.match(/console pair/g) ?? []).length === 1 && /console pair \| list \| revoke \| status \| run +\(preview, LEEWAY_CONSOLE=preview/.test(help.stdout) && !/usage: leeway-mcp console/.test(help.stdout), `status ${help.status} ${help.error?.code ?? ''} ${String(help.stderr ?? '').slice(0, 160)}`);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

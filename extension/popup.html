@@ -2,53 +2,82 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src 'self' data:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Leeway Guard</title>
+  <link rel="stylesheet" href="fonts/fonts.css" />
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
   <header class="top">
     <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient></defs><g fill="url(#g)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
     <div class="brand"><b>Leeway Guard</b><span>See what you sign.</span></div>
-    <label class="switch" title="Protection on/off"><input type="checkbox" id="enabled" /><i></i></label>
+    <label class="switch" title="Guard on or off"><input type="checkbox" id="enabled" aria-label="Leeway Guard checks on every site" /><i aria-hidden="true"></i></label>
   </header>
 
-  <section class="status" id="status"><i class="pulse"></i><span id="statusText">Protecting every site</span></section>
+  <main>
+    <section class="status" id="status" aria-label="Status">
+      <div class="status__head"><i class="pulse" aria-hidden="true"></i><b id="statusText" role="status">Checking every site</b></div>
+      <ul class="status__facts">
+        <li id="lists" title="Recipients, spenders and signature targets are screened against these lists, bundled with the extension (the same lists Leeway MCP ships). A listed address is always Do not sign."><span class="k">Lists</span><span id="listsText">loading…</span></li>
+        <li id="mem" title="Addresses you sent to or approved through Guard, used to spot look-alike addresses. Stored on this device only."><span class="k">Memory</span><span><span id="memText">Remembered addresses: 0</span> · <button type="button" id="memClear">Clear</button></span></li>
+        <li><span class="k">Where</span><span>On this device · no account · never signs</span></li>
+      </ul>
+    </section>
 
-  <section class="stats">
-    <div><b id="checked">0</b><span>checked</span></div>
-    <div><b id="warned">0</b><span>warned</span></div>
-    <div><b id="blocked">0</b><span>rejected</span></div>
-  </section>
+    <form class="check" id="check" autocomplete="off" novalidate>
+      <label class="check__label" for="checkInput">Check an address</label>
+      <div class="check__row">
+        <input id="checkInput" name="q" type="text" spellcheck="false" autocapitalize="off" maxlength="2048" placeholder="0x…, base:0x… or an ethereum: link" aria-describedby="checkHint" />
+        <button type="submit" id="checkGo" class="btn btn--gold">Check</button>
+      </div>
+      <p class="check__hint" id="checkHint" aria-live="polite">Lists and look-alikes are checked on this device. Code and reputation are read only when you press Check.</p>
+      <div class="result" id="checkResult" aria-live="polite" hidden></div>
+    </form>
 
-  <p class="mem" id="failed" hidden><span id="failedText">Could not check: 0</span></p>
+    <section class="stats" aria-label="Counters">
+      <div><b id="checked">0</b><span>checked</span></div>
+      <div><b id="warned">0</b><span>warned</span></div>
+      <div><b id="blocked">0</b><span>rejected</span></div>
+    </section>
 
-  <label class="row-toggle">
-    <span><b>Pause on this site</b><small id="site">this site</small></span>
-    <span class="switch switch--sm"><input type="checkbox" id="pause" /><i></i></span>
-  </label>
+    <p class="mem" id="failed" hidden><span id="failedText">Could not check: 0</span></p>
 
-  <p class="mem" id="mem" title="Addresses you sent to or approved through Guard, used to spot look-alike addresses. Stored on this device only."><span id="memText">Remembered addresses: 0</span> · <button type="button" id="memClear">Clear</button></p>
+    <label class="row-toggle">
+      <span><b>Pause on this site</b><small id="site">this site</small></span>
+      <span class="switch switch--sm"><input type="checkbox" id="pause" aria-label="Pause Leeway Guard on this site" /><i aria-hidden="true"></i></span>
+    </label>
 
-  <p class="mem" id="sanctions" title="Recipients, spenders and signature targets are screened against this list, bundled with the extension (the same list Leeway MCP ships). A listed address is always Do not sign."><span id="sanctionsText">Sanctions list: loading…</span></p>
+    <section class="hist" aria-labelledby="histTitle">
+      <h2 id="histTitle">Last checks</h2>
+      <ol id="history"></ol>
+    </section>
 
-  <section class="hist">
-    <h2>Last checks</h2>
-    <ol id="history"></ol>
-  </section>
+    <!-- tools: extension pages added by later packages (Allowances) put their link here; shown once it has one -->
+    <nav id="tools" class="tools" aria-label="Guard tools" hidden></nav>
 
-  <aside class="survey" id="survey" hidden aria-labelledby="surveyTitle">
-    <button type="button" class="survey__x" id="surveyClose" aria-label="Dismiss the survey card">×</button>
-    <p class="survey__new" id="surveyNew" hidden></p>
-    <b id="surveyTitle">Help shape Leeway Guard: 2-minute survey</b>
-    <a class="survey__go" id="surveyLink" href="https://leeway.icu/leaderboard.html#survey" target="_blank" rel="noopener noreferrer">Take the survey ↗</a>
-  </aside>
+    <nav class="links" aria-labelledby="linksTitle">
+      <h2 id="linksTitle">Leeway</h2>
+      <div class="links__grid">
+        <a class="link" id="linkBot" href="https://t.me/LeewayProBot" target="_blank" rel="noopener noreferrer"><b>Telegram bot</b><small>Wallet Watch · /guard</small></a>
+        <a class="link" id="linkApp" href="https://t.me/LeewayProBot/app?startapp=check" target="_blank" rel="noopener noreferrer"><b>Mini App</b><small>Check before you pay</small></a>
+        <a class="link" id="linkDocs" href="https://leeway.icu/docs.html#guard" target="_blank" rel="noopener noreferrer"><b>Docs</b><small>How Guard checks</small></a>
+        <a class="link" id="linkWelcome" href="welcome.html" target="_blank" rel="noopener"><b>Try it safely</b><small>Welcome · live demo</small></a>
+      </div>
+    </nav>
+
+    <aside class="survey" id="survey" hidden aria-labelledby="surveyTitle">
+      <button type="button" class="survey__x" id="surveyClose" aria-label="Dismiss this card">×</button>
+      <p class="survey__new" id="surveyNew" hidden></p>
+      <b id="surveyTitle">Help shape Leeway Guard: 2-minute survey</b>
+      <a class="survey__go" id="surveyLink" href="https://leeway.icu/leaderboard.html#survey" target="_blank" rel="noopener noreferrer">Take the survey ↗</a>
+    </aside>
+  </main>
 
   <footer>
-    <a href="https://leeway.icu/docs.html#guard" target="_blank" rel="noopener">Docs</a>
-    <a href="https://github.com/Leeway-mcp/Leeway-mcp" target="_blank" rel="noopener">GitHub</a>
-    <a href="https://t.me/leewaymcp" target="_blank" rel="noopener">Telegram</a>
-    <span id="version">v0.4.0 · local · no account</span>
+    <a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/extension" target="_blank" rel="noopener noreferrer">GitHub</a>
+    <a href="https://t.me/leewaymcp" target="_blank" rel="noopener noreferrer">Channel</a>
+    <span id="version">local · no account</span>
   </footer>
   <script type="module" src="popup.js"></script>
 </body>

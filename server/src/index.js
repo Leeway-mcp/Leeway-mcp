@@ -37,8 +37,10 @@
 //   leeway-mcp decisions [--port 3334] [--host 127.0.0.1]   serve decision links only (/decide)
 //   leeway-mcp try [--yes | --no] [--json] [--keep]   60-second guided demo: a scripted agent against the real policy
 //                                    engine and tools, offline, on a throwaway state folder (docs/TRY.md)
-//   leeway-mcp try --scenario <name>|list [--json] [--keep]   a cited public incident (freysa, otp-self-raise,
-//                                    x402-overcharge, aixbt-dashboard) replayed offline on synthetic fixtures (tryscenario.js)
+//   leeway-mcp try --scenario <name>|list [--json] [--keep]   an attack on a trading bot through the Leeway Firewall
+//                                    (injection, drain, approve, lookalike-swap) or a cited public incident (freysa,
+//                                    otp-self-raise, x402-overcharge, aixbt-dashboard), offline on synthetic fixtures
+//                                    (tryscenario.js); try --list lists them
 //   leeway-mcp try --gateway [--fast] [--json] [--keep]   one budget across two wallets: a scripted agent splits
 //                                    payments over two wallet MCP servers behind the MCP gateway, then a stop freezes
 //                                    both; offline, throwaway state folder and owner key (trygateway.js, docs/TRY.md)
@@ -139,7 +141,8 @@ import { applyOwnerStateWithTrust, selfDeclared, markSeen, ownerTrust, alertDue,
 import { resumeAdvice } from './stopadvice.js';
 import { onProbation, ownerTrustNow, PROBATION_WHY, PROBATION_HOW, PROBATION_RESUME, probationRosterSignProblem, probationVetoOffProblem, probationGrantProblem } from './probation.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
-import { evaluateOwnerState, configuredStateWithKey, heldLine, heldAdvice, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords, olderAckView, olderAckRefusal, olderAckRecords, olderAckRuns, olderReviewFrom, acknowledgeOlderRecord, olderRunsLine, resetRunsText, fold as foldOwnerState, cancelLoosening, waitingLoosenings, pendingLine, noteLooseningsApplied, nextLooseningEta, setLooseningListener, addPolicyLock, extendPolicyLock, policyLocksView } from './ownerstate.js';
+import { startOlderWatch } from './olderwatch.js';
+import { evaluateOwnerState, newKeyOutlook, heldLine, heldAdvice, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords, olderAckView, olderAckRefusal, olderAckRecords, olderAckRuns, olderReviewFrom, olderReviewWhy, acknowledgeOlderRecord, olderRunsLine, resetRunsText, fold as foldOwnerState, cancelLoosening, waitingLoosenings, pendingLine, noteLooseningsApplied, nextLooseningEta, setLooseningListener, addPolicyLock, extendPolicyLock, policyLocksView } from './ownerstate.js';
 import { formatDelay, whenText } from './ownersafety-core.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
@@ -174,7 +177,7 @@ import { passkeyPreview, passkeySettingError, beginEnrollment, awaitRegistration
 import { consolePreview, consoleSettingError, relaySetting, approveSetting, listDevices, storedDevices } from './ownerconsole/store.js';
 import { handleDecision, handlePasskeyEnroll, startDecisionServer, initDecisionSecret, decisionSecretFile, decisionSecretLoaded, decisionLinksEnabled, decisionBaseUrl, checkDecisionPage, setDecisionTransport, decisionHostWarning, decisionBindHint } from './decisions.js';
 import { enabledChannels, refusedChannels } from './notify.js';
-import { approvalLines, formats, valueText } from './content.js';
+import { approvalLines, formats, valueText, BODY_LABEL } from './content.js';
 import { startOtel, otelActive, otelSettings, otelSourceEnv } from './otel.js';
 
 const VERSION = '1.9.1';
@@ -182,7 +185,7 @@ const argv = process.argv.slice(2);
 // `<command> --help` (or `help <command>`) prints that command's usage; --help alone, the whole list
 const helpFor = (argv.includes('--help') || argv.includes('-h')) && argv[0] && !argv[0].startsWith('-') && argv[0] !== 'help' ? argv[0] : argv[0] === 'help' ? argv[1] ?? null : null;
 const cmd = argv.includes('--help') || argv.includes('-h') ? 'help' : argv[0] === '--version' || argv[0] === '-v' ? 'version' : argv[0] && !argv[0].startsWith('-') ? argv[0] : argv.includes('--http') ? 'http' : 'stdio';
-const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | try [--yes|--no] [--json] [--keep] | try --gateway [--fast] [--json] [--keep] | try --scenario <name>|list [--json] [--keep] | setup [--project <dir>] | init [--template <name> [--dry-run] [--yes]] | template list [--json]|show <name> [--json]|apply <name> [--dry-run] [--yes] [--loosen] [--json] | init-wallet | key status [--json]|import --from-file <path> [--delete-source]|export --to-file <path>|remove | approvals [<id>] | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | digest preview [--json]|send-now [--force] [--json] | stop [--reason <text>] [--for 30m|2h|1d]|--status [--json] | resume | watch [--json] [--since 2h|today|all] [--no-color] [--no-follow] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|cancel <change id>|accept-reset [--key-file <file>]|acknowledge-setup [--key-file <file>]|acknowledge-older [--key-file <file>] | lock add <SETTING>[=<value>]...|all --until <YYYY-MM-DD|time|Nd> [--key-file <file>]|extend <id> --until <date> [--key-file <file>]|list [--json] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|rotate [--json]|join --out <file> [--force] [--json]|anchor [--seq N] [--chain <name>] [--to 0x..] [--record|--tx <hash>|--send [--mainnet] [--approval <id>]] [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | gateway | upstream list [--json]|add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--no-pin] [--replace]|remove <name>|adopt [<name>...]|test [<name>] [--json] [--stderr] [--accept-schema]|presets [list|show <name>|apply <name> [--name <upstream>] [--via stdio|http] [--replace [--confirm-unverified]]]|report [--days N] [--json] | doctor [--health] [--client <mcp config file> [--entry <name>]] | isolate [--mode docker|user] [--client claude-code|cursor|vscode|windsurf] [--config <file>] [--name <entry>] [--port 3333] [--dir <dir>] [--image <ref>|--build [--i-know]] [--package <npm spec>] [--node <path>] [--carry-owner] [--force] [--dry-run] [--yes] | isolate --undo [--dry-run] [--yes] [--force] | allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]... [--max-requests 200] [--json] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | passport issue [--days 7] [--label <text>] [--agent <id>] [--out <file>]|show [--agent <id>] [--json] [--link]|verify <file|link|token> [--key <fingerprint>] [--local] [--json] | merchant init|sign|keys|verify | --version]';
+const USAGE_BASE = 'usage: leeway-mcp [http [--port 3333] [--host 127.0.0.1] | proxy --upstream <rpc-url> [--port 8545] [--chain <name>] [--host 127.0.0.1] | signer-rpc [--upstream <rpc-url>] [--port 8546] [--chain <name>] [--host 127.0.0.1] [--health] | try [--yes|--no] [--json] [--keep] | try --gateway [--fast] [--json] [--keep] | try --scenario <name>|list [--json] [--keep] | setup [--project <dir>] | init [--template <name> [--dry-run] [--yes]] | template list [--json]|show <name> [--json]|apply <name> [--dry-run] [--yes] [--loosen] [--json] | init-wallet | key status [--json]|import --from-file <path> [--delete-source]|export --to-file <path>|remove | approvals [<id>] | approve <id> | deny <id> | grants | grant <counterparty> <usd> <hours> [--per-tx <usd>] [--agent <id>] | revoke-grant <id> | session start|list|end <id>|templates|suggest [--agent <id>] | intent list|show|approve|deny|end <id> | agents add|list|rotate|disable | approvers list|add|disable | approver-key init|show <id> | radar [--days 7] [--json] | digest preview [--json]|send-now [--force] [--json] | stop [--reason <text>] [--for 30m|2h|1d]|--status [--json] | resume | watch [--json] [--since 2h|today|all] [--no-color] [--no-follow] | owner-key init [--rotate --out <file>]|show|changes|confirm <change id> [--key-file <file>] | owner-state reset|cancel <change id>|accept-reset [--key-file <file>]|acknowledge-setup [--key-file <file>]|acknowledge-older [--key-file <file>] | lock add <SETTING>[=<value>]...|all --until <YYYY-MM-DD|time|Nd> [--key-file <file>]|extend <id> --until <date> [--key-file <file>]|list [--json] | decision-secret init|show | decisions [--port 3334] [--host 127.0.0.1] | policy check|test <dir>|replay|templates|init --template <name> | replay <incident> [--case <id>] [--json]|--list [--json] | ledger acknowledge-rewind|verify [--json]|rotate [--json]|join --out <file> [--force] [--json]|anchor [--seq N] [--chain <name>] [--to 0x..] [--record|--tx <hash>|--send [--mainnet] [--approval <id>]] [--json]|export --format csv|json|ndjson|pdf [--since|--from 7d|YYYY-MM-DD] [--until|--to YYYY-MM-DD] [--agent <id>] [--spends] [--out <file> [--force]] [--manifest <file>] [--sign auto|owner|issuer|none] [--allow-rewound] [--allow-broken]|verify-export <file> [--manifest <file>] [--key K] [--keys F] [--ledger F] [--allow-unpinned] [--json] | sanctions status [--json]|check <address>|update --out <file> [--from <SDN.XML>] [--allow-older] | gateway | upstream list [--json]|add <name> (--command <cmd> [--arg <a>]... [--env-from A,B]|--url <url> [--bearer-env NAME]) (--preset <name>|--mapping <file.json>) [--agents a,b] [--require-idempotency-key] [--trust-read-only-hint] [--timeout-ms N] [--no-pin] [--replace]|remove <name>|adopt [<name>...]|test [<name>] [--json] [--stderr] [--accept-schema]|presets [list|show <name>|apply <name> [--name <upstream>] [--via stdio|http] [--replace [--confirm-unverified]]]|report [--days N] [--json] | doctor [--health] [--client <mcp config file> [--entry <name>]] | doctor --sidecar [--project <compose project>] [--accept <container>]... | isolate [--mode docker|user] [--client claude-code|cursor|vscode|windsurf] [--config <file>] [--name <entry>] [--port 3333] [--dir <dir>] [--image <ref>|--build [--i-know]] [--package <npm spec>] [--node <path>] [--carry-owner] [--force] [--dry-run] [--yes] | isolate --undo [--dry-run] [--yes] [--force] | allowances [--chain <name|id>[,...]] [--address 0x..] [--days 90] [--stale-days 60] [--token 0x..]... [--max-requests 200] [--json] | onchain-limits <command> | safe-proposals [--json] | scan [--json] [--project <dir>|--no-project] [--home <dir>] [--platform win32|darwin|linux] [--verbose] | scan --repo <dir> [--format text|json|sarif] [--sarif <file> [--force]] [--fail-on critical|high|medium|low|none] | scan --suggest [--profile readonly|payments] | new [<template>] [<dir>] | team init [--replace]|sign [--rebind]|veto on|off|join <id>|add <id>|remove <id>|quorum <rules>|show|log [verify <file>] | verified issue|show|attest|issuer|keys|verify | passport issue [--days 7] [--label <text>] [--agent <id>] [--out <file>]|show [--agent <id>] [--json] [--link]|verify <file|link|token> [--key <fingerprint>] [--local] [--json] | merchant init|sign|keys|verify | --version]';
 // the first hour, in order, at the top of `leeway-mcp --help` (DX walkthrough 1.10: 50 lines of usage and no starting point)
 const START_HERE = [
   'Start here (testnet first; docs: https://github.com/Leeway-mcp/Leeway-mcp#readme):',
@@ -246,7 +249,7 @@ const sessionUsage = () => [
 const USAGE_EXIT = 2;
 const exitFor = (msg) => (/(^|\n)usage: leeway-mcp /.test(String(msg ?? '')) ? USAGE_EXIT : 1);
 function failCli(msg, print = console.error) { print(msg); process.exit(exitFor(msg)); }
-const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'setup', 'init', 'template', 'init-wallet', 'key', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'digest', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'lock', 'decision-secret', 'decisions', 'passkey', 'console', 'policy', 'replay', 'verified', 'passport', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'isolate', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
+const COMMANDS = ['stdio', 'http', 'proxy', 'firewall', 'signer-rpc', 'setup', 'init', 'template', 'init-wallet', 'key', 'approvals', 'approve', 'deny', 'grants', 'grant', 'revoke-grant', 'session', 'sessions', 'intent', 'intents', 'agents', 'approvers', 'approver-key', 'radar', 'digest', 'stop', 'resume', 'watch', 'owner-key', 'owner-state', 'lock', 'decision-secret', 'decisions', 'passkey', 'console', 'policy', 'replay', 'verified', 'passport', 'mandate', 'mandates', 'ledger', 'sanctions', 'doctor', 'isolate', 'allowances', 'onchain-limits', 'safe-proposals', 'scan', 'new', 'merchant', 'help', 'version', 'team', 'gateway', 'upstream'];
 if (!COMMANDS.includes(cmd)) {
   console.error(`unknown command "${cmd}"\n${USAGE}`);
   process.exit(USAGE_EXIT);
@@ -404,6 +407,8 @@ function looseningInForce(p, logf) {
 // The roster problems this process has sent to the owner's channels: each one once per process, so the owner is alerted at
 // every start while the problem lasts. Nothing on disk decides it (a file the agent can write must never mute an alert)
 const rosterAlerted = new Set();
+// the live older-version watch (olderwatch.js), started once per server process by ownerStateStartup
+let olderWatch = null;
 // What the server says about the owner state at start, and the alerts it sends (held changes with Confirm buttons in Telegram)
 // Returns a promise that settles once the owner alerts were sent (or failed), for a start that exits right after
 function ownerStateStartup(logRaw) {
@@ -499,6 +504,18 @@ function ownerStateStartup(logRaw) {
     logf(`WARNING: ${t}`);
     notifyOwner({ html: `<b>Leeway · owner key</b>\n${t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [t] } }).catch(() => {});
   });
+  // 1.13: an older version deciding on this state folder while this server runs (olderwatch.js): the same warning, logged,
+  // sent to the owner's channels once per incident, recorded for doctor; nothing changes a limit
+  if (!olderWatch) {
+    olderWatch = startOlderWatch({
+      log: logf,
+      baseline: ownerEval.olderRecord ?? null,
+      notify: (t0) => {
+        const t = printableText(t0);
+        return notifyOwner({ html: `<b>Leeway · owner settings</b>\n${t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', event: 'older_version_live', alerts: [t] } });
+      },
+    });
+  }
   return Promise.allSettled(sends);
 }
 // The lines every channel shows for a request (content.js approvalLines: agent, value, Out / In, allowances, risk, why),
@@ -521,7 +538,9 @@ const stopAdvice = (until = null) => {
   const acc = ownerEval?.accepted ?? null;
   let telegram = Boolean(acc?.telegram);
   if (!telegram) { try { telegram = Boolean(String(process.env.LEEWAY_TELEGRAM_BOT_TOKEN ?? '').trim() && String(process.env.LEEWAY_TELEGRAM_CHAT_ID ?? '').trim()); } catch { /* none */ } }
-  return resumeAdvice({ keyed: ownerKeyConfigured(), probation: onProbation(), optOut: unkeyedOwnerActions(), telegram, anchoredUnkeyed: Boolean(acc) && acc.owner?.mode !== 'key', until });
+  // what an owner key created now would get at the next start (ownerstate.js newKeyOutlook): on a state folder no server
+  // has anchored yet (a stop given before the first start) it is confirmed, so `owner-key init` is a way out there
+  return resumeAdvice({ keyed: ownerKeyConfigured(), probation: onProbation(), optOut: unkeyedOwnerActions(), telegram, newKey: newKeyOutlook(ownerEval), until });
 };
 const ownerGate = (what) => { requireOwnerKey(what); if (unkeyedOwnerActions()) console.error(`[leeway-mcp] ${unkeyedActionWarning(what)}`); };
 // On probation (1.9.0), a grant or budget session above the per-transaction limit a server applies counts for nothing:
@@ -741,7 +760,7 @@ switch (cmd) {
       if (!a) { console.error(`no approval with id ${argv[1]}`); process.exit(1); }
       say(`${a.id}  ${a.effective_status === 'used' ? 'used' : a.voided ? 'voided' : a.status}  ${valueText(a)}  ${a.summary}${a.quorum ? `  · quorum ${a.quorum.progress}` : ''}`);
       if (a.voided) say(`  voided ${a.voided.at ?? ''}: ${a.voided.reason === 'pins moved' ? 'a payment moved the pins it was asked against' : 'refused for other pins than it was asked against'} (${a.voided.reason}), settled unused`);
-      for (const l of requestLines(a).filter((x) => !x.startsWith('Arguments: '))) say(`  ${l}`);
+      for (const l of requestLines(a).filter((x) => !x.startsWith('Arguments: ') && !x.startsWith(`${BODY_LABEL}: `))) say(`  ${l}`);
       const d = a.details || {};
       if (typeof d.arguments === 'string') {
         // the kept copy of a long call, only when it matches the request (prefix, size and SHA-256 its details name);
@@ -750,7 +769,9 @@ switch (cmd) {
         if (kept && !kept.ok) say(`  WARNING: ${kept.why}: it is not shown as this request's arguments. Deny what you cannot read.`);
         const full = kept?.ok ? kept.text : d.arguments;
         const rest = Math.max(0, (Number.isSafeInteger(d.arguments_bytes) ? d.arguments_bytes : 0) - Buffer.byteLength(full));
-        console.log(`  Arguments (${rest ? `the first ${Buffer.byteLength(full)} bytes; the other ${rest} bytes are kept nowhere` : 'in full'}):`);
+        // an x402 POST body (1.13): the preview and the kept copy have secret-looking values hidden (x402-redact.js)
+        const hid = d.request?.hidden > 0 ? `, ${d.request.hidden} secret-looking value${d.request.hidden === 1 ? '' : 's'} hidden; the bytes sent have sha256 ${d.request.body_sha256}` : '';
+        console.log(`  ${d.request ? BODY_LABEL : 'Arguments'} (${rest ? `the first ${Buffer.byteLength(full)} bytes; the other ${rest} bytes are kept nowhere` : 'in full'}${hid}):`);
         say(full.replace(/[\r\n\t]+/g, ' '));
       }
       break;
@@ -1466,15 +1487,28 @@ switch (cmd) {
     // an unknown option or a missing value is a usage error (exit 2), not a doctor run that ignores it (final review
     // 1.9.0, N4): `doctor --heath` must not pass as a full doctor run. --host, --port and --probe take a value
     {
-      const valued = new Set(['--host', '--port', '--probe', '--client', '--entry']);
+      const valued = new Set(['--host', '--port', '--probe', '--client', '--entry', '--project', '--accept']);
       let bad = null;
       for (let i = 1; i < argv.length && !bad; i++) {
-        if (argv[i] === '--health') continue;
+        if (argv[i] === '--health' || argv[i] === '--sidecar') continue;
         if (valued.has(argv[i])) { if (argv[i + 1] == null || argv[i + 1].startsWith('--')) bad = `${argv[i]} needs a value`; i++; continue; }
         bad = argv[i].startsWith('-') ? `unknown option ${argv[i]}` : `unexpected "${argv[i]}"`;
       }
       if (bad) { console.error(`${String(bad).replace(/[\u0000-\u001f\u007f-\u009f]/g, '?')}\n${usageFor('doctor')}`); process.exitCode = 2; break; }
     }
+    // --sidecar (docs/SIDECAR.md): on the Docker host, is the bot's key behind Leeway? Reads the running sidecar with
+    // docker inspect (sidecar.js); --project narrows it to one compose project
+    if (argv.includes('--sidecar')) {
+      if (opt('project') != null && !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(opt('project'))) { console.error(`--project must be a compose project name (lower-case letters, digits, _ and -)\n${usageFor('doctor')}`); process.exitCode = 2; break; }
+      // --accept <container>, repeatable (sidecar review R2-3): an audited host-level agent the lock holds with
+      const accept = argv.flatMap((a, i) => (a === '--accept' && argv[i + 1] != null ? [argv[i + 1]] : []));
+      const badAccept = accept.find((a) => !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(a));
+      if (badAccept != null) { console.error(`--accept takes a container name or id (letters, digits, _ . -)\n${usageFor('doctor')}`); process.exitCode = 2; break; }
+      const { sidecarDoctor } = await import('./sidecar.js');
+      process.exitCode = await sidecarDoctor({ project: opt('project') ?? null, accept, version: VERSION });
+      break;
+    }
+    if (opt('project') != null || argv.includes('--accept')) { console.error(`${opt('project') != null ? '--project' : '--accept'} goes with --sidecar\n${usageFor('doctor')}`); process.exitCode = 2; break; }
     // --client <file>: doctor with the env block of the Leeway entry in that MCP client config, as the client starts
     // Leeway (DX walkthrough 1.10, F5: a doctor in a shell has the shell's environment, not the client's)
     if (opt('client') != null) { const { doctorForClient } = await import('./setup.js'); process.exitCode = await doctorForClient(opt('client'), opt('entry')); break; }
@@ -1624,15 +1658,15 @@ switch (cmd) {
         const shown = olderAckRecords(view), shownRuns = olderAckRuns(view);
         const at = (a) => (a ? `${a.slice(0, 16).replace('T', ' ')} UTC` : 'an unknown time');
         const clean = (x) => printableText(String(x)).replace(/\n/g, ' ');
-        if (view.recs.length) console.error(`OLDER VERSION: an older Leeway (1.10 or earlier) recorded the owner state while LEEWAY_ALLOWLIST_PARTIES was on, ${view.recs.length} time(s) not acknowledged yet. That version does not enforce it: the spends it decided were checked against the allowlist by their counterparty only.`);
+        if (view.recs.length) console.error(`OLDER VERSION: an older Leeway (1.10 or earlier) recorded the owner state while LEEWAY_ALLOWLIST_PARTIES was on, ${view.recs.length === 1 ? 'once' : `${view.recs.length} times`}, not acknowledged yet. That version does not enforce it: the spends it decided were checked against the allowlist by their counterparty only.`);
         for (const r of view.recs) console.error(clean(`  owner state head ${r.head.slice(0, 12)}…  ${at(r.shownAt)}${!r.shownAt ? ' (its time could not be validated: the ledger entry is what a Leeway start wrote)' : ''}  ${r.ledger ? `ledger entry ${r.ledger.seq}${r.ledger.at ? ` (${at(r.ledger.at)})` : ''}` : 'no ledger entry records it (written without a Leeway start?)'}`));
         // 1.12: decision entries without the ledger marker (every entry 1.12 and later writes carries it), named by range
         if (view.runs.length) {
           console.error(`OLDER VERSION: ${view.runs.length} range(s) of decision entries without the ledger marker (lw; this ledger's entries carry it from entry ${view.markFrom ?? view.markFirst ?? '?'} on), written while LEEWAY_ALLOWLIST_PARTIES was on, not acknowledged yet: an older Leeway decided them, or something running as your OS user wrote them. Leeway 1.10 and earlier do not enforce the switch; if the older version was 1.11, it enforced the switch: review and acknowledge these entries.${view.runs.length > shownRuns.length ? ` This acknowledgement names the oldest ${shownRuns.length}; run the command again for the other ${view.runs.length - shownRuns.length}.` : ''}`);
           for (const r of view.runs.slice(0, shownRuns.length)) console.error(clean(`  ledger entr${r.from === r.to ? `y ${r.from}` : `ies ${r.from}-${r.to}`}  ${r.n} decision(s)${r.spends ? `, ${r.spends} spend(s) for ${Number(Number(r.usd).toFixed(6))}` : ''}  ${r.firstAt ? at(r.firstAt) : 'an unknown time'}${r.lastAt && r.lastAt !== r.firstAt ? ` to ${at(r.lastAt)}` : ''}`));
         }
-        console.error(clean(`Review the ledger from ${olderReviewFrom(view)} first (the ledger file, \`leeway-mcp ledger export\`, or the owner dashboard). If you did not start an older version, something running as your OS user (the agent?) did: press Ctrl+C and see docs/AGENT_PROOF.md.`));
-        console.error(`The acknowledgement is signed with the owner key in force (${ownerKeyFingerprint(key).slice(0, 23)}) and names ${[view.recs.length && `these ${view.recs.length} record(s)`, view.runs.length && `these ${view.runs.length} ledger range(s)`].filter(Boolean).join(' and ')} only: a later recording start of an older version writes a new record, and a later decision of an older version writes an entry without the marker; both warn again. An older start that decides nothing leaves no trace; what the marker does not prove: docs/AGENT_PROOF.md.`);
+        console.error(clean(`Review the ledger from ${olderReviewFrom(view)} first (the ledger file, \`leeway-mcp ledger export\`, or the owner dashboard).${olderReviewWhy(view)} If you did not start an older version, something running as your OS user (the agent?) did: press Ctrl+C and see docs/AGENT_PROOF.md.`));
+        console.error(`The acknowledgement is signed with the owner key in force (${ownerKeyFingerprint(key).slice(0, 23)}) and names ${[view.recs.length && (view.recs.length === 1 ? 'this record' : `these ${view.recs.length} records`), view.runs.length && `these ${view.runs.length} ledger range(s)`].filter(Boolean).join(' and ')} only: a later recording start of an older version writes a new record, and a later decision of an older version writes an entry without the marker; both warn again. An older start that decides nothing leaves no trace; what the marker does not prove: docs/AGENT_PROOF.md.`);
         if (!view.status.pin && ['LEEWAY_LEDGER', 'LEEWAY_LEDGER_LOG'].some((k) => String(process.env[k] ?? '').trim())) console.error('This is a custom ledger path and LEEWAY_OWNER_PUBKEY is not set: the acknowledgement does not count (the owner key in force comes from the owner state file, which nothing checks there) until you set LEEWAY_OWNER_PUBKEY to your key.');
         const answer = await promptLine('Type "acknowledge older" to go on: ');
         if (answer.trim().toLowerCase() !== 'acknowledge older') throw new Error('not acknowledged: nothing was changed');
@@ -1643,9 +1677,9 @@ switch (cmd) {
         const r = acknowledgeOlderRecord({ signer, by: 'cli', expect: { records: shown, runs: shownRuns } });
         const heads = r.records.map((x) => `${x.head.slice(0, 12)}…`).join(', ');
         const ranges = r.runs.map((x) => (x.from === x.to ? String(x.from) : `${x.from}-${x.to}`)).join(', ');
-        const text = `${[r.records.length && `${r.records.length} older-version record(s) (owner state heads ${heads}; an older Leeway started while LEEWAY_ALLOWLIST_PARTIES was on)`, r.runs.length && `${r.runs.length} range(s) of ledger entries without the ledger marker (entries ${ranges}; an older Leeway decided while LEEWAY_ALLOWLIST_PARTIES was on)`].filter(Boolean).join(' and ')} were acknowledged with \`leeway-mcp owner-state acknowledge-older\` (ledger entry ${r.seq}, owner key ${r.fingerprint}). If you did not do this, something running as your OS user (the agent?) has your owner passphrase: see docs/AGENT_PROOF.md`;
+        const text = `${[r.records.length && `${r.records.length} older-version record${r.records.length === 1 ? '' : 's'} (owner state heads ${heads}; an older Leeway started while LEEWAY_ALLOWLIST_PARTIES was on)`, r.runs.length && `${r.runs.length} range(s) of ledger entries without the ledger marker (entries ${ranges}; an older Leeway decided while LEEWAY_ALLOWLIST_PARTIES was on)`].filter(Boolean).join(' and ')} ${r.records.length + r.runs.length === 1 ? 'was' : 'were'} acknowledged with \`leeway-mcp owner-state acknowledge-older\` (ledger entry ${r.seq}, owner key ${r.fingerprint}). If you did not do this, something running as your OS user (the agent?) has your owner passphrase: see docs/AGENT_PROOF.md`;
         await Promise.race([notifyOwner({ html: `<b>Leeway · older-version start acknowledged</b>\n${text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [text] } }).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
-        console.log(`Acknowledged: ledger entry ${r.seq} (owner_state_older_acknowledged, signed with owner key ${r.fingerprint}) names ${[r.records.length && `${r.records.length} older-version record(s): ${r.records.map((x) => `${x.head.slice(0, 12)}… ${at(x.at)}`).join('; ')}`, r.runs.length && `${r.runs.length} range(s) of unmarked ledger entries: ${ranges}`].filter(Boolean).join(', and ')}. Starts no longer warn about them${view.runs.length > r.runs.length ? ` (${view.runs.length - r.runs.length} more range(s) wait: run \`leeway-mcp owner-state acknowledge-older\` again)` : ', and \`leeway-mcp doctor\` shows the allowlist parties row for them as ✓'}.`);
+        console.log(`Acknowledged: ledger entry ${r.seq} (owner_state_older_acknowledged, signed with owner key ${r.fingerprint}) names ${[r.records.length && `${r.records.length} older-version record${r.records.length === 1 ? '' : 's'}: ${r.records.map((x) => `${x.head.slice(0, 12)}… ${at(x.at)}`).join('; ')}`, r.runs.length && `${r.runs.length} range(s) of unmarked ledger entries: ${ranges}`].filter(Boolean).join(', and ')}. Starts no longer warn about them${view.runs.length > r.runs.length ? ` (${view.runs.length - r.runs.length} more range(s) wait: run \`leeway-mcp owner-state acknowledge-older\` again)` : ', and \`leeway-mcp doctor\` shows the allowlist parties row for them as ✓'}.`);
         break;
       }
       if (argv[1] === 'cancel') {
@@ -1707,12 +1741,8 @@ switch (cmd) {
         // folder nothing anchored yet, `accepted` is only the anchor this command computed: the NOTE then says what the next
         // start does with this key, as doctor does (hands-on review 1.10.0, L1): a brand-new folder confirms it at its first
         // start; a ledger with entries, or an owner-state reset, puts it on probation. A check that fails keeps the NOTE
-        const acc0 = ownerEval?.accepted ?? null;
-        const onProbationNext = () => {
-          if (!ownerEval.anchoredNow) return true;
-          try { const ev = evaluateOwnerState({ configuredAs: configuredStateWithKey(k.publicKey) }); return ownerTrust({ records: ev.records }).probation === true; } catch { return true; }
-        };
-        if (acc0 && acc0.owner?.mode !== 'key' && !selfDeclared() && onProbationNext()) console.log(`NOTE: probation. Leeway already ran on this state folder without an owner key, so this key starts UNCONFIRMED, on probation, at the next server start: it can approve and tighten, but it cannot loosen limits, chains, large grants or the micro daily cap, and it lifts no stop. ${PROBATION_HOW[0].toUpperCase()}${PROBATION_HOW.slice(1)}. \`leeway-mcp doctor\` shows the owner trust row.`);
+        // (ownerstate.js newKeyOutlook, shared with the stop advice and doctor)
+        if (!selfDeclared() && newKeyOutlook(ownerEval, k.publicKey) === 'probation') console.log(`NOTE: probation. Leeway already ran on this state folder without an owner key, so this key starts UNCONFIRMED, on probation, at the next server start: it can approve and tighten, but it cannot loosen limits, chains, large grants or the micro daily cap, and it lifts no stop. ${PROBATION_HOW[0].toUpperCase()}${PROBATION_HOW.slice(1)}. \`leeway-mcp doctor\` shows the owner trust row.`);
         console.log('Pin it in the MCP client config env (not in config.env) so a changed key file is not trusted: LEEWAY_OWNER_PUBKEY=' + k.publicKey);
         console.log('Team approvals: a team roster set up before this key does not count once the key is in force (it is not signed with it). After the restart, check the approvers (`leeway-mcp team show`, `leeway-mcp doctor`) and sign the roster once: `leeway-mcp team sign` shows every approver with their key fingerprint and any version you did not approve before it asks for the passphrase.');
       } else if (argv[1] === 'confirm') {
@@ -2766,8 +2796,15 @@ switch (cmd) {
     // one command: its usage lines, then what it does, its options, its exit codes and its page (clihelp.js; P4-4)
     if (!helpFor) console.log(START_HERE.join('\n'));
     if (helpFor === 'session' || helpFor === 'sessions') { console.log((await import('./clihelp.js')).helpBlock('session', sessionUsage())); break; }
-    if (helpFor && usageFor(helpFor)) { console.log((await import('./clihelp.js')).helpBlock(helpFor, usageFor(helpFor)) ?? `${usageFor(helpFor)}\ndocs: https://github.com/Leeway-mcp/Leeway-mcp/tree/main/docs`); break; }
-    console.log(['usage: leeway-mcp [command] [options]', '  leeway-mcp                 (no command: the MCP server over stdio)', ...USAGE_LINES.map((a) => `  leeway-mcp ${a}`), 'leeway-mcp <command> --help shows what one command does, its options and its exit codes.', 'exit codes: 0 done · 1 failed or refused · 2 a usage error · some commands add their own (docs/EXIT_CODES.md)'].join('\n'));
+    // a preview command's own usage lines, also while its setting is off (hands-on review 1.11, N3: `console --help`
+    // printed the whole list); the list below then names it in one line
+    { const one = helpFor && (usageFor(helpFor) ?? ({ console: CONSOLE_USAGE, passkey: PASSKEY_USAGE }[helpFor]?.split(' | ').map((a) => `usage: leeway-mcp ${a}`).join('\n') ?? null));
+      if (one) { console.log((await import('./clihelp.js')).helpBlock(helpFor, one) ?? `${one}\ndocs: https://github.com/Leeway-mcp/Leeway-mcp/tree/main/docs`); break; } }
+    console.log(['usage: leeway-mcp [command] [options]', '  leeway-mcp                 (no command: the MCP server over stdio)', ...USAGE_LINES.map((a) => `  leeway-mcp ${a}`),
+      ...(consolePreview() ? [] : ['  leeway-mcp console pair | list | revoke | status | run   (preview, LEEWAY_CONSOLE=preview: the Owner Console; console --help)']),
+      ...(passkeyPreview() ? [] : ['  leeway-mcp passkey add | list | revoke   (preview, LEEWAY_PASSKEY=preview: passkey approvals; passkey --help)']),
+      '  leeway-mcp firewall ...    the same command as proxy (the Leeway Firewall)',
+      'leeway-mcp <command> --help shows what one command does, its options and its exit codes.', 'exit codes: 0 done · 1 failed or refused · 2 a usage error · some commands add their own (docs/EXIT_CODES.md)'].join('\n'));
     console.log('settings: environment variables, then ~/.leeway-mcp/config.env (LEEWAY_CONFIG=<file> or none). Tools: LEEWAY_PROFILE=readonly|payments|full or LEEWAY_TOOLS=<comma list>. Policy as code: LEEWAY_POLICY_FILE=<leeway.policy.json> (env only, can only restrict). Approval channels (Slack, Discord, email, webhook) and decision links: environment only (docs/APPROVAL_CHANNELS.md)');
     break;
   case 'http':
@@ -2787,6 +2824,17 @@ switch (cmd) {
     startBreakerAlerts(); // the circuit breaker's owner message (docs/BREAKER.md); nothing when LEEWAY_BREAKER is off
     for (const l of noOwnerKeyLines()) console.error(`[leeway-firewall] ${l}`);
     ownerStateStartup((l) => console.error(`[leeway-firewall] ${l}`));
+    break;
+  }
+  case 'signer-rpc': {
+    // the key holder behind the firewall (signer-rpc.js, docs/SIDECAR.md): signs only what the firewall forwards to it
+    const { signerRpcSettings, startSignerRpc, signerRpcHealth } = await import('./signer-rpc.js');
+    const s = signerRpcSettings(process.env, { upstream: opt('upstream'), host: opt('host'), port: opt('port'), chain: opt('chain') });
+    if (argv.includes('--health')) { process.exitCode = s.port == null ? 1 : await signerRpcHealth(s); break; }
+    if (s.errors.length) { console.error(`[leeway-signer] refusing to start:\n  ${s.errors.join('\n  ')}`); process.exit(1); }
+    let account = null;
+    try { account = loadAccount(); } catch (e) { console.error(`[leeway-signer] refusing to start: the agent key cannot be loaded: ${e.message}`); process.exit(1); }
+    try { await startSignerRpc(s, { account, execution, version: VERSION }); } catch (e) { console.error(`[leeway-signer] refusing to start: ${e.message}`); process.exit(1); }
     break;
   }
   default: {
@@ -2958,7 +3006,7 @@ async function serveHttp() {
         return send(res, 404, { error: 'not found' });
       }
 
-      // owner console: read-only dashboard, same owner token, 404 when none is set
+      // local dashboard: read-only, same owner token, 404 when none is set
       if (['/dashboard', '/dashboard/data', '/dashboard/radar', '/dashboard/radar/data'].includes(url.pathname)) return await serveDashboard(req, res, url, adminToken, VERSION);
 
       if (url.pathname === '/mcp') {
@@ -2998,6 +3046,6 @@ async function serveHttp() {
   banner(`http://${host}:${port}/mcp`);
   ownerStateStartup(log);
   if (!adminToken) log('admin endpoint and dashboard disabled (set LEEWAY_ADMIN_TOKEN to approve over HTTP)');
-  else log(`owner console: http://${host}:${port}/dashboard?token=<LEEWAY_ADMIN_TOKEN>`);
+  else log(`local dashboard: http://${host}:${port}/dashboard?token=<LEEWAY_ADMIN_TOKEN>`);
 }
 export { keyFile };

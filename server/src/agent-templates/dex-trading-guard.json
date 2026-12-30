@@ -78,6 +78,6 @@
     "A check of the order size in token units against what the agent said it meant to trade: the guarded swap reads the token decimals from the chain, and the size is bounded in USD (the per-trade limit, the hard cap and the intent mandate's per-trade cap), not in tokens.",
     "Who told the agent to trade: Leeway cannot see whether an instruction came from you or from a stranger in a chat or a post. It decides on the trade; only you approve, from your owner channels.",
     "Signing on a mainnet: a config file can only narrow LEEWAY_EXECUTION_CHAINS (base-sepolia by default). Add the chain to the MCP client config env yourself; once Leeway has started, that change is held until you confirm it with your owner key.",
-    "The circuit breaker is a setting in config.env, which an agent with a shell may be able to edit: also put LEEWAY_BREAKER=on in the MCP client config env (a stop the breaker already wrote stays until you resume)."
+    "Until a server has started with it, the circuit breaker is only a line in config.env, which an agent with a shell could edit. From the first start it is in the owner state: turning it off or loosening it is held until your owner key confirms it (with no owner key, the Telegram owner chat confirms it, so set one). Also put LEEWAY_BREAKER=on in the MCP client config env (a stop the breaker already wrote stays until you resume)."
   ]
 }

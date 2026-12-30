@@ -53,7 +53,7 @@ import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, veto
 import { printable } from './teamlog.js';
 import { proxySettings, probeProxy, showUrl } from './firewall.js';
 import { netTrustRisk, clientPins, setupTargets, claudeCodeEntries } from './setup.js';
-import { urlError, loopbackAllowed } from './outbound.js';
+import { urlError, loopbackAllowed, x402LoopbackAllowed } from './outbound.js';
 import { ownerChannels, refusedChannels } from './notify.js';
 import { smtpSecurity } from './smtp.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
@@ -62,7 +62,7 @@ import { listIntents } from './intents.js';
 import { waitingLoosenings, pendingLine } from './ownerstate.js';
 import { rulesText } from './policylock.js';
 import { delayOf, formatDelay } from './ownersafety-core.js';
-import { ADOPTED_WARNING_RE, flagOn, olderAckRow, evaluateOwnerState, breakerProtection, flagProtection, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
+import { ADOPTED_WARNING_RE, flagOn, olderAckRow, evaluateOwnerState, newKeyOutlook, breakerProtection, flagProtection, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
 import { ownerTrust, probationEffective, PROBATION_EXECUTION_OFF, trustView } from './ownertrust.js';
 import { setOwnerTrust, onProbation } from './probation.js';
 import { unreadableAnchors } from './anchorstore.js';
@@ -538,6 +538,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // x402 / MPP pay-to look-alikes and seller pay-to changes (policy.js payToCheckOf, LEEWAY_X402_PAYTO_CHECK, env-only)
   if (p.x402PayTo === 'off') warn('x402 pay-to', 'off (LEEWAY_X402_PAYTO_CHECK=off): a pay-to that imitates an address this wallet paid, and a seller that changes its pay-to, are paid like any other pay-to (the look-alike check on addresses you approved or configured still holds those)', 'unset LEEWAY_X402_PAYTO_CHECK to have both held for you (docs/SCREENING.md, x402 pay-to)');
   else ok('x402 pay-to', `LEEWAY_X402_PAYTO_CHECK=${p.x402PayTo}${env.LEEWAY_X402_PAYTO_CHECK ? '' : ' (default)'}: a pay-to that imitates an address this wallet paid, one the same host was paid at, or a configured counterparty is ${p.x402PayTo === 'deny' ? 'refused' : 'held for you'}; a new pay-to of a seller paid before is held for you`);
+  // the local-test switches for merchants and paid MCP servers, as for LEEWAY_WEBHOOK_ALLOW_LOOPBACK (hands-on review 1.11, N1)
+  if (x402LoopbackAllowed(env)) warn('x402 merchants', 'LEEWAY_X402_ALLOW_LOOPBACK is on: x402 and MPP merchants on this machine are allowed, over plain http too (local testing only)', 'unset it outside tests and mock merchants');
+  if (String(env.LEEWAY_PAID_MCP_LOCAL ?? '').trim().toLowerCase() === 'on') warn('paid MCP servers', 'LEEWAY_PAID_MCP_LOCAL is on: paid MCP servers on this machine or a private network are allowed (local testing only)', 'unset it outside tests and local paid MCP servers');
   const pins = approvePinsText();
   if (pins.length) ok('allowance pins', `an ERC-20 approve up to the pinned amount passes without you (unlimited, other spenders and plain wallets never): ${pins.join(', ')}`);
   if (p.requireApproval) ok('approval rule', 'every non-micro spend asks you first');
@@ -921,10 +924,11 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   // the fix line names only the ways this install has (stopadvice.js, as `leeway-mcp stop` says them; hands-on review 1.9.0
   // final, D): an install with no owner key and no Telegram owner chat was told "(owner key), or /resume in the Telegram chat"
   const spFix = () => {
-    let acc = null;
-    try { acc = evaluateOwnerState().accepted ?? null; } catch { acc = null; }
+    let ev = null;
+    try { ev = evaluateOwnerState(); } catch { ev = null; }
+    const acc = ev?.accepted ?? null;
     const telegram = Boolean(acc?.telegram) || Boolean(String(env.LEEWAY_TELEGRAM_BOT_TOKEN ?? '').trim() && String(env.LEEWAY_TELEGRAM_CHAT_ID ?? '').trim());
-    const a = resumeAdvice({ keyed: ownerKeyConfigured(), optOut: unkeyedOwnerActions(), telegram, anchoredUnkeyed: Boolean(acc) && acc.owner?.mode !== 'key', until: sp.until ?? null });
+    const a = resumeAdvice({ keyed: ownerKeyConfigured(), optOut: unkeyedOwnerActions(), telegram, newKey: newKeyOutlook(ev), until: sp.until ?? null });
     return a.dead ? a.text : `when it is safe: ${a.text.replace(/^Lift it/, 'lift it')}`;
   };
   if (sp?.unverifiedResume) (health ? warn : bad)('stop switch', `UNVERIFIED RESUME (${sp.unverifiedResume.via === 'telegram' ? 'Telegram' : sp.unverifiedResume.via}, ledger entry ${sp.unverifiedResume.seq} at ${String(sp.unverifiedResume.at).slice(0, 16).replace('T', ' ')} UTC): not accepted here (${sp.unverifiedResume.why ?? 'its proof does not count here'}); other Leeway processes may treat spending as RESUMED. Here the stop since ${sp.since.slice(0, 16).replace('T', ' ')} UTC still holds${spWhy}`, 'if you did not resume: run `leeway-mcp stop` again now; restart the servers so they load the owner key in force');

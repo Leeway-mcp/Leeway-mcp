@@ -153,6 +153,27 @@ export function configuredState() {
  * after `owner-key init` made it. Read only (evaluateOwnerState `configuredAs`): never anchored or recorded.
  */
 export const configuredStateWithKey = (keyB64) => stateWithKey(keyB64);
+/**
+ * What the next server start does with an owner key created now (`owner-key init`), from `ev` (an evaluateOwnerState
+ * this process made with its own settings): 'probation' (the owner state was anchored without an owner key, or nothing is
+ * anchored yet but the start would anchor on a used ledger or after an owner-state reset), 'confirmed' (nothing is
+ * anchored yet and the start would confirm the key: a brand-new state folder, or one holding only stops), or null (an
+ * owner key is already anchored, or there is no evaluation). Read only. When nothing is anchored, the next start is
+ * evaluated as doctor does it, with the configured state as it is with that key (`keyB64`, or a throwaway key when none
+ * exists yet: the outcome depends on the ledger and the owner state, not on which new key it is). A check that throws
+ * answers 'probation' (the strict reading). Shared by owner-key init, stop / resume and doctor (hands-on review 1.10.0
+ * L1; wave 6: the stop advice read the in-memory anchor of a brand-new folder as "Leeway already ran").
+ */
+export function newKeyOutlook(ev, keyB64 = null) {
+  const acc = ev?.accepted ?? null;
+  if (!acc || acc.owner?.mode === 'key') return null;
+  if (!ev.anchoredNow) return 'probation';
+  try {
+    const key = keyB64 ?? crypto.generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    const next = evaluateOwnerState({ configuredAs: configuredStateWithKey(key) });
+    return ownerTrust({ records: next.records }).probation === true ? 'probation' : 'confirmed';
+  } catch { return 'probation'; }
+}
 function stateWithKey(key) {
   const lim = {};
   for (const k of Object.keys(LOWER)) if (policy[k] != null) lim[k] = Number(policy[k]);
@@ -1702,7 +1723,10 @@ export function olderAckView(f, { records = [], trust = null, e = env, acks = nu
   const recs = pending.filter((r) => !(r.head && status.covered.has(r.head))).map((r) => ({ head: r.head, at: r.at, shownAt: olderShownAt(r, now), ledger: (r.head && L.get(r.head)) || null }));
   const runs = allRuns.filter((r) => !status.coveredRuns.has(runKey(r)));
   const seqs = [recs.length ? reviewSeqOf(f?.history ?? [], recs, status, L) : null, runs[0]?.from ?? null].filter((x) => Number.isSafeInteger(x));
-  return { pending, allRuns, runs, recs, status, counts: recs.length === 0 && runs.length === 0, headIsOlder: headIsOlder(f), reviewSeq: seqs.length ? Math.min(...seqs) : null, markFirst, markFrom, keyed: f?.accepted?.owner?.mode === 'key', optOut: f?.accepted?.owner?.mode === 'opt-out' };
+  // the waiting ranges a running server of this version saw appear while it ran (1.13, olderwatch.js): for doctor only
+  const live = new Map((Array.isArray(mk?.live) ? mk.live : []).map((x) => [x.from, x]));
+  const seenLive = runs.filter((r) => live.has(r.from)).map((r) => ({ ...r, liveSeq: live.get(r.from).seq, liveAt: live.get(r.from).at }));
+  return { pending, allRuns, runs, recs, status, counts: recs.length === 0 && runs.length === 0, headIsOlder: headIsOlder(f), reviewSeq: seqs.length ? Math.min(...seqs) : null, markFirst, markFrom, keyed: f?.accepted?.owner?.mode === 'key', optOut: f?.accepted?.owner?.mode === 'opt-out', seenLive };
 }
 /**
  * The runs of decision entries without the ledger marker (policy.js ledgerMarkState) that still warn, for fold `f` and the
@@ -1795,6 +1819,12 @@ const recListText = (recs) => {
 };
 /** Where the owner's review starts, for `view` (olderAckView): a ledger entry (reviewSeqOf), else the start of the ledger. */
 export const olderReviewFrom = (view) => (Number.isSafeInteger(view?.reviewSeq) ? `ledger entry ${view.reviewSeq}` : 'the start of the ledger (no ledger entry places these records)');
+// Why the review starts before the older start's own ledger entries, as a sentence, or '' (hands-on review 1.11, N5:
+// "review from ledger entry 1" read as "review everything"). The text only: reviewSeqOf decides where it starts.
+export const olderReviewWhy = (view) => {
+  const own = (view?.recs ?? []).map((r) => r?.ledger?.seq).filter(Number.isSafeInteger);
+  return Number.isSafeInteger(view?.reviewSeq) && own.length && view.reviewSeq < Math.min(...own) ? ` Ledger entry ${view.reviewSeq} is the last owner state only the owner could have written (such as the anchor or a confirmed change): what came after it could be the agent's.` : '';
+};
 // what the start warning adds about acknowledgement entries that do not count
 const olderAckNote = (st) => {
   if (!st) return '';
@@ -1812,11 +1842,11 @@ const olderAckNote = (st) => {
   return parts.length ? ` (${parts.join('; ')})` : '';
 };
 /** The start warning for the records waiting in `view` (olderAckView). */
-export const olderUnenforcedWarning = (view) => `${olderUnenforcedText(view.recs[0]?.shownAt ?? null)} Older-version record${view.recs.length > 1 ? `s (${view.recs.length})` : ''} not acknowledged: ${recListText(view.recs)}; review from ${olderReviewFrom(view)}${olderAckNote(view.status)}`;
+export const olderUnenforcedWarning = (view) => `${olderUnenforcedText(view.recs[0]?.shownAt ?? null)}. Older-version record${view.recs.length > 1 ? `s (${view.recs.length})` : ''} not acknowledged: ${recListText(view.recs)}; review from ${olderReviewFrom(view)}${olderAckNote(view.status)}.${olderReviewWhy(view)}`;
 // a range of unmarked decision entries, for a person (times only when they are valid ISO times: isoOrNull in policy.js)
 const usdText = (n) => { const r = Number(Number(n).toFixed(6)); return `$${Math.abs(r * 100 - Math.round(r * 100)) < 1e-6 ? r.toFixed(2) : String(r)}`; };
 const runText = (r) => `ledger entr${r.from === r.to ? `y ${r.from}` : `ies ${r.from}–${r.to}`} (${r.n} decision${r.n > 1 ? 's' : ''}${r.spends ? `, ${r.spends} spend${r.spends > 1 ? 's' : ''} for ${usdText(r.usd)}` : ''}${r.firstAt ? `, from ${atText(r.firstAt)}` : ''})`;
-const runListText = (runs) => `${runs.slice(0, 8).map(runText).join('; ')}${runs.length > 8 ? `; and ${runs.length - 8} more` : ''}`;
+export const runListText = (runs) => `${runs.slice(0, 8).map(runText).join('; ')}${runs.length > 8 ? `; and ${runs.length - 8} more` : ''}`;
 /**
  * What the reset warning and the `accept-reset` prompt add about the ledger-marker ranges before the reset at `seq` (review
  * V1 F2): accepting the reset does not hide them unless the owner key anchored after it is confirmed.
@@ -1850,7 +1880,7 @@ export function olderAckRow(view) {
     const last = st?.acks?.at(-1);
     const first = view.pending[0];
     const what = [
-      ...(view.pending.length ? [`an older Leeway version (1.10 or earlier) started on this state folder at ${atText(olderShownAt(first))} while LEEWAY_ALLOWLIST_PARTIES was on (${view.pending.length} record(s))`] : []),
+      ...(view.pending.length ? [`an older Leeway version (1.10 or earlier) started on this state folder at ${atText(olderShownAt(first))} while LEEWAY_ALLOWLIST_PARTIES was on (${view.pending.length} record${view.pending.length === 1 ? '' : 's'})`] : []),
       ...(view.allRuns?.length ? [`${view.allRuns.length} range(s) of decision entries without the ledger marker (an older Leeway version decided while LEEWAY_ALLOWLIST_PARTIES was on; the first: ${runText(view.allRuns[0])})`] : []),
     ].join(', and ');
     return { ok: true, text: `${what}: acknowledged by the owner on ${String(last?.at ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${last?.seq ?? '?'}, owner key ${last?.fingerprint ?? '?'}). ${OLDER_ACK_LATER}` };
@@ -1864,8 +1894,21 @@ export function olderAckRow(view) {
     : st?.key ? `review the ledger from ${olderReviewFrom(view)}, then run \`leeway-mcp owner-state acknowledge-older\` in your own terminal (it signs with your owner key that you reviewed these ${view.recs.length ? 'records' : 'entries'})${view.recs.length && view.headIsOlder ? ' after one start of this version with LEEWAY_ALLOWLIST_PARTIES=on' : ''}${view.runs?.length ? '' : '; a change you confirm on this version with the owner key or the Telegram owner chat (\`leeway-mcp owner-key changes\`), or \`leeway-mcp owner-state reset\`, clears it too'}${runWays}; keep older versions off this state folder`
       : view.runs?.length ? `review the ledger entries since then; ${runsClearText(view)} (\`owner-state acknowledge-older\` needs an owner key); keep older versions off this state folder`
       : 'review the ledger entries since then; the row clears after an owner-state change you confirm on this version with the owner key or the Telegram owner chat (`leeway-mcp owner-key changes`), or after `leeway-mcp owner-state reset` (`owner-state acknowledge-older` needs an owner key); keep older versions off this state folder';
-  return { ok: false, text: olderWarnings(view).join(' '), fix };
+  return { ok: false, text: `${olderWarnings(view).join(' ')}${liveSeenText(view)}`, fix };
 }
+// doctor (1.13): the waiting ranges a running server saw appear while it ran (older_seen_live ledger entries)
+const liveSeenText = (view) => {
+  const s = view?.seenLive ?? [];
+  if (!s.length) return '';
+  const first = s[0];
+  return ` A running Leeway server saw entries of ${s.length === 1 ? 'this range' : `${s.length} of these ranges`} appear while it ran (${s.slice(0, 4).map((r) => (r.from === r.to ? `entry ${r.from}` : `entries ${r.from}–${r.to}`)).join(', ')}${s.length > 4 ? ', …' : ''}; first recorded ${first.liveAt ? `at ${atText(first.liveAt)} ` : ''}in ledger entry ${first.liveSeq}): an older version was deciding on this state folder while this version ran. That server kept enforcing every limit.`;
+};
+/**
+ * The warning a running server raises when ranges of decision entries without the ledger marker appear while it runs
+ * (olderwatch.js): the start warning for `view` (olderAckView), then the ranges new since this server started or last
+ * looked (`fresh`); `again`: the ranges with new entries since this server's last alert, sent again for new spends.
+ */
+export const olderLiveWarning = (view, fresh, { again = false } = {}) => `${unmarkedRunsWarning(view)}. Seen while this server was running${again ? ', since its last alert' : ''}: ${runListText(fresh)}. This server keeps enforcing every limit; an older Leeway version (or something writing the ledger by hand) is deciding on this state folder now`;
 const sameRecs = (a, b) => canonical((a ?? []).map((r) => ({ head: r?.head ?? null, at: r?.at ?? null }))) === canonical((b ?? []).map((r) => ({ head: r?.head ?? null, at: r?.at ?? null })));
 const sameRuns = (a, b) => canonical((a ?? []).map((r) => ({ from: r?.from ?? null, to: r?.to ?? null, n: r?.n ?? null }))) === canonical((b ?? []).map((r) => ({ from: r?.from ?? null, to: r?.to ?? null, n: r?.n ?? null })));
 /**

@@ -126,7 +126,9 @@ try {
   /* ============ E2: help is a usage block ============ */
   {
     const H = scratch('e2');
-    const cmds = ['setup', 'init', 'init-wallet', 'key', 'stop', 'resume', 'watch', 'doctor', 'isolate', 'allowances', 'approvals', 'approve', 'grant', 'session', 'agents', 'owner-key', 'owner-state', 'ledger', 'sanctions', 'upstream', 'gateway', 'team', 'policy', 'verified', 'http', 'proxy', 'radar'];
+    const cmds = ['setup', 'init', 'init-wallet', 'key', 'stop', 'resume', 'watch', 'doctor', 'isolate', 'allowances', 'approvals', 'approve', 'grant', 'session', 'agents', 'owner-key', 'owner-state', 'ledger', 'sanctions', 'upstream', 'gateway', 'team', 'policy', 'verified', 'http', 'proxy', 'radar',
+      // the previews' own help, with their setting off (hands-on review 1.11, N3)
+      'console', 'passkey'];
     const bad = [];
     for (const c of cmds) {
       const r = cli(H, [c, '--help']);
@@ -143,6 +145,14 @@ try {
     check('E2: setup --help says what setup does and writes, and when it exits 1', /writes its pin \(LEEWAY_OWNER_PUBKEY\)/.test(se) && /1 not done/.test(se), se);
     const top = cli(H, ['--help']).out;
     check('E2: the command list names the exit-code rule', /exit codes: 0 done · 1 failed or refused · 2 a usage error/.test(top));
+    // hands-on review 1.11, N3: the preview commands and the firewall name are in the list with their settings off
+    check('E2 (1.11 N3): --help names console and passkey as previews, and firewall as proxy', /^ {2}leeway-mcp console pair \| list \| revoke \| status \| run +\(preview, LEEWAY_CONSOLE=preview/m.test(top) && /^ {2}leeway-mcp passkey add \| list \| revoke +\(preview, LEEWAY_PASSKEY=preview/m.test(top) && /^ {2}leeway-mcp firewall \.\.\. +the same command as proxy/m.test(top), top.slice(-1500));
+    const cs = cli(H, ['console', '--help']).out;
+    check('E2 (1.11 N3): console --help is the console block (its pairing options, OWNER_CONSOLE.md), not the whole list', /^usage: leeway-mcp console pair /m.test(cs) && /--approve full\|deny-only/.test(cs) && /docs\/OWNER_CONSOLE\.md/.test(cs) && !/leeway-mcp grant /.test(cs), cs);
+    // hands-on review 1.11, N1: doctor shows the local-test switches for merchants and paid MCP servers
+    const dOn = cli(scratch('e2-n1', { LEEWAY_X402_ALLOW_LOOPBACK: 'on', LEEWAY_PAID_MCP_LOCAL: 'on' }), ['doctor']).out;
+    const dOff = cli(H, ['doctor']).out;
+    check('E2 (1.11 N1): doctor has a ! row for LEEWAY_X402_ALLOW_LOOPBACK and for LEEWAY_PAID_MCP_LOCAL, and none without them', /! x402 merchants +LEEWAY_X402_ALLOW_LOOPBACK is on/.test(dOn) && /! paid MCP servers +LEEWAY_PAID_MCP_LOCAL is on/.test(dOn) && !/x402 merchants|paid MCP servers/.test(dOff), dOn.slice(-2000));
   }
 
   /* ============ E3: setup's exit code ============ */

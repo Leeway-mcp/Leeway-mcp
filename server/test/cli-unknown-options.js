@@ -177,7 +177,7 @@ const calls = [
   ['gateway'], ['owner-state', 'reset'], ['lock', 'list'], ['owner-key', 'show'], ['agents', 'list'], ['ledger', 'verify'], ['ledger', 'export', '--format', 'csv'], ['sanctions', 'status'],
   ['mandate', 'verify', 'x.json'], ['mandates'], ['verified', 'show'], ['verified', 'verify', 'x.json'], ['passport', 'show'], ['approver-key', 'show', 'a'], ['approvers', 'list'],
   ['team', 'show'], ['setup'], ['init'], ['onchain-limits', 'status'], ['policy', 'check'], ['version'], ['decision-secret', 'show'], ['passkey', 'list'], ['console', 'status'],
-  ['decisions'], ['safe-proposals'], ['http'], ['proxy', '--upstream', 'http://127.0.0.1:9'], ['firewall', '--upstream', 'http://127.0.0.1:9'], ['merchant', 'verify', 'x.json'],
+  ['decisions'], ['safe-proposals'], ['http'], ['proxy', '--upstream', 'http://127.0.0.1:9'], ['signer-rpc', '--upstream', 'http://127.0.0.1:9'], ['firewall', '--upstream', 'http://127.0.0.1:9'], ['merchant', 'verify', 'x.json'],
   // the commands that check their own options
   ['doctor'], ['watch', '--no-follow'], ['isolate', '--dry-run'], ['allowances'], ['template', 'list'], ['template', 'show', 'read-only'], ['template', 'apply', 'read-only', '--dry-run'],
   ['init', '--template', 'read-only', '--dry-run'], ['try'], ['replay', '--list'], ['scan', '--no-project'], ['new'],

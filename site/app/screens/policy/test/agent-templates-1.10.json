@@ -1,0 +1,98 @@
+{
+  "commit": "097dcf23",
+  "path": "server/src/agent-templates",
+  "templates": {
+    "read-only": {
+      "settings": {
+        "LEEWAY_PROFILE": "readonly",
+        "LEEWAY_EXECUTION": "off",
+        "LEEWAY_DAILY_LIMIT_USD": "0",
+        "LEEWAY_PER_TX_LIMIT_USD": "0",
+        "LEEWAY_HARD_CAP_USD": "0",
+        "LEEWAY_MICRO_ALLOWANCE_USD": "0"
+      },
+      "prompts": [],
+      "companions": [
+        "read-only-research"
+      ]
+    },
+    "research-agent": {
+      "settings": {
+        "LEEWAY_PROFILE": "payments",
+        "LEEWAY_MICRO_ALLOWANCE_USD": "0.05",
+        "LEEWAY_MICRO_DAILY_USD": "1",
+        "LEEWAY_PER_TX_LIMIT_USD": "0.5",
+        "LEEWAY_DAILY_LIMIT_USD": "3",
+        "LEEWAY_HARD_CAP_USD": "2",
+        "LEEWAY_GRANT_MAX_HOURS": "8",
+        "LEEWAY_SESSION_MAX_HOURS": "8"
+      },
+      "prompts": [],
+      "companions": [
+        "x402-api-consumer"
+      ]
+    },
+    "shopping-agent": {
+      "settings": {
+        "LEEWAY_PROFILE": "payments",
+        "LEEWAY_MICRO_ALLOWANCE_USD": "0",
+        "LEEWAY_PER_TX_LIMIT_USD": "20",
+        "LEEWAY_DAILY_LIMIT_USD": "40",
+        "LEEWAY_HARD_CAP_USD": "100",
+        "LEEWAY_NEW_RECIPIENT": "approve",
+        "LEEWAY_MAX_TX_PER_HOUR": "10",
+        "LEEWAY_SESSION_MAX_HOURS": "12",
+        "LEEWAY_GRANT_MAX_HOURS": "12"
+      },
+      "prompts": [
+        {
+          "key": "LEEWAY_ALLOWLIST",
+          "flag": "merchants"
+        }
+      ],
+      "companions": []
+    },
+    "trading-bot": {
+      "settings": {
+        "LEEWAY_TOOLS": "get_price,trending_tokens,get_gas,get_balance,scan_token,swap_quote,simulate_tx,check_address,policy_check,policy_explain,x402_quote,spending_report,my_budget,list_sessions,list_intents,intent_status,verify_ledger,ledger_export,spend_report,radar_alerts,verified_statement,verified_attest,get_equity_quote,parity_check,market_hours,equity_policy_check,wallet_info,execute_swap,list_allowances,revoke_allowance,approval_status,list_approvals,list_grants,propose_intent",
+        "LEEWAY_PER_TX_LIMIT_USD": "20",
+        "LEEWAY_DAILY_LIMIT_USD": "50",
+        "LEEWAY_HARD_CAP_USD": "200",
+        "LEEWAY_MAX_TX_PER_HOUR": "12",
+        "LEEWAY_NEW_RECIPIENT": "approve",
+        "LEEWAY_RADAR_PAUSE_ON": "spend_spike,denial_burst,limit_probing",
+        "LEEWAY_RADAR_PAUSE_MIN": "120"
+      },
+      "prompts": [],
+      "companions": [
+        "dex-trader",
+        "example-trading-mcp"
+      ]
+    },
+    "devops-agent": {
+      "settings": {
+        "LEEWAY_PROFILE": "payments",
+        "LEEWAY_MICRO_ALLOWANCE_USD": "0.25",
+        "LEEWAY_MICRO_DAILY_USD": "2",
+        "LEEWAY_PER_TX_LIMIT_USD": "10",
+        "LEEWAY_DAILY_LIMIT_USD": "25",
+        "LEEWAY_HARD_CAP_USD": "50",
+        "LEEWAY_MAX_TX_PER_HOUR": "10",
+        "LEEWAY_MAX_MICRO_PER_HOUR": "6",
+        "LEEWAY_NEW_RECIPIENT": "approve",
+        "LEEWAY_RADAR_PAUSE_ON": "spend_spike,denial_burst",
+        "LEEWAY_GRANT_MAX_HOURS": "8",
+        "LEEWAY_SESSION_MAX_HOURS": "8"
+      },
+      "prompts": [
+        {
+          "key": "LEEWAY_COUNTERPARTY_LIMITS",
+          "flag": "providers"
+        }
+      ],
+      "companions": [
+        "x402-api-consumer"
+      ]
+    }
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Marks every browser module of the Mini App as an ES module for Node (Node 18 does not detect module syntax in .js; site/ has no package.json). Not loaded by the app; site-dist leaves it out."
+}

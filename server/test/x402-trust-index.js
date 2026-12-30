@@ -789,7 +789,7 @@ section('builder (build.mjs) observations, offline');
   const d2 = B.build({ crawlDoc: crawl, probeDoc: probe(t2, { amount: '12000', tls: cert('a') }), prevIndex: d1, now: new Date(Date.parse(t2)), exclude: { hosts: [], urls: [] } });
   const d3 = B.build({ crawlDoc: crawl, probeDoc: probe(t3, { payTo: OTHER, amount: '9000', tls: cert('b') }), prevIndex: d2, now: new Date(Date.parse(t3)), exclude: { hosts: [], urls: [] } });
   const e = d3.endpoints[0];
-  check('method 2.3.0 (the 2.1.0 observations, merchant statements, then pay-to observations per scheme and asset)', d3.method_version === '2.3.0');
+  check('method 2.4.0 (the 2.1.0 observations, merchant statements, pay-to observations per scheme and asset, then dated per option)', d3.method_version === '2.4.0');
   check('observed price range across runs: min 9000, max 12000', e.prices.length === 1 && e.prices[0].min === '9000' && e.prices[0].max === '12000', JSON.stringify(e.prices));
   check('every pay-to seen, with first and last observation', e.pay_to_seen.length === 2 && e.pay_to_seen.some((p) => p.pay_to === PAY_TO && p.first_seen_at === t1 && p.last_seen_at === t2), JSON.stringify(e.pay_to_seen));
   check('pay_to_last_changed_at is the probe where the pay-to changed', e.pay_to_last_changed_at === t3 && d2.endpoints[0].pay_to_last_changed_at === null, `${d2.endpoints[0].pay_to_last_changed_at} ${e.pay_to_last_changed_at}`);

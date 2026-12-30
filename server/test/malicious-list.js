@@ -29,6 +29,7 @@ const lc = (s) => String(s ?? '').toLowerCase();
 
 const S = await import('../src/sanctions.js');
 const C = await import('../src/configfile.js');
+const C2 = await import('../src/sanctions-core.js');
 const BASE = { ...process.env };
 const doc = JSON.parse(fs.readFileSync(S.MALICIOUS_FILE, 'utf8'));
 const FBI = '0x51e9d833ecae4e8d9d8be17300aee6d3398c135d'; // FBI IC3 PSA I-022625-PSA, the first address it lists
@@ -138,6 +139,61 @@ const c2 = cli(['sanctions', 'status']);
 check('CLI sanctions status: shows the malicious list, its sources with licences and its digest', c2.status === 0 && /Leeway malicious-address list, snapshot \d{4}-\d{2}-\d{2}: \d+ addresses flagged as malicious/.test(c2.stdout) && /MyEtherWallet darklist \([^)]*MIT\)/.test(c2.stdout) && c2.stdout.includes(S.MALICIOUS_PIN.addresses_sha256), c2.stdout);
 const c3 = cli(['sanctions', 'check', FBI], { LEEWAY_MALICIOUS_LIST: 'off' });
 check('CLI with LEEWAY_MALICIOUS_LIST=off: the FBI address is not listed (exit 0)', c3.status === 0 && /^not listed/m.test(c3.stdout), c3.stdout);
+
+/* ---------------- the sources are pinned too (sources_sha256) ---------------- */
+const srcSha = (d) => createHash('sha256').update(C2.sourcesCanonical(d.sources)).digest('hex');
+check('bundled file: sources_sha256 covers the sources as written and is pinned; the MyEtherWallet source names the years of its reports', doc.sources_sha256 === srcSha(doc) && doc.sources_sha256 === S.MALICIOUS_PIN.sources_sha256 && on.malicious.sources_sha256 === doc.sources_sha256 && mewSrc.reports === '2017–2020' && on.malicious.sources.find((x) => x.id === 'mew-darklist').reports === '2017–2020' && fbiSrc.reports === undefined);
+const srcEdits = [
+  ['a source renamed', (d) => { d.sources[1].name = 'FBI confirmed scam list'; }],
+  ['the two source names swapped', (d) => { const n = d.sources[0].name; d.sources[0].name = d.sources[1].name; d.sources[1].name = n; }],
+  ['a source date moved', (d) => { d.sources[1].published = '2026-12-01'; }],
+  ['a source URL changed', (d) => { d.sources[0].url = 'https://evil.example/psa'; }],
+  ['the MIT licence text removed', (d) => { delete d.sources[1].license_text; }],
+  ['a source description rewritten', (d) => { d.sources[0].description = 'Confirmed scam wallets'; }],
+  ['the years of the reports changed', (d) => { d.sources[1].reports = '2024–2026'; }],
+  ['an extra source with no addresses', (d) => { d.sources.push({ id: 'extra', name: 'Extra', published: '2026-01-01', url: 'https://x.example', license: 'MIT' }); d.addresses.extra = []; }],
+];
+for (const [name, edit] of srcEdits) {
+  const d = JSON.parse(JSON.stringify(doc)); edit(d);
+  const plain = S.loadSanctions(BASE, { maliciousFile: write(`src-${name.length}.json`, d), maliciousPin: null });
+  const fixed = { ...d, sources_sha256: srcSha(d) };
+  const pinned = S.loadSanctions(BASE, { maliciousFile: write(`src-fixed-${name.length}.json`, fixed), maliciousPin: S.MALICIOUS_PIN });
+  check(`${name}: sources_sha256 no longer matches (fails closed); with sources_sha256 recomputed the pin refuses it`, plain.broken && plain.errors.some((x) => /sources_sha256/.test(x)) && pinned.broken && pinned.errors.some((x) => /"sources_sha256" is .*pinned/.test(x)), [...plain.errors, ...pinned.errors].join(' | ').slice(0, 300));
+}
+const noSrcSha = { ...doc }; delete noSrcSha.sources_sha256;
+check('a list without sources_sha256 fails closed (the bundled list must carry it)', S.loadSanctions(BASE, { maliciousFile: write('nosrcsha.json', noSrcSha), maliciousPin: null }).errors.some((x) => /"sources_sha256" is missing/.test(x)));
+const badYears = JSON.parse(JSON.stringify(doc)); badYears.sources[1].reports = 'long ago';
+check('"reports" must be a year or a range of years', S.loadSanctions(BASE, { maliciousFile: write('badyears.json', { ...badYears, sources_sha256: srcSha(badYears) }), maliciousPin: null }).errors.some((x) => /reports must be a year/.test(x)));
+
+/* ---------------- a uint written as short hex (both bundled lists) ---------------- */
+const zeroNibble = [...on.map.entries()].filter(([a]) => a.startsWith('0x0'));
+const shortHex = (a) => '0x' + BigInt(a).toString(16);
+const hitsOf = (payload) => (S.screenPayloadDetail(payload, on)?.sanctioned ?? []).map((h) => h.address);
+const zMal = zeroNibble.filter(([, e]) => e.kind === 'malicious'), zOfac = zeroNibble.filter(([, e]) => e.kind !== 'malicious');
+const missed = zeroNibble.filter(([a]) => !hitsOf({ message: { receiver: shortHex(a) } }).includes(a));
+check(`every listed address whose first nibble is 0 (${zMal.length} malicious, ${zOfac.length} OFAC) is found when a uint field carries it as short hex (no leading zeros)`, zMal.length === 49 && zOfac.length === 8 && missed.length === 0, missed.map(([a]) => a).slice(0, 5).join(','));
+check('… and as upper-case hex with 0X, and as a hex uint with leading zeros (64 digits)', zeroNibble.every(([a]) => hitsOf({ message: { maker: '0X' + BigInt(a).toString(16).toUpperCase() } }).includes(a)) && zeroNibble.every(([a]) => hitsOf({ message: { n: '0x' + BigInt(a).toString(16).padStart(64, '0') } }).includes(a)));
+check('… and as a decimal uint, as before', zeroNibble.every(([a]) => hitsOf({ message: { n: BigInt(a).toString() } }).includes(a)));
+const hi = zOfac[0][0];
+check('a 64-digit hex uint whose low 160 bits are a listed address is a hit (high bits set)', hitsOf({ message: { n: '0x' + 'ab'.repeat(12) + BigInt(hi).toString(16).padStart(40, '0') } }).includes(hi));
+check('short hex that is not a listed address is not a hit (nonces, amounts, chain ids, a 1-nibble value, a bytes32 hash, max uint256)', S.screenPayloadDetail({ message: { nonce: '0x1', zero: '0x0', amount: '0xde0b6b3a7640000', chainId: '0x2105', h: '0x' + 'ab'.repeat(32), max: '0x' + 'f'.repeat(64) } }, on) === null);
+// false positives: small numbers and common amounts never match unless their low 160 bits are a listed address
+const MASK = (1n << 160n) - 1n;
+const listedLow = (n) => on.map.has('0x' + (n & MASK).toString(16).padStart(40, '0'));
+const small = Array.from({ length: 65536 }, (_, i) => BigInt(i));
+const common = new Set();
+for (let k = 0n; k <= 77n; k++) common.add(10n ** k);
+for (let k = 0n; k <= 256n; k++) { common.add(1n << k); if (k) common.add((1n << k) - 1n); }
+for (const d of [6n, 8n, 9n, 12n, 18n]) for (const m of [1n, 2n, 5n, 10n, 25n, 50n, 100n, 250n, 500n, 1000n, 10000n, 1000000n]) common.add(m * 10n ** d);
+for (const t of [1700000000n, 1767225600n, 1798761600n, 4294967295n, 8453n, 42161n, 999n, 998n, 10n, 137n, 56n]) common.add(t);
+const nums = [...small, ...common].filter((n) => n < 1n << 256n);
+const expected = nums.filter(listedLow);
+const asHex = nums.map((n) => '0x' + n.toString(16)), asDec = nums.map((n) => n.toString());
+check(`${nums.length} small numbers (0..65535) and common amounts (powers of 10 and 2, token amounts, timestamps, chain ids), in hex and decimal: no hit, none of them is a listed address`, expected.length === 0 && S.screenPayloadDetail({ message: { v: asHex } }, on) === null && S.screenPayloadDetail({ message: { v: asDec } }, on) === null && S.screenPayloadDetail({ message: { v: asHex.map((x) => x.toUpperCase()) } }, on) === null, expected.map(String).slice(0, 3).join(','));
+check('a value equal to a listed address among those numbers is the only hit', (() => { const h = hitsOf({ message: { v: [...asHex, shortHex(hi)] } }); return h.length === 1 && h[0] === hi; })());
+check('not a uint: "0x" alone, hex with a stray character, 65 hex digits of zeros and an odd prefix are not read as numbers', S.screenPayloadDetail({ message: { a: '0x', b: '0x' + BigInt(hi).toString(16) + 'g', c: '0x' + '0'.repeat(65), d: 'x' + BigInt(hi).toString(16), e: '00x' + BigInt(hi).toString(16) } }, on) === null);
+const C2Probe = S.screenPayloadDetail({ message: { receiver: shortHex(zMal[0][0]) } }, on);
+check('a short-hex hit reads like any malicious hit (source and date named)', /counterparty is flagged as malicious \(/.test(C2Probe?.reason ?? ''), C2Probe?.reason);
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(failed ? `\n${failed} of ${passed + failed} malicious-list checks FAILED` : `\nall ${passed} malicious-list checks passed`);

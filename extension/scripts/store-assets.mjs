@@ -81,7 +81,7 @@ const checked = async () => (await ext.evaluate(() => chrome.storage.local.get('
 const page = await ctx.newPage();
 async function capture(url, args, key = 'Escape') {
   await page.goto(url);
-  await page.waitForFunction(() => window.__leewayGuard && window.run);
+  await page.waitForFunction(() => window.ethereum?.[Symbol.for('leeway.guard.wrapped')] && window.run); // Guard wrapped the page's wallet (0.4.x had a window.__leewayGuard global)
   const before = await checked();
   await page.bringToFront();
   await page.evaluate((a) => { window.run(a); }, args);

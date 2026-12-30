@@ -66,6 +66,8 @@ export const DEFAULTS = Object.freeze({
  * @param {Function} [o.getJSON]           HTTP JSON for prices; default the MCP server's
  * @param {Function} [o.blocklist]         () => Map(address -> {label}); default the watch-blocklist.json file
  * @param {Function} [o.onBlocked]         (memberIds) => void: members whose chat answered 403 in a poll
+ * @param {object} [o.appLinks]            lib/miniapp/links.mjs (CREW_MINIAPP_LINKS=1): an "Open in app" button under each
+ *                                         alert (that alert's page) and each hourly-cap summary (the alerts list)
  */
 export function createWatchEngine(o) {
   const {
@@ -74,7 +76,10 @@ export function createWatchEngine(o) {
     chainOverrides = {}, stateStore = fileStateStore(), fetchImpl = globalThis.fetch, rpcFor = null,
     addressSecurity = serverAddressSecurity, getJSON = serverGetJSON, blocklist = null, caps = createCaps({ now: o.now }),
     now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = (m) => console.log(m), env = process.env,
+    appLinks = null,
   } = o;
+  // the Mini App button (links.mjs); the text and the other buttons stay exactly as rendered
+  const appButton = (buttons, param, lang) => (appLinks?.enabled ? appLinks.withButton(buttons, param, lang) : buttons);
   if (!store || typeof store.listActiveWatches !== 'function' || typeof store.recordAlert !== 'function') throw new Error('createWatchEngine: store with listActiveWatches and recordAlert required');
   if (!notifier || typeof notifier.send !== 'function') throw new Error('createWatchEngine: notifier with send() required');
   const settings = { ...DEFAULTS, ...(o.defaults || {}) };
@@ -430,6 +435,7 @@ export function createWatchEngine(o) {
         }
         rendered = renderAlert(full, c, langOf(a.watch));
       }
+      if (appLinks?.enabled) rendered = { ...rendered, buttons: appButton(rendered.buttons, appLinks.alertParam({ watchId: a.watch.watchId, chain: key, txHash: a.txHash, logIndex: a.logIndex }), langOf(a.watch)) };
       const memberId = String(a.watch.memberId);
       sends.push(notifier.send(chatId, rendered.text, rendered.buttons).then((res) => {
         if (res?.ok) out.sent++;
@@ -477,8 +483,9 @@ export function createWatchEngine(o) {
   async function flushSummaries(force = false) {
     for (const s of caps.takeDue({ force })) {
       if (s.chatId === null || s.chatId === undefined) continue;
-      const { text, buttons } = renderCapSummary(s, cfgByKey, typeof store.memberLang === 'function' ? store.memberLang(s.memberId) : 'en');
-      try { await notifier.send(s.chatId, text, buttons); } catch (e) { log(`[watch] summary not sent (${cleanError(e?.message)})`); }
+      const lang = typeof store.memberLang === 'function' ? store.memberLang(s.memberId) : 'en';
+      const { text, buttons } = renderCapSummary(s, cfgByKey, lang);
+      try { await notifier.send(s.chatId, text, appButton(buttons, 'crew__alerts', lang)); } catch (e) { log(`[watch] summary not sent (${cleanError(e?.message)})`); }
     }
   }
 

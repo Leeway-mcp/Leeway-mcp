@@ -530,7 +530,7 @@ export function paidMcpRecord(x) {
   return Object.freeze({ terms: x.terms, server: x.server, price: x.price, pins: Object.freeze({ payTo: pins.payTo ?? null, price: pins.price ?? null }) });
 }
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), paidMcpBy: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, ownerSafety: { clock: 0, queued: new Map(), confirmed: new Map(), cancelled: new Map(), applied: new Set(), locks: [] }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, tradeLoss: [], mk: { first: null, since: null, open: false, runs: [], resets: [] } });
+const emptyCache = () => ({ ownerSafety: { clock: 0, queued: new Map(), confirmed: new Map(), cancelled: new Map(), applied: new Set(), locks: [] }, gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), paidMcpBy: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, tradeLoss: [], mk: { first: null, since: null, open: false, runs: [], resets: [], live: new Map() } });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -1226,7 +1226,7 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
   if (e?.kind === 'reservation_opened' && typeof e.reservation === 'string') {
     const at = Date.parse(e.at), until = Date.parse(e.until), decidedAt = typeof e.decidedAt === 'string' ? Date.parse(e.decidedAt) : NaN;
     if (!c.reservations.has(e.reservation) && typeof e.usd === 'number' && Number.isFinite(e.usd) && e.usd >= 0 && Number.isFinite(at) && Number.isFinite(until)) {
-      c.reservations.set(e.reservation, { id: e.reservation, usd: e.usd, settledUsd: 0, settlements: 0, at, ...(Number.isFinite(decidedAt) && decidedAt > at && { decidedAt }), until, closed: null, counterparty: typeof e.counterparty === 'string' ? e.counterparty : '', ...(typeof e.counterpartyExact === 'string' && { counterpartyExact: e.counterpartyExact }), protocol: typeof e.protocol === 'string' ? e.protocol : '', ...(typeof e.approval === 'string' && LEDGER_APPROVAL_ID_RE.test(e.approval) && { approval: e.approval.toUpperCase() }), ...(typeof e.grant === 'string' && { grant: e.grant }), ...(typeof e.session === 'string' && { session: e.session }), ...(typeof e.mandate === 'string' && { mandate: e.mandate }), agentId: e.agentId ?? null, ...(e.action && typeof e.action === 'object' && { action: e.action }), ...(e.tool === 'x402' && e.httpMethod === 'POST' && typeof e.bodyDigest === 'string' && /^[0-9a-f]{64}$/.test(e.bodyDigest) && { postDigest: e.bodyDigest }), seq: e.seq });
+      c.reservations.set(e.reservation, { id: e.reservation, usd: e.usd, settledUsd: 0, settlements: 0, at, ...(Number.isFinite(decidedAt) && decidedAt > at && { decidedAt }), until, closed: null, counterparty: typeof e.counterparty === 'string' ? e.counterparty : '', ...(typeof e.counterpartyExact === 'string' && { counterpartyExact: e.counterpartyExact }), protocol: typeof e.protocol === 'string' ? e.protocol : '', ...(typeof e.approval === 'string' && LEDGER_APPROVAL_ID_RE.test(e.approval) && { approval: e.approval.toUpperCase() }), ...(typeof e.grant === 'string' && { grant: e.grant }), ...(typeof e.session === 'string' && { session: e.session }), ...(typeof e.mandate === 'string' && { mandate: e.mandate }), agentId: e.agentId ?? null, ...(e.action && typeof e.action === 'object' && { action: e.action }), ...(e.tool === 'x402' && e.httpMethod === 'POST' && typeof e.bodyDigest === 'string' && /^[0-9a-f]{64}$/.test(e.bodyDigest) && { postDigest: e.bodyDigest, ...(Number.isSafeInteger(e.bodyBytes) && e.bodyBytes >= 0 && { postBytes: e.bodyBytes }) }), seq: e.seq });
       c.openRes.add(e.reservation);
     }
     c.valid++; c.last = e; return;
@@ -1704,7 +1704,8 @@ function firstHashOf(L) {
   } catch { return null; }
 }
 // One verified ledger entry, for the marker: the first marked entry (the era), the runs of decision entries without the
-// marker after it or after the recorded era (each {from, to, n, spends, usd, firstAt, lastAt}; a marked entry ends a run),
+// marker after it or after the recorded era (each {from, to, n, spends, usd, firstAt, lastAt}; a marked entry ends a run,
+// except a running server's older_seen_live record),
 // and the owner-state resets. An owner_state_reset without the marker after the era start (an older version's `owner-state
 // reset`, review V1 F7) is no reset here: it ends nothing and clears no run, and counts in a run like a decision entry
 function noteMark(c, e, verified = true) {
@@ -1712,7 +1713,18 @@ function noteMark(c, e, verified = true) {
   if (!Number.isSafeInteger(e.seq)) return;
   const reset = e.kind === 'owner_state_reset';
   const noteReset = () => { if (verified) { m.resets.push(e.seq); if (m.resets.length > 64) m.resets.shift(); } };
-  if (e[LEDGER_MARK] === 1) { if (verified) { if (reset) noteReset(); if (m.first == null) m.first = e.seq; m.open = false; } return; }
+  if (e[LEDGER_MARK] === 1) {
+    if (verified) {
+      if (reset) noteReset();
+      if (m.first == null) m.first = e.seq;
+      // a running server's own record that it saw a range (older_seen_live) ends no run: an older version deciding at
+      // agent pace next to an idle server stays one range, not one range per decision
+      if (e.kind !== OLDER_LIVE_KIND) m.open = false;
+      // a running server saw these ranges appear (olderwatch.js): the first verified entry naming each range's first seq
+      if (e.kind === OLDER_LIVE_KIND && Array.isArray(e.runs)) for (const r of e.runs.slice(0, 32)) if (Number.isSafeInteger(r?.from) && !m.live.has(r.from)) { m.live.set(r.from, { seq: e.seq, at: isoOrNull(e.at) }); if (m.live.size > 256) m.live.delete(m.live.keys().next().value); }
+    }
+    return;
+  }
   const inEra = m.first != null || (m.since != null && e.seq > m.since);
   if (reset && !inEra) { noteReset(); return; }
   if (!inEra || !(reset || isDecisionEntry(e))) return;
@@ -1721,18 +1733,54 @@ function noteMark(c, e, verified = true) {
   r.to = e.seq; r.n++; r.lastAt = isoOrNull(e.at) ?? r.lastAt;
   if ((e.kind == null || e.kind === 'mandate_used') && typeof e.valueUsd === 'number' && Number.isFinite(e.valueUsd) && e.valueUsd >= 0) { r.spends++; r.usd = round(r.usd + e.valueUsd); }
   m.open = true;
+  markTouched();
+}
+// Live detection (1.13, olderwatch.js): a decision entry without the marker was just counted in a run, on a read or an
+// append of this process (sync). The listeners run once, after the current call (never under the ledger lock or inside
+// sync); a full re-read (a rotation, a rewrite, a lower era) counts the same runs again, and the listener compares them
+// with what it knew, so nothing it saw before is new. Nothing here changes a decision.
+const markListeners = new Set();
+let markQueued = false;
+function markTouched() {
+  if (!markListeners.size || markQueued) return;
+  markQueued = true;
+  const t = setImmediate(() => { markQueued = false; for (const fn of markListeners) { try { fn(); } catch { /* the listener's own problem */ } } });
+  t.unref?.();
+}
+/** Calls `fn` (no arguments) after a read or append of this process counted an unmarked decision entry; returns the unsubscribe. */
+export function onLedgerMarkChange(fn) { markListeners.add(fn); return () => markListeners.delete(fn); }
+// The ledger entry a running server writes when it saw older-version ranges appear while it ran (olderwatch.js): for doctor
+// ("seen live"), never a decision, never proof and never a mute (anything running as this OS user can append one)
+export const OLDER_LIVE_KIND = 'older_seen_live';
+/**
+ * Records that this running server saw the ranges `runs` ([{from, to, n}]) appear: one `older_seen_live` entry naming the
+ * ranges no verified entry named yet (another process of this version may have recorded them first). Returns the entry,
+ * or null when every range was named already or the ledger cannot take an entry now (chain broken, went backwards).
+ */
+export function recordOlderSeenLive(runs, now = Date.now()) {
+  const ok = (Array.isArray(runs) ? runs : []).filter((r) => r && Number.isSafeInteger(r.from) && Number.isSafeInteger(r.to) && Number.isSafeInteger(r.n) && r.from >= 1 && r.from <= r.to && r.n >= 1).slice(0, 32);
+  if (!ok.length) return null;
+  return withLock(() => {
+    const c = sync();
+    if (!c.chainOk || c.pend || rewindOf(c, readMark()).rewound) return null;
+    const fresh = ok.filter((r) => !c.mk.live.has(r.from) && r.to <= (c.tip?.seq ?? 0));
+    if (!fresh.length) return null;
+    const at = new Date(now).toISOString();
+    return appendEntry({ at, day: dayOf(at), kind: OLDER_LIVE_KIND, runs: fresh.map((r) => ({ from: r.from, to: r.to, n: r.n })), pid: process.pid, note: 'a running leeway-mcp server saw these decision entries without the ledger marker appear while it ran' });
+  });
 }
 /**
  * The ledger marker as the verified chain has it (LEDGER_MARK): {first: the seq of the first marked entry or null, runs:
  * [{from, to, n, spends, usd, firstAt, lastAt}] (decision entries without the marker after it, oldest first), resets:
- * [seq] (owner_state_reset entries, the last 64), chainOk}. Copies: nothing the caller does changes the cache.
+ * [seq] (owner_state_reset entries, the last 64), live: [{from, seq, at}] (the ranges a running server recorded it saw
+ * appear, older_seen_live, 1.13), chainOk}. Copies: nothing the caller does changes the cache.
  */
 export function ledgerMarkState() {
   let c = sync();
   // another process recorded the era (or a lower one) since this cache was read: read the ledger again with it
   const s = readEra(entry1Of(c));
   if (s != null && (c.mk.since == null || s < c.mk.since)) { cache = null; c = sync(); if (c.mk.since == null || s < c.mk.since) c.mk.since = s; }
-  return { first: c.mk.first, since: c.mk.since, runs: c.mk.runs.map((r) => ({ ...r })), resets: [...c.mk.resets], chainOk: c.chainOk };
+  return { first: c.mk.first, since: c.mk.since, runs: c.mk.runs.map((r) => ({ ...r })), resets: [...c.mk.resets], live: [...c.mk.live].map(([from, x]) => ({ from, ...x })), chainOk: c.chainOk };
 }
 // Records the marker's era (lwSince) in ledger.head.json and the copies outside the state folder, when they do not have
 // it or have a later one, and in the era files (ledger.era.json, era-<id>.json) when they have none for this ledger yet
@@ -2129,7 +2177,7 @@ function stateNeedingEntries(t = Date.now()) {
 // Entry kinds only a version that writes head markers (0.7.5 and later) ever appends: a ledger holding any of them and
 // no marker had its marker removed, and the first-start migration (initHeadMarker) must not write a fresh one for it.
 // (safe_proposed / safe_settled: Safe proposals, LEEWAY_SIGNER=safe-propose, 0.9 and later.)
-export const MARKER_ERA_KINDS = /^(ledger_marked|reservation_opened|reservation_released|rewind_acknowledged|verified_issued|passport_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|upstream_changed|upstreams_adopted|vote_refused|radar_pause|spend_stop|spend_resume|stop_revoke|resume_announced|policy_denied|x402_unsupported|x402_mcp_refused|x402_client_failed|outbound_refused|approval_requested|approval_voided|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+|ledger_rotated)$/;
+export const MARKER_ERA_KINDS = /^(ledger_marked|reservation_opened|reservation_released|rewind_acknowledged|verified_issued|passport_issued|mandate_[a-z_]+|agent_[a-z_]+|approval_vote|approval_quorum|approver_[a-z_]+|roster_[a-z_]+|upstream_changed|upstreams_adopted|vote_refused|radar_pause|spend_stop|spend_resume|stop_revoke|resume_announced|policy_denied|x402_unsupported|x402_mcp_refused|x402_client_failed|outbound_refused|approval_requested|approval_voided|link_auth_failed|safe_proposed|safe_settled|idempotency_refused|idempotency_commit_failed|team_[a-z_]+|grant_revoked|owner_[a-z_]+|ledger_rotated|older_seen_live)$/;
 
 /**
  * Whether the ledger went backwards: this process saw an entry that is gone or different now, or the head
@@ -2556,6 +2604,8 @@ function cleanMeta(m) {
   // never the body itself. A GET has neither, so 1.9.0 entries and GET entries read as before
   if (out.tool === 'x402' && m.httpMethod === 'POST') out.httpMethod = 'POST';
   if (out.tool === 'x402' && m.httpMethod === 'POST' && typeof m.bodyDigest === 'string' && /^[0-9a-f]{64}$/.test(m.bodyDigest)) out.bodyDigest = m.bodyDigest;
+  // 1.13: the size of that body in bytes (x402-post.js requestMeta), with its digest only; never the body
+  if (out.tool === 'x402' && out.bodyDigest && Number.isSafeInteger(m.bodyBytes) && m.bodyBytes >= 0 && m.bodyBytes <= 1 << 20) out.bodyBytes = m.bodyBytes;
   // an x402 spend authorized for the agent's own HTTP client (x402_authorize, x402client.js: @x402/fetch / @x402/axios hook)
   if (out.tool === 'x402' && m.via === 'sdk') out.via = 'sdk';
   // its method as the caller declared it (red team 1.11 RT-1): Leeway never sees that request, so this is a statement only
@@ -5364,24 +5414,33 @@ export function claimsStatus(now = Date.now()) {
 // A hold stamped far ahead of the clock (more than NEAR_CLOCK_MS: made before a large backwards step of the clock, or by
 // a process whose clock is ahead) counts for decisions about now (pendingOf), but its `until` is on that clock too: left
 // open by a process that stopped, it held its amount for the whole step plus its time to live (1.12 review F3). It lapses
-// one time to live after this process first sees it stamped ahead: min(until, seen + (until - at)). `seen` is kept in
-// this process only (the stamps are never rewritten: a caller's own `now` still reads them as they are), so a process
+// one time to live after this process first sees it stamped ahead, or at its `until` if that comes first. `seen` is kept
+// in this process only (the stamps are never rewritten: a caller's own `now` still reads them as they are), so a process
 // started later counts it one time to live from its start, never past `until`. A hold marked sent keeps its rule (it
 // counts until it is recorded or its `until`), and a question about another time than now (stateAt of the past, a caller's own `now`) reads the stamps as they are.
+// 1.13 (approvals-hardening review I6): a hold seen ahead keeps that end once the clock gets within NEAR_CLOCK_MS of its
+// stamp (it used to count again, from about `at` - 30 s until its `until`). The time since it was first seen is measured
+// on the monotonic clock (performance.now), not the wall clock, so no step of the wall clock after that (forward: the
+// catch-up itself, or a correction past `at` that stays before `until`) ends it before one real time to live has passed
+// since it was seen, which is after it was made. A step back after it was seen does not make it count again for longer
+// either. The monotonic clock may not advance while the machine sleeps: the hold then counts longer, never past `until`.
 const aheadSeen = new Map();
+const monoNow = () => performance.now();
 function holdLive(x, live, keep = false) {
   if (!(x.until > live)) return false;
   const at = Number(x.at);
   // (an `until` not after `at` was not set on the clock that stamped `at`: it is read as it is)
-  if (keep || !Number.isFinite(at) || !(at > live + NEAR_CLOCK_MS) || !(x.until > at) || Math.abs(live - Date.now()) > NEAR_CLOCK_MS) return true;
+  if (keep || !Number.isFinite(at) || !(x.until > at) || Math.abs(live - Date.now()) > NEAR_CLOCK_MS) return true;
   const key = `${x.id}|${at}`;
-  let seen = aheadSeen.get(key)?.seen;
+  let seen = aheadSeen.get(key)?.mono;
   if (seen === undefined) {
+    // not seen stamped ahead yet: a hold stamped near or before the clock reads as it is
+    if (!(at > live + NEAR_CLOCK_MS)) return true;
     // kept until its stamped `until` has passed (forgetting it sooner would count it again from the next read)
     if (aheadSeen.size >= 4096) for (const [k, v] of aheadSeen) if (!(v.until > live)) aheadSeen.delete(k);
-    seen = live; aheadSeen.set(key, { seen, until: x.until });
+    seen = monoNow(); aheadSeen.set(key, { mono: seen, until: x.until });
   }
-  return seen + (x.until - at) > live;
+  return monoNow() - seen < x.until - at;
 }
 // Journalled spends (journalSpend) count here too, in place of the claim each was made under, until the ledger has them.
 // A reservations file that cannot be read gives none here: every decision is stopped by claimsProblem meanwhile.
@@ -5826,7 +5885,7 @@ function bookLapsedReservation(r, mark = null) {
   const appr = holdApproval(r, left);
   const memo = mark ? `${typeof mark.memo === 'string' && mark.memo ? mark.memo : 'payment authorization sent; its outcome was not recorded'} [recorded from its reservation ${r.id}]` : `${r.protocol} reservation ${r.id} lapsed with no recorded outcome: recorded as spent (an authorization signed under it may still be settled)`;
   // an x402 POST hold (1.10 preview) keeps its method and body digest on the spend it becomes, as the paying process would have
-  const spec = spendSpec({ valueUsd: left, counterparty: r.counterparty, memo, grant: r.grant, session: r.session, mandate: r.mandate, claim: r.id, agent: r.agentId ?? null, policy: r.action ? { action: r.action } : null, ...(r.postDigest && { meta: { tool: 'x402', httpMethod: 'POST', bodyDigest: r.postDigest } }), ...(appr && { approval: appr, approvedBy: `approval:${appr}` }), now: Math.max(r.at, r.decidedAt ?? r.at) });
+  const spec = spendSpec({ valueUsd: left, counterparty: r.counterparty, memo, grant: r.grant, session: r.session, mandate: r.mandate, claim: r.id, agent: r.agentId ?? null, policy: r.action ? { action: r.action } : null, ...(r.postDigest && { meta: { tool: 'x402', httpMethod: 'POST', bodyDigest: r.postDigest, ...(r.postBytes != null && { bodyBytes: r.postBytes }) } }), ...(appr && { approval: appr, approvedBy: `approval:${appr}` }), now: Math.max(r.at, r.decidedAt ?? r.at) });
   if (r.counterpartyExact) spec.counterpartyExact = r.counterpartyExact; // checked again against the counterparty (append)
   return recordLocked(spec, null, true);
 }

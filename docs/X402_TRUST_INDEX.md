@@ -74,7 +74,7 @@ Without such rules the index is only shown next to a quote or payment and never 
 | `pay_to_seen_for_endpoint` | `true` / `false` | The pay-to the live 402 advertises, on its network, is one the index observed on this exact endpoint (same endpoint key: scheme, host, path and query), in its `pay_to_seen` or its current options. Unknown when the endpoint is not listed under its exact key or the index observed no pay-to there |
 | `pay_to_seen_for_host` | `true` / `false` | The same on any endpoint of the same origin (scheme, host and port). **Origin-wide:** on a multi-tenant origin (a gateway, marketplace or proxy that serves many payees under one host) it is true for any pay-to the index observed for any tenant, so it does not tie the pay-to to the endpoint being paid. Use `pay_to_seen_for_endpoint` to park unknown pay-tos; this fact suits single-operator hosts, or as an extra signal. Unknown when the origin is not in the index or the index observed no pay-to there |
 | `price_over_max_pct` | range, from 0 | How far the live amount is above the highest amount observed for this exact endpoint, scheme, network and asset, in percent, rounded up to 0.0001 (so any amount above the max is above 0) and capped at 1,000,000. 0 at or below the observed max. Unknown when the endpoint is not listed under its exact key or no amount was observed for that option |
-| `pay_to_changed_days` | range, from 0 | How long the index observed the origin's pay-to unchanged: days from the later of the last observed pay-to change and the latest first observation of an endpoint there, **up to the newest readable observation on the origin** (`last_seen_at`; days after it are not counted), floored to 0.1. Exact when the start is an observed change. Otherwise a **lower bound** (the index has not watched long enough to know more): a rule matches only when every value from the bound up would match, fails only when the bound is above its `max`, and is otherwise unknown, so it fails closed. So a host first observed 3 days ago is unknown to `{ "max": 14 }` (the rule applies), and one observed for 60 days without a change does not match it. **The live pay-to counts:** a live pay-to the index never observed on the origin, or one it observed that is no longer in the current options (of this endpoint, or of the origin for a path the index does not list), is a change now: `0`, exact. Unknown when the newest readable observation on the origin is more than two probe intervals older than the index (the probe runs once a day, so two days), when a live pay-to is given but has no network that can be compared, when an endpoint of the origin with an observed pay-to lacks the change time (a 2.0.x entry), has neither a change nor a first observation, or a time is invalid or in the future |
+| `pay_to_changed_days` | range, from 0 | How long the index observed the origin's pay-to unchanged: days from the later of the last observed pay-to change and the latest first observation of an endpoint there, **up to the newest readable observation on the origin** (`last_seen_at`; days after it are not counted), floored to 0.1. Exact when the start is an observed change. Otherwise a **lower bound** (the index has not watched long enough to know more): a rule matches only when every value from the bound up would match, fails only when the bound is above its `max`, and is otherwise unknown, so it fails closed. So a host first observed 3 days ago is unknown to `{ "max": 14 }` (the rule applies), and one observed for 60 days without a change does not match it. **The live pay-to counts:** a live pay-to the index never observed on the origin, or one it observed that is no longer in the current options (of this endpoint, or of the origin for a path the index does not list), is a change now: `0`, exact. **Per (scheme, asset), method 2.4.0 (1.13):** the count also restarts, exact, when the live option itself (its scheme, network and asset, to that pay-to) was first offered on the origin, when that is later than the start above ([below](#what-counts-as-an-observed-pay-to)). Unknown when the newest readable observation on the origin is more than two probe intervals older than the index (the probe runs once a day, so two days), when a live pay-to is given but has no network that can be compared, when an endpoint of the origin with an observed pay-to lacks the change time (a 2.0.x entry), has neither a change nor a first observation, or a time is invalid or in the future |
 
 Pay-to facts (`pay_to_matches`, `pay_to_seen_for_endpoint`, `pay_to_seen_for_host`, and the live pay-to in
 `pay_to_changed_days`) compare the pay-to **and its network**: the live option's network (an x402 v1 name such as
@@ -141,12 +141,32 @@ payment. In detail:
   entry no such option names is dropped: what it was observed for is not known. A retired pay-to served again then reads as never observed, a change now (`0`,
   exact), as a new pay-to does.
 
+**1.13: pay_to_changed_days per (scheme, asset) (method 2.4.0).** Before, the count restarted only when the origin's
+set of pay-to addresses changed. An address the index had observed for months under `exact` for one token kept its
+months when the merchant started offering `upto`, or another asset, to it. With an index of method 2.4.0 or later:
+
+- Each `pay_to_seen` entry's `first_seen_at` is the probe at which that (scheme, network, asset, pay-to) option was
+  first offered. For the live option, Leeway takes the earliest such time on the origin. When it is later than the
+  start above (the last observed pay-to change and the latest first observation of an endpoint), the count starts
+  there and is exact: the index read the origin before the option was offered. The host view shows it as
+  `pay_to_option_first_offered_at`.
+- Other options are not affected. A new `upto` option to X does not restart the count of the `exact` USDC option to X
+  or of another address's options.
+- An entry with `first_seen_carried: true` counts as before 2.4.0. Its first observation came from an index built
+  before 2.4.0, so the option may have been offered earlier. The first 2.4.0 build marks every entry it carries over
+  from a 2.3.0 or older index this way. It also marks an option of the previous index that no entry records, recorded at
+  that index's probe.
+- A non-carried entry of the live option with no valid first observation, or one in the future, leaves the fact
+  unknown (fail closed).
+- With no live option (`policy_explain`), and with an index older than 2.4.0 (2.3.x, 2.2.x, 2.1.x), the count is read as
+  before.
+
 **1.12: addresses that are never a payee.** The burn set above gains the whole low range `0x0` to `0xffff` and the
 exact vanity burn `0xdead000000000000000042069420694206942069` (an exact list, no pattern: an address that only looks
 like a burn is never guessed); the builder's copy (`lib.mjs`) is the same, so such an address is never an observed
 pay-to and gets no chain facts. On the pay side, `x402_pay`, `x402_quote`, `x402_authorize`, MPP and the Firewall's
 EIP-3009 signing also refuse a pay-to that is never a payee, though it is not a burn address and the index facts treat
-it as any other address: Leeway's own pinned contracts and the pinned stablecoins
+it as any other address: Leeway's own pinned contracts, the pinned stablecoins and the public executor contracts
 ([docs/POLICY.md](POLICY.md#pay-tos-that-are-never-paid)).
 
 The three example rules:

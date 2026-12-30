@@ -69,7 +69,7 @@ A limit never passes a value it cannot read:
 |---|---|
 | A token in the trade has no price, with a token cap set for it | Waits for you (`needs_approval`) |
 | A leg of the trade has no price, with a loss limit set | Waits for you: the loss is unknown |
-| A token's metadata could not be read (Leeway would have to assume 18 decimals) | Counts as no price: waits for you |
+| A token's metadata could not be read (its amount is unknown) | Counts as no price: waits for you |
 | The simulation did not measure the balances the trade moves, with a token cap or a loss limit set | Waits for you |
 | Today's losses cannot be read from the ledger (unreadable, chain broken, ledger not trusted), with a daily loss cap set | Waits for you |
 | The simulation fails | As before: the transaction is not signed without a simulation |

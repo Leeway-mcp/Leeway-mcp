@@ -484,8 +484,20 @@ same rules as `acknowledge-setup`:
   purpose means changing those files or rewriting the ledger from entry 1, the limits above. On a custom ledger path (`LEEWAY_LEDGER`) there are no files
   outside the state folder: there the era is the first marked entry, or `ledger.era.json`, which anything that can
   write the state folder can delete. The marker is read
-  at start and by `doctor`, not while a server runs: an older version deciding next to a running 1.12 server is named
-  at the next start. An older start that decides nothing leaves no trace, and needs none. An older version pointed at another state folder (another `LEEWAY_LEDGER`, `HOME` or
+  at start and by `doctor`, and since 1.13 also while a server runs. A running server compares the ledger tail it knows
+  with the file on its own reads and appends, and once a minute when nothing calls it; on that timer it also reads the
+  era recorded outside the ledger. It also looks once when it starts. When a range that warns as above appears or grows, it logs the same
+  warning and sends it to the owner's channels once per incident. An incident ends when none of the ranges it named
+  waits any more (the owner acknowledged, reset or confirmed them), or 24 hours after its alert; the next older
+  decision after that is a new incident and alerts again. New ranges in an incident are logged; when they add spends,
+  the warning naming them is sent again at most once an hour (spends still held for that hour when the 24 hours end
+  open the next incident). The 24 hours and the hour run on the monotonic clock
+  (a step of the wall clock changes neither; they may run longer while the machine sleeps). The server also appends
+  an `older_seen_live` entry naming the ranges (it ends no range), and `doctor` adds "A running Leeway server saw entries of this range appear while it ran" to its `!` row.
+  The server keeps enforcing every limit. That entry is a record for `doctor`, not proof, and it never mutes an alert:
+  each server process sends its own alerts, so two servers on one state folder each send it. Its own
+  entries, other processes of 1.12 or later, a rotation and `ledger join` are never counted (1.11 is, as above). A 1.12
+  server only names an older version's decisions at the next start. An older start that decides nothing leaves no trace, and needs none. An older version pointed at another state folder (another `LEEWAY_LEDGER`, `HOME` or
   `USERPROFILE`) writes to that folder's ledger, not this one: the "other owner states" warning covers that. Keep older
   versions off the state folder, and see [Isolation](ISOLATION.md): an agent that cannot write the state folder can do
   none of this.

@@ -106,4 +106,4 @@ events only. The owner key (or the owner's wallet) sends the hash of the signed 
 name `chain:contract:id`, and a verifier checks on chain that the lock exists, has not expired and has the same hash,
 without trusting your ledger. That also survives an `owner-state reset`.
 
-See also: [THREAT_MODEL.md](THREAT_MODEL.md) (S81), [LOOSEN_DELAY.md](LOOSEN_DELAY.md), [VERIFIED.md](VERIFIED.md).
+See also: [THREAT_MODEL.md](THREAT_MODEL.md) (S82), [LOOSEN_DELAY.md](LOOSEN_DELAY.md), [VERIFIED.md](VERIFIED.md).

@@ -19,7 +19,7 @@ web panel), **[Telegram]**. Placeholders look like `<THIS>`.
 
 | Part | Where | Notes |
 |---|---|---|
-| Caddy (`leeway-web-1`, project `leeway`) | `/opt/leeway/docker-compose.yml`, `/opt/leeway/Caddyfile`, `/opt/leeway/caddy.d/` | The only web server: TLS for `leeway.icu` and `www.leeway.icu` (www redirects to the apex), the site from `/opt/leeway/repo/site`, `/api/crew/*` to the crew service (no access log, 32 KB body, `X-Forwarded-For` overwritten, `X-Leeway-Proxy` secret), `/agent/*` profiles, `/_stats/`, the masked access log. Publishes 80, 443 (TCP+UDP) and `127.0.0.1:8081` (test listener) |
+| Caddy (`leeway-web-1`, project `leeway`) | `/opt/leeway/docker-compose.yml`, `/opt/leeway/Caddyfile`, `/opt/leeway/caddy.d/` | The only web server: TLS for `leeway.icu` and `www.leeway.icu` (www redirects to the apex), the site from `/opt/leeway/site-dist` (`repo/site` without the Mini App's tests and dev pages), `/api/crew/*` to the crew service (no access log, 32 KB body, `X-Forwarded-For` overwritten, `X-Leeway-Proxy` secret), `/agent/*` profiles, `/_stats/`, the masked access log. Publishes 80, 443 (TCP+UDP) and `127.0.0.1:8081` (test listener) |
 | `leeway-agent-files-1`, `leeway-goaccess-1` | same project | as on the shared VPS; since 2026-12-21 goaccess also reads the offline DB-IP lite country + ASN files in `/opt/leeway/geoip` (monthly `/etc/cron.d/leeway-geoip`) and counts visitors per hour. Private traffic panel: [TRAFFIC.md](TRAFFIC.md) |
 | Crew Pass service (`leeway-crew`) | `/opt/leeway/crew/` | `deploy/leeway-crew/docker-compose.yml` unchanged, plus `docker-compose.override.yml` (adds `bot.env`). The API, @LeewayProBot (public commands, `/ca`, buy feed, chat guard, Crew Pass, Wallet Watch, Radar `/alerts`), the only poller of the bot token |
 | Leeway Ops (optional) | `/opt/leeway/ops/` | only with `bootstrap.sh --with-ops` (see "Open points" below) |
@@ -42,8 +42,7 @@ the Caddyfile (Caddy reads it from `caddy.env`).
 ## Before the IP arrives
 
 **[owner]** Order the VPS: Ubuntu 24.04 LTS, x86_64 or arm64, at least 1 vCPU, 2 GB RAM, 20 GB disk, IPv4 (IPv6 is a
-plus). In the order form add the SSH key `claude-hop-deploy`: the public key is the one line in
-`C:\Users\50 cent\.ssh\id_ed25519_hop.pub` (fingerprint `SHA256:OFbWNfDhKz+lecuZvuM0Cu/Zx9TZHvoh1ztF0EttSN4`). Note the
+plus). In the order form add your deploy SSH key: the public key is the one line in `~/.ssh/<your-key>.pub`. Note the
 IP and the login user the provider names (`root` or `ubuntu`). Leeway only: nothing else on this host.
 
 ## Move day: option A, step by step
@@ -286,6 +285,77 @@ to `0` (or delete it) so pushes stop deploying to Pages.
 - Traffic: `https://leeway.icu/_stats/` (basic auth) or the owner's HQ; how both work, what is logged, and what a
   rebuild must redo by hand (the `/_stats/` password): [TRAFFIC.md](TRAFFIC.md).
 - Git in `/opt/leeway/repo` only as `leeway`, never with `sudo`.
+
+## Deploying the Mini App
+
+`site/app/` (the Telegram Mini App) keeps its tests, dev pages and build inputs next to the code: `app/**/test/`,
+`app/**/dev/` (the sound board, the living style page), each screen's `dev.html` / `dev.js`, `*.test.mjs`,
+`*.smoke.mjs`, `*.browser.mjs`, fixtures, and the bundle inputs (`app/engine/build.mjs` and `stubs/`,
+`app/screens/verify/build.mjs` and `stubs/`). None of that should be public. `scripts/site-dist.mjs` (zero
+dependencies, Node 18+) copies `site/` into a dist folder without them, and fails if a shipped file still imports,
+loads or links one. The wallet hand-off page `app/screens/allowances/wallet/` ships on purpose. CI runs it in check
+mode ("Site dist" step), so a commit that would ship a test or a dev page is never green.
+
+**`leeway-web-1` serves the dist output, `/opt/leeway/site-dist`, not `repo/site`.** `docker-compose.web.yml` mounts
+`./site-dist:/srv:ro`; `bootstrap.sh` (step 8) builds the folder in the pinned Node image (no network, the repo
+read-only, as the deploy user) before it starts the containers, and `pull-if-green.py` rebuilds it after every deploy
+while the folder holds site-dist's `.site-dist` marker (`.git/leeway-site-dist.sha` names the commit it was built from;
+a failed build is retried on the next run). site-dist only empties a folder it made itself and empties its contents,
+not the folder, so the bind mount stays valid. Exit code 1 means it found a problem and wrote nothing: the previous
+dist keeps being served, and `pull.log` has the lines starting with `✕`. Option B (GitHub Pages) should publish the same
+dist folder.
+
+A host bootstrapped before this change still mounts `./repo/site`. Once `main` with this change has reached
+`/opt/leeway/repo`, run the bootstrap **from the checkout**: `sudo bash /opt/leeway/repo/deploy/newhost/bootstrap.sh`.
+(`/opt/leeway/newhost/bootstrap.sh` is the copy an earlier run left; it installs that copy's own Caddyfile and compose
+file, so it would put the old ones back. Run from the checkout, the bootstrap also refreshes that copy.) It installs the
+compose file, the Caddyfile and `pull-if-green.py`, builds the dist, validates Caddy and recreates `leeway-web-1` (a few
+seconds without the site). Then:
+
+```sh
+grep -n ':/srv:ro' /opt/leeway/docker-compose.yml                                          # ./site-dist:/srv:ro
+curl -s -o /dev/null -w '%{http_code}\n' https://leeway.icu/app/                        # 200
+curl -s -o /dev/null -w '%{http_code}\n' https://leeway.icu/app/core/test/sound.test.mjs # 404
+tail -n 3 /opt/leeway/pull.log                                                             # "dist built <sha>" after the next deploy
+```
+
+The local demo (`/app/?demo=1`, loopback hosts only) answers from the screens' test fixtures, so it works from `site/`
+(a local preview), not from the dist; on a deployed host it never runs.
+
+### The Mini App API (`/app-api/*`) and the crew service limits
+
+`deploy/newhost/Caddyfile` has an `@appapi` handle that forwards `/app-api/*` to `leeway-crew:8791` (the same proxy
+secret, no access log, 300 KB bodies, 60 s for the console long-polls, `keepalive 4s` under Node's 5 s). The live
+`/opt/leeway/Caddyfile` predates it: install it as docs/MINIAPP.md "Launch steps" step 2 says (validate, copy in
+place, reload). `/healthz` and `/metrics` of the crew service are never routed.
+
+Proposed, not applied (the owner decides; numbers from the crew scale load test): in the `leeway-crew` service of
+`deploy/leeway-crew/docker-compose.yml`
+
+```yaml
+    stop_signal: SIGTERM
+    stop_grace_period: 20s          # the service drains for 8 s, then writes its state files and the database
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }   # CREW_MAX_CONNECTIONS 4096 + SQLite + RPC sockets
+    cpus: 1.0                       # 0.5 holds the measured load; 1.0 is headroom for launch bursts
+    memswap_limit: 512m             # mem_limit 512m and pids_limit 64 stay
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8791/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+```
+
+on the host `net.core.somaxconn = 4096` and `net.ipv4.tcp_max_syn_backlog = 4096` (`/etc/sysctl.d/60-leeway-crew.conf`,
+then `sysctl --system`), and in `crew.env` a `CREW_METRICS_TOKEN` (`openssl rand -hex 24`) to read `/metrics` from
+the host with `docker exec leeway-crew wget -qO- --header "Authorization: Bearer …" http://127.0.0.1:8791/metrics`.
+The other knobs (`CREW_MAX_INFLIGHT` 512, `CREW_MAX_CONNECTIONS` 4096, `CREW_CONSOLE_POLLS` 2048,
+`CREW_APP_AUTH_GLOBAL_MINUTE` 6000, `CREW_APP_CALLS_GLOBAL_MINUTE` 60000, `CREW_LOG_FORMAT=json`) default to the
+measured values.
 
 ## Open points
 

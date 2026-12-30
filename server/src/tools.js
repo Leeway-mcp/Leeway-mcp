@@ -30,10 +30,10 @@ import { mcpAppsSetting, CARD_TOOLS, uiToolMeta, withCard, prepareCard, register
 import { BUDGET_TOOLS, withBudgetCard } from './budgetcard.js';
 import { elicitSetting, ELICIT_TOOLS, maybeElicit, prepareElicit } from './elicit.js';
 import { x402IndexFacts, burnPayToName, BURN_PAY_TO_HINT } from './x402index.js';
-import { neverAPayee } from './payees.js';
+import { neverAPayee, anyCallGrant, anyCallSimGrant, anyCallGrantReason } from './payees.js';
 import { ledgerExportTool } from './ledgerexport.js';
 import { mppOn } from './mpp.js';
-import { x402PostOn, POST_BODY_MAX_BYTES, POST_CONTENT_TYPES } from './x402-post.js';
+import { x402PostOn, POST_BODY_MAX_BYTES, POST_CONTENT_TYPES, RESPONSE_CHARS_DEFAULT, RESPONSE_CHARS_MAX } from './x402-post.js';
 
 import { paidMcpOn, payMcpTool } from './paidmcp.js';
 import { x402ClientOn, authorizeX402, reportClientOutcome, X402_CLIENT_METHODS } from './x402client.js';
@@ -44,8 +44,10 @@ import { ownerKeyConfigured, unkeyedOwnerActions, ownerKeyFileWaiting, RESTART_F
 import { ownerTrustNow, ownerNoticeText } from './probation.js';
 
 // LEEWAY_X402_POST=preview (1.10, x402-post.js): x402_quote and x402_pay also take method, body and content_type. Off
-// (the default): no new argument and no new word, so the tool list is byte-identical to 1.9.0
-const POST_SENTENCE = ` x402 POST (preview): method "POST" with an optional body (a JSON object, sent as canonical JSON, or a string; at most ${POST_BODY_MAX_BYTES} bytes) and content_type (${POST_CONTENT_TYPES.join(', ')}) sends that exact request, unpaid and then paid, to a merchant host the owner listed (LEEWAY_X402_POST_HOSTS); an approval binds the method and the SHA-256 of the body, so an approved POST is paid only with the same body. POST is paid over x402 only.`;
+// (the default): no POST argument and no POST wording (x402_pay's 1.13 max_response_chars is there either way)
+const POST_SENTENCE = ` x402 POST (preview): method "POST" with an optional body (a JSON object, sent as canonical JSON, or a string; at most ${POST_BODY_MAX_BYTES} bytes) and content_type (${POST_CONTENT_TYPES.join(', ')}) sends that exact request, unpaid and then paid, to a merchant host the owner listed (LEEWAY_X402_POST_HOSTS); an approval binds the method and the SHA-256 of the body, so an approved POST is paid only with the same body. The owner's card shows the method, size and SHA-256, and the body with secret-looking values hidden. POST is paid over x402 only.`;
+// max_response_chars (1.13, x402-post.js responseBody): how much of the merchant's answer x402_pay returns
+const RESPONSE_SENTENCE = ` The returned body is cut to max_response_chars characters (Unicode code points; default ${RESPONSE_CHARS_DEFAULT}, at most ${RESPONSE_CHARS_MAX}); a cut body comes with truncated: true and body_chars, its full length.`;
 const postArgs = () => (x402PostOn() ? {
   method: z.enum(['GET', 'POST']).optional().describe('HTTP method (default GET). POST sends `body` with the request and again with the payment'),
   body: z.union([z.record(z.string(), z.unknown()), z.string().max(POST_BODY_MAX_BYTES)]).optional().describe('POST only: the request body, a JSON object (sent as canonical JSON, keys sorted) or a string (sent as it is)'),
@@ -340,7 +342,10 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     // from the agent's own account: preview what send_transaction enforces (account-management targets are refused)
     let agentFrom = null;
     try { agentFrom = signerConfigured() ? await agentAddress(chain) : null; } catch { agentFrom = null; }
-    const refusal = agentFrom && String(from).toLowerCase() === String(agentFrom).toLowerCase() ? await accountRefusal(ctx, chain, agentFrom, to, calldata).catch(() => null) : null;
+    const own = agentFrom && String(from).toLowerCase() === String(agentFrom).toLowerCase() ? await accountRefusal(ctx, chain, agentFrom, to, calldata).catch(() => null) : null;
+    // (1.13) an allowance or operator right to an anyCall public executor: send_transaction and the signers refuse it
+    const any = anyCallGrant(chain, [{ to, data: calldata }]) ?? anyCallSimGrant(chain, sim);
+    const refusal = own ?? (any ? `refused: ${anyCallGrantReason(any)}` : null);
     if (!refusal) return sim;
     return { ...sim, verdict: 'DO_NOT_SIGN', warnings: [...(sim.warnings || []), { severity: 'high', message: refusal }], policy: { ...(sim.policy || {}), decision: 'deny', reasons: [...(sim.policy?.reasons || []), refusal] } };
   }));
@@ -775,18 +780,20 @@ function registerExecutionTools(server, ctx, mine = {}) {
     title: 'Pay for an x402 resource',
     description: (mpp
       ? 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2, or an MPP challenge: WWW-Authenticate: Payment, preview), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets) or USDG at its pinned address on Robinhood Chain (exact only; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS; of several payable options, the first the merchant lists on an enabled chain) with x402 scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), or an MPP "charge" (methods usdc and evm, EIP-3009 authorization bound to the challenge; session and subscription intents are refused), within policy, and returns the paid content and settlement receipt with the protocol used. A 402 offering both protocols is paid over x402 first, never twice. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).'
-      : 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets) or USDG at its pinned address on Robinhood Chain (exact only; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS; of several payable options, the first the merchant lists on an enabled chain) with scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).') + (x402PostOn() ? POST_SENTENCE : ''),
+      : 'Fetches a URL; if it answers HTTP 402 (x402 v1 or v2), pays it in Circle USDC at its pinned address (Base, Polygon PoS, Ethereum, Arbitrum, Avalanche and the Base Sepolia, Polygon Amoy and Sepolia testnets) or USDG at its pinned address on Robinhood Chain (exact only; networks as eip155:<chainId> or legacy names; signing on a chain needs LEEWAY_EXECUTION_CHAINS; of several payable options, the first the merchant lists on an enabled chain) with scheme "exact" (EIP-3009 authorization) or "upto" (Permit2 authorization for at most the stated maximum; charged at that maximum whatever the merchant settles), within policy, and returns the paid content and settlement receipt. Small payments inside the micro-allowance, or covered by an owner budget session for the merchant (see list_sessions), go through automatically; others return pending_approval. Once the signed authorization was sent, a payment_failed result is still recorded as an unconfirmed spend (the merchant could settle it until it expires).') + RESPONSE_SENTENCE + (x402PostOn() ? POST_SENTENCE : ''),
     inputSchema: {
       url: z.string().url().max(2048),
       max_usd: z.number().positive().max(1000).optional().describe('Refuse if the price (for upto: the maximum) is above this'),
       approval_id: ApprovalId,
       idempotency_key: IdempotencyKey,
       ...(mpp && { protocol: z.enum(['auto', 'x402', 'mpp']).optional().describe('Which protocol to pay when the 402 offers several: auto (default) pays x402 first, then MPP; x402 or mpp pays that protocol only. Never both in one call') }),
+      max_response_chars: z.number().int().min(1).max(RESPONSE_CHARS_MAX).optional().describe(`How many characters (Unicode code points) of the merchant's answer to return (default ${RESPONSE_CHARS_DEFAULT}, at most ${RESPONSE_CHARS_MAX}). Not part of what is paid or approved`),
       ...postArgs(),
     },
     annotations: WRITE,
-    // the idempotency key binds every argument (method, body and content_type included): the same key with another body is refused
-  }, safe(async (args) => { const no = await postGate(args, true); return no ? { status: 'blocked', reason: no } : idempotent(mine, 'x402_pay', args, () => payX402(ctx, { url: args.url, maxUsd: args.max_usd, approvalId: args.approval_id, ...(mpp && args.protocol && { protocol: args.protocol }), ...postOf(args) })); }));
+    // the idempotency key binds every argument (method, body and content_type included): the same key with another body is
+    // refused. Not max_response_chars (1.13): it changes only how much of the answer is returned, never what is paid
+  }, safe(async (args) => { const no = await postGate(args, true); if (no) return { status: 'blocked', reason: no }; const { max_response_chars: maxResponseChars, ...bound } = args; return idempotent(mine, 'x402_pay', bound, () => payX402(ctx, { url: args.url, maxUsd: args.max_usd, approvalId: args.approval_id, ...(mpp && args.protocol && { protocol: args.protocol }), ...postOf(args), ...(maxResponseChars !== undefined && { maxResponseChars }) })); }));
 
   // LEEWAY_PAID_MCP=preview (paidmcp.js, docs/design/paid-mcp-tools.md): registered only with the flag on; off, the tool
   // list is unchanged

@@ -117,4 +117,4 @@ versions land on the same head. Only this version (and later ones) hold the stat
   scope: isolate the agent ([ISOLATION.md](ISOLATION.md)).
 - **A config file may only lengthen the delay.** An untrusted `config.env` cannot shorten it or turn it off.
 
-See also: [THREAT_MODEL.md](THREAT_MODEL.md) (S80), [STOP.md](STOP.md), [TRADING_LIMITS.md](TRADING_LIMITS.md).
+See also: [THREAT_MODEL.md](THREAT_MODEL.md) (S81), [STOP.md](STOP.md), [TRADING_LIMITS.md](TRADING_LIMITS.md).

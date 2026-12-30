@@ -4,6 +4,7 @@
 // call them unknown settings (re-review 1.10, R2). Each is followed by where it is first documented.
 export const ECOSYSTEM_NAMES = Object.freeze(new Map([
   ['LEEWAY_ADAPTER_FRAMEWORKS', 'docs/design/adapters.md'],
+  ['LEEWAY_AGENT_TOKEN', 'docs/GUARD_COINBASE_AGENTKIT.md'],
   ['LEEWAY_ANNOUNCE_STATE', 'community/announce/test/announce.test.mjs'],
   ['LEEWAY_CHROME', 'community/crew/test/join-browser.test.mjs, community/crew/test/profile-browser.test.mjs'],
   ['LEEWAY_DEMO_PRELOAD', 'examples/adapters/adk/leeway-demo.mjs, examples/adapters/agentkit/leeway-demo.mjs'],
@@ -41,11 +42,12 @@ export const ECOSYSTEM_NAMES = Object.freeze(new Map([
   ['LEEWAY_FUZZ_DIR', 'server/scripts/invariant-fuzz-long.mjs'],
   ['LEEWAY_GAME_SERVER_SRC', 'docs/releases/RELEASE-CHECKLIST.md'],
   ['LEEWAY_HOME_DIR', 'docs/TREASURY.md'],
+  ['LEEWAY_IMAGE', 'deploy/sidecar/docker-compose.yml'],
   ['LEEWAY_IMAGE_PUBLISHED', 'server/scripts/check-site-claims.mjs, server/scripts/image-claims.mjs'],
   ['LEEWAY_MCP_COMMAND', 'docs/tutorials/mcp-clients.md, examples/adapters/python/crewai/leeway_mcp.py'],
   ['LEEWAY_MCP_URL', 'deploy/docker/agent.env.example, deploy/docker/docker-compose.yml'],
   ['LEEWAY_NOTE', 'examples/adapters/eliza/character.json'],
-  ['LEEWAY_OWNER_KEY_DIR', 'deploy/docker/docker-compose.yml'],
+  ['LEEWAY_OWNER_KEY_DIR', 'deploy/docker/docker-compose.yml, deploy/sidecar/docker-compose.yml'],
   ['LEEWAY_OWNER_KEY_SHA256', '.github/workflows/leeway-week.yml, community/digest/test/digest.test.mjs'],
   ['LEEWAY_PUPPETEER_DIR', 'community/crew/test/join-browser.test.mjs, community/crew/test/profile-browser.test.mjs'],
   ['LEEWAY_PYPI_PUBLISHED', 'server/scripts/check-site-claims.mjs, server/scripts/pypi-claims.mjs'],

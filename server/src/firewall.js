@@ -35,7 +35,8 @@ import crypto from 'node:crypto';
 import { parseTransaction, recoverTransactionAddress, keccak256, isAddress, getAddress } from 'viem';
 import { CHAINS } from './data.js';
 import { TOKENS } from './onchain.js';
-import { neverAPayee, X402_UPTO_PROXY } from './payees.js';
+import { neverAPayee, anyCallSpender, anyCallGrant, anyCallGrantReason, anyCallTypedParty, anyCallTypedReason, X402_UPTO_PROXY } from './payees.js';
+import { GATEWAY_WALLETS } from './circle.js';
 import { configErrors, numEnv } from './config.js';
 import { screenCallsDetail, screenPayloadDetail } from './sanctions.js';
 import { isHexBytes } from './hex.js';
@@ -170,6 +171,8 @@ const SYMBOLS = (() => {
 const big = (v) => { try { return v == null || v === '' ? null : BigInt(typeof v === 'number' ? Math.trunc(v) : v); } catch { return null; } };
 const addrOf = (v) => (typeof v === 'string' && /^0x[0-9a-fA-F]{40}$/.test(v) ? lc(v) : null);
 const UPTO_PROXY_LC = X402_UPTO_PROXY.toLowerCase();
+// Circle's GatewayWallet submits its own receiveWithAuthorization deposits: a ReceiveWithAuthorization to it is not refused
+const GATEWAY_WALLETS_LC = new Set(Object.values(GATEWAY_WALLETS).map((a) => a.toLowerCase()));
 const utcOf = (t) => new Date(Number(t) * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 const spanOf = (s) => { const n = Number(s); return n >= 86400 * 2 ? `${Math.floor(n / 86400)} days` : n >= 7200 ? `${Math.floor(n / 3600)} hours` : n >= 120 ? `${Math.floor(n / 60)} min` : `${n} s`; };
 /**
@@ -223,7 +226,11 @@ export function classifyTypedData(typed, chainId) {
     if ('allowed' in m && typeof m.allowed !== 'boolean') out.invalid = 'DAI-style permit: "allowed" must be a JSON boolean (true or false)';
     const amount = 'value' in m ? big(m.value) : 'allowed' in m ? (m.allowed === true ? 2n ** 256n - 1n : m.allowed === false ? 0n : null) : null;
     // DAI: expiry 0 never expires; EIP-2612: the signature deadline
-    out.grants.push({ standard: 'value' in m ? 'EIP-2612 Permit' : 'DAI Permit', token: vc, spender: addrOf(m.spender), amount, ...('value' in m ? { sigDeadline: big(m.deadline) } : { until: big(m.expiry) }) });
+    // (1.13) the label from the fields the message declares: value (EIP-2612), allowed (DAI-style), or a tokenId with
+    // neither (an ERC-721 permit: ERC-4494, the Uniswap position managers): that one approves one token id, not an amount
+    const nft = !('value' in m) && !('allowed' in m) && ('tokenId' in m);
+    const standard = 'value' in m ? 'EIP-2612 Permit' : 'allowed' in m ? 'DAI Permit' : nft ? 'ERC-721 Permit' : 'Permit (no value or allowed field)';
+    out.grants.push({ standard, token: vc, spender: addrOf(m.spender), amount, ...(nft && { tokenId: big(m.tokenId) }), ...('value' in m || nft ? { sigDeadline: big(m.deadline) } : { until: big(m.expiry) }) });
     return out;
   }
   if ((ORDER_APPS.test(String(domain.name ?? '')) || SEAPORT.has(vc)) && /order/i.test(pt)) {
@@ -287,10 +294,36 @@ export function passThrough(method) {
   if (/^(eth|net|web3)_/.test(method)) return { ok: false, why: 'it is not on the firewall\'s list of read methods (eth_decrypt and eth_getEncryptionPublicKey use the node\'s key; private-transaction, mining and other methods that are not reads are refused)' };
   if (/^personal_/.test(method)) return { ok: false, why: 'personal_* methods unlock, import or use node-held keys' };
   if (/^(anvil|hardhat|evm|ganache|tenderly)_/.test(method)) return { ok: false, why: 'development-node methods can impersonate accounts or rewrite state' };
+  // viem (a JSON-RPC account) sends eth_sendTransaction and, when that fails with invalid input, invalid params, method
+  // not found or not supported, tries wallet_sendTransaction and reports THAT answer. A -32042 here hid the real reason
+  // (the firewall's own invalid-params refusal, the upstream's "unknown account"). Method not found makes viem report the
+  // eth_sendTransaction error and stop trying the wallet namespace. Never forwarded either way
+  if (method === 'wallet_sendTransaction') return { ok: false, code: -32601, why: 'the firewall evaluates sends as eth_sendTransaction; send the transaction with eth_sendTransaction' };
   if (/^wallet_/.test(method)) return { ok: false, why: 'wallet methods that change chains, permissions or accounts are not passed through' };
   return { ok: false, why: 'it is not on the pass-through list (the eth_*, net_* and web3_* read methods, debug_trace*, trace_*, txpool_*)' };
 }
 
+/**
+ * The tokens a client presents (1.14: also HTTP Basic): `header`, from the Authorization header, and `path`, from the
+ * URL path. `Authorization: Bearer <token>`; `Authorization: Basic base64(<user>:<token>)` with the user name ignored
+ * (`agent` by convention), which is what an HTTP client sends for a URL with credentials, http://agent:<token>@host:port,
+ * so a setting that takes only a URL can carry the token outside the path (viem 2.57 strips URL credentials from its
+ * error text; a path is printed whole); any other value is the token itself, as before. A Basic value that is not strict
+ * base64 of "<user>:<token>" presents '' (authenticates nothing). `header` is null when no Authorization header is sent.
+ */
+export function presentedTokens(authorization, pathname) {
+  let path = '';
+  try { path = decodeURIComponent(String(pathname ?? '').replace(/^\/+/, '').replace(/\/+$/, '')); } catch { /* not a token */ }
+  const h = String(authorization ?? '').trim();
+  if (!h) return { header: null, path };
+  const basic = /^Basic\s+(.*)$/i.exec(h);
+  if (!basic) return { header: h.replace(/^Bearer\s+/i, ''), path };
+  const b64 = basic[1].trim();
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || b64.length % 4 !== 0 || b64.length > 1024) return { header: '', path };
+  const text = Buffer.from(b64, 'base64').toString('utf8');
+  const i = text.indexOf(':');
+  return { header: i < 0 ? '' : text.slice(i + 1), path };
+}
 const rpcErr = (id, code, message, data) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data !== undefined && { data }) } });
 class Refusal extends Error { constructor(code, message, data) { super(message); this.code = code; this.data = data; } }
 const bad = (msg) => new Refusal(-32602, `Leeway Firewall: invalid params: ${msg}`);
@@ -377,6 +410,12 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
     if (listed && !listed.deferrable) throw refuseListed(listed);
     if (client) params = { ...params, client };
     for (const c of calls) { const why = await X.foreignAccountRefusal(cx, chain, from, c.to, c.data); if (why) throw refuse(why.replace(/^refused: /, '')); }
+    // (1.13) an allowance or operator right to a public executor that calls any contract for any caller (payees.js
+    // anyCallGrant: approve, increaseAllowance, Permit2 approve, setApprovalForAll(…, true) and the other allowance setters,
+    // in any call of the batch and inside an account's execute / Safe multiSend) is refused outright, as a permit to one is:
+    // anyone could use it. A revocation (approve(spender, 0), setApprovalForAll(…, false)) passes; a router is judged as before
+    const anyGrant = anyCallGrant(chain, calls);
+    if (anyGrant) throw refuse(anyCallGrantReason(anyGrant));
     // idempotency key (X-Leeway-Idempotency-Key, or leeway.idempotency_key): the decision and the forward run once per
     // key, scoped to the agent and the client; the same request again gets the recorded answer (parked: the same
     // approval id), other parameters under the key are refused (idempotency.js). The outcome is committed the moment
@@ -494,7 +533,11 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       // the upstream signs whatever fee fields it is given: the ones the client set are valued as native outflow
       // (gas limit x fee cap), so a fee cannot move more than the limits allow (docs/FIREWALL.md, threat model L18)
       const fee = ['gas', 'gasPrice', 'maxFeePerGas', 'maxPriorityFeePerGas'].some((k) => tx.tx[k] != null) ? { gas: tx.tx.gas ?? null, gasPrice: tx.tx.gasPrice ?? null, maxFeePerGas: tx.tx.maxFeePerGas ?? null, maxPriorityFeePerGas: tx.tx.maxPriorityFeePerGas ?? null } : null;
-      return guardTx({ req, fwd: req.build([tx.tx]), method: req.method, from: tx.from, calls: [tx], params, fee, ...x });
+      // the chain id is always forwarded (1.14, sidecar review M1): the upstream signs for the chain this firewall checked
+      // the request against, or refuses; an upstream that moved to another chain since the start (a signer restarted on a
+      // mainnet RPC) can never sign there what was checked here
+      const fwdTx = tx.tx.chainId != null ? tx.tx : { ...tx.tx, chainId: `0x${chainId.toString(16)}` };
+      return guardTx({ req, fwd: req.build([fwdTx]), method: req.method, from: tx.from, calls: [tx], params, fee, ...x });
     },
     async eth_sendRawTransaction(req, x) {
       const raw = Array.isArray(req.params) && req.params.length === 1 ? req.params[0] : null;
@@ -589,6 +632,21 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       // what the approval shows as the chain: only what the domain names (never the proxied chain in its place)
       const signChain = c.chainId == null ? null : Object.entries(CHAINS).find(([, x]) => BigInt(x.id) === c.chainId)?.[0] ?? `eip155-${c.chainId}`;
       if (c.chainMismatch) forced.push(`the signature names chain id ${c.chainId}, not the proxied chain (${chainId})`);
+      // (1.12) a permit whose spender calls any contract for any caller (payees.js anyCallSpender: the multicalls, Safe's
+      // MultiSendCallOnly, the forwarder) is refused outright, whatever the amount: anyone can make that spender use the
+      // allowance or the signed transfer. A router or a position manager as the spender is held for a human as before
+      if (c.kind === 'permit' || c.kind === 'permit2') {
+        for (const g of c.grants) {
+          const any = g.spender ? anyCallSpender(actChain, g.spender) : null;
+          if (any) throw refuse(`${g.standard} with the spender ${any.what}: ${any.hint}`);
+        }
+      }
+      // (1.13) any other typed data that names such an executor in a party field (spender, operator, or a delegation field:
+      // manager, authorized, delegatee, delegate, masterContract, relayer) of a struct that grants (a permit the classifier
+      // does not decode, such as PermitForAll(owner, operator, …), or a nested struct) is refused the same way, rather than
+      // held as "cannot decode"; a struct whose approved / isAllowed / isAuthorized flags are false is a revocation
+      const anyParty = anyCallTypedParty(actChain, canonTyped);
+      if (anyParty) throw refuse(anyCallTypedReason(anyParty, `typed-data signature ${label}`));
       if (c.kind === 'permit' || c.kind === 'permit2') {
         for (const g of c.grants) if (g.spender) parties.push(g.spender);
         counterparty = c.grants.find((g) => g.spender)?.spender ?? '';
@@ -606,7 +664,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         // the approval message shows the amount ("unlimited" for a maximal one) and how long the right or the signature lasts
         const when = (t) => (t == null ? null : t === 0n ? 'no expiry' : t < 10n ** 11n ? new Date(Number(t) * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : null);
         const lasts = (g) => { const u = when(g.until), d = when(g.sigDeadline); return u ? ` (allowance until ${u})` : d ? ` (signature valid until ${d})` : ''; };
-        details = { approvals: c.grants.map((g) => `${g.amount == null ? 'unknown amount of' : g.amount >= 2n ** 159n ? 'unlimited' : g.amount.toString()} ${g.token ?? '?'} → ${g.spender ?? '?'}${g.transfer ? ` (one transfer${payee && g.spender === UPTO_PROXY_LC ? ` to ${payee}` : ''})` : ''}${lasts(g)}`), ...(payee && { risk: `x402 upto payment: the x402 upto proxy pays the recipient ${payee} (witness.to)` }) };
+        details = { approvals: c.grants.map((g) => `${g.tokenId != null ? `token id ${g.tokenId.toString().slice(0, 80)} of` : g.amount == null ? 'unknown amount of' : g.amount >= 2n ** 159n ? 'unlimited' : g.amount.toString()} ${g.token ?? '?'} → ${g.spender ?? '?'}${g.transfer ? ` (one transfer${payee && g.spender === UPTO_PROXY_LC ? ` to ${payee}` : ''})` : ''}${lasts(g)}`), ...(payee && { risk: `x402 upto payment: the x402 upto proxy pays the recipient ${payee} (witness.to)` }) };
         summary = `sign ${label}: allowance to ${counterparty ? short(counterparty) : 'an unknown spender'}${payee ? `, paying ${short(payee)} (x402 upto recipient)` : ''}`;
         const tokens = c.grants.map((g) => g.token).filter(Boolean);
         action = { type: 'permit', chain: actChain, assets: [...tokens, ...tokens.map((t) => SYMBOLS.get(`${actChain}:${t}`)).filter(Boolean)], ...(c.verifyingContract && { contract: c.verifyingContract }) };
@@ -620,10 +678,12 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         const t = c.transfer, dec = t.token && actChain ? STABLES.get(`${actChain}:${t.token}`) : undefined;
         // (1.12) a TransferWithAuthorization (how an x402 client pays through the proxy) to an address that is never a
         // payee (payees.js neverAPayee: a burn, zero or low address 0x0 to 0xffff, Permit2, the x402 upto proxy,
-        // Circle's GatewayWallet, a pinned stablecoin contract) is refused outright, as
-        // x402_pay refuses it. ReceiveWithAuthorization is not: there `to` is the contract that submits it
-        const never = c.primaryType === 'TransferWithAuthorization' && t.to ? neverAPayee(actChain, t.to) : null;
-        if (never) throw refuse(`EIP-3009 transfer authorization to ${never.what}: never a payee (${never.hint})`);
+        // Circle's GatewayWallet, a pinned stablecoin contract, a public executor contract) is refused outright, as
+        // x402_pay refuses it. A ReceiveWithAuthorization can only be submitted by its `to`: one to such an address is
+        // refused too, except to Circle's GatewayWallet, which submits its own deposits
+        const receive = c.primaryType === 'ReceiveWithAuthorization';
+        const never = t.to && !(receive && GATEWAY_WALLETS_LC.has(t.to)) ? neverAPayee(actChain, t.to) : null;
+        if (never) throw refuse(`EIP-3009 ${receive ? 'receive' : 'transfer'} authorization to ${never.what}: never a payee (${never.hint})`);
         if (t.to) { counterparty = t.to; parties.push(t.to); }
         if (t.from && t.from !== lc(from)) forced.push('the authorization moves funds of another account than the signer');
         if (dec != null && t.value != null) { valueUsd = Number(t.value) / 10 ** dec; pricedTransfer = true; }
@@ -723,9 +783,14 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         if (typeof k !== 'string' || !I.KEY_RE.test(k)) throw bad(`params must be [idempotency key]; ${I.KEY_RULE}`);
         r = { jsonrpc: '2.0', id: rid, result: I.idempotencyLookup(I.firewallScope(rq.agent?.bindId ?? null, rq.client), k) };
       } else if (Object.hasOwn(INTERCEPT, method)) r = await INTERCEPT[method](req, { approvalId: approvalId == null ? null : String(approvalId).toUpperCase(), idempotencyKey, client: rq.client, agent: rq.agent ?? null });
+      // eth_chainId is the chain this firewall guards and checks requests against (1.14, sidecar review M1), answered here:
+      // a client never learns another chain from an upstream that moved since the start
+      else if (method === 'eth_chainId') r = { jsonrpc: '2.0', id: rid, result: `0x${chainId.toString(16)}` };
+      // net_version too (sidecar round-2 note): the decimal chain id, never another chain's from a moved upstream
+      else if (method === 'net_version') r = { jsonrpc: '2.0', id: rid, result: String(chainId) };
       else {
         const p = passThrough(method);
-        r = p.ok ? (await forward(build(el.params))).resp : rpcErr(rid, PROXY_CODES.METHOD_REFUSED, `Leeway Firewall: ${method} is not allowed through the firewall: ${p.why}`, { leeway: 'method_refused', reason: p.why });
+        r = p.ok ? (await forward(build(el.params))).resp : rpcErr(rid, p.code ?? PROXY_CODES.METHOD_REFUSED, `Leeway Firewall: ${method} is not allowed through the firewall: ${p.why}`, { leeway: 'method_refused', reason: p.why });
       }
     } catch (e0) {
       const e = asRefusal(e0);
@@ -764,29 +829,25 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       // every request is one registered agent (constant-time compare against every token hash, agents.js)
       const ip = String(req.socket?.remoteAddress ?? '?'), now = Date.now();
       const f = (fails.get(ip) ?? []).filter((t) => now - t < 60_000);
-      const bearer = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
-      let path = '';
-      try { path = decodeURIComponent(url.pathname.replace(/^\/+/, '').replace(/\/+$/, '')); } catch { /* not a token */ }
-      const r = AG.authenticate(bearer || path);
+      const t = presentedTokens(req.headers.authorization, url.pathname);
+      const r = AG.authenticate(t.header ?? t.path);
       if (!r.ok) {
         if (f.length >= 20) { fails.set(ip, f); return send(429, rpcErr(null, PROXY_CODES.UNAUTHORIZED, 'Leeway Firewall: too many failed token attempts, retry in a minute'), { 'retry-after': '60' }); }
         if (fails.size > 10_000) fails.clear();
         f.push(now); fails.set(ip, f);
-        return send(401, rpcErr(null, PROXY_CODES.UNAUTHORIZED, 'Leeway Firewall: unauthorized: multi-agent mode, send "Authorization: Bearer <agent token>" or use http://host:port/<agent token>'));
+        return send(401, rpcErr(null, PROXY_CODES.UNAUTHORIZED, 'Leeway Firewall: unauthorized: multi-agent mode, send "Authorization: Bearer <agent token>", or use http://agent:<agent token>@host:port (or http://host:port/<agent token>)'));
       }
       agent = r.agent; client = r.agent.id;
     } else if (s.tokens.length) {
       const ip = String(req.socket?.remoteAddress ?? '?'), now = Date.now();
       const f = (fails.get(ip) ?? []).filter((t) => now - t < 60_000);
-      const bearer = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
-      let path = '';
-      try { path = decodeURIComponent(url.pathname.replace(/^\/+/, '').replace(/\/+$/, '')); } catch { /* not a token */ }
-      const hit = s.tokens.find((t) => (bearer && same(bearer, t.token)) || (path && same(path, t.token)));
+      const { header, path } = presentedTokens(req.headers.authorization, url.pathname);
+      const hit = s.tokens.find((t) => (header && same(header, t.token)) || (path && same(path, t.token)));
       if (!hit) {
         if (f.length >= 20) { fails.set(ip, f); return send(429, rpcErr(null, PROXY_CODES.UNAUTHORIZED, 'Leeway Firewall: too many failed token attempts, retry in a minute'), { 'retry-after': '60' }); }
         if (fails.size > 10_000) fails.clear(); // bounded memory on a public bind
         f.push(now); fails.set(ip, f);
-        return send(401, rpcErr(null, PROXY_CODES.UNAUTHORIZED, 'Leeway Firewall: unauthorized: send "Authorization: Bearer <token>" or use http://host:port/<token>'));
+        return send(401, rpcErr(null, PROXY_CODES.UNAUTHORIZED, 'Leeway Firewall: unauthorized: send "Authorization: Bearer <token>", or use http://agent:<token>@host:port (or http://host:port/<token>)'));
       }
       client = hit.name === 'default' ? null : hit.name;
     }

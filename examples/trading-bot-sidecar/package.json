@@ -1,0 +1,17 @@
+{
+  "name": "leeway-trading-bot-sidecar-example",
+  "private": true,
+  "type": "module",
+  "description": "A trading bot with no key behind the Leeway sidecar: viem through Leeway Firewall, the key in Leeway's signer (docs/SIDECAR.md)",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node bot.mjs",
+    "demo:offline": "node demo-offline.mjs"
+  },
+  "dependencies": {
+    "viem": "2.57.17"
+  },
+  "overrides": {
+    "ws": "8.23.0"
+  }
+}

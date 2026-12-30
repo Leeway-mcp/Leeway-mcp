@@ -20,9 +20,17 @@
 	header {
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
-		X-Frame-Options SAMEORIGIN
 		-Server
 	}
+
+	# X-Frame-Options SAMEORIGIN on every path except the Telegram Mini App (site/app/, docs/MINIAPP.md). Telegram Web
+	# (web.telegram.org) shows Mini Apps in an iframe, which SAMEORIGIN blanks, so /app/* names who may frame it with
+	# frame-ancestors instead. Two disjoint matchers: no ordering between header blocks is involved. Phone and desktop
+	# Telegram open Mini Apps in a web view and need neither.
+	@framed not path /app /app/*
+	header @framed X-Frame-Options SAMEORIGIN
+	@miniapp path /app /app/*
+	header @miniapp Content-Security-Policy "frame-ancestors 'self' https://web.telegram.org"
 
 	# The policy playground opens policies from links: it may not be framed by any page, this site included (a meta
 	# CSP cannot set frame-ancestors). frame-ancestors takes precedence over X-Frame-Options in current browsers.

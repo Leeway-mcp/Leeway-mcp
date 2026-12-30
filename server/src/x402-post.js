@@ -1,18 +1,20 @@
-// x402 POST bodies (1.10 preview, LEEWAY_X402_POST=preview; design: D:/leeway-review/x402-post/DESIGN.md, to move to
-// docs/design/x402-post.md if the owner takes it). Some merchants sell x402 only on POST routes with a JSON body (an
-// image model, a transcription job). With the flag on, x402_quote and x402_pay take `method` (GET or POST), `body` and
-// `content_type`; with it off (the default) the tool list is byte-identical to 1.9.0 and every request is a GET.
+// x402 POST bodies (1.10 preview, LEEWAY_X402_POST=preview; design: docs/design/x402-post.md, 1.13). Some merchants
+// sell x402 only on POST routes with a JSON body (an image model, a transcription job, a backtest). With the flag on,
+// x402_quote and x402_pay take `method` (GET or POST), `body` and `content_type`; with it off (the default) no tool
+// takes them and every request is a GET (1.13: x402_pay takes max_response_chars either way, responseBody below).
 //
 // What is sent is what is bound: x402Request() turns the agent's arguments into the exact bytes that go to the
 // merchant (an object as canonical JSON, keys sorted; a string as it is, UTF-8), at most POST_BODY_MAX_BYTES, with a
 // content type from a fixed list. Its SHA-256 (`digest`) is part of the approval's parameters (paramsHash), the
-// approval card shows the method, the digest, the size and the body itself (agent-supplied text, cleaned and cut), and
-// the ledger entry records the method and the digest (never the body). An approved POST used with another body, method
+// approval card shows the method, the digest, the size (a Request line, 1.13) and the body itself (agent-supplied text,
+// cleaned, cut, and with secret-looking values hidden: x402-redact.js, 1.13), and the ledger entry records the method,
+// the digest and the size (never the body). An approved POST used with another body, method
 // or content type is refused (the parameters differ). The paid request is the same method, bytes and content type plus
 // PAYMENT-SIGNATURE (v2) or X-PAYMENT (v1), sent once: never retried after signing, never redirected.
 import { createHash } from 'node:crypto';
 import { printable } from './teamlog.js';
 import { parseRpcJson, foldKey } from './canonical.js';
+import { redactBody } from './x402-redact.js';
 
 const ON = ['preview'];
 export const X402_POST_FLAG = 'LEEWAY_X402_POST';
@@ -63,8 +65,10 @@ export function sdkHostOwnerText(url) {
   try { host = new URL(String(url)).host.toLowerCase(); } catch { /* none */ }
   return `an x402 payment for the agent's own HTTP client to ${host || 'a host'} was refused before anything was requested: the host is not in LEEWAY_X402_POST_HOSTS${postHosts().length ? '' : ' (none is listed)'}`;
 }
-/** The largest request body x402_pay sends (bytes, after serialisation). */
-export const POST_BODY_MAX_BYTES = 64 * 1024;
+/** The largest request body x402_pay sends (bytes, after serialisation; 1.10: 64 KiB, 1.13: 16 KiB). */
+export const POST_BODY_MAX_BYTES = 16 * 1024;
+/** The methods x402_quote and x402_pay send. PUT, PATCH and DELETE are refused (docs/design/x402-post.md). */
+export const X402_METHODS = Object.freeze(['GET', 'POST']);
 /** The content types a POST body may have (sent as written here). Multipart and everything else are refused. */
 export const POST_CONTENT_TYPES = Object.freeze(['application/json', 'text/plain', 'application/x-www-form-urlencoded']);
 /** How much of the body the approval card shows (characters; every channel cuts it further and says how much it hides). */
@@ -102,6 +106,22 @@ function canonical(v, depth = 0) {
   throw new Error(`body holds a value JSON cannot carry (${typeof v})`);
 }
 
+// JSON text as written (a string body): the deepest nesting of [ and { outside strings, and where the first complete
+// value ends (index after it, or -1). Round 2 M1 (a string body nested past MAX_DEPTH blanked the owner's preview) and
+// L5 (two JSON values back to back: a reader that takes the first value reads another body than one that fails)
+function jsonShape(text) {
+  let depth = 0, max = 0, inStr = false, first = -1;
+  const start = text.search(/\S/);
+  for (let i = Math.max(0, start); i < text.length; i++) {
+    const c = text[i];
+    if (inStr) { if (c === '\\') i++; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === '[' || c === '{') { depth++; if (depth > max) max = depth; }
+    else if (c === ']' || c === '}') { depth--; if (depth === 0 && first < 0) first = i + 1; }
+  }
+  return { max, first };
+}
+
 // why a form-encoded body can be read two ways, or null: names as URLSearchParams decodes them (+ is a space, %XX)
 function formAmbiguity(text) {
   if (text.includes(';')) return 'a raw ";" (some servers split on it as on "&"): percent-encode it as %3B';
@@ -129,7 +149,7 @@ export function x402Request({ method, body, contentType } = {}, { enabled = x402
   if (!given) return { post: false, method: 'GET' };
   if (!enabled) return { error: POST_DISABLED };
   const m = method === undefined ? null : method;
-  if (m !== null && m !== 'GET' && m !== 'POST') return { error: `method must be GET or POST (got ${JSON.stringify(String(m)).slice(0, 20)}). Nothing was requested` };
+  if (m !== null && !X402_METHODS.includes(m)) return { error: `method must be GET or POST (got ${JSON.stringify(String(m)).slice(0, 20)}; PUT, PATCH and DELETE are not sent). Nothing was requested` };
   if (m === null) return { error: 'body and content_type need method "POST". Nothing was requested' };
   if (m === 'GET') {
     if (body !== undefined || contentType !== undefined) return { error: 'a GET request carries no body or content_type: use method "POST". Nothing was requested' };
@@ -139,13 +159,28 @@ export function x402Request({ method, body, contentType } = {}, { enabled = x402
   if (body === undefined) {
     if (contentType !== undefined) return { error: 'content_type without a body: give the body, or leave content_type out. Nothing was requested' };
     const bytes = Buffer.alloc(0);
-    return { post: true, method: 'POST', bytes, contentType: null, digest: bodyDigest(bytes), size: 0, shown: '', shownBytes: 0, kept: null };
+    return { post: true, method: 'POST', bytes, contentType: null, digest: bodyDigest(bytes), size: 0, shown: '', shownBytes: 0, kept: null, redaction: { hidden: 0, keys: [], kinds: [] } };
   }
   const ct = contentType ?? 'application/json';
   let text;
   if (typeof body === 'string') {
     if (ct === 'application/json') { try { JSON.parse(body); } catch { return { error: 'body is a string that is not JSON, and content_type is application/json: send it as an object, or set content_type text/plain. Nothing was requested' }; } }
     if (/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(body)) return { error: 'body holds a lone surrogate (not valid UTF-8 text). Nothing was requested' };
+    // a byte order mark (round 2 L5): JSON.parse refuses it, so a text/plain body that is JSON after it skipped the
+    // duplicate-key check, while lenient merchant parsers strip it and read the JSON
+    if (body.startsWith('\ufeff')) return { error: 'body starts with a byte order mark (U+FEFF): send it without one. Nothing was requested' };
+    if (ct !== 'application/x-www-form-urlencoded' && /^\s*[[{]/.test(body)) {
+      const shape = jsonShape(body);
+      // the depth object bodies already have (canonical, MAX_DEPTH), for a body written as a string too (round 2 M1)
+      if (shape.max > MAX_DEPTH) return { error: `body nests deeper than ${MAX_DEPTH} levels. Nothing was requested` };
+      // two JSON values back to back (round 2 L5): a reader that takes the first value acts on another body than the
+      // owner reads
+      if (ct === 'text/plain' && shape.first > 0 && body.slice(shape.first).trim() !== '') {
+        let firstIsJson = false;
+        try { JSON.parse(body.slice(0, shape.first)); firstIsJson = true; } catch { /* not JSON at all: plain text */ }
+        if (firstIsJson) return { error: 'body is a JSON value followed by more text (two JSON values back to back read differently by different readers): send one JSON value. Nothing was requested' };
+      }
+    }
     text = body;
   } else if (body && typeof body === 'object' && !Array.isArray(body)) {
     if (ct !== 'application/json') return { error: 'an object body is sent as JSON: content_type must be application/json (or send a string). Nothing was requested' };
@@ -166,10 +201,17 @@ export function x402Request({ method, body, contentType } = {}, { enabled = x402
   if (ct === 'application/x-www-form-urlencoded') { const why = formAmbiguity(text); if (why) return { error: `body is a form that readers can read differently (${why}). Nothing was requested` }; }
   const bytes = Buffer.from(text, 'utf8');
   if (bytes.length > POST_BODY_MAX_BYTES) return { error: `body is ${bytes.length} bytes; x402_pay sends at most ${POST_BODY_MAX_BYTES}. Nothing was requested` };
-  // `shown`: the first BODY_SHOWN_MAX characters of the escaped text; `shownBytes` its full size, so every channel can
-  // count what it does not show; `kept`: a longer text, up to BODY_KEPT_MAX characters, kept with the approval record
-  const all = shownBody(text);
-  return { post: true, method: 'POST', bytes, contentType: ct, digest: bodyDigest(bytes), size: bytes.length, shown: cutUnits(all, BODY_SHOWN_MAX), shownBytes: Buffer.byteLength(all), kept: all.length > BODY_SHOWN_MAX ? cutUnits(all, BODY_KEPT_MAX) : null };
+  // the preview (1.13): secret-looking values hidden (x402-redact.js), so a secret in the body reaches no chat service and
+  // no approval record. A body the redactor cannot read is refused (round 2 M1, fail closed): a POST is never sent with
+  // a body the owner cannot be shown
+  let red = null;
+  try { red = redactBody(text, ct); } catch { red = null; }
+  if (!red) return { error: 'the body cannot be shown to the owner (its preview could not be built): nothing was requested' };
+  // `shown`: the first BODY_SHOWN_MAX characters of the escaped, redacted text; `shownBytes` its full size, so every
+  // channel can count what it does not show; `kept`: a longer text, up to BODY_KEPT_MAX characters, kept with the
+  // approval record
+  const all = shownBody(red.text);
+  return { post: true, method: 'POST', bytes, contentType: ct, digest: bodyDigest(bytes), size: bytes.length, shown: cutUnits(all, BODY_SHOWN_MAX), shownBytes: Buffer.byteLength(all), kept: all.length > BODY_SHOWN_MAX ? cutUnits(all, BODY_KEPT_MAX) : null, redaction: { hidden: red.hidden, keys: red.keys, kinds: red.kinds } };
 }
 
 /**
@@ -195,8 +237,8 @@ export function requestInit(r, extraHeaders = {}) {
 
 /** The approval parameters a POST adds (bound by paramsHash). Nothing for a GET, so 1.9.0 approvals hash as before. */
 export const requestParams = (r) => (r?.client ? { method: 'POST', body: 'client' } : r?.post ? { method: 'POST', bodySha256: r.digest, contentType: r.contentType } : {});
-/** The ledger fields a POST adds (policy.js cleanMeta keeps them for tool x402). */
-export const requestMeta = (r) => (r?.client ? { httpMethod: 'POST' } : r?.post ? { httpMethod: 'POST', bodyDigest: r.digest } : {});
+/** The ledger fields a POST adds (policy.js cleanMeta keeps them for tool x402): the method, the digest and (1.13) the size. */
+export const requestMeta = (r) => (r?.client ? { httpMethod: 'POST' } : r?.post ? { httpMethod: 'POST', bodyDigest: r.digest, bodyBytes: r.size } : {});
 /**
  * How the approval summary names the request: "… for POST <url> (body 123 bytes application/json, sha256 0123abcd…89ef)".
  * `requestVerb` goes before the URL (red team 1.10, F4): every channel cuts the summary at 400 characters, and a long
@@ -210,6 +252,45 @@ export const requestLabel = (r) => (r?.client ? ' (body sent by your app, not se
  * shown; the summary names the size sent). A longer body names the size and SHA-256 of the copy the approval record
  * keeps (requestKept), so `leeway-mcp approvals <id>` shows it all and can tell a copy that is not this request's.
  */
-export const requestDetails = (r) => (r?.client ? {} : r?.post ? { arguments: r.shown, arguments_bytes: r.shownBytes ?? r.size, ...(r.kept != null && { arguments_kept: Buffer.byteLength(r.kept), arguments_kept_sha256: createHash('sha256').update(r.kept, 'utf8').digest('hex') }) } : {});
+export const requestDetails = (r) => (r?.client ? {} : r?.post ? { request: requestFacts(r), ...(typeof r.shown === 'string' && { arguments: r.shown, arguments_bytes: r.shownBytes ?? r.size }), ...(r.kept != null && { arguments_kept: Buffer.byteLength(r.kept), arguments_kept_sha256: createHash('sha256').update(r.kept, 'utf8').digest('hex') }) } : {});
+/**
+ * The request as every card's Request line names it (1.13, content.js requestLine; approvals.js boundedDetails checks
+ * the shape): method, size, content type, the full SHA-256, and what the preview hides. All server-written.
+ */
+export const requestFacts = (r) => ({ method: 'POST', body_bytes: r.size, body_sha256: r.digest, content_type: r.contentType ?? null, preview: !r.redaction ? 'none' : r.redaction.hidden > 0 ? 'redacted' : 'full', hidden: r.redaction?.hidden ?? 0, hidden_keys: r.redaction?.keys ?? [], hidden_kinds: r.redaction?.kinds ?? [] });
 /** The text the approval record keeps for `leeway-mcp approvals <id>` (gate fullArguments), or null when the card shows it all. */
 export const requestKept = (r) => (r?.post && !r.client ? r.kept ?? null : null);
+
+/** max_response_chars (1.13): how much of a merchant's answer x402_pay returns, by default and at most (characters). */
+export const RESPONSE_CHARS_DEFAULT = 4000;
+export const RESPONSE_CHARS_MAX = 32000;
+/** The response cap a call asked for, bounded (an out-of-range value from a direct caller is clamped; the tool's schema refuses it). */
+export const responseChars = (n) => (Number.isSafeInteger(n) && n >= 1 ? Math.min(n, RESPONSE_CHARS_MAX) : RESPONSE_CHARS_DEFAULT);
+// characters as Unicode code points (round 2 L4: an emoji is one character, not two UTF-16 units): the count of `s`
+// and the index after its first `n` code points, so a cut never splits a surrogate pair and a cap of 1 on an emoji
+// answer returns that emoji
+function codePoints(s, n) {
+  let count = 0, cutAt = s.length;
+  for (let i = 0; i < s.length; i++) {
+    if (count === n && cutAt === s.length) cutAt = i;
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) { const d = s.charCodeAt(i + 1); if (d >= 0xdc00 && d <= 0xdfff) i++; }
+    count++;
+  }
+  return { count, cutAt };
+}
+/**
+ * A merchant's answer as x402_pay returns it (1.13): { body } cut to `max` characters (Unicode code points, never half a
+ * surrogate pair), with `truncated: true` and `body_chars` (the full length read, in code points) when it was cut, and
+ * `body_capped_at_bytes` when Leeway's own read cap (`readCap` bytes, outbound.js MERCHANT_MAX_BYTES) ended the read,
+ * so `body_chars` is a lower bound then.
+ */
+export async function responseBody(res, max = RESPONSE_CHARS_DEFAULT, readCap = 1 << 20) {
+  // a fetch stand-in without arrayBuffer (some callers pass their own fetch): its text, counted in UTF-8 bytes
+  const bytes = typeof res.arrayBuffer === 'function' ? Buffer.from(await res.arrayBuffer()) : null;
+  const text = bytes ? new TextDecoder().decode(bytes) : String(await res.text());
+  const capped = (bytes ? bytes.length : Buffer.byteLength(text)) >= readCap;
+  const { count, cutAt } = codePoints(text, max);
+  if (count <= max && !capped) return { body: text };
+  return { body: text.slice(0, cutAt), ...(count > max && { truncated: true }), body_chars: count, ...(capped && { body_capped_at_bytes: readCap }) };
+}

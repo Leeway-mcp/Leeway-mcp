@@ -17,7 +17,7 @@ import { createGrant, createSession, normSessionMerchant, policy, recordEvent, s
 import { numEnv } from './config.js';
 import { getIntent, decideIntent, intentCallbackTag } from './intents.js';
 import { teamEnabled, approverByTelegram } from './team.js';
-import { agentLine, argumentsLine, chainLine, quorumLine, sessionsLine, recapFor, formats, defang, ownerTrustLine, valueText, shownText, reasonList } from './content.js';
+import { agentLine, argumentsLine, requestLine, chainLine, quorumLine, sessionsLine, recapFor, formats, defang, ownerTrustLine, valueText, shownText, reasonList } from './content.js';
 import { RECAP_LINE_MAX } from './sessiontext.js';
 import { telegramTrustedNow, ownerKeyConfigured, ownerKeyFileWaiting } from './owner.js';
 import { evaluateOwnerState, decideChange, changeTag, describe as describeOwnerState, olderRunsLine, olderRunsConfirmNote, cancelLoosening, looseningTag } from './ownerstate.js';
@@ -139,6 +139,8 @@ export function approvalText(a) {
     d.in?.length ? `In: ${asset(d.in, 300)}` : null,
     d.approvals?.length ? `Allowances: ${ecut(cutList(d.approvals, 160), 500)}` : null,
     d.onchain ? `On-chain: ${rcut(d.onchain, 300)}` : null,
+    // an x402 POST: method, size, digest and what the preview hides (content.js requestLine, the line every channel shows)
+    requestLine(a, formats.telegram),
     // an MCP spend firewall call: its arguments, whatever the risk (content.js argumentsLine, the line every channel shows)
     argumentsLine(a, formats.telegram),
     d.risk ? `Risk: ${rcut(shownText(d.risk), 250)}${d.warnings?.length ? ` · ${ecut(cutList(d.warnings.map(shownText), 160, 3), 250)}` : ''}`

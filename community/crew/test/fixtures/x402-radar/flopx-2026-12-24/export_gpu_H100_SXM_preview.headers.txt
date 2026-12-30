@@ -1,0 +1,17 @@
+HTTP/1.1 200 OK
+Date: Thu, 24 Dec 2026 19:06:50 GMT
+Content-Type: text/csv; charset=utf-8
+Content-Length: 719
+Connection: keep-alive
+Access-Control-Allow-Origin: *
+Cache-Control: no-store
+Content-Disposition: attachment; filename="flopx-H100_SXM-30d-preview.csv"
+access-control-allow-headers: x-api-key, authorization, content-type, payment-signature, x-payment
+access-control-allow-methods: GET, POST, DELETE, OPTIONS
+access-control-expose-headers: payment-required, payment-response
+Report-To: {"group":"cf-nel","max_age":604800,"endpoints":[{"url":"https://a.nel.cloudflare.com/report/v4?s=juaSK8q56yP69KiAPVXpKQSMwGmMUP39s6gwR3KWaC%2FWOYUHRhNX2eBmmBgzAAdOAVVADX2E3BTyJWNcJtdvpomX4j5RTMC1Z53d2qCEzSLg42x6rQ1y9rNxwXs%3D"}]}
+Nel: {"report_to":"cf-nel","success_fraction":0.0,"max_age":604800}
+Server: cloudflare
+CF-RAY: a6f1e2b0987824bb-WAW
+alt-svc: h3=":443"; ma=86400
+

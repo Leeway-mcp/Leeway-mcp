@@ -262,7 +262,7 @@ section('R5: the builder records pay_to_seen per (scheme, asset) and carries a 2
   const t1 = iso(2 * DAY), t2 = iso(DAY);
   const d1 = B.build({ crawlDoc: crawl, probeDoc: probe(t1, opts), now: new Date(Date.parse(t1)), exclude: ex });
   const s1 = d1.endpoints[0].pay_to_seen;
-  check('method_version 2.3.0', d1.method_version === '2.3.0' && LIB.METHOD_VERSION === '2.3.0');
+  check('method_version 2.3.0 or later (typed; 2.4.0 since 1.13)', d1.method_version === LIB.METHOD_VERSION && IX.typedPayToMethod(d1.method_version));
   check('pay_to_seen has one entry per paid (scheme, network, asset, pay-to), none for the custom scheme', s1.length === 2 && s1.every((e) => e.scheme === 'exact' && typeof e.asset === 'string') && s1.some((e) => e.asset === TOKEN.toLowerCase() && e.pay_to === X.toLowerCase()) && s1.some((e) => e.asset === USDC_SEPOLIA.toLowerCase() && e.pay_to === Y.toLowerCase()) && !s1.some((e) => e.pay_to === REAL.toLowerCase()), JSON.stringify(s1));
   const r1 = facts(parsed(d1), { payTo: X, url: K }).policy, r1y = facts(parsed(d1), { payTo: Y, url: K }).policy;
   check('the server reads the built index typed: X unknown for USDC (false), Y known', PAY_FACTS.every((k) => r1[k] === false) && PAY_FACTS.every((k) => r1y[k] === true), JSON.stringify({ r1, r1y }));
@@ -275,7 +275,7 @@ section('R5: the builder records pay_to_seen per (scheme, asset) and carries a 2
   const s2 = d2.endpoints[0].pay_to_seen;
   check('rebuilding a 2.2.0 index: each older entry is typed from the current options that name it, keeping its first observation', s2.length === 2 && s2.every((e) => e.scheme === 'exact' && e.asset && e.first_seen_at === iso(90 * DAY) && e.last_seen_at === t2), JSON.stringify(s2));
   check('… an older entry no current option names (what it was observed for is unknown) is dropped', !s2.some((e) => e.pay_to === RETIRED.toLowerCase()));
-  check('… and the rebuilt index is 2.3.0, read typed', d2.method_version === '2.3.0' && parsed(d2).typed === true && PAY_FACTS.every((k) => facts(parsed(d2), { payTo: X, url: K }).policy[k] === false));
+  check('… and the rebuilt index is 2.3.0 or later, read typed', d2.method_version === LIB.METHOD_VERSION && parsed(d2).typed === true && PAY_FACTS.every((k) => facts(parsed(d2), { payTo: X, url: K }).policy[k] === false));
   // F3: the older entries are typed from the previous index's accepts (what 1.11 last saw), not from the new probe's: a
   // (scheme, asset) first offered at the migration probe gets that probe's date
   const tokOnly = [{ scheme: 'exact', network: NET, asset: TOKEN, amount: '5', pay_to: X }];
@@ -347,7 +347,7 @@ section('R2: the Firewall refuses an EIP-3009 TransferWithAuthorization to a nev
       check(`TransferWithAuthorization to ${to}${o.chainId ? ' on arbitrum' : ''}: refused (-32041), not forwarded`, r.error?.code === -32041 && re.test(r.error.message) && !r.result && h.seen.filter((m) => m === 'eth_signTypedData_v4').length === sent, JSON.stringify(r.error ?? r.result).slice(0, 300));
     }
     const rw = await h.rpc(A.port, 'eth_signTypedData_v4', [h.sender, auth(UPTO, { primaryType: 'ReceiveWithAuthorization' })]);
-    check('a ReceiveWithAuthorization (its `to` is the contract that submits it) is not given this refusal', !/never a payee/.test(JSON.stringify(rw.error ?? '')), JSON.stringify(rw.error ?? rw.result).slice(0, 200));
+    check('(public executors, 1.12) a ReceiveWithAuthorization to the x402 upto proxy is refused too (-32041); only Circle\'s GatewayWallet stays exempt (test/public-executors.js)', rw.error?.code === -32041 && /receive authorization to the x402 upto proxy .*never a payee/.test(rw.error.message), JSON.stringify(rw.error ?? rw.result).slice(0, 200));
 
     // F4: an x402 upto payment through the proxy is a Permit2 PermitWitnessTransferFrom to the x402 upto proxy, which
     // pays witness.to

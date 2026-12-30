@@ -1,0 +1,1769 @@
+{
+ "about": "Inner-classifier parity on raw inputs, malformed ones included: the EIP-3009 decode of server/src/firewall.js classifyTypedData and authWindow, and server/src/payees.js neverAPayee, against Leeway Guard (lib/eip3009.js), at a fixed clock (now). These are not what a wallet signs (no EIP712Domain is declared, and several values are out of range on purpose): the firewall's canonical check refuses some of them before classifyTypedData runs. The firewall's whole decision is checked on eip3009-firewall-vectors.json. test/eip3009.test.mjs.",
+ "now": 1798300000,
+ "vectors": [
+  {
+   "name": "0.10 USDC on Base to a plain pay-to, valid 5 minutes",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "valid 2 hours",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798307200",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "valid exactly 1 hour",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798303600",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "valid 1 hour and 1 second",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798303601",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "validAfter 299 s ahead (clock skew)",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798300299",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "validAfter 301 s ahead (post-dated)",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798300301",
+     "validBefore": "1798300900",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "no validBefore",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "validBefore far in the future",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1000000000000",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "already expired",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798299990",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "pay-to 0x...0064 (ArbOS low address)",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x0000000000000000000000000000000000000064",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "pay-to 0x...0001 (precompile)",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x0000000000000000000000000000000000000001",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "pay-to 0x...ffff (top of the low range)",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x000000000000000000000000000000000000ffff",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "pay-to 0x...10000 (above the low range)",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x0000000000000000000000000000000000010000",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "pay-to the zero address",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x0000000000000000000000000000000000000000",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "pay-to 0x...dEaD",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x000000000000000000000000000000000000dEaD",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "pay-to the vanity burn 0xdead...42069",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0xdead000000000000000042069420694206942069",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "pay-to the USDC contract itself",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "pay-to the Ethereum USDC contract (another chain)",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "pay-to Permit2",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "pay-to the x402 upto proxy",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4020A4f3b7b90cCA423B9fabCc0CE57C6C240002",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "pay-to Circle GatewayWallet",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "pay-to upper-case hex",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0xABCDEF0123ABCDEF0123ABCDEF0123ABCDEF0123",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "pay-to not an address",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x1234",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "value as a JSON number",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": 100000,
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "value as hex",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "0x186a0",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "value empty",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "value not a number",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "ten",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "value 0",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "0",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "from another account",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x9999999999999999999999999999999999999999",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "ReceiveWithAuthorization to the USDC contract",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "ReceiveWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "ReceiveWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "ReceiveWithAuthorization to a contract",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "ReceiveWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "ReceiveWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x6666666666666666666666666666666666666666",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "Circle Gateway payment (GatewayWalletBatched, 7 days)",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "GatewayWalletBatched",
+     "version": "1",
+     "chainId": 8453,
+     "verifyingContract": "0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798904800",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "USDG on Robinhood Chain",
+   "chainId": 4663,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "Global Dollar",
+     "version": "1",
+     "chainId": 4663,
+     "verifyingContract": "0x5fc5360d0400a0fd4f2af552add042d716f1d168"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "a token that is not pinned",
+   "chainId": 8453,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "Some Token",
+     "version": "1",
+     "chainId": 8453,
+     "verifyingContract": "0x7777777777777777777777777777777777777777"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "Base USDC address on chain id 1 (pin on another chain)",
+   "chainId": 1,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 1,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  },
+  {
+   "name": "domain names another chain than the wallet",
+   "chainId": 1,
+   "typed": {
+    "types": {
+     "TransferWithAuthorization": [
+      {
+       "name": "from",
+       "type": "address"
+      },
+      {
+       "name": "to",
+       "type": "address"
+      },
+      {
+       "name": "value",
+       "type": "uint256"
+      },
+      {
+       "name": "validAfter",
+       "type": "uint256"
+      },
+      {
+       "name": "validBefore",
+       "type": "uint256"
+      },
+      {
+       "name": "nonce",
+       "type": "bytes32"
+      }
+     ]
+    },
+    "domain": {
+     "name": "USD Coin",
+     "version": "2",
+     "chainId": 8453,
+     "verifyingContract": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    "primaryType": "TransferWithAuthorization",
+    "message": {
+     "from": "0x1111111111111111111111111111111111111111",
+     "to": "0x4444444444444444444444444444444444444444",
+     "value": "100000",
+     "validAfter": "1798299970",
+     "validBefore": "1798300300",
+     "nonce": "0xabababababababababababababababababababababababababababababababab"
+    }
+   }
+  }
+ ]
+}

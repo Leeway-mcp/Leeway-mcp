@@ -142,7 +142,8 @@ const ZERO_WORD = '0'.repeat(64);
 // address word with dirty upper bits counts as a grant (old tokens read missing bytes as zeros).
 const word = (args, i) => args.slice(i * 64, i * 64 + 64);
 const nonZero = (w) => w.length === 64 && w !== ZERO_WORD;
-// selector -> [label, static words it needs, address word indexes, grant test on the words, ERC-20 [spender, amount] indexes]
+// selector -> [label, static words it needs, address word indexes, grant test on the words, ERC-20 [spender, amount] indexes,
+// more address arguments (a, w) -> words behind an offset (a dynamic tuple), or null when they cannot be read]
 const APPROVAL_CALLS = {
   '0x095ea7b3': ['approve(address,uint256)', 2, [0], (w) => nonZero(w[0]) && nonZero(w[1]), [0, 1]], // ERC-20 amount / ERC-721 tokenId
   '0x39509351': ['increaseAllowance(address,uint256)', 2, [0], (w) => nonZero(w[1])],
@@ -154,7 +155,7 @@ const APPROVAL_CALLS = {
   '0x8fcbaf0c': ['permit(...) · DAI', 8, [0, 1], (w) => nonZero(w[4])],
   '0x87517c45': ['approve(...) · Permit2', 4, [0, 1], (w) => nonZero(w[2])],
   '0x2b67b570': ['permit(single) · Permit2', 8, [0, 1, 5], () => true],
-  '0x2a2d80d1': ['permit(batch) · Permit2', 3, [0], () => true],
+  '0x2a2d80d1': ['permit(batch) · Permit2', 3, [0], () => true, null, (a, w) => permit2BatchSpender(a, w[1])],
   '0x7ac2ff7b': ['permit(spender,tokenId,...) · Uniswap v3 positions', 6, [0], (w) => nonZero(w[0])],
   '0x745a41bc': ['permit(spender,tokenId,deadline,bytes) · ERC-4494', 4, [0], (w) => nonZero(w[0])],
   '0x0f5730f1': ['permit(spender,tokenId,...) · Uniswap v4 positions', 5, [0], (w) => nonZero(w[0])],
@@ -185,6 +186,15 @@ const APPROVAL_CALLS = {
   '0x3177029f': ['approveAndCall(address,uint256) · ERC-1363', 2, [0], (w) => nonZero(w[1])],
   '0xda46098c': ['setAllowance(address,address,uint256)', 3, [0, 1], (w) => nonZero(w[2])],
 };
+// Permit2 permit(owner, PermitBatch, signature): PermitBatch (PermitDetails[] details, address spender, uint256 sigDeadline)
+// is a dynamic tuple, so its head sits behind the offset in word 1; the spender is its second word. [spender word], or
+// null when the offset does not point at a whole head inside the arguments (read where the contract reads it)
+function permit2BatchSpender(a, offWord) {
+  if (!/^0{48}/.test(offWord)) return null;
+  const off = Number(BigInt('0x' + offWord));
+  if (off + 96 > a.length / 2) return null;
+  return [a.slice((off + 32) * 2, (off + 64) * 2)];
+}
 // Calls that change who controls a contract or account: ownership, admin, roles, guardians, code. On any
 // target they move $0, yet they can hand a contract (or a smart account / Safe the agent controls) to
 // someone else, or take rights away for good. Always a grant: a human decides, no micro-allowance or
@@ -312,6 +322,13 @@ const MULTISEND = '0x8d80ff0a'; // multiSend(bytes): packed (operation, to, valu
 // with the account's storage (owners, modules, guard): an authority change, whatever the inner calldata says.
 const MULTISEND_CALL_ONLY = new Set(['0x40a2accbd92bca938b02010e17a5b8929b49130d', '0xa1dabef33b3b82c7814b6d82a79e50f4ac44102b', '0x9641d764fc13c8b624c04430c7356c1c7c8102e2', '0xa83c336b20401af773b6219ba5027174338d1836']);
 const MAX_MULTICALL_DEPTH = 4;
+// Entries a batch decoder reads (a batch, a bytes[] multicall, a multiSend payload): more is undecodable (fail closed).
+// approvalScan lifts it for its own synchronous pass and restores it; nothing else changes it.
+const ENTRY_LIMIT = 64, SCAN_ENTRY_LIMIT = 4096;
+let ENTRY_CAP = ENTRY_LIMIT;
+// approvalScan only: each malformed item carries `raw`, the calldata the decoder could not read
+let SCAN_RAW = false;
+const rawOf = (x) => (SCAN_RAW ? { raw: x } : {});
 // 0x-prefixed whole bytes. A plain character class plus a length check: a repeated group (/^0x([0-9a-f]{2})*$/)
 // overflows the regex stack on megabytes of calldata and throws a RangeError instead of answering false.
 function hexBytes(s, anyCase = false) { return typeof s === 'string' && s.length % 2 === 0 && (anyCase ? /^0x[0-9a-fA-F]*$/ : /^0x[0-9a-f]*$/).test(s); }
@@ -327,7 +344,7 @@ function decodeTupleCalls(args, index, words, toAt, bytesAt) {
   const head = smallAt(args, index * 32);
   if (head < 0 || head % 32 || head + 32 > size) return null;
   const count = smallAt(args, head);
-  if (count < 0 || count > 64 || head + 32 + count * 32 > size) return null;
+  if (count < 0 || count > ENTRY_CAP || head + 32 + count * 32 > size) return null;
   const out = [];
   for (let i = 0; i < count; i++) {
     const off = smallAt(args, head + 32 + i * 32);
@@ -348,7 +365,7 @@ function decodeWordArray(args, index) {
   const head = smallAt(args, index * 32);
   if (head < 0 || head % 32 || head + 32 > size) return null;
   const count = smallAt(args, head);
-  if (count < 0 || count > 64 || head + 32 + count * 32 > size) return null;
+  if (count < 0 || count > ENTRY_CAP || head + 32 + count * 32 > size) return null;
   return Array.from({ length: count }, (_, i) => args.slice((head + 32 + i * 32) * 2, (head + 64 + i * 32) * 2));
 }
 // parallel arrays: address[] at `toIdx`, bytes[] at `dataIdx`, optional uint8[] operations at `opIdx` (same length)
@@ -363,7 +380,7 @@ function decodeMultiSend(hex) {
   const b = lc(hex).replace(/^0x/, '');
   const out = [];
   for (let p = 0; p < b.length;) {
-    if (b.length - p < (1 + 20 + 32 + 32) * 2 || out.length >= 64) return null;
+    if (b.length - p < (1 + 20 + 32 + 32) * 2 || out.length >= ENTRY_CAP) return null;
     const op = parseInt(b.slice(p, p + 2), 16), to = '0x' + b.slice(p + 2, p + 42);
     const lenWord = b.slice(p + 106, p + 170);
     if (!/^0{48}/.test(lenWord)) return null;
@@ -402,7 +419,7 @@ function decodeBytesArray(args, index) {
   const head = smallAt(args, index * 32);
   if (head < 0 || head % 32 || head + 32 > size) return null;
   const count = smallAt(args, head);
-  if (count < 0 || count > 64 || head + 32 + count * 32 > size) return null;
+  if (count < 0 || count > ENTRY_CAP || head + 32 + count * 32 > size) return null;
   const out = [];
   for (let i = 0; i < count; i++) {
     const off = smallAt(args, head + 32 + i * 32);
@@ -508,35 +525,56 @@ export function touchedTokens(chain, calls, candidates, tokens = []) {
 /**
  * The allowance / operator grants and authority changes in this calldata, recursing into the contract's own
  * multicall and into execution containers (smart account, Safe, multisig, EntryPoint, EVC, multiSend).
- * Each item: { label, grant, authority?, malformed?, spender?, amount? } (spender/amount only for a well-formed
- * approve(address,uint256)). Unknown selectors yield nothing.
+ * Each item: { label, grant, authority?, malformed?, spender?, amount?, parties?, target? } (spender/amount only for a
+ * well-formed approve(address,uint256); `target` (1.13), the contract the allowance call runs on, only when the caller
+ * passes the address the calldata is sent to: an inner call's own target, the account itself for a call to SELF or a
+ * delegatecall). Unknown selectors yield nothing.
  */
-export function approvalCalls(data, depth = 0) {
+export function approvalCalls(data, depth = 0, target = null) {
   const d = lc(data || '0x');
   if (!hexBytes(d) || d.length < 10) return [];
   const sel = d.slice(0, 10), a = d.slice(10);
   if (sel in SELF_MULTICALLS) {
     const inner = depth < MAX_MULTICALL_DEPTH ? decodeBytesArray(a, SELF_MULTICALLS[sel]) : null;
     // a multicall that cannot be decoded may hide anything: count it as a grant (fail closed)
-    if (!inner) return [{ label: 'multicall(bytes[])', grant: true, malformed: depth < MAX_MULTICALL_DEPTH ? 'undecodable multicall' : 'multicall nested too deep' }];
-    return inner.flatMap((c) => approvalCalls(c, depth + 1));
+    if (!inner) return [{ label: 'multicall(bytes[])', grant: true, malformed: depth < MAX_MULTICALL_DEPTH ? 'undecodable multicall' : 'multicall nested too deep', ...rawOf(d) }];
+    return inner.flatMap((c) => approvalCalls(c, depth + 1, target));
   }
   const u = containerCalls(sel, a, depth >= MAX_MULTICALL_DEPTH);
   if (u) {
-    if (u.malformed) return [{ label: u.label, grant: true, malformed: u.malformed }];
-    return u.calls.flatMap((c) => innerFindings(c, depth, c.entry ? 'multiSend entry' : u.label));
+    // the unread part of a single-call container leaves out its own `to` word: calling a contract grants it nothing
+    if (u.malformed) return [{ label: u.label, grant: true, malformed: u.malformed, ...rawOf(sel in SINGLE_CALLS ? sel + a.slice(0, SINGLE_CALLS[sel][2] * 64) + ZERO_WORD + a.slice(SINGLE_CALLS[sel][2] * 64 + 64) : d) }];
+    return u.calls.flatMap((c) => innerFindings(c, depth, c.entry ? 'multiSend entry' : u.label, target));
   }
   const auth = AUTHORITY_CALLS[sel];
-  if (auth) return [{ label: auth[0], grant: true, authority: true, ...(a.length < auth[1] * 64 && { malformed: 'truncated arguments' }) }];
+  if (auth) return [{ label: auth[0], grant: true, authority: true, ...(a.length < auth[1] * 64 && { malformed: 'truncated arguments', ...rawOf(d) }) }];
   const spec = APPROVAL_CALLS[sel];
   if (!spec) return [];
-  const [label, words, addrs, grants, erc20] = spec;
-  if (a.length < words * 64) return [{ label, grant: true, malformed: 'truncated arguments' }];
+  const [label, words, addrs, grants, erc20, more] = spec;
+  const at = typeof target === 'string' && target !== SELF ? { target: lc(target) } : {};
+  if (a.length < words * 64) return [{ label, grant: true, malformed: 'truncated arguments', ...at, ...rawOf(d) }];
   const w = Array.from({ length: words }, (_, i) => word(a, i));
-  if (addrs.some((i) => !w[i].startsWith('0'.repeat(24)))) return [{ label, grant: true, malformed: 'address argument with dirty upper bits' }];
-  const out = { label, grant: Boolean(grants(w)) };
+  // `parties` (1.13): the address arguments (spender, operator, owner, token: the low 20 bytes, which is what an ABI coder
+  // v1 contract reads from a word with dirty upper bits), so a host can check whom the right goes to; a dynamic tuple's
+  // address words too (Permit2 permit(batch): the spender)
+  const extra = more ? more(a, w) : [];
+  const aw = [...addrs.map((i) => w[i]), ...(extra ?? [])];
+  const parties = aw.map((x) => '0x' + x.slice(24));
+  if (!extra) return [{ label, grant: true, malformed: 'undecodable tuple argument', parties, ...at, ...rawOf(d) }];
+  if (aw.some((x) => !x.startsWith('0'.repeat(24)))) return [{ label, grant: true, malformed: 'address argument with dirty upper bits', parties, ...at, ...rawOf(d) }];
+  const out = { label, grant: Boolean(grants(w)), parties, ...at };
   if (erc20) { out.spender = '0x' + w[erc20[0]].slice(24); out.amount = BigInt('0x' + w[erc20[1]]); }
   return [out];
+}
+/**
+ * approvalCalls for the anyCall check (payees.js anyCallGrant): batches of up to 4,096 entries are read (approvalCalls
+ * reads 64 and counts a longer batch as undecodable), and every malformed item carries `raw`, the calldata the decoder
+ * could not read (a single-call container's own `to` word left out), so the caller scans only that part.
+ */
+export function approvalScan(data, target = null) {
+  const cap = ENTRY_CAP, raw = SCAN_RAW;
+  ENTRY_CAP = SCAN_ENTRY_LIMIT; SCAN_RAW = true;
+  try { return approvalCalls(data, 0, target); } finally { ENTRY_CAP = cap; SCAN_RAW = raw; }
 }
 /**
  * Address-shaped words anywhere in calldata, for the look-alike check (policy.js): 12 zero bytes followed by 20 bytes, at
@@ -1057,14 +1095,15 @@ export function bridgeRecipients(data, depth = 0) {
 // findings for one call a container runs: a CALL is decoded like a top-level call; a delegatecall is an authority
 // change (its calldata still decoded, so the owner sees what the foreign code was asked to do), except a delegatecall
 // into a pinned MultiSendCallOnly from the account itself, whose entries are checked one by one
-function innerFindings(c, depth, label) {
-  if (c.op !== 1) return approvalCalls(c.data, depth + 1);
+// (`self`: the account that runs the container call, when known: the target of an inner call to SELF and of a delegatecall)
+function innerFindings(c, depth, label, self = null) {
+  if (c.op !== 1) return approvalCalls(c.data, depth + 1, c.to === SELF ? self : c.to);
   if (!c.entry && MULTISEND_CALL_ONLY.has(c.to) && depth + 1 < MAX_MULTICALL_DEPTH) {
     const m = multiSendEntries(c.data);
-    if (m.malformed) return [{ label: `${label} → multiSend(bytes)`, grant: true, malformed: m.malformed }];
-    return m.calls.flatMap((x) => innerFindings({ ...x, entry: true }, depth + 1, 'multiSend entry'));
+    if (m.malformed) return [{ label: `${label} → multiSend(bytes)`, grant: true, malformed: m.malformed, ...rawOf(lc(c.data)) }];
+    return m.calls.flatMap((x) => innerFindings({ ...x, entry: true }, depth + 1, 'multiSend entry', self));
   }
-  return [DELEGATECALL(label, `delegatecall to ${c.to}`), ...approvalCalls(c.data, depth + 1)];
+  return [DELEGATECALL(label, `delegatecall to ${c.to}`), ...approvalCalls(c.data, depth + 1, self)];
 }
 
 /**
@@ -1915,16 +1954,19 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const warn = (severity, message) => warnings.push({ severity, message });
   // USD value of `v` base units of token `t` from every digit (formatUnits with the token's full decimals), unrounded:
   // what the policy and the limits use. `value_usd` and `amount` in asset_changes are rounded for display only.
-  const exactUsd = (t, v) => {
-    const m = meta[t] ?? { decimals: 18 };
-    return px[t] != null ? Number(formatUnits(v, m.decimals, m.decimals)) * px[t] : null;
-  };
+  // Only decimals read from the token count: a token whose decimals() could not be read (`unread`) has no value, so
+  // what it moves is unpriced and a human decides (a price for the token does not make its amount known).
+  const decimalsKnown = (t) => t === NATIVE || (meta[t] != null && !meta[t].unread);
+  const exactUsd = (t, v) => (decimalsKnown(t) && px[t] != null ? Number(formatUnits(v, meta[t].decimals, meta[t].decimals)) * px[t] : null);
   const change = ([o, t, v], direction) => {
-    const m = meta[t] ?? { symbol: '???', decimals: 18 };
-    const amount = formatUnits(v, m.decimals);
+    const m = meta[t] ?? { symbol: '???', decimals: 18, unread: true };
+    const known = decimalsKnown(t);
+    // unread decimals: the amount is the base units moved, never a guess at the token's decimals
+    const amount = known ? formatUnits(v, m.decimals) : v.toString();
     const usd = round(exactUsd(t, v));
+    if (!known) warn('medium', `could not read the decimals of ${direction === 'out' ? 'outgoing' : 'incoming'} token ${short(t)}: its amount is shown in base units and it has no USD value`);
     if (direction === 'out' && usd == null) warn('medium', `could not price outgoing ${m.symbol}; policy value may be understated`);
-    return { direction, symbol: m.symbol, token: t === NATIVE ? 'native' : t, amount, amount_raw: v.toString(), value_usd: usd, ...(o !== from && { account: o }) };
+    return { direction, symbol: m.symbol, token: t === NATIVE ? 'native' : t, amount, amount_raw: v.toString(), value_usd: usd, ...(!known && { decimals_unread: true }), ...(o !== from && { account: o }) };
   };
   const changes = [...outs.map((x) => change(x, 'out')), ...ins.map((x) => change(x, 'in'))];
   // `fee`: network fee fields the client set (the firewall's eth_sendTransaction / eth_signTransaction, where the upstream
@@ -1959,11 +2001,11 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
       warn(isEoa ? 'high' : 'medium', `${a.operator}: ${short(a.spender)}${isEoa ? ' (a wallet, not a contract)' : ''} on ${short(a.token)}`);
       return { type: 'operator', right: a.operator, token: a.token, spender: a.spender, spender_is_contract: !isEoa };
     }
-    const m = meta[a.token] ?? { symbol: '???', decimals: 18 };
+    const m = meta[a.token] ?? { symbol: '???', decimals: 18, unread: true };
     const unlimited = a.raw >= UNLIMITED;
     if (unlimited) warn(isEoa ? 'high' : 'medium', `unlimited ${m.symbol} approval to ${isEoa ? 'a wallet (not a contract)' : 'contract'} ${short(a.spender)}`);
     else if (isEoa && a.raw > 0n) warn('high', `${m.symbol} approval to a wallet (not a contract) ${short(a.spender)}: a classic drainer pattern`);
-    return { type: a.permit2 ? 'permit2' : 'erc20', symbol: m.symbol, token: a.token, spender: a.spender, amount: unlimited ? 'unlimited' : formatUnits(a.raw, m.decimals), spender_is_contract: !isEoa, ...(a.permit2 && { via: a.permit2 }) };
+    return { type: a.permit2 ? 'permit2' : 'erc20', symbol: m.symbol, token: a.token, spender: a.spender, amount: unlimited ? 'unlimited' : m.unread ? a.raw.toString() : formatUnits(a.raw, m.decimals), ...(m.unread && !unlimited && { decimals_unread: true }), spender_is_contract: !isEoa, ...(a.permit2 && { via: a.permit2 }) };
   });
   for (const n of nfts) warn('medium', n.standard ? `${n.amount} of id ${n.token_id} (${n.standard}) from ${short(n.collection)} leaves ${n.owner ? `account ${short(n.owner)}` : 'the wallet'}` : `NFT #${n.token_id} from ${short(n.collection)} leaves the wallet`);
   for (const [a, f] of Object.entries(flagged)) warn('high', `${short(a)} is flagged: ${f.join(', ')}`);
@@ -2099,7 +2141,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // red team AL N-3: when what comes back to the sender has no price (and is worth less than half of what leaves), the
   // call cannot be read as an exchange: whoever took the sender's outflow is a payee. Not the contract whose own token
   // comes back (a vault's or lending pool's share token: the deposit and its receipt).
-  const unpricedIn = new Set(ins.filter(([, t]) => px[t] == null).map(([, t]) => t));
+  const unpricedIn = new Set(ins.filter(([, t]) => px[t] == null || !decimalsKnown(t)).map(([, t]) => t));
   const noWorthBack = recipientRule && unpricedIn.size > 0 && outs.length > 0 && inUsd * 2 <= outUsd;
   const outflowPayees = noWorthBack ? [...recipients].filter((a) => payable_(a) && !unpricedIn.has(a)) : [];
   const listed = new Set([...traced, ...bridgeTo, ...plainTo, ...outflowPayees]);

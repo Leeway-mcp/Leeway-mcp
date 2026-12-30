@@ -75,7 +75,7 @@ const spends = () => lines().filter((e) => e.valueUsd != null && e.tool === 'x40
   check('a lone surrogate refused', /lone surrogate/.test(X.x402Request({ method: 'POST', body: 'a\ud800b', contentType: 'text/plain' }).error ?? ''));
   const atCap = X.x402Request({ method: 'POST', body: 'x'.repeat(X.POST_BODY_MAX_BYTES), contentType: 'text/plain' });
   const overCap = X.x402Request({ method: 'POST', body: 'x'.repeat(X.POST_BODY_MAX_BYTES + 1), contentType: 'text/plain' });
-  check(`body cap: ${X.POST_BODY_MAX_BYTES} bytes pass, one more is refused`, atCap.post && atCap.size === X.POST_BODY_MAX_BYTES && /at most 65536/.test(overCap.error ?? ''), overCap.error);
+  check(`body cap: ${X.POST_BODY_MAX_BYTES} bytes pass, one more is refused`, atCap.post && atCap.size === X.POST_BODY_MAX_BYTES && new RegExp(`at most ${X.POST_BODY_MAX_BYTES}\\b`).test(overCap.error ?? ''), overCap.error);
   const multi = X.x402Request({ method: 'POST', body: 'é'.repeat(X.POST_BODY_MAX_BYTES / 2 + 1), contentType: 'text/plain' });
   check('the cap counts UTF-8 bytes, not characters', /at most/.test(multi.error ?? ''));
   check('the card shows at most 4096 characters, the size counts all bytes', atCap.shown.length === X.BODY_SHOWN_MAX && atCap.size === X.POST_BODY_MAX_BYTES);
@@ -148,9 +148,10 @@ async function toolsWith(flag) {
   const on = await toolsWith('preview');
   const props = (t, n) => Object.keys(t.tools.find((x) => x.name === n)?.inputSchema?.properties ?? {}).sort().join(',');
   check(`flag off and on: the same tools (${off.tools.length})`, off.tools.length === on.tools.length && off.tools.map((t) => t.name).join() === on.tools.map((t) => t.name).join(), String(off.tools.length));
-  check('flag off: x402_pay and x402_quote take no method, body or content_type', props(off, 'x402_pay') === 'approval_id,idempotency_key,max_usd,url' && props(off, 'x402_quote') === 'url', `${props(off, 'x402_pay')} | ${props(off, 'x402_quote')}`);
+  // 1.13: x402_pay takes max_response_chars whatever the preview (the response cap, GET included)
+  check('flag off: x402_pay and x402_quote take no method, body or content_type', props(off, 'x402_pay') === 'approval_id,idempotency_key,max_response_chars,max_usd,url' && props(off, 'x402_quote') === 'url', `${props(off, 'x402_pay')} | ${props(off, 'x402_quote')}`);
   check('flag off: no tool description mentions POST bodies', !off.tools.some((t) => /x402 POST/.test(t.description ?? '')));
-  check('flag on: x402_pay and x402_quote take method, body, content_type', props(on, 'x402_pay') === 'approval_id,body,content_type,idempotency_key,max_usd,method,url' && props(on, 'x402_quote') === 'body,content_type,method,url', `${props(on, 'x402_pay')} | ${props(on, 'x402_quote')}`);
+  check('flag on: x402_pay and x402_quote take method, body, content_type', props(on, 'x402_pay') === 'approval_id,body,content_type,idempotency_key,max_response_chars,max_usd,method,url' && props(on, 'x402_quote') === 'body,content_type,method,url', `${props(on, 'x402_pay')} | ${props(on, 'x402_quote')}`);
   check('flag on: every other tool schema is unchanged', off.tools.filter((t) => !/^x402_(pay|quote)$/.test(t.name)).every((t) => JSON.stringify(t) === JSON.stringify(on.tools.find((x) => x.name === t.name))));
   // the idempotency key binds the body (S39): the same key with another body is refused as "outcome unknown", never run
   const call = async (args) => JSON.parse((await on.client.callTool({ name: 'x402_pay', arguments: args })).content[0].text);
@@ -259,7 +260,7 @@ let approvedId;
 {
   const n0 = seen.length;
   const big = await pay('/gen', { method: 'POST', body: { prompt: 'p'.repeat(X.POST_BODY_MAX_BYTES) } });
-  check('a body over the cap: blocked, nothing requested', big.status === 'blocked' && /at most 65536/.test(big.reason ?? '') && seen.length === n0, why(big));
+  check('a body over the cap: blocked, nothing requested', big.status === 'blocked' && new RegExp(`at most ${X.POST_BODY_MAX_BYTES}\\b`).test(big.reason ?? '') && seen.length === n0, why(big));
   const mpp = await pay('/gen', { method: 'POST', body: { prompt: 'p' }, protocol: 'mpp' });
   check('POST with protocol mpp: blocked, nothing requested (POST is x402 only)', mpp.status === 'blocked' && /x402 only/.test(mpp.reason ?? '') && seen.length === n0, why(mpp));
   stopSpending({ by: 'test', reason: 'x402 post test' });

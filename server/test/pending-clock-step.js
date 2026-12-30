@@ -8,6 +8,11 @@
 //   S2 the same across 00:00 UTC: holds stamped on the next UTC day count in today's totals after the step back
 //   S4 a large step (10 days) with the holds left open by a process that stopped: they count one time to live after the
 //      step is seen, not for the whole step (1.12 review F3); a reservation marked sent keeps counting
+//   S5 (1.13, approvals-hardening review I6) the clock catches up to within 30 s of the stamps of holds already lapsed
+//      that way: they do not count again
+//   S6 (1.13) no step of the wall clock after a hold was seen stamped ahead ends it before one real time to live: a step
+//      forward to the stamps (the catch-up made by a correction) or part of the way keeps it counting, measured on the
+//      monotonic clock; a step back after it was seen does not make it count longer
 // Offline; every file under a temp folder.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,8 +31,13 @@ for (const k of ['LEEWAY_SESSION_MAX_HOURS', 'LEEWAY_SESSION_DAILY_CAP_USD', 'LE
 for (const k of Object.keys(process.env)) if (k.startsWith('LEEWAY_RADAR') || k === 'LEEWAY_UNATTENDED' || k === 'LEEWAY_BREAKER') delete process.env[k];
 
 // fake clock: real time plus a skew that the test moves (Date.now and new Date() both follow it, as the ledger stamps with either)
+// A step of the clock moves `skew` only; time passing (pass) moves the monotonic clock (performance.now) with it, as a
+// real wait does: a hold seen stamped ahead lapses on the monotonic clock (1.13)
 const RealDate = Date, realNow = () => RealDate.now();
-let skew = 0;
+let skew = 0, mono = 0;
+const realPerf = performance.now.bind(performance);
+performance.now = () => realPerf() + mono;
+const pass = (ms) => { skew += ms; mono += ms; };
 globalThis.Date = class extends RealDate {
   constructor(...a) { if (a.length) super(...a); else super(realNow() + skew); }
   static now() { return realNow() + skew; }
@@ -111,7 +121,7 @@ console.log('— S4: a large step back (10 days), the holds left open by a proce
   skew = base; // the clock steps back 10 days
   const b0 = agentBudget();
   check('S4.2 at the step: all three count ($9 of $10), a $4 payment does not fit', b0.spentTodayUsd === 9 && x402(4).decision !== 'allow', JSON.stringify({ spent: b0.spentTodayUsd }));
-  skew = base + 20 * MIN;
+  pass(20 * MIN);
   const b1 = agentBudget();
   check('S4.3 20 minutes later: the claim lapsed (its 10 minutes since the step was seen), the reservation and the sent one count ($5)', b1.spentTodayUsd === 5, JSON.stringify({ spent: b1.spentTodayUsd }));
   const fits = x402(4);
@@ -120,16 +130,88 @@ console.log('— S4: a large step back (10 days), the holds left open by a proce
   const file = JSON.parse(fs.readFileSync(path.join(dir, 'ledger.claims.json'), 'utf8'));
   check('S4.5 the next write of the claims file drops the lapsed claim stamped 10 days ahead', !file.claims.some((x) => x.id === claim.claim), JSON.stringify(file.claims.map((x) => ({ id: x.id, at: x.at - Date.now() }))));
   releaseClaim(r.claim);
-  skew = base + 2 * H;
+  pass(2 * H - 20 * MIN);
   const b2 = agentBudget();
   check('S4.6 two hours after the step: the reservation lapsed too (its hour since the step was seen); the one marked sent still counts ($2)', b2.spentTodayUsd === 2, JSON.stringify({ spent: b2.spentTodayUsd }));
   const past = _stateAtForTest(base - 2 * H);
   check('S4.7 stateAt(two hours before the step): nothing in flight then', past.spentUsd === 0, JSON.stringify({ spent: past.spentUsd }));
-  skew = base + 10 * DAY + 2 * H;
+  skew = base + 10 * DAY + 2 * H; // the clock steps forward past the stamped ends
   check('S4.8 past the stamped ends: nothing counts but the sent reservation, until it is recorded or released', agentBudget().spentTodayUsd <= 2, String(agentBudget().spentTodayUsd));
   skew = base;
   try { releaseReservation(sent.reservation); } catch { /* a sent one may refuse a release */ }
   releaseReservation(res.reservation);
+  skew = 0;
+}
+
+/* ---------- S5 ---------- */
+console.log('— S5 (I6): the clock catches up to the stamps of holds already lapsed one time to live after they were seen');
+{
+  const H = 60 * MIN;
+  const t0 = realNow();
+  const base = (DAY - (t0 % DAY) < 4 * H ? DAY - (t0 % DAY) + 12 * H : 0) + 30 * DAY; // clear of S1-S4, not near 00:00 UTC
+  skew = base + 10 * DAY;
+  const claim = reserveSpend(x402(4), 4, Date.now()); // 10 minutes
+  const res = openReservation({ usd: 3, counterparty: 'catchup.example', protocol: 'mpp-charge', ttlMs: H });
+  check('S5.1 made at the clock 10 days ahead: a $4 claim and a $3 reservation (left open)', Boolean(claim.claim) && Boolean(res.reservation));
+  skew = base; // the clock steps back 10 days
+  check('S5.2 at the step back both count ($7)', agentBudget().spentTodayUsd === 7, String(agentBudget().spentTodayUsd));
+  pass(15 * MIN);
+  check('S5.3 15 minutes later: the claim lapsed, the reservation counts ($3)', agentBudget().spentTodayUsd === 3, String(agentBudget().spentTodayUsd));
+  pass(2 * H - 15 * MIN);
+  check('S5.4 two hours after the step: both lapsed ($0)', agentBudget().spentTodayUsd === 0, String(agentBudget().spentTodayUsd));
+  skew = base + 10 * DAY - 20_000; // the clock steps forward to 20 s before the stamps (within NEAR_CLOCK_MS)
+  const b = agentBudget();
+  check('S5.5 the clock 20 s before the stamps (within 30 s): neither counts again ($0; it was $7 before 1.13)', b.spentTodayUsd === 0 && x402(4).decision === 'allow', JSON.stringify({ spent: b.spentTodayUsd }));
+  pass(20_000 + 5 * MIN);
+  check('S5.6 5 minutes past the stamps, before their stamped ends: still $0', agentBudget().spentTodayUsd === 0, String(agentBudget().spentTodayUsd));
+  skew = base; // and back again: a hold this process lapsed stays lapsed
+  check('S5.7 a step back again: still $0 (lapsed holds do not come back)', agentBudget().spentTodayUsd === 0, String(agentBudget().spentTodayUsd));
+  skew = base + 10 * DAY + 2 * H;
+  try { releaseReservation(res.reservation); } catch { /* lapsed */ }
+}
+
+/* ---------- S6 ---------- */
+console.log('— S6: steps of the wall clock after a hold was seen stamped ahead never end it before one real time to live');
+{
+  const H = 60 * MIN;
+  const t0 = realNow();
+  const base = (DAY - (t0 % DAY) < 4 * H ? DAY - (t0 % DAY) + 12 * H : 0) + 60 * DAY;
+  // S6a: holds made on a correct clock; the clock steps back 10 days (they are seen ahead), then a correction steps it
+  // forward again to 1 minute after they were made (the catch-up comes as a step, not as time passing)
+  skew = base;
+  const claim = reserveSpend(x402(4), 4, Date.now()); // 10 minutes
+  const res = openReservation({ usd: 3, counterparty: 'step-fwd.example', protocol: 'mpp-charge', ttlMs: H });
+  skew = base - 10 * DAY;
+  check('S6.1 the clock steps back 10 days: both count, seen stamped ahead ($7)', agentBudget().spentTodayUsd === 7, String(agentBudget().spentTodayUsd));
+  pass(MIN);
+  skew = base + MIN; // the correction: the wall clock is right again, 1 minute after the holds were made
+  const b1 = agentBudget();
+  check('S6.2 corrected forward to 1 minute after they were made: both still count ($7; a wall-clock `seen` would have ended both)', b1.spentTodayUsd === 7 && x402(4).decision !== 'allow', JSON.stringify({ spent: b1.spentTodayUsd }));
+  pass(10 * MIN);
+  check('S6.3 11 minutes after they were made: the claim lapsed (10 minutes), the reservation counts ($3)', agentBudget().spentTodayUsd === 3, String(agentBudget().spentTodayUsd));
+  pass(H);
+  check('S6.4 past the reservation\'s hour: $0', agentBudget().spentTodayUsd === 0, String(agentBudget().spentTodayUsd));
+  try { releaseReservation(res.reservation); } catch { /* lapsed */ }
+  void claim;
+  // S6b: holds made 10 days ahead, seen after the step back, then the clock steps forward part of the way (5 days: still
+  // ahead of the stamps), then back again
+  const base2 = base + 10 * DAY;
+  skew = base2 + 10 * DAY;
+  const c2 = reserveSpend(x402(4), 4, Date.now());
+  const r2 = openReservation({ usd: 3, counterparty: 'step-part.example', protocol: 'mpp-charge', ttlMs: H });
+  skew = base2;
+  check('S6.5 a hold pair made 10 days ahead, seen after the step back ($7)', agentBudget().spentTodayUsd === 7, String(agentBudget().spentTodayUsd));
+  pass(MIN);
+  skew = base2 + 5 * DAY; // a step forward of 5 days, 1 minute after they were seen
+  check('S6.6 a step forward of 5 days 1 minute after they were seen: both still count ($7; before 1.13 both ended here)', agentBudget().spentTodayUsd === 7, String(agentBudget().spentTodayUsd));
+  skew = base2 - 3 * DAY; // a step back of 8 days
+  pass(10 * MIN);
+  check('S6.7 a step back, then 10 more minutes: the claim lapsed (11 minutes since it was seen), the reservation counts ($3)', agentBudget().spentTodayUsd === 3, String(agentBudget().spentTodayUsd));
+  pass(H);
+  check('S6.8 an hour later: $0, the step back did not make them count longer', agentBudget().spentTodayUsd === 0, String(agentBudget().spentTodayUsd));
+  void c2;
+  skew = base2 + 10 * DAY + 2 * H;
+  try { releaseReservation(r2.reservation); } catch { /* lapsed */ }
   skew = 0;
 }
 

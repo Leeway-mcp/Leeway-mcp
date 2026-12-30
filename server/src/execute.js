@@ -22,7 +22,7 @@ import { tradingConfig, tradeFacts, checkTrade, applyTrade } from './trading.js'
 import { CHAINS, X402_USDC, pinSymbol, pinSchemes, pinVersions, rpc as chainRpc } from './data.js';
 import { readAllowance } from './allowances.js';
 import { x402IndexFacts, factsLine, unknownFacts, indexSetting } from './x402index.js';
-import { neverAPayee, PERMIT2_ADDRESS, X402_UPTO_PROXY } from './payees.js';
+import { neverAPayee, anyCallGrant, anyCallSimGrant, anyCallGrantReason, PERMIT2_ADDRESS, X402_UPTO_PROXY } from './payees.js';
 import { X402_NETWORKS, x402AssetsText } from './x402-networks.js';
 import { isGatewayOption, gatewayOptionProblem, gatewayValiditySeconds, gatewayRequiredValidity, gatewayDomain, gatewayWalletOf, GATEWAY_WALLET_ABI, TRANSFER_WITH_AUTHORIZATION_TYPES } from './circle.js';
 import { contractCallCheck, accountTargets as hostAccountTargets, knownTokenList, touchedOnlyTokenList, knownToken } from './contracts.js';
@@ -34,8 +34,8 @@ import { coverByPortableMandate } from './mandates.js';
 import { randomBytes } from 'node:crypto';
 import { configErrors, unattendedSetting, UNATTENDED_REASON, passportHeaderSetting } from './config.js';
 import { isAddress, getAddress, parseSignature, encodeFunctionData, decodeFunctionData, keccak256, toBytes, domainSeparator } from 'viem';
-import { merchantFetch, merchantUrlVerdict, redirectOwnerText } from './outbound.js';
-import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails, requestKept, postHostRefusal, postHostOwnerText, sdkHostRefusal, sdkHostOwnerText, requestVerb, CLIENT_BODY_TEXT } from './x402-post.js';
+import { merchantFetch, merchantUrlVerdict, redirectOwnerText, MERCHANT_MAX_BYTES } from './outbound.js';
+import { x402Request, requestInit, requestParams, requestMeta, requestLabel, requestDetails, requestKept, postHostRefusal, postHostOwnerText, sdkHostRefusal, sdkHostOwnerText, requestVerb, CLIENT_BODY_TEXT, responseBody, responseChars } from './x402-post.js';
 import { mppOn, MPP_DISABLED, MAX_CHALLENGES, readPaymentChallenges, checkChallenge, nonceFor, credentialFor, credentialHeader, readReceipt, problemTypeOf, merchantUrlProblem, cleanText, challengeRef } from './mpp.js';
 
 const lc = (s) => String(s).toLowerCase();
@@ -286,6 +286,20 @@ export function verdictReason(sim, meta, usd) {
   const high = (sim?.warnings || []).filter((w) => w.severity === 'high').map((w) => w.message);
   if (sim?.verdict === 'DO_NOT_SIGN' && high.length) return `DO_NOT_SIGN: ${high.join('; ')}`;
   return String(sim?.verdict ?? 'blocked');
+}
+
+/**
+ * (1.13) An allowance or operator right to a public executor that calls any contract for any caller (payees.js
+ * anyCallGrant / anyCallSimGrant: from the calldata, and from what the simulation saw granted), as the blocked result,
+ * or null. Refused outright, never parked: anyone could use such an allowance. A policy deny for spend radar.
+ */
+function anyCallBlocked(chain, calls, sim, meta) {
+  const hit = (calls ? anyCallGrant(chain, calls) : null) ?? (sim ? anyCallSimGrant(chain, sim) : null);
+  if (!hit) return null;
+  const reason = anyCallGrantReason(hit);
+  const policy = { decision: 'deny', reasons: [reason], counterparty: lc(calls?.at(-1)?.to ?? hit.to ?? '') };
+  denied(policy, meta, sim?.value_out_usd ?? 0);
+  return { status: 'blocked', reason: `refused: ${reason}`, policy, ...(sim && { simulation: sim }) };
 }
 
 /**
@@ -586,6 +600,10 @@ export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, pa
   // action. Anything else keeps the stop's deny, with why it is not an exit
   sim = reduceExitSim(sim, sim.policy, { chain, calls, sim, from, params }).sim;
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { ok: false, out: { status: 'blocked', reason: verdictReason(sim, denyMeta, sim.value_out_usd), simulation: sim } };
+  // (1.13) an allowance or operator right to an anyCall public executor, in the calldata or in what the simulation saw
+  // granted: refused, never parked
+  const anyCall = anyCallBlocked(chain, calls, sim, denyMeta);
+  if (anyCall) return { ok: false, out: anyCall };
   // recipient screening of the calls (target, calldata) before the owner is asked: refused here, never parked
   const listed = screenBeforeGate(calls, sim, denyMeta, { erc20: (a) => knownToken(chain, a) });
   if (listed) return { ok: false, out: listed };
@@ -616,6 +634,10 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
     return { status: 'blocked', reason: `"to" is not a valid address (${String(to)}): use the EIP-55 checksummed form or all lower case. Nothing was signed and no approval was used` };
   }
   to = getAddress(String(to));
+  // (1.13) an allowance or operator right to an anyCall public executor (approve, increaseAllowance, Permit2 approve,
+  // setApprovalForAll(…, true), directly or inside an account's execute / Safe multiSend): refused before anything else,
+  // no approval is used. A revocation passes; a router or a position manager as the spender is judged as before
+  { const b = anyCallBlocked(chain, [{ to, data: lc(data || '0x') }], null, { tool: 'tx', chain, ...(lc(data || '0x').length >= 10 && { method: lc(data).slice(0, 10), to: lc(to) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) }); if (b) return { ...b, signer: signer.name, note: 'nothing was signed, and no approval was used' }; }
   // safe-propose: the request becomes a Safe proposal the owners sign; nothing is executed here
   if (signer.capabilities.proposes) return proposeTx(ctx, signer, { chain, to, data, valueWei, approvalId });
   const from = await signer.getAddress(chain);
@@ -651,6 +673,8 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   const askAnyway = f?.route === 'approval' && sim.verdict === 'WILL_REVERT' && !approvalId;
   const denyMeta = { tool: 'tx', chain, ...(params.data.length >= 10 && { method: params.data.slice(0, 10), to: params.to }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict) && !askAnyway) return bail({ status: 'blocked', reason: verdictReason(sim, denyMeta, sim.value_out_usd), simulation: sim, ...view });
+  // (1.13) what the simulation saw granted (a wrapper the calldata decoder does not know): an anyCall spender is refused
+  { const b = anyCallBlocked(chain, null, sim, denyMeta); if (b) return bail({ ...b, ...view }); }
   // recipient screening of the call itself (target, calldata) before the owner is asked: refused here, never parked
   const listed = screenBeforeGate([{ to, data: params.data }], sim, denyMeta, { erc20: (a) => knownToken(chain, a) });
   if (listed) return bail({ ...listed, ...view });
@@ -739,6 +763,8 @@ async function proposeTx(ctx, signer, { chain, to, data, valueWei, approvalId })
   const sim = await simulateTx(measuring(ctx), { chain, from: safe, to, data: d, valueWei });
   if (sim.status === 'unavailable') return { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was proposed.', simulation: sim, signer: signer.name };
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { status: 'blocked', reason: verdictReason(sim, { tool: 'tx', chain, ...(d.length >= 10 && { method: d.slice(0, 10), to: lc(to) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) }, sim.value_out_usd), simulation: sim, signer: signer.name, note: 'nothing was proposed' };
+  // (1.13) an allowance or operator right to an anyCall public executor that the simulation saw: never proposed
+  { const b = anyCallBlocked(chain, null, sim, { tool: 'tx', chain, ...(d.length >= 10 && { method: d.slice(0, 10), to: lc(to) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) }); if (b) return { ...b, signer: signer.name, note: 'nothing was proposed' }; }
   // account management is never proposed by the agent: the owners change owners, modules, guards and allowances directly
   if ((sim.granted_allowances || []).some((x) => x.authority)) return { status: 'blocked', reason: 'refused: the call changes ownership, modules, guards, roles or code of a contract or account. The agent never proposes account management; the Safe owners do this directly', simulation: sim, signer: signer.name };
   const strict = await contractCallCheck(chain, to, d, { from: safe, rpc: ctx.rpc });
@@ -1097,7 +1123,8 @@ function optionProblem(o, version) {
   // a pay_to that is never a merchant (on every pinned asset and rail): an address no one can spend from (every low
   // address 0x0 to 0xffff, the precompiles and chain system addresses included; 0x…dEaD; the exact vanity burns:
   // x402index.js isBurnPayTo), the token contract itself, and (1.12, payees.js neverAPayee) Leeway's own pinned contracts
-  // (Permit2, the x402 upto proxy, Circle's GatewayWallet) and every pinned stablecoin contract on every chain. Refused outright, with or without an x402 index, so no micro-allowance, grant, session or mandate can cover it
+  // (Permit2, the x402 upto proxy, Circle's GatewayWallet), every pinned stablecoin contract and every public executor contract
+  // (Multicall3 and the like: anyone can make it move tokens it holds) on every chain. Refused outright, with or without an x402 index, so no micro-allowance, grant, session or mandate can cover it
   // (the payer itself: payX402)
   const never = neverAPayee(x402Chain(o.network), o.payTo);
   if (never?.kind === 'burn') return `the merchant's pay_to is ${never.what}: never paid, nothing was signed (${never.hint})`;
@@ -1445,7 +1472,10 @@ export async function quoteX402(ctx, { url, fetchImpl, method, body, contentType
  * which challenge of a dual-protocol 402 to pay; auto takes x402 first, then MPP, and never retries with the other
  * protocol in the same call (THREAT_MODEL S33).
  */
-export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto', fetchImpl, method, body, contentType, clientRequest }) {
+export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto', fetchImpl, method, body, contentType, clientRequest, maxResponseChars }) {
+  // max_response_chars (1.13): how much of the merchant's answer is returned (default 4000, at most 32000); a cut answer
+  // says truncated: true and its full length (x402-post.js responseBody). Not part of what is paid or approved
+  const cap = responseChars(maxResponseChars);
   // x402 POST (preview, x402-post.js): the exact bytes to send twice (unpaid, then paid), their digest bound below into
   // the approval's parameters and recorded in the ledger. Refused before anything is requested. `clientRequest`
   // (x402_authorize only, x402client.js; never from a tool's arguments): a POST the caller's own client sends, whose
@@ -1473,7 +1503,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   }
   const moved = redirectProblem(url, first);
   if (moved) { guardRefused(ctx, 'x402', url, redirectGuard(url, first)); discard(first); return { status: 'blocked', reason: moved }; }
-  if (first.status !== 402) return { status: 'free', http_status: first.status, ...(rq.post && { method: 'POST' }), body: (await first.text()).slice(0, 4000) };
+  if (first.status !== 402) return { status: 'free', http_status: first.status, ...(rq.post && { method: 'POST' }), ...(await responseBody(first, cap, MERCHANT_MAX_BYTES)) };
   const req = await readPaymentRequired(first);
   const mpp = protocol === 'x402' || rq.post ? [] : mppOptions(first, url);
   if (!req?.accepts?.length && !mpp.length) return { status: 'blocked', reason: protocol === 'x402' && readPaymentChallenges(first).length ? 'the 402 offers MPP challenges only and protocol "x402" was asked' : '402 response had no payment requirements' };
@@ -1500,7 +1530,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   if (!option) {
     // no payable x402 option: the first payable MPP challenge, else every reason (one protocol per call, x402 first)
     const m = mpp.find(mppPayable);
-    if (m) return payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challenge: m.c, f: m.f });
+    if (m) return payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challenge: m.c, f: m.f, maxResponseChars: cap });
     const reasons = [...new Set([...(req?.accepts?.length && protocol !== 'mpp' ? [noOptionReason(req, version)] : []), ...mpp.map((o) => `mpp ${o.c.params.method ?? '?'}/${o.c.params.intent ?? '?'}: ${mppProblem(o)}`)])];
     // a 402 that offers a scheme Leeway does not pay is recorded as x402_unsupported (its own ledger kind, shown in the
     // ledger export as a refusal), at $0 because the option was never priced; nothing was reserved or signed. Not
@@ -1631,7 +1661,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const what = upto ? `up to $${usd} ${sym} (upto, charged at the maximum)` : gw ? `$${usd} USDC from the Circle Gateway balance` : `$${usd} ${sym}`;
   const g = await gate({
     kind: 'x402', params: gateParams, summary: `Pay ${what} to ${merchant} for ${requestVerb(rq)}${summaryUrl(url)}${sdk ? ', the header for your app\'s HTTP client (Leeway does not see that request)' : ''}${requestLabel(rq)}${funded ? ', from your wallet via the on-chain permission' : ''}`, valueUsd: usd, policy: pol, verdict: 'OK', approvalId,
-    details: { ...requestDetails(rq), out: [{ amount: String(usd), symbol: sym, value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} ${sym} → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: [...(sdk ? [`Payment from code: Leeway does not see the request your app sends with this header; its method (declared ${rq.post ? 'POST' : 'GET'}), body and headers are your app's`] : []), ...(rq.client ? [`POST: ${CLIENT_BODY_TEXT}`] : rq.post ? [`POST: the body (Arguments) was written by the agent and is sent with the payment; sha256 ${rq.digest}`] : []), ...(upto ? ['upto: the merchant decides the final amount, up to this maximum'] : gw ? [`Circle Gateway: the authorization for exactly this amount stays valid ${gwDays} days (Gateway requires at least ${gwMinDays}) and is settled in a batch; it counts against the limits from now`] : [])], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
+    details: { ...requestDetails(rq), out: [{ amount: String(usd), symbol: sym, value_usd: usd }], in: [], approvals: permitNonce != null ? [`${usd} ${sym} → Permit2 (EIP-2612 permit for this payment's maximum only)`] : [], warnings: [...(sdk ? [`Payment from code: Leeway does not see the request your app sends with this header; its method (declared ${rq.post ? 'POST' : 'GET'}), body and headers are your app's`] : []), ...(rq.client ? [`POST: ${CLIENT_BODY_TEXT}`] : rq.post ? [`POST: the body below was written by the agent and is sent with the payment; sha256 ${rq.digest}`] : []), ...(upto ? ['upto: the merchant decides the final amount, up to this maximum'] : gw ? [`Circle Gateway: the authorization for exactly this amount stays valid ${gwDays} days (Gateway requires at least ${gwMinDays}) and is settled in a batch; it counts against the limits from now`] : [])], risk: `x402 ${option.scheme} on ${chain}, pay-to ${option.payTo} ${reputationUnavailable ? 'reputation unavailable' : 'not flagged'}${ix ? `; ${factsLine(ix.display)}` : ''}`, ...(f && { onchain: ol.note(f) }) },
     grantable: false, sessionHost: held?.length ? null : x402Host, meta: x402Meta, agent: ctx.agent, fullArguments: requestKept(rq), ...(bindOn && bound.paidMcpPins && typeof bound.paidMcpPins === 'object' && { terms: params, paidMcpAt }),
     // upto: the authorized maximum is held as a reservation in the ledger until the settlement is known
     ...(upto && { reserve: { protocol: 'x402-upto', ttlMs: Math.max(reservationTtlMs(), RESERVATION_MIN_MS) } }),
@@ -1780,7 +1810,7 @@ export async function payX402(ctx, { url, maxUsd, approvalId, protocol = 'auto',
   const common = { protocol: 'x402', ...(rq.post && { method: 'POST', ...(rq.digest && { body_sha256: rq.digest }) }), scheme: option.scheme, ...(gw && { rail: 'circle-gateway', authorization_valid_until: new Date(Number(validUntil) * 1000).toISOString(), recorded: 'before_sending' }), ...(gatewaySkipped && { gateway_skipped: gatewaySkipped }), amount_usd: usd, charged_usd: usd, network: chain, pay_to: option.payTo, approved_by: g.approvedBy ?? 'policy', ...(g.session && { session: g.session }), ...(g.mandate && { mandate: g.mandate }), ...view, ...(pull && { pull }) };
   // the body only after the record: a reset or stalled body loses the content, never the spend (1.5.4)
   const readBody = async (paid) => {
-    try { return { body: (await paid.text()).slice(0, 4000) }; } catch (e) { return { body: '', body_error: `the paid response body could not be read (${broadcastReason(e).slice(0, 120)}); the payment is recorded against the limits` }; }
+    try { return await responseBody(paid, cap, MERCHANT_MAX_BYTES); } catch (e) { return { body: '', body_error: `the paid response body could not be read (${broadcastReason(e).slice(0, 120)}); the payment is recorded against the limits` }; }
   };
   try {
     let paid;
@@ -1870,7 +1900,7 @@ const safeText = (s, n) => String(s ?? '').replace(/[^\x20-\x7e]/g, '?').slice(0
  * signature with the challenge-derived nonce, a static call of the authorization before it leaves the process, the
  * ledger entry tagged `tool: mpp`. The receipt is information; settlement is read from the chain (authorizationState).
  */
-export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challenge, f }) {
+export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challenge, f, maxResponseChars }) {
   // the merchant URL is checked before anything else, whatever fetch is used: public https only (S49)
   const refused = urlRefusal(ctx, url, 'mpp');
   if (refused) return { status: 'blocked', reason: refused, protocol: 'mpp' };
@@ -2011,14 +2041,14 @@ export async function payMPP(ctx, { url, maxUsd, approvalId, fetchImpl, challeng
     try { settlement = (await client.readContract({ address: asset, abi: EIP3009_ABI, functionName: 'authorizationState', args: [account.address, nonce] })) ? 'confirmed_onchain' : 'unconfirmed'; } catch { settlement = 'unknown'; }
     spent(paid.ok ? `${receipt?.reference ? `ref ${safeText(receipt.reference, 80)}` : 'no receipt'} settlement ${settlement}` : `unconfirmed: HTTP ${paid.status}, authorization valid until ${validUntil}`, !paid.ok);
     // the body only after the record
-    let body = '', bodyError = null;
-    try { body = (await paid.text()).slice(0, 4000); } catch (e) { bodyError = `the paid response body could not be read (${broadcastReason(e).slice(0, 120)}); the payment is recorded against the limits`; }
+    let body = '', bodyError = null, cut = {};
+    try { ({ body, ...cut } = await responseBody(paid, responseChars(maxResponseChars), MERCHANT_MAX_BYTES)); } catch (e) { bodyError = `the paid response body could not be read (${broadcastReason(e).slice(0, 120)}); the payment is recorded against the limits`; }
     if (paid.ok) {
-      return { status: 'paid', http_status: paid.status, ...common, settlement, ...(settlement !== 'confirmed_onchain' && { settlement_note: 'the merchant delivered the content; the authorization was not yet seen as executed on chain (the merchant submits it; it may land later). The spend is recorded either way' }), receipt, content_type: paid.headers.get('content-type'), body, ...(bodyError && { body_error: bodyError }) };
+      return { status: 'paid', http_status: paid.status, ...common, settlement, ...(settlement !== 'confirmed_onchain' && { settlement_note: 'the merchant delivered the content; the authorization was not yet seen as executed on chain (the merchant submits it; it may land later). The spend is recorded either way' }), receipt, content_type: paid.headers.get('content-type'), body, ...cut, ...(bodyError && { body_error: bodyError }) };
     }
     // a new 402 (fresh challenge, RFC 9457 problem) or any other error after payment: recorded, never retried here
     const problem = problemTypeOf(body);
-    return { status: 'payment_failed', http_status: paid.status, reason: paid.status === 402 ? `the merchant answered 402 again after the payment${problem ? ` (${problem})` : ''}: the authorization is recorded against the limits and is not retried with another protocol or challenge in this call` : `HTTP ${paid.status} after the payment: recorded as an unconfirmed spend`, ...common, settlement, ...(problem && { problem }), content_type: paid.headers.get('content-type'), body, ...(bodyError && { body_error: bodyError }) };
+    return { status: 'payment_failed', http_status: paid.status, reason: paid.status === 402 ? `the merchant answered 402 again after the payment${problem ? ` (${problem})` : ''}: the authorization is recorded against the limits and is not retried with another protocol or challenge in this call` : `HTTP ${paid.status} after the payment: recorded as an unconfirmed spend`, ...common, settlement, ...(problem && { problem }), content_type: paid.headers.get('content-type'), body, ...cut, ...(bodyError && { body_error: bodyError }) };
   } finally {
     if (!recorded) spent(`authorization sent, the merchant answer could not be read (valid until ${validUntil})`);
   }

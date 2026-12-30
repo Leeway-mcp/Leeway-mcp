@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Leeway Guard: see what you sign, before your wallet opens | Leeway</title>
+  <meta name="description" content="Leeway Guard is a free, open-source browser extension that checks the transaction and signature requests a site sends your wallet, before the wallet opens: simulation on live chain state, permits in plain words, look-alike and sanctioned addresses. Local, no account." />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#07070b" />
+  <!-- static page: scripts, styles, fonts and images only from this site (connect-src 'self' is for the opt-in pageview
+       and the feedback form only) -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <link rel="canonical" href="https://leeway.icu/guard/" />
+  <meta property="og:title" content="Leeway Guard: see what you sign" />
+  <meta property="og:description" content="A free browser extension that checks the requests a site sends your wallet, before the wallet opens. Simulation, permits in plain words, look-alike and sanctioned addresses. Local, open source, no account." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Leeway" />
+  <meta property="og:url" content="https://leeway.icu/guard/" />
+  <meta property="og:image" content="https://leeway.icu/assets/og-guard.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Leeway Guard: see what you sign. A Guard card for an unlimited USDC approval to a plain wallet, Do not sign." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:site" content="@Leewayicu" />
+  <meta name="twitter:image" content="https://leeway.icu/assets/og-guard.png" />
+  <meta name="twitter:image:alt" content="Leeway Guard: see what you sign. A Guard card for an unlimited USDC approval to a plain wallet, Do not sign." />
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/sign-or-dont.css" />
+  <link rel="stylesheet" href="/guard/guard.css" />
+  <link rel="stylesheet" href="/ops.css" />
+</head>
+<body class="legal-body sod-body gp-body">
+  <div class="noise" aria-hidden="true"></div>
+  <a class="gp-skip" href="#main">Skip to the content</a>
+
+  <header class="nav is-scrolled">
+    <div class="container nav__inner">
+      <a href="/" class="logo" aria-label="Leeway home">
+        <svg class="logo__mark" viewBox="0 0 40 40" aria-hidden="true">
+          <defs><linearGradient id="lg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#7a4e12"/></linearGradient></defs>
+          <g fill="url(#lg1)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
+        <span>LEEWAY</span>
+      </a>
+      <div class="nav__cta">
+        <a href="/guard/try/" class="legal-back">Try it live</a>
+        <a href="/sign-or-dont.html" class="legal-back">Sign or Don't?</a>
+        <a href="/docs.html#guard" class="legal-back">How it works</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="gp container" id="main">
+    <section class="gp-hero" aria-labelledby="title">
+      <div>
+        <p class="label">[ Leeway Guard · browser extension ]</p>
+        <h1 id="title">See what you <span class="sod-gold">sign.</span></h1>
+        <p class="gp-lede">Leeway Guard reads the transaction and signature requests a site sends your browser wallet, before the wallet opens. It simulates transactions on live chain state, puts permits in plain words and flags look-alike and sanctioned addresses. Then you decide.</p>
+        <div class="gp-cta">
+          <a href="https://chromewebstore.google.com/detail/leeway-guard/mncjmdkjmljpanbjlagocncjbcagilon" target="_blank" rel="noopener" class="btn btn--gold">Add to Chrome <i aria-hidden="true">↗</i></a>
+          <a href="https://addons.mozilla.org/en-US/firefox/addon/leeway-guard/" target="_blank" rel="noopener" class="btn btn--ghost">Add to Firefox <i aria-hidden="true">↗</i></a>
+          <a href="/guard/try/" class="btn btn--ghost">Try it live <i aria-hidden="true">→</i></a>
+        </div>
+        <p class="gp-fine">Free · open source (MIT) · no account · no telemetry. Microsoft Edge installs it from the Chrome Web Store; an Edge Add-ons listing is not live yet. <a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/extension" target="_blank" rel="noopener">Source on GitHub</a></p>
+      </div>
+      <figure class="gp-shot">
+        <img src="/assets/guard/card-approve.png" width="448" height="415" alt="Leeway Guard's card for an unlimited USDC approval to a plain wallet: Do not sign, with the reason and the Reject and Sign anyway buttons." />
+        <figcaption>A real Guard card, from the live demo: an unlimited USDC approval to a plain wallet.</figcaption>
+      </figure>
+    </section>
+
+    <section class="gp-sec" aria-labelledby="whatTitle">
+      <h2 id="whatTitle">What Guard checks</h2>
+      <p class="gp-sub">A card in plain words, with one of five verdicts. It works with wallets that inject an EIP-1193 provider into the page or announce one with EIP-6963.</p>
+      <div class="gp-grid">
+        <div class="gp-feat">
+          <h3>Transactions, simulated</h3>
+          <p>Transactions and <code>wallet_sendCalls</code> batches are simulated on live chain state: what would leave and enter your wallet, the approvals they grant, whether they revert, and the gas.</p>
+        </div>
+        <div class="gp-feat">
+          <h3>Signatures in plain words</h3>
+          <p>EIP-2612 and DAI permits and all six Permit2 types read as one sentence per token: who may spend how much, until when. A sign-in for another site is flagged; <code>eth_sign</code> is always Do not sign.</p>
+        </div>
+        <div class="gp-feat">
+          <h3>Look-alike addresses</h3>
+          <p>When you continue a transfer or an approval, Guard remembers the address, on your device. A new address with the same first 4 and last 4 characters as one of them is Do not sign: that is how address poisoning works.</p>
+        </div>
+        <div class="gp-feat">
+          <h3>Sanctions list, on your device</h3>
+          <p>Recipients and spenders are screened against the OFAC SDN list of digital currency addresses bundled with the extension, with the same list and code as the Leeway MCP server. A hit is Do not sign, with the list's date.</p>
+        </div>
+        <div class="gp-feat">
+          <h3>Inside wrappers and routers</h3>
+          <p>Multicall3, Safe and Uniswap Universal Router calls are opened step by step, and each inner call gets the same checks. The worst one sets the verdict; what Guard cannot decode is never Looks safe.</p>
+        </div>
+        <div class="gp-feat">
+          <h3>EIP-7702 delegations</h3>
+          <p>A site asking you to hand your account to a delegate contract gets Do not sign. A delegate on Guard's short list of known implementations gets Review carefully, never Looks safe. Checked on every chain.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="gp-sec" aria-labelledby="howTitle">
+      <h2 id="howTitle">How a check works</h2>
+      <ol class="gp-steps">
+        <li><b>A site asks your wallet</b>Guard's page script sees the request before your wallet opens it: from <code>window.ethereum</code> and from wallets that announce themselves with EIP-6963.</li>
+        <li><b>Guard reads it in your browser</b>It decodes the request and simulates transactions with a public RPC node. The sanctions and look-alike checks run on your device, so they still apply when the simulation cannot run.</li>
+        <li><b>You choose</b>Reject returns the standard error 4001 to the site. Continue hands the request to your wallet unchanged, and your wallet shows its own confirmation as usual.</li>
+      </ol>
+      <ul class="gp-verdicts" aria-label="Guard's verdicts">
+        <li class="gp-chip v-good">Looks safe</li>
+        <li class="gp-chip v-warn">Review carefully</li>
+        <li class="gp-chip v-bad">Do not sign</li>
+        <li class="gp-chip v-bad">Will fail</li>
+        <li class="gp-chip">Could not check</li>
+      </ul>
+    </section>
+
+    <section class="gp-sec" aria-labelledby="shotsTitle">
+      <h2 id="shotsTitle">Cards from the live demo</h2>
+      <p class="gp-sub">Each card below is Guard's own overlay, captured on <a href="/guard/try/">the demo page</a> with its fake wallet, recorded network answers (prices are fixed figures) and a fixed date. Run the same requests in your browser.</p>
+      <div class="gp-shots">
+        <figure class="gp-shot"><img src="/assets/guard/card-permit2.png" width="448" height="431" loading="lazy" alt="Guard's card for a Permit2 signature that gives a plain wallet unlimited USDC: Do not sign." /><figcaption>A Permit2 permit to a plain wallet</figcaption></figure>
+        <figure class="gp-shot"><img src="/assets/guard/card-lookalike.png" width="448" height="557" loading="lazy" alt="Guard's card for a transfer to a look-alike of an address used before: Do not sign." /><figcaption>A look-alike of an address you used</figcaption></figure>
+        <figure class="gp-shot"><img src="/assets/guard/card-sanctioned.png" width="448" height="575" loading="lazy" alt="Guard's card for a transfer to an address on the OFAC SDN list: Do not sign, with the list's date." /><figcaption>An address on the OFAC SDN list</figcaption></figure>
+        <figure class="gp-shot"><img src="/assets/guard/card-transfer.png" width="448" height="496" loading="lazy" alt="Guard's card for an ETH transfer from the empty demo account: Will fail, with the amount that would leave." /><figcaption>A transfer the account cannot pay for</figcaption></figure>
+      </div>
+    </section>
+
+    <section class="gp-sec" aria-labelledby="trustTitle">
+      <h2 id="trustTitle">Your data, and the limits</h2>
+      <div class="gp-two">
+        <div class="gp-box gp-box--gold">
+          <h3>What leaves your browser</h3>
+          <ul class="gp-list">
+            <li><b>No account, no analytics, no telemetry.</b> No Leeway server receives your requests.</li>
+            <li>To check a request, Guard asks public, keyless services: PublicNode (simulation), GoPlus Security (token and address risk), DefiLlama and CoinGecko (USD prices).</li>
+            <li>The sanctions and look-alike checks run on your device. The remembered addresses, counters and last five checks stay in the extension's local storage. <em>Clear</em> next to Remembered addresses in the popup deletes that list; removing the extension deletes everything.</li>
+            <li>When a page links a <em>Guarded by Leeway</em> agent profile, Guard fetches that public profile file from leeway.icu, with no cookies and no referrer.</li>
+            <li>The simulation core, the sanctions screening and the look-alike and EIP-7702 checks are copies of the Leeway MCP server's own modules, kept in sync and checked in CI.</li>
+          </ul>
+        </div>
+        <div class="gp-box">
+          <h3>What Guard does not do</h3>
+          <ul class="gp-list">
+            <li><b>It does not decide for you.</b> It shows what a request would do; Continue hands the request to your wallet unchanged, whatever the verdict.</li>
+            <li>It holds no keys and never signs or sends anything itself.</li>
+            <li>Looks safe is not a guarantee: the simulation reads the chain as it is at the moment of the check.</li>
+            <li>It checks what a web page asks your browser wallet. It does not see what you sign in a wallet app directly, or on another device.</li>
+            <li>It does not run inside iframes: a wallet request sent from a page embedded in another page is not checked.</li>
+            <li>It does not hide from sites: a page can tell that its wallet connection is wrapped by an extension. Guard's checks do not rely on being hidden.</li>
+            <li>EVM chains only. On a chain it does not support, the request goes to your wallet unchecked, with a notice (EIP-7702 delegations are checked on every chain).</li>
+            <li>The look-alike check knows only the addresses you used through Guard in this browser.</li>
+            <li>Sanctions screening is a convenience, not legal compliance advice.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="gp-band" aria-labelledby="ctaTitle">
+      <div>
+        <h2 id="ctaTitle">See it work in ten seconds</h2>
+        <p>The demo page has its own fake wallet: no funds, no keys, nothing sent to a chain. Six test requests, from a normal transfer to an x402 payment signature.</p>
+      </div>
+      <div class="gp-cta">
+        <a href="/guard/try/" class="btn btn--gold">Try it live <i aria-hidden="true">→</i></a>
+        <a href="/sign-or-dont.html" class="btn btn--ghost">Play Sign or Don't?</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="legal-foot container"><span>Leeway ©2026 · Not financial advice. Guard's verdict is a second opinion, not a guarantee.</span><a href="/">Home</a><a href="/guard/try/">Try it live</a><a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/extension" target="_blank" rel="noopener">Source</a><a href="/privacy.html">Privacy policy</a><a href="/feedback.html" data-feedback>Feedback</a><a href="/privacy.html#cookies" data-consent-open>Cookie settings</a></footer>
+  <script type="module" src="/js/consent.js"></script>
+  <script type="module" src="/js/analytics.js"></script>
+  <script type="module" src="/js/feedback.js"></script>
+</body>
+</html>

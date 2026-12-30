@@ -86,7 +86,8 @@ const contains = (a, b) => { for (let n = b; n; n = n.parentNode) if (n === a) r
 // state: { enabled, paused } or a function returning it (a promise that never settles: the background never answers)
 // timerScale(ms) -> ms: speeds up long timers (both worlds)
 // badge(slug) -> the background's answer to { type: 'badge', slug } (default: {})
-export function makeTab({ order = 'content-first', lateMs = 150, ports = true, verdict, badge, state = { enabled: true }, timerScale = (ms) => ms } = {}) {
+// host: the page's location.host and location.hostname (default 'dapp.example'; 'leeway.icu' for the demo ping)
+export function makeTab({ order = 'content-first', lateMs = 150, ports = true, verdict, badge, state = { enabled: true }, timerScale = (ms) => ms, host = 'dapp.example' } = {}) {
   observers = [];
   const document = makeDocument();
   const bus = {};
@@ -107,7 +108,7 @@ export function makeTab({ order = 'content-first', lateMs = 150, ports = true, v
   const base = (world) => ({
     crypto: globalThis.crypto, MessageChannel, MessageEvent, CustomEvent, Symbol, Object, Array, Uint8Array, Map, Set, Promise, Error, JSON, Reflect, String, Number, RegExp, structuredClone, queueMicrotask,
     setInterval: () => 0, clearInterval: () => {}, clearTimeout: (t) => clearTimeout(t),
-    addEventListener: on(world), removeEventListener: off, dispatchEvent: fire, document, Node, MutationObserver, location: { host: 'dapp.example', hostname: 'dapp.example' },
+    addEventListener: on(world), removeEventListener: off, dispatchEvent: fire, document, Node, MutationObserver, location: { host, hostname: host.replace(/:\d+$/, '') },
   });
   // the page world (inject.js and page scripts)
   const main = { ...base('page'), setTimeout: later(true), clearTimeout: (t) => clearTimeout(t) };
@@ -118,15 +119,18 @@ export function makeTab({ order = 'content-first', lateMs = 150, ports = true, v
   vm.createContext(main);
   // the extension world (content.js) with a stub background
   const sent = [];
+  let ids = 0;
   const runtime = {
     async sendMessage(msg) {
       sent.push(msg);
       if (msg.type === 'state') return typeof state === 'function' ? state() : state;
-      if (msg.type === 'analyze') return verdict ? verdict(msg.payload) : { verdict: 'SAFE_TO_SIGN', kind: msg.payload.kind, method: msg.payload.method };
+      // like background.js: every checked request gets an id that its decision message carries back
+      if (msg.type === 'analyze') return { request_id: (++ids).toString(16).padStart(32, '0'), ...(await (verdict ? verdict(msg.payload) : { verdict: 'SAFE_TO_SIGN', kind: msg.payload.kind, method: msg.payload.method })) };
       if (msg.type === 'badge' && badge) return badge(msg.slug);
       return {};
     },
     onMessage: { addListener() {} },
+    getManifest: () => ({ version: '0.0.0-test' }),
   };
   const ext = { ...base('ext'), setTimeout: later(true), chrome: { runtime } };
   ext.window = ext;

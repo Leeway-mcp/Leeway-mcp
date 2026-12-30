@@ -5,7 +5,8 @@
 //     listener background.js registers; analyze() sends it the same { type: 'analyze', payload } the overlay sends.
 //   - fetch: answers from the case's recorded tape (which addresses have code, what GoPlus flags, the simulation's logs,
 //     token reads), shaped exactly like the test mocks. Anything else gets the tests' empty answer; nothing is sent.
-// The page's Content-Security-Policy (connect-src 'none') blocks real requests anyway.
+// The pages' Content-Security-Policy (connect-src 'none' on Sign or Don't?, 'self' on the Guard demo) blocks real
+// requests to other hosts anyway.
 // Works in the browser and in Node 18+ (the drift test loads this same file).
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -23,8 +24,12 @@ const FLAG = { phishing_activities: '1', stealing_attack: '1', contract_address:
  *   flagged:  addresses GoPlus address_security reports (phishing activities, stealing attack)
  *   logs:     [{ token, from, to, amount }] Transfer logs of the simulation, in order (router.test.mjs simLogs)
  *   approvalLogs: true: every approve(spender, amount) call logs its Approval (eip7702.test.mjs)
+ *   unfunded: senders with no balance: a simulation in which one sends value is refused with -38014 "insufficient
+ *             funds", unless the request overrides that sender's balance (the Guard live demo's empty demo account)
  *   calls:    { '<token>': { '<calldata>': '<uint256 as decimal string>' } } eth_call answers (permit2.test.mjs supply,
  *             balance); a key ending in '*' matches calldata that starts with it
+ *   prices:   { '<DefiLlama coin key>': usd } fixed recorded USD prices ('coingecko:ethereum', 'base:0x…'), answered
+ *             in DefiLlama's shape; without it a price lookup gets the empty answer (the card says it could not price)
  */
 export function replayFetch(getTape) {
   return async (url, init = {}) => {
@@ -35,9 +40,20 @@ export function replayFetch(getTape) {
       const flagged = new Set((tape.flagged || []).map(lc));
       return json({ code: 1, result: m && flagged.has(lc(m[1])) ? { ...FLAG } : {} });
     }
+    if (s.includes('coins.llama.fi/prices/current/')) {
+      const keys = decodeURIComponent(s.split('/prices/current/')[1].split('?')[0]).split(',');
+      const prices = Object.fromEntries(Object.entries(tape.prices || {}).map(([k, v]) => [lc(k), v]));
+      return json({ coins: Object.fromEntries(keys.filter((k) => lc(k) in prices).map((k) => [k, { price: prices[lc(k)], confidence: 0.99 }])) });
+    }
     if (!s.includes('publicnode.com')) return json({});
     const { method, params } = JSON.parse(init.body);
     if (method === 'eth_simulateV1') {
+      // an unfunded sender that sends value: the node refuses the whole simulation, as a live one does (-38014), unless
+      // the request overrides that sender's balance (Guard's tracing-only re-run)
+      const unfunded = new Set((tape.unfunded || []).map(lc));
+      const funded = (a) => params[0].blockStateCalls.some((b) => b.stateOverrides?.[a]?.balance != null || b.stateOverrides?.[lc(a)]?.balance != null);
+      const broke = params[0].blockStateCalls.some((b) => b.calls.some((c) => unfunded.has(lc(c.from)) && BigInt(c.value || 0) > 0n && !funded(c.from)));
+      if (broke) return json({ jsonrpc: '2.0', id: 1, error: { code: -38014, message: 'insufficient funds for gas * price + value' } });
       const logs = (tape.logs || []).map((l, k) => ({ address: l.token, topics: [T_TRANSFER, '0x' + pad(l.from), '0x' + pad(l.to)], data: '0x' + word(l.amount), logIndex: '0x' + k.toString(16) }));
       return ok(params[0].blockStateCalls.map((b, i) => ({
         number: '0x' + (16 + i).toString(16),
@@ -113,7 +129,10 @@ export async function bootGuard(load = () => import('./guard/background.js')) {
     if (recipients.length) store.recipients = recipients.map((address, i) => ({ address: lc(address), lastUsed: Date.now() - (i + 1) * 86_400_000, count: 3 }));
     tape = t || {};
     // globalThis.fetch = replayFetch(...) for this analysis only (another copy of background.js may have been booted since)
-    return withReplay(() => tape, () => new Promise((res) => stub.onMessage({ type: 'analyze', payload }, {}, res)));
+    // the verdict only: Guard also hands back a fresh random request id for the card's decision, which a replay never sends
+    const r = await withReplay(() => tape, () => new Promise((res) => stub.onMessage({ type: 'analyze', payload }, {}, res)));
+    if (r && typeof r === 'object') delete r.request_id;
+    return r;
   };
   return { analyze: (built) => (queue = queue.then(() => run(built), () => run(built))) };
 }
