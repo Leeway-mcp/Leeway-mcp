@@ -43,7 +43,7 @@ const OLDER = process.env.LEEWAY_TEST_OLDER_110 || null;
 const PASS = 'correct horse battery staple';
 const out = (o) => console.log('@@' + JSON.stringify(o));
 const canonical = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(',')}}` : JSON.stringify(v ?? null));
-const OLDER_RE = /an older Leeway version \(1\.10 or earlier\) started on this state folder/;
+const OLDER_RE = /an older Leeway version \(1\.9\.1 or earlier\) started on this state folder/;
 const CTRL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 
 /* ---------------- children (each runs in the scratch environment it is given) ---------------- */
@@ -159,8 +159,8 @@ const reasonOf = (records) => `${records.length} older-version record(s) acknowl
 const ackBody = (records, key, at, sig, tip = null, reason = reasonOf(records)) => ({ at, day: at.slice(0, 10), kind: 'owner_state_older_acknowledged', by: 'cli', records, key, ...(tip && { ledgerTip: tip }), reason, ...(sig !== undefined && { proof: { via: 'owner', sig } }) });
 const signWith = (priv, p) => crypto.sign(null, Buffer.from(canonical(p)), priv).toString('base64');
 const apRows = (o) => String(o).split('\n').filter((l) => /^\s*[✓!✗]\s+allowlist parties/.test(l));
-const warnRow = (o) => apRows(o).find((l) => /^\s*!\s+allowlist parties\s+an older Leeway version \(1\.10 or earlier\) started on this state folder/.test(l)) ?? null;
-const okRow = (o) => apRows(o).find((l) => /^\s*✓\s+allowlist parties\s+an older Leeway version \(1\.10 or earlier\) started on this state folder at .* acknowledged by the owner on \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC \(ledger entry \d+, owner key [0-9A-F:]+\)\. A later decision of an older version warns again: every entry Leeway 1\.12 and later writes carries the ledger marker/.test(l)) ?? null;
+const warnRow = (o) => apRows(o).find((l) => /^\s*!\s+allowlist parties\s+an older Leeway version \(1\.9\.1 or earlier\) started on this state folder/.test(l)) ?? null;
+const okRow = (o) => apRows(o).find((l) => /^\s*✓\s+allowlist parties\s+an older Leeway version \(1\.9\.1 or earlier\) started on this state folder at .* acknowledged by the owner on \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC \(ledger entry \d+, owner key [0-9A-F:]+\)\. A later decision of an older version warns again: every entry Leeway 1\.14\.0 and later writes carries the ledger marker/.test(l)) ?? null;
 const doctor = (env) => cli(env, 'doctor').stdout;
 // the fix line under a `!` row (doctor prints it on the next line)
 const fixOf = (o) => { const ls = String(o).split('\n'); const i = ls.findIndex((l) => /^\s*!\s+allowlist parties\s+an older Leeway/.test(l)); return i >= 0 ? ls.slice(i + 1, i + 3).join(' ') : ''; };
@@ -188,7 +188,7 @@ if (OLDER) console.log(`- older starts: the older version's own (${OLDER})`); el
   const nt = cli(H.env, 'owner-state', 'acknowledge-older');
   check('no terminal: `owner-state acknowledge-older` is refused, nothing written', nt.status === 1 && /owner-state acknowledge-older is read from a terminal only \(stdin is not a TTY\)/.test(nt.stderr) && readLines(H.L).length === before, nt.stderr.trim().slice(-300));
   const no = ttyCli(H.env, `acknowledge setup\n${PASS}\n`, 'owner-state', 'acknowledge-older');
-  check('terminal: a wrong typed confirmation acknowledges nothing', no.status === 1 && /not acknowledged: nothing was changed/.test(no.stderr) && /OLDER VERSION: an older Leeway \(1\.10 or earlier\) recorded the owner state/.test(no.stderr) && new RegExp(`owner state head ${headA.slice(0, 12)}`).test(no.stderr) && acks(H).length === 0, no.stderr.trim().slice(-500));
+  check('terminal: a wrong typed confirmation acknowledges nothing', no.status === 1 && /not acknowledged: nothing was changed/.test(no.stderr) && /OLDER VERSION: an older Leeway \(1\.9\.1 or earlier\) recorded the owner state/.test(no.stderr) && new RegExp(`owner state head ${headA.slice(0, 12)}`).test(no.stderr) && acks(H).length === 0, no.stderr.trim().slice(-500));
   const yes = ttyCli(H.env, ACK_INPUT, 'owner-state', 'acknowledge-older');
   const a1 = acks(H).at(-1);
   check('terminal: the owner acknowledges it (typed confirmation, owner passphrase), and the output names what was signed', yes.status === 0 && /Acknowledged: ledger entry \d+ \(owner_state_older_acknowledged, signed with owner key [0-9A-F:]+\) names 1 older-version record/.test(yes.stdout) && yes.stdout.includes(headA.slice(0, 12)), `${yes.stdout.trim()} | ${yes.stderr.trim().slice(-400)}`);
@@ -239,7 +239,7 @@ if (OLDER) console.log(`- older starts: the older version's own (${OLDER})`); el
   const fn = child('fn', H.env, { CALL: 'ack', SIGNER_FILE: k.file });
   const c = ttyCli(H.env, ACK_INPUT, 'owner-state', 'acknowledge-older');
   const d = doctor(H.env);
-  check('R1: with the older record still the owner state head, the function and the command refuse (before the passphrase), nothing written', HEAD_OLDER.test(String(fn.error)) && c.status === 1 && HEAD_OLDER.test(c.stderr) && /Start Leeway 1\.11 once with LEEWAY_ALLOWLIST_PARTIES=on first/.test(c.stderr) && /If it still refuses after such a start, something running as your OS user \(the agent\?\) is appending records/.test(c.stderr) && !/Owner passphrase/.test(c.stderr) && acks(H).length === 0 && /after one start of this version with LEEWAY_ALLOWLIST_PARTIES=on/.test(fixOf(d)), `${JSON.stringify(fn)} | ${c.stderr.trim().slice(-300)} | ${fixOf(d)}`);
+  check('R1: with the older record still the owner state head, the function and the command refuse (before the passphrase), nothing written', HEAD_OLDER.test(String(fn.error)) && c.status === 1 && HEAD_OLDER.test(c.stderr) && /Start this version once with LEEWAY_ALLOWLIST_PARTIES=on first/.test(c.stderr) && /If it still refuses after such a start, something running as your OS user \(the agent\?\) is appending records/.test(c.stderr) && !/Owner passphrase/.test(c.stderr) && acks(H).length === 0 && /after one start of this version with LEEWAY_ALLOWLIST_PARTIES=on/.test(fixOf(d)), `${JSON.stringify(fn)} | ${c.stderr.trim().slice(-300)} | ${fixOf(d)}`);
   child('start', H.env);
   const ok = ttyCli(H.env, ACK_INPUT, 'owner-state', 'acknowledge-older');
   check('R1: after one start of this version it is accepted', ok.status === 0 && acks(H).length === 1, ok.stderr.trim().slice(-300));

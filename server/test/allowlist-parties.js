@@ -312,7 +312,7 @@ if (MODE === 'start') {
     process.exit(0);
   }
   const r = P.evaluate({ valueUsd: 20, merchant: 'api.example.com', parties: [B], recipients: [], x402: true, x402Host: 'api.example.com', policyDoc: null });
-  out({ held: O.allHeld(ev).flatMap((h) => h.items), setting: P.policy.allowlistParties ?? null, decision: r.decision, why: r.reasons, warnings: ev.warnings.length, olderWarned: ev.warnings.some((w) => /an older Leeway version \(1\.10 or earlier\) started on this state folder/.test(w)) });
+  out({ held: O.allHeld(ev).flatMap((h) => h.items), setting: P.policy.allowlistParties ?? null, decision: r.decision, why: r.reasons, warnings: ev.warnings.length, olderWarned: ev.warnings.some((w) => /an older Leeway version \(1\.9\.1 or earlier\) started on this state folder/.test(w)) });
   process.exit(0);
 }
 
@@ -572,7 +572,7 @@ const has = (r, re) => (r?.why ?? []).some((x) => re.test(x));
 if (process.env.LEEWAY_TEST_OLDER_110) {
   const home = scratch({ LEEWAY_ALLOWLIST: LIST, LEEWAY_ALLOWLIST_PARTIES: 'on' });
   delete home.LEEWAY_UNKEYED_OWNER;
-  const OLDER_RE = /an older Leeway version \(1\.10 or earlier\) started on this state folder/;
+  const OLDER_RE = /an older Leeway version \(1\.9\.1 or earlier\) started on this state folder/;
   const s1 = child('start', home);
   const older = spawnSync(process.execPath, [SELF, 'start-older'], { env: { ...home, OLDER_SRC: path.join(process.env.LEEWAY_TEST_OLDER_110, 'src') }, encoding: 'utf8', timeout: 120000 });
   const s2 = child('start', home);

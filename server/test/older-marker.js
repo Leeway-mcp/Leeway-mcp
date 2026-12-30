@@ -390,7 +390,7 @@ if (OLDER_111) {
   check('upgrade from 1.11: same settings, so the start records nothing in the owner state; it appends `ledger_marked` (the era) and does not warn', !o1.error && Number.isSafeInteger(od.spend) && after.length === n0 + 1 && after.at(-1).kind === 'ledger_marked' && after.at(-1).lw === 1 && !s1.unmarkedWarned, { o1, od, s1, last: after.at(-1) });
   const od2 = child('decide', H.env, { OLDER_SRC: osrc });
   const s2 = child('start', H.env);
-  check('1.11 after 1.12: its decisions carry no marker either and warn (documented: 1.11 enforces the switch but writes no marker)', s2.unmarkedWarned && s2.runs[0]?.from === od2.spend && /If the older version was 1\.11, it enforced the switch: review and acknowledge these entries/.test(s2.warning), s2);
+  check('1.11 after 1.12: its decisions carry no marker either and warn (documented: 1.11 enforces the switch but writes no marker; the warning names only published versions)', s2.unmarkedWarned && s2.runs[0]?.from === od2.spend && /Leeway 1\.9\.1 and earlier do not enforce the switch/.test(s2.warning) && !/1\.1[0-3]/.test(s2.warning), s2);
   const ov = cliAt(osrc, H.env, 'ledger', 'verify');
   check('1.11 reads and verifies the marked ledger (`ledger verify`)', ov.status === 0, (ov.stdout + ov.stderr).slice(-300));
 } else console.log('- real 1.11 tree: skipped (set LEEWAY_TEST_OLDER_111)');

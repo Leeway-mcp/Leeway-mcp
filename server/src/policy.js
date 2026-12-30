@@ -1787,7 +1787,7 @@ export function ensureLedgerMarker(now = Date.now()) {
     if (c.mk.first != null) return { seq: c.mk.first, written: false, since: c.mk.since };
     if (!c.lines || !c.chainOk || c.pend || c.vN !== c.lines || rewindOf(c, readMark()).rewound) return { seq: null, written: false, since: c.mk.since };
     const at = new Date(now).toISOString();
-    const e = appendEntry({ at, day: dayOf(at), kind: 'ledger_marked', note: 'from here on, every entry leeway-mcp 1.12 or later writes carries lw: 1; a decision entry without it was written by an older version, or by hand' });
+    const e = appendEntry({ at, day: dayOf(at), kind: 'ledger_marked', note: 'from here on, every entry leeway-mcp 1.14.0 or later writes carries lw: 1; a decision entry without it was written by an older version, or by hand' });
     return { seq: e.seq, written: true, since: c.mk.since };
   });
 }

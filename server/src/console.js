@@ -448,7 +448,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     else if (th.host) ok('team host', `${th.host} (LEEWAY_TEAM_HOST) · approver requests signed for another host are refused`);
     else if (!onLoopback) warn('team host', `LEEWAY_TEAM_HOST is unset and the HTTP listener is ${listener}: approver requests are not checked against this server's own name`, 'set LEEWAY_TEAM_HOST to the host or host:port approvers use (the one in `team join --server`)');
     // version 1 approver headers (bind no host, body or nonce): deprecated in 1.9.1, refused on every route from 1.10
-    ok('approver signatures', 'version 2 only: a request signed with a version 1 header is refused on every team route (1.10); the server logs the approver id it names');
+    ok('approver signatures', 'version 2 only: a request signed with a version 1 header is refused on every team route (from 1.14.0); the server logs the approver id it names');
   }
 
   // policy

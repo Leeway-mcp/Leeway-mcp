@@ -202,7 +202,7 @@ try {
     } finally { process.stderr.write = write; }
     const all = [r1, r2, r3, r4, r5, r6];
     check('1.10: a version 1 header is refused (401) on the approval, roster and intent routes, GET and POST', all.every((r) => r.status === 401), all.map((r) => r.status).join(' '));
-    check('1.10: the refusal says version 1 is refused from 1.10 and asks for a version 2 signature', all.every((r) => /version 1 approver signatures are refused from leeway-mcp 1\.10/.test(r.json?.error) && /version 2/.test(r.json?.error)), r1.json?.error);
+    check('1.10: the refusal says version 1 is refused from 1.10 and asks for a version 2 signature', all.every((r) => /version 1 approver signatures are refused from leeway-mcp 1\.14\.0/.test(r.json?.error) && /version 2/.test(r.json?.error)), r1.json?.error);
     check('1.10: refused with LEEWAY_TEAM_HOST set too (F5), while a version 2 header for that host is accepted', r6.status === 401 && r7.status === 200, `${r6.status} ${r7.status}`);
     check('1.10: a refused version 1 roster change proposes nothing', readItems().filter((x) => x.status === 'pending').length === pendingBefore && !readItems().some((x) => x.kind === 'roster' && JSON.stringify(x).includes('zed')));
     check('1.10: the server logs the refusal once an hour per approver id, naming it as not verified', said.length === 1 && /refused a team request with a version 1 header that names approver alice \(not verified\)/.test(said[0]), JSON.stringify(said));
