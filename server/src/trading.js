@@ -19,6 +19,9 @@
 //   LEEWAY_TRADE_DAILY_LOSS_USD  the losses of the signed trades of a UTC day (since the owner's last resume of a stop
 //                                Leeway wrote) may not go above this: a trade that would is refused and Leeway pulls the
 //                                stop switch (a stop by `breaker`, signal trade_loss); only the owner resumes
+//   LEEWAY_TRADE_LOSS_STOP       full (default) or reduce-only (1.15): the stop the daily loss limit pulls. reduce-only
+//                                writes a reduce-only stop (docs/STOP.md): new positions are refused, the exits on the
+//                                owner's list (LEEWAY_REDUCE_EXITS) still sign; resume lifts it as any stop
 // With a loss limit set, a trade whose legs cannot all be priced waits for the owner (its loss is unknown).
 //
 // What a "trade" is here: a call with calldata other than a plain ERC-20 transfer (a payment). Token caps and loss
@@ -37,7 +40,9 @@ import { parseRouters, parseTokenCaps, routerListed, tokenCap, formatRouters, fo
 
 export { parseRouters, parseTokenCaps, routerListed, tokenCap, formatRouters, formatTokenCaps, intersectRouters, lowerTokenCaps, tokenCapsWithin, routersWithin, tradingStateOf, tradingStateInvalid, tradingLooser, tradingStricter, tradingCfgOf } from './trading-core.js';
 
-export const TRADE_KEYS = ['LEEWAY_TRADE_ROUTERS', 'LEEWAY_TRADE_TOKEN_CAPS', 'LEEWAY_TRADE_MAX_LOSS_PCT', 'LEEWAY_TRADE_DAILY_LOSS_USD'];
+export const TRADE_KEYS = ['LEEWAY_TRADE_ROUTERS', 'LEEWAY_TRADE_TOKEN_CAPS', 'LEEWAY_TRADE_MAX_LOSS_PCT', 'LEEWAY_TRADE_DAILY_LOSS_USD', 'LEEWAY_TRADE_LOSS_STOP'];
+/** LEEWAY_TRADE_LOSS_STOP's values (1.15): the mode of the stop the daily loss limit pulls. */
+export const LOSS_STOP_VALUES = { full: 'full', 'reduce-only': 'reduce' };
 export const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 const lc = (s) => String(s ?? '').toLowerCase();
 const ADDR = /^0x[0-9a-f]{40}$/;
@@ -61,7 +66,13 @@ export function loadTradingConfig(env = process.env, { chains = Object.keys(CHAI
   };
   const maxLossPct = num('LEEWAY_TRADE_MAX_LOSS_PCT', 0, 100);
   const dailyLossUsd = num('LEEWAY_TRADE_DAILY_LOSS_USD', 0, 1e9);
-  const cfg = { routers, tokens, maxLossPct, dailyLossUsd };
+  let lossStop = 'full';
+  if (isSet(env, 'LEEWAY_TRADE_LOSS_STOP')) {
+    const w = String(env.LEEWAY_TRADE_LOSS_STOP).trim().toLowerCase();
+    if (Object.hasOwn(LOSS_STOP_VALUES, w)) lossStop = LOSS_STOP_VALUES[w];
+    else errors.push(`LEEWAY_TRADE_LOSS_STOP="${env.LEEWAY_TRADE_LOSS_STOP}" is invalid: expected full or reduce-only`); // fails closed: full
+  }
+  const cfg = { routers, tokens, maxLossPct, dailyLossUsd, lossStop };
   cfg.active = !routers.all || !tokens.all || maxLossPct != null || dailyLossUsd != null;
   return { cfg, errors };
 }
@@ -79,7 +90,7 @@ export const tradingConfig = { ...loaded.cfg };
 export function applyTradingState(t) {
   const eff = tradingCfgOf(tradingStricter(tradingStateOf(tradingConfigured), t ?? null));
   // an invalid setting of this process stays as loaded (the strictest value, and the server refuses to start)
-  Object.assign(tradingConfig, { routers: eff.routers, tokens: eff.tokens, maxLossPct: eff.maxLossPct, dailyLossUsd: eff.dailyLossUsd, active: eff.active });
+  Object.assign(tradingConfig, { routers: eff.routers, tokens: eff.tokens, maxLossPct: eff.maxLossPct, dailyLossUsd: eff.dailyLossUsd, lossStop: eff.lossStop, active: eff.active });
   return tradingConfig;
 }
 
@@ -90,6 +101,7 @@ export function tradingSummary(cfg = tradingConfig) {
     token_caps: cfg.tokens.all ? null : formatTokenCaps(cfg.tokens),
     max_loss_pct: cfg.maxLossPct,
     daily_loss_usd: cfg.dailyLossUsd,
+    loss_stop: cfg.dailyLossUsd == null ? null : cfg.lossStop === 'reduce' ? 'reduce-only' : 'full',
   };
 }
 

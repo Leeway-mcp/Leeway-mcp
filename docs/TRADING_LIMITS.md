@@ -20,6 +20,7 @@ They limit the blast radius of a bad or hijacked bot. They do not protect agains
 | `LEEWAY_TRADE_TOKEN_CAPS` | `base:native=50,base:0x4200…0006=50,base:*=10` | A USD cap for each token in one trade. A token's notional is the larger of the amount that leaves and the amount that arrives. The most specific entry wins: `chain:token`, then `chain:*`, then `*`. A token that no entry matches is refused, and so is a cap of `0`. A listed token without a price waits for you. |
 | `LEEWAY_TRADE_MAX_LOSS_PCT` | `3` | Refuses a trade that loses more than this share of the value it sells. The loss is USD out minus USD in, at the simulation's prices, before signing. The share is of the net value sold: for each token, what leaves minus what comes back of it, with the native coin and the wrapped native token counted as one asset. A wrap (one way or a round trip), or a token sent and returned in the same batch, does not dilute it. |
 | `LEEWAY_TRADE_DAILY_LOSS_USD` | `10` | A cap on the total loss of the signed trades of a UTC calendar day (00:00 to 24:00 UTC, not a rolling 24 hours), counted from your last resume of a trading daily loss stop. A trade that would go above it is refused, and Leeway pulls the stop switch by itself (a `breaker` stop with signal `trade_loss`). With an owner key, only you resume it ([BREAKER.md](BREAKER.md)). |
+| `LEEWAY_TRADE_LOSS_STOP` | `reduce-only` | 1.15. The stop the daily loss limit pulls: `full` (the default) refuses every spend; `reduce-only` writes a [reduce-only stop](STOP.md#reduce-only-stop-115) instead, so new positions are refused but the exits on your list (`LEEWAY_REDUCE_EXITS`) still sign. You resume it the same way, with `leeway-mcp resume`. Without an exit list, reduce-only lets only revokes through, and `doctor` warns. Any other value is a configuration error (the server does not start). |
 
 A **trade** is any call with calldata that is neither a plain ERC-20 transfer of a known token nor a revoke on a token
 (below). Plain transfers and native sends are payments, and the payment limits and recipient rules decide them. A batch
@@ -104,16 +105,19 @@ stop everything at once). Resuming any other stop, such as a burst of refusals, 
 
 ## Settings only tighten
 
-A config file (`LEEWAY_CONFIG`) or an agent template can set the four settings when they are unset, and can only make
+A config file (`LEEWAY_CONFIG`) or an agent template can set the four limits when they are unset, and can only make
 them stricter when they are set:
 
 - the router list becomes the intersection of the two lists (no overlap gives `none`);
 - token caps take the lower cap for each token;
-- the loss settings take the lower number.
+- the loss settings take the lower number;
+- `LEEWAY_TRADE_LOSS_STOP`: a config file may only set `full` (a reduce-only loss stop lets exits through, so it comes
+  only from the client config env).
 
 **They are anchored in the owner state**, like the spend limits and the circuit breaker ([AGENT_PROOF.md](AGENT_PROOF.md)).
 The first start records them as `limits.trading`. A later start that removes one, lists another router or token, or
-raises a cap or a loss limit is held, and the anchored settings stay in force until you confirm the change. With an owner
+raises a cap or a loss limit, or turns a full loss stop into a reduce-only one (`LEEWAY_TRADE_LOSS_STOP`, held next to
+the daily loss limit as `lossStop: "reduce"`), is held, and the anchored settings stay in force until you confirm the change. With an owner
 key, only the owner key confirms it, in your own terminal (`leeway-mcp owner-key confirm <id>`): the Telegram owner chat
 cannot. A confirmation written by an older Leeway version, which cannot show these settings, never loosens them. A
 stricter setting applies at once. With `LEEWAY_UNKEYED_OWNER=agent-can-approve` there is no owner proof, so a change is

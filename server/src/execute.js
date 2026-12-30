@@ -582,7 +582,7 @@ export function tradingGate(policy, { chain, calls, sim, enforce = false, cfg = 
   const check = checkTrade(facts, { cfg, lossToday: cfg.dailyLossUsd != null && facts.trade ? (today ? today.usd : null) : 0 });
   if (enforce && check.stop) {
     const why = check.triggered.find((t) => t.limit === 'daily_loss')?.reason.replace(/^trading limit \(daily loss stop\): /, '') ?? 'the daily loss limit was reached';
-    try { tradeLossStop({ reason: why.slice(0, 300), evidence: today?.seqs ?? [] }); } catch { /* the trade is refused all the same; the next one tries again */ }
+    try { tradeLossStop({ reason: why.slice(0, 300), evidence: today?.seqs ?? [], mode: cfg.lossStop === 'reduce' ? 'reduce' : 'full' }); } catch { /* the trade is refused all the same; the next one tries again */ }
   }
   return applyTrade(policy, check);
 }

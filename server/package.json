@@ -111,6 +111,7 @@
     "test:trading-limits": "node test/trading-limits.js",
     "test:trading-ownerstate": "node test/trading-ownerstate.js",
     "test:reduce-only-stop": "node test/reduce-only-stop.js",
+    "test:trade-loss-stop": "node test/trade-loss-stop.js",
     "test:loosen-delay": "node test/loosen-delay.js",
     "test:policy-lock": "node test/policy-lock.js",
     "test:redteam-075d": "node test/redteam-075d.js",

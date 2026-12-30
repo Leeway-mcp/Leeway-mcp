@@ -347,7 +347,7 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_BREAKER_DENIALS', 'LEEWAY_BREAKER_DENIALS_MIN', 'LEEWAY_BREAKER_NEW_PAYEES', 'LEEWAY_BREAKER_NEW_PAYEES_MIN',
   'LEEWAY_BREAKER_FAILED_PAYMENTS', 'LEEWAY_BREAKER_FAILED_PAYMENTS_MIN',
   // trading limits (trading.js, docs/TRADING_LIMITS.md, 1.14): tighten-only in an untrusted file
-  'LEEWAY_TRADE_ROUTERS', 'LEEWAY_TRADE_TOKEN_CAPS', 'LEEWAY_TRADE_MAX_LOSS_PCT', 'LEEWAY_TRADE_DAILY_LOSS_USD',
+  'LEEWAY_TRADE_ROUTERS', 'LEEWAY_TRADE_TOKEN_CAPS', 'LEEWAY_TRADE_MAX_LOSS_PCT', 'LEEWAY_TRADE_DAILY_LOSS_USD', 'LEEWAY_TRADE_LOSS_STOP',
   // the reduce-only stop (reduceonly.js, docs/STOP.md, 1.15): the exit list only narrows in a file, the base is env-only
   'LEEWAY_REDUCE_EXITS', 'LEEWAY_REDUCE_BASE',
   // delayed loosening (ownersafety-core.js, docs/LOOSEN_DELAY.md, 1.15): only lengthened in an untrusted file
@@ -607,6 +607,11 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       else ignore(k, 'an untrusted config file can only set LEEWAY_SP_FALLBACK=block');
     } else if (SP_ENV_ONLY.includes(k)) {
       ignore(k, 'on-chain limit settings (owner wallet, chain, RPC, signing page, period, EOA mode) come only from the client config env or a trusted config file');
+    } else if (k === 'LEEWAY_TRADE_LOSS_STOP') {
+      // full (the default) or reduce-only (1.15, trading.js): a reduce-only loss stop lets exits through, so the file may
+      // only choose full
+      if (fv.trim().toLowerCase() === 'full') set(k, 'full', how);
+      else ignore(k, 'an untrusted config file can only set LEEWAY_TRADE_LOSS_STOP=full: set reduce-only in the client config env');
     } else if (k === 'LEEWAY_EXECUTION') {
       if (OFF_WORDS.includes(fv.toLowerCase())) set(k, 'off', how);
       else ignore(k, 'an untrusted config file can only turn execution off');

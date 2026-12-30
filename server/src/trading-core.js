@@ -143,6 +143,10 @@ export function routersWithin(a, b) {
 // anchored by an older version has no such field and reads as unset): { routers?, tokens?, maxLossPct?, dailyLossUsd? },
 // each present only when set, the lists in their canonical text (formatRouters, formatTokenCaps). Unset is the loosest:
 // setting one is a tightening, removing one a loosening, as for the circuit breaker.
+// 1.15: `lossStop: 'reduce'` (LEEWAY_TRADE_LOSS_STOP=reduce-only) makes the daily loss stop a reduce-only stop. It is held
+// only next to `dailyLossUsd` (without a daily loss limit there is no loss stop), and absent means a full stop, the
+// stricter: going from a full loss stop to a reduce-only one is a loosening. An older version ignores the field (a full
+// stop: stricter).
 const TRADE_NAMES = { routers: 'LEEWAY_TRADE_ROUTERS', tokens: 'LEEWAY_TRADE_TOKEN_CAPS', maxLossPct: 'LEEWAY_TRADE_MAX_LOSS_PCT', dailyLossUsd: 'LEEWAY_TRADE_DAILY_LOSS_USD' };
 const TRADE_MAX = { maxLossPct: 100, dailyLossUsd: 1e9 };
 const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -154,6 +158,7 @@ export function tradingStateOf(cfg) {
   if (cfg.tokens && !cfg.tokens.all) s.tokens = formatTokenCaps(cfg.tokens);
   if (cfg.maxLossPct != null) s.maxLossPct = cfg.maxLossPct;
   if (cfg.dailyLossUsd != null) s.dailyLossUsd = cfg.dailyLossUsd;
+  if (cfg.dailyLossUsd != null && cfg.lossStop === 'reduce') s.lossStop = 'reduce';
   return Object.keys(s).length ? s : null;
 }
 /**
@@ -167,8 +172,11 @@ export function tradingStateInvalid(t) {
   if ('routers' in t) { if (typeof t.routers !== 'string') return 'routers'; const r = parseRouters(t.routers); if (r.all || r.errors.length || formatRouters(r) !== t.routers) return 'routers'; }
   if ('tokens' in t) { if (typeof t.tokens !== 'string') return 'tokens'; const c = parseTokenCaps(t.tokens); if (c.all || c.errors.length || formatTokenCaps(c) !== t.tokens) return 'tokens'; }
   for (const k of ['maxLossPct', 'dailyLossUsd']) if (k in t && !(typeof t[k] === 'number' && Number.isFinite(t[k]) && t[k] >= 0 && t[k] <= TRADE_MAX[k])) return k;
+  if ('lossStop' in t && (t.lossStop !== 'reduce' || !('dailyLossUsd' in t))) return 'lossStop';
   return null;
 }
+/** The mode of the daily loss stop of trading state `t`: 'reduce' (a reduce-only stop) or 'full'. */
+export const lossStopOf = (t) => (isObj(t) && t.lossStop === 'reduce' && numOf(t, 'dailyLossUsd') != null ? 'reduce' : 'full');
 const routersOf = (t) => (isObj(t) && typeof t.routers === 'string' ? parseRouters(t.routers) : { all: true, routers: new Map(), errors: [] });
 const tokensOf = (t) => (isObj(t) && typeof t.tokens === 'string' ? parseTokenCaps(t.tokens) : { all: true, caps: new Map(), errors: [] });
 const numOf = (t, k) => (isObj(t) && typeof t[k] === 'number' && Number.isFinite(t[k]) ? t[k] : null);
@@ -181,6 +189,8 @@ export function tradingLooser(a, b) {
   const ta = tokensOf(a), tb = tokensOf(b);
   if (!ta.all && !tokenCapsWithin(ta, tb)) out.push(`${TRADE_NAMES.tokens} ${a.tokens} -> ${tb.all ? 'unset' : formatTokenCaps(tb)}`);
   for (const k of ['maxLossPct', 'dailyLossUsd']) { const x = numOf(a, k), y = numOf(b, k); if (x != null && (y == null || y > x)) out.push(`${TRADE_NAMES[k]} ${x} -> ${y ?? 'unset'}`); }
+  // a full daily loss stop that becomes reduce-only (1.15): exits pass after the stop
+  if (numOf(a, 'dailyLossUsd') != null && lossStopOf(a) === 'full' && lossStopOf(b) === 'reduce') out.push('LEEWAY_TRADE_LOSS_STOP full -> reduce-only');
   return out;
 }
 /** The stricter of trading states `a` and `b` in every part (null: none set), as the owner state holds it. */
@@ -190,12 +200,14 @@ export function tradingStricter(a, b) {
     tokens: lowerTokenCaps(tokensOf(a), tokensOf(b)),
     maxLossPct: ((x, y) => (x == null ? y : y == null ? x : Math.min(x, y)))(numOf(a, 'maxLossPct'), numOf(b, 'maxLossPct')),
     dailyLossUsd: ((x, y) => (x == null ? y : y == null ? x : Math.min(x, y)))(numOf(a, 'dailyLossUsd'), numOf(b, 'dailyLossUsd')),
+    // reduce-only only when every side with a daily loss limit has a reduce-only loss stop
+    lossStop: [a, b].filter((t) => numOf(t, 'dailyLossUsd') != null).every((t) => lossStopOf(t) === 'reduce') ? 'reduce' : 'full',
   };
   return tradingStateOf(cfg);
 }
 /** The engine's settings (loadTradingConfig's cfg shape) for owner state form `t`. */
 export function tradingCfgOf(t) {
-  const cfg = { routers: routersOf(t), tokens: tokensOf(t), maxLossPct: numOf(t, 'maxLossPct'), dailyLossUsd: numOf(t, 'dailyLossUsd') };
+  const cfg = { routers: routersOf(t), tokens: tokensOf(t), maxLossPct: numOf(t, 'maxLossPct'), dailyLossUsd: numOf(t, 'dailyLossUsd'), lossStop: lossStopOf(t) };
   cfg.active = !cfg.routers.all || !cfg.tokens.all || cfg.maxLossPct != null || cfg.dailyLossUsd != null;
   return cfg;
 }

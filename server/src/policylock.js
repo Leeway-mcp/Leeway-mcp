@@ -13,7 +13,7 @@
 //     that would loosen a locked setting is refused outright (decideChange), with the owner key too.
 // No imports from ownerstate.js (it imports this module).
 import crypto from 'node:crypto';
-import { tradingStricter, tradingStateInvalid, parseRouters, parseTokenCaps, formatRouters, formatTokenCaps } from './trading-core.js';
+import { tradingStricter, tradingStateInvalid, lossStopOf, parseRouters, parseTokenCaps, formatRouters, formatTokenCaps } from './trading-core.js';
 import { parseExits, formatExits, intersectExits, reduceStateOf, exitsOf, baseOf } from './reduceonly-core.js';
 import { parseDelay, delayOf, formatDelay, DELAY_MIN_SECONDS, DELAY_MAX_SECONDS } from './ownersafety-core.js';
 
@@ -40,7 +40,7 @@ export function rulesInvalid(r) {
   for (const k of Object.keys(NUMS)) if (k in r && !num(r[k])) return k;
   if ('requireApproval' in r && r.requireApproval !== true) return 'requireApproval';
   if ('execution' in r && !(isObj(r.execution) && typeof r.execution.enabled === 'boolean' && Array.isArray(r.execution.chains) && r.execution.chains.every((c) => typeof c === 'string' && /^[a-z0-9-]{1,40}$/.test(c)))) return 'execution';
-  if ('trading' in r && (tradingStateInvalid(r.trading) || Object.keys(r.trading).some((k) => !(k in TRADE)))) return 'trading';
+  if ('trading' in r && (tradingStateInvalid(r.trading) || Object.keys(r.trading).some((k) => !(k in TRADE) && k !== 'lossStop'))) return 'trading';
   if ('loosenDelaySeconds' in r && !(Number.isInteger(r.loosenDelaySeconds) && r.loosenDelaySeconds >= DELAY_MIN_SECONDS && r.loosenDelaySeconds <= DELAY_MAX_SECONDS)) return 'loosenDelaySeconds';
   if ('reduceExits' in r) { const x = parseExits(r.reduceExits === 'none' ? 'none' : r.reduceExits); if (typeof r.reduceExits !== 'string' || !x.set || x.errors.length || formatExits(x) !== r.reduceExits) return 'reduceExits'; }
   return null;
@@ -81,7 +81,10 @@ export function rulesFor(wanted, s) {
       else if (tk === 'routers') { const p = parseRouters(String(value)); if (p.all || p.errors.length) throw new Error(`${name}: ${p.errors[0] ?? 'a router list'}`); v = formatRouters(p); }
       else if (tk === 'tokens') { const p = parseTokenCaps(String(value)); if (p.all || p.errors.length) throw new Error(`${name}: ${p.errors[0] ?? 'a token cap list'}`); v = formatTokenCaps(p); }
       else { v = Number(value); if (!num(v) || !/^\d+(\.\d+)?$/.test(String(value).trim())) throw new Error(`${name}: "${value}" is not a number from 0`); }
-      out.trading = tradingStricter(out.trading ?? null, { [tk]: v }) ?? { [tk]: v };
+      // the daily loss limit is locked with the mode of its stop in force (LEEWAY_TRADE_LOSS_STOP, 1.15): a full stop
+      // stays full until the date
+      const part = { [tk]: v, ...(tk === 'dailyLossUsd' && lossStopOf(cur) === 'reduce' && { lossStop: 'reduce' }) };
+      out.trading = tradingStricter(out.trading ?? null, part) ?? part;
     } else if (name === 'LEEWAY_LOOSEN_DELAY') {
       const v = value == null ? delayOf(l) : parseDelay(String(value)).seconds;
       if (value != null && parseDelay(String(value)).error) throw new Error(parseDelay(String(value)).error);
@@ -126,7 +129,7 @@ function overlay(acc, s, r) {
   if ('loosenDelaySeconds' in r) { if ('loosenDelaySeconds' in ls) la.loosenDelaySeconds = ls.loosenDelaySeconds; else delete la.loosenDelaySeconds; }
   if ('trading' in r) {
     const t = { ...(isObj(la.trading) ? la.trading : {}) };
-    for (const k of Object.keys(r.trading)) { if (isObj(ls.trading) && k in ls.trading) t[k] = ls.trading[k]; else delete t[k]; }
+    for (const k of [...Object.keys(r.trading), ...('dailyLossUsd' in r.trading ? ['lossStop'] : [])]) { if (isObj(ls.trading) && k in ls.trading) t[k] = ls.trading[k]; else delete t[k]; }
     if (Object.keys(t).length) la.trading = t; else delete la.trading;
   }
   if ('reduceExits' in r) {
@@ -206,6 +209,7 @@ export function rulesText(r) {
   if (r.requireApproval) out.push('LEEWAY_REQUIRE_APPROVAL on');
   if (r.execution) out.push(r.execution.enabled ? `LEEWAY_EXECUTION_CHAINS within ${r.execution.chains.join(',') || 'none'}` : 'LEEWAY_EXECUTION off');
   if (r.trading) for (const [k, n] of Object.entries(TRADE)) if (k in r.trading) out.push(k === 'routers' || k === 'tokens' ? `${n} within ${r.trading[k]}` : `${n} <= ${r.trading[k]}`);
+  if (r.trading && 'dailyLossUsd' in r.trading) out.push(`LEEWAY_TRADE_LOSS_STOP ${lossStopOf(r.trading) === 'reduce' ? 'reduce-only or full' : 'full'}`);
   if (r.loosenDelaySeconds) out.push(`LEEWAY_LOOSEN_DELAY >= ${formatDelay(r.loosenDelaySeconds)}`);
   if (typeof r.reduceExits === 'string') out.push(`LEEWAY_REDUCE_EXITS within ${r.reduceExits}`);
   return out.join(', ');
@@ -222,6 +226,7 @@ export function rulesForStatement(r, { lists = false } = {}) {
   if (r.requireApproval) out.LEEWAY_REQUIRE_APPROVAL = true;
   if (r.execution) out.LEEWAY_EXECUTION_CHAINS = r.execution.enabled ? r.execution.chains : [];
   if (r.trading) for (const [k, n] of Object.entries(TRADE)) if (k in r.trading) out[n] = k === 'routers' || k === 'tokens' ? listed(r.trading[k]) : r.trading[k];
+  if (r.trading && 'dailyLossUsd' in r.trading) out.LEEWAY_TRADE_LOSS_STOP = lossStopOf(r.trading) === 'reduce' ? 'reduce-only' : 'full';
   if (r.loosenDelaySeconds) out.LEEWAY_LOOSEN_DELAY = formatDelay(r.loosenDelaySeconds);
   if (typeof r.reduceExits === 'string') out.LEEWAY_REDUCE_EXITS = r.reduceExits === 'none' ? 'none' : listed(r.reduceExits);
   return out;

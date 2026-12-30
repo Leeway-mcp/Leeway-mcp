@@ -119,7 +119,13 @@ only while the stop in force is still reduce-only and only for the exact calls t
 a spend the on-chain permission funds, `execute_swap`, x402 and MPP payments and the MCP spend firewall's upstream tools
 stay refused in reduce-only mode (1.15): exits go through `send_transaction` or the Leeway Firewall.
 
-**Strictest wins.** A full stop over a reduce-only one (a `/stop`, the card's first button, the circuit breaker, the
+**The trading daily loss stop can be reduce-only** (`LEEWAY_TRADE_LOSS_STOP=reduce-only`, [TRADING_LIMITS.md](TRADING_LIMITS.md)):
+when the day's trade losses reach `LEEWAY_TRADE_DAILY_LOSS_USD`, Leeway writes a reduce-only stop (by `breaker`, signal
+`trade_loss`) instead of a full one, so the bot can still close its positions through the exits on the list. You lift it
+as any stop (`leeway-mcp resume`, or `resume` from a full stop written over it). Every other circuit breaker trip is a
+full stop. The default is `full`, and the `trading` template keeps it.
+
+**Strictest wins.** A full stop over a reduce-only one (a `/stop`, the card's first button, the circuit breaker, a full
 daily loss stop) makes the mode full until it is lifted. A reduce-only stop over a full one changes nothing.
 `resume --reduce-only` writes the reduce-only stop first, then the resume of the stops before it, under one lock: there
 is no moment without a stop. A stop the copies outside the state folder hold reads as a full stop.

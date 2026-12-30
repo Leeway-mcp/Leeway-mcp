@@ -3161,7 +3161,10 @@ function stopLocked({ by = 'cli', reason = '', minutes = null, tg = null, tgKind
   const t = Math.min(new Date(now).getTime(), Date.now());
   const at = new Date(t).toISOString();
   const until = Number(minutes) > 0 ? new Date(t + Math.min(Number(minutes), 366 * 24 * 60) * 60_000).toISOString() : null;
-  const e = appendEntry({ at, day: dayOf(at), kind: 'spend_stop', by: who, ...(why && { reason: why }), ...(until && { until }), ...tgStamp(tg, tgKind === 'stop-card' ? 'stop-card' : 'stop'), ...(breaker && { breaker }), ...(mode === REDUCE_MODE && !breaker && { mode: REDUCE_MODE }) });
+  // reduce-only (1.15): never for a circuit breaker trip, except the trading daily loss stop with
+  // LEEWAY_TRADE_LOSS_STOP=reduce-only (tradeLossStop)
+  const reduceOk = mode === REDUCE_MODE && (!breaker || breaker.signal === 'trade_loss');
+  const e = appendEntry({ at, day: dayOf(at), kind: 'spend_stop', by: who, ...(why && { reason: why }), ...(until && { until }), ...tgStamp(tg, tgKind === 'stop-card' ? 'stop-card' : 'stop'), ...(breaker && { breaker }), ...(reduceOk && { mode: REDUCE_MODE }) });
   // the stop in force, outside the state folder too (a verified resume clears it). A later stop replaces it unless it
   // ends sooner: a stop already over, or a timed one while the copy holds one in force that lasts as long or longer, never
   // replaces it (red team R2-8)
@@ -3172,7 +3175,7 @@ function stopLocked({ by = 'cli', reason = '', minutes = null, tg = null, tgKind
     const outlasted = until && cur.some((x) => !x.until || Date.parse(x.until) >= Date.parse(until));
     if (!over && !outlasted) writeStopCopies(logFile, { seq: e.seq, hash: e.hash, at, by: who, reason: why, until });
   }
-  return { seq: e.seq, hash: e.hash, at, until, by: who, reason: why, mode: mode === REDUCE_MODE && !breaker ? REDUCE_MODE : 'full' };
+  return { seq: e.seq, hash: e.hash, at, until, by: who, reason: why, mode: reduceOk ? REDUCE_MODE : 'full' };
 }
 /*
  * The loss-rate circuit breaker (breaker.js, docs/BREAKER.md, LEEWAY_BREAKER=on): after a spend or a refusal this process
@@ -3274,14 +3277,15 @@ export function tradeLossToday(now = Date.now()) {
 }
 /**
  * The trading daily loss stop: writes a stop by `breaker` (signal trade_loss, the evidence seqs) unless a stop is in force.
- * Only the owner resumes it, as every stop. Returns the stop written, or null.
+ * Only the owner resumes it, as every stop. `mode` 'reduce' (LEEWAY_TRADE_LOSS_STOP=reduce-only, 1.15): a reduce-only
+ * stop. Returns the stop written, or null.
  */
-export function tradeLossStop({ reason = '', evidence = [] } = {}, now = Date.now()) {
+export function tradeLossStop({ reason = '', evidence = [], mode = 'full' } = {}, now = Date.now()) {
   return withLock(() => {
     const c = sync();
     if (!c.lines) importLegacy();
     if (stopIn(sync(), now)) return null;
-    return stopLocked({ by: BREAKER_STOP_BY, reason: `trading daily loss stop: ${reason}`, breaker: { signal: 'trade_loss', evidence: (Array.isArray(evidence) ? evidence : []).filter(Number.isInteger).slice(-16) } }, now);
+    return stopLocked({ by: BREAKER_STOP_BY, reason: `trading daily loss stop${mode === REDUCE_MODE ? ' (reduce-only)' : ''}: ${reason}`, mode: mode === REDUCE_MODE ? REDUCE_MODE : 'full', breaker: { signal: 'trade_loss', evidence: (Array.isArray(evidence) ? evidence : []).filter(Number.isInteger).slice(-16) } }, now);
   });
 }
 // The seq of the owner's last valid resume that lifted a trading daily loss stop (0: none), as resumeCutoff below.

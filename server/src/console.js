@@ -36,6 +36,8 @@ import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.j
 import { verifyThreadsSetting } from './ledgerverify.js';
 import { digestDoctor } from './digest.js';
 import { breakerConfig, breakerSummary, breakerStateOf, breakerLooser, breakerStricter } from './breaker.js';
+import { tradingConfigured } from './trading.js';
+import { tradingStateOf, tradingStricter, lossStopOf } from './trading-core.js';
 import { reduceStateConfigured, reduceStricterOf, reduceLooserOf, exitsOf as reduceExitsOf, baseOf as reduceBaseOf, formatBase as formatReduceBase } from './reduceonly.js';
 // the reduce-only exit list a server on this state folder keeps in force (doctor applies no owner state): the stricter of
 // the anchored list and these settings; `held` when these settings add exits or change the base
@@ -939,6 +941,16 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     const ri = reduceInForce();
     if (!ri.exits) ok('reduce-only exits', `none${ri.held ? ' in force (these settings add exits the owner state does not hold yet: held until the owner confirms)' : ''}: a reduce-only stop (\`leeway-mcp stop --reduce-only\`, /reduce) lets only revokes through, as a full stop does (LEEWAY_REDUCE_EXITS)`);
     else ok('reduce-only exits', `${ri.exits} exit${ri.exits === 1 ? '' : 's'} on the owner's list in force (${ri.kinds}); base assets: ${ri.base}${ri.held ? ' · these settings add more: held until the owner confirms' : ''}`);
+    // the trading daily loss stop's mode (LEEWAY_TRADE_LOSS_STOP, 1.15), as a server keeps it in force: the stricter of
+    // the anchored trading limits and these settings (a full stop wins)
+    let acc = null;
+    try { acc = evaluateOwnerState().accepted ?? null; } catch { acc = null; }
+    const mineT = tradingStateOf(tradingConfigured);
+    const tIn = acc?.limits?.trading ? tradingStricter(acc.limits.trading, mineT) : mineT;
+    if (tIn?.dailyLossUsd != null && lossStopOf(tIn) === 'reduce') {
+      if (!ri.exits) warn('trading loss stop', `reduce-only (LEEWAY_TRADE_LOSS_STOP), but no exit list is in force: after the daily loss stop only revokes pass, as under a full stop`, 'set LEEWAY_REDUCE_EXITS to the routers or vaults your bot exits through (docs/STOP.md#reduce-only-stop-115)');
+      else ok('trading loss stop', `reduce-only: when the daily loss limit ($${tIn.dailyLossUsd}) is reached, new positions are refused and the ${ri.exits} exit${ri.exits === 1 ? '' : 's'} on the owner's list still sign until the owner resumes`);
+    } else if (mineT?.dailyLossUsd != null && lossStopOf(mineT) === 'reduce') ok('trading loss stop', 'full: these settings ask for reduce-only (LEEWAY_TRADE_LOSS_STOP), which the owner state does not hold yet: held until the owner confirms');
   }
   // the loss-rate circuit breaker (breaker.js, docs/BREAKER.md): pulls the stop switch by itself; off by default
   // 1.11: whether the owner state holds it (an agent that edits config.env cannot loosen it without the owner key). doctor
