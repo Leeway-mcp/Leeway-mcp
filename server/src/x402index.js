@@ -45,7 +45,11 @@
 //                         the origin, or one observed but no longer in the current options (of this endpoint, or of the
 //                         origin for an unlisted path), is a change now (0, exact). Unknown when the newest observation on
 //                         the origin is more than two probe intervals older than the index, or when a live pay-to is
-//                         given but cannot be compared (no valid network)
+//                         given but cannot be compared (no valid network). Per (scheme, asset) (method 2.4.0): with an
+//                         index of method 2.4.0 or later the count restarts, exact, when the live option itself (its
+//                         scheme, network and asset, to this pay-to) was first offered on the origin after that start
+//                         (optionDatedMethod): an `upto` or another-token option newly offered to a known address is
+//                         recent, not as old as the address
 // Facts, not judgements: an observed pay-to is not a verified one, and an observed price range is not a fair price.
 //
 // What counts as an observed pay-to (1.11): only options under a scheme Leeway pays (PAY_TO_SCHEMES: exact, upto), and
@@ -289,6 +293,19 @@ export const payToObsId = (scheme, network, asset, payTo) => {
   const n = canonNetwork(network), as = canonAsset(asset), a = canonPayTo(payTo);
   return n && as && a ? `${scheme}|${n}|${as}|${a}` : null;
 };
+/**
+ * The index method from which a pay_to_seen entry's first observation dates its own (scheme, network, asset, pay-to)
+ * option (method 2.4.0; community/x402-index/build.mjs keeps the same rule): pay_to_changed_days restarts when the live
+ * option was first offered, not only when the origin's pay-to set changed. An entry with `first_seen_carried: true` (its
+ * first observation came from an index built before 2.4.0, so the option may have been offered before it) is counted as
+ * before 2.4.0. An index older than 2.4.0 is read as before: no restart for a newly offered option to a known pay-to.
+ */
+export const OPTION_DATED_METHOD = '2.4.0';
+/** True when an index's method_version (2.x) is 2.4.0 or later (OPTION_DATED_METHOD). */
+export const optionDatedMethod = (v) => {
+  const m = /^2\.(\d{1,6})(\.|$)/.exec(String(v ?? ''));
+  return Boolean(m) && Number(m[1]) >= 4;
+};
 /** The index method from which pay_to_seen entries carry a scheme and an asset, and pay-tos match on all four. */
 export const TYPED_PAY_TO_METHOD = '2.3.0';
 /** True when an index's method_version (2.x) is 2.3.0 or later: pay-to observations are typed (payToObsId). */
@@ -409,16 +426,36 @@ export function parseIndex(text, { now = Date.now() } = {}) {
   // method 2.3.0: pay-to observations carry their scheme and asset and match on (scheme, network, asset, pay-to); an
   // older index keeps the (network, pay-to) match (observedPayTo)
   const typed = typedPayToMethod(doc.method_version);
+  // method 2.4.0: per origin, when each observed option (payToObsId) was first offered: the earliest first observation
+  // of its pay_to_seen entries, whether that entry is carried from an index before 2.4.0 (it may predate the option),
+  // and `unknown` when an entry that is not carried has no valid time (fail closed)
+  const optionDated = optionDatedMethod(doc.method_version);
   for (const [k, e] of endpoints) {
     const o = originKey(k);
     if (!o) continue;
-    const h = byHost.get(o) ?? { payTo: new Set(), current: new Set(), changedAt: null, firstAt: null, lastSeenAt: null, changeUnknown: false, observed: false, endpoints: 0 };
+    const h = byHost.get(o) ?? { payTo: new Set(), current: new Set(), optFirst: new Map(), changedAt: null, firstAt: null, lastSeenAt: null, changeUnknown: false, observed: false, endpoints: 0 };
     h.endpoints++;
     // observed pay-tos: options under a scheme Leeway pays, never a burn address (observedPayTo). Every one counts as an
     // observation (for the change time); only one with a valid network can match
     const ob = observedPayTo(Array.isArray(e.accepts) ? e.accepts.slice(0, 20) : [], Array.isArray(e.pay_to_seen) ? e.pay_to_seen.slice(0, 50) : [], { typed });
     for (const id of [...ob.history, ...ob.current]) if (h.payTo.size < 1000) h.payTo.add(id);
     for (const id of ob.current) if (h.current.size < 1000) h.current.add(id);
+    if (optionDated && Array.isArray(e.pay_to_seen)) {
+      for (const x of e.pay_to_seen.slice(0, 50)) {
+        if (!x || typeof x !== 'object' || isBurnPayTo(x.pay_to) || !canonAsset(x.asset)) continue;
+        const id = payToObsId(x.scheme, x.network, x.asset, x.pay_to);
+        if (!id) continue;
+        const at = isoOk(x.first_seen_at) && Date.parse(x.first_seen_at) <= now + FUTURE_MS ? Date.parse(x.first_seen_at) : null;
+        const carried = x.first_seen_carried === true;
+        const prev = h.optFirst.get(id);
+        if (!prev && h.optFirst.size >= 1000) continue;
+        const cur = prev ?? { at: null, carried: false, unknown: false };
+        if (at == null) { if (!carried) cur.unknown = true; }
+        else if (cur.at == null || at < cur.at) { cur.at = at; cur.carried = carried; }
+        else if (at === cur.at && carried) cur.carried = true;
+        h.optFirst.set(id, cur);
+      }
+    }
     if (ob.any) {
       h.observed = true;
       const c = e.pay_to_last_changed_at;
@@ -455,7 +492,7 @@ export function parseIndex(text, { now = Date.now() } = {}) {
       });
     }
   }
-  return { status: 'ok', generated_at: doc.generated_at, method_version: cleanText(String(doc.method_version), 20), typed, endpoints, byPath, byHost, payTo, merchantDocs, count: endpoints.size };
+  return { status: 'ok', generated_at: doc.generated_at, method_version: cleanText(String(doc.method_version), 20), typed, optionDated, endpoints, byPath, byHost, payTo, merchantDocs, count: endpoints.size };
 }
 
 const nodeVerifyEd25519 = async (spki, msg, sig) => {
@@ -747,8 +784,15 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
   // the index. Exact only when the start is a change (the index saw it happen), otherwise a lower bound; floored to 0.1
   // either way, so the value is never more than what was observed.
   const fresh = host && host.lastSeenAt != null && Date.parse(idx.generated_at) - host.lastSeenAt <= OBSERVATION_FRESH_MS;
-  const since = !host || !host.observed || host.changeUnknown || !fresh || liveState === 'unknown' ? null : Math.max(host.changedAt ?? -Infinity, host.firstAt ?? -Infinity);
-  const changeLower = liveState === 'not_observed' || liveState === 'not_current' ? false : since != null && Number.isFinite(since) ? !(host.changedAt != null && host.changedAt >= (host.firstAt ?? -Infinity)) : null;
+  // Per (scheme, asset) (method 2.4.0): the count restarts when the live option (scheme, network, asset, pay-to) was first
+  // offered on the origin, if that is later: exact, the index saw the option offered after it read the origin. Counted as
+  // before 2.4.0 when that first offer is carried from an older index; unknown when its time is not known
+  const opt = host && idx.optionDated === true && liveId && liveState !== 'not_observed' && liveState !== 'not_current' ? host.optFirst?.get(liveId) ?? { unknown: true } : null;
+  const optAt = opt && !opt.unknown && !opt.carried && Number.isFinite(opt.at) ? opt.at : null;
+  const sinceBase = !host || !host.observed || host.changeUnknown || !fresh || liveState === 'unknown' || opt?.unknown ? null : Math.max(host.changedAt ?? -Infinity, host.firstAt ?? -Infinity);
+  const optStarts = sinceBase != null && optAt != null && optAt > sinceBase;
+  const since = optStarts ? optAt : sinceBase;
+  const changeLower = liveState === 'not_observed' || liveState === 'not_current' || optStarts ? false : since != null && Number.isFinite(since) ? !(host.changedAt != null && host.changedAt >= (host.firstAt ?? -Infinity)) : null;
   const sinceDays = liveState === 'not_observed' || liveState === 'not_current' ? 0 : since != null && Number.isFinite(since) ? Math.max(0, (Math.min(now, host.lastSeenAt) - since) / DAY_MS) : null;
   const changedDays = sinceDays == null ? null : Math.floor(sinceDays * 10) / 10;
   const ms = merchantFacts(idx, { url, payTo, network, amount, asset, scheme, now });
@@ -776,7 +820,7 @@ export function factsFor(idx, { url, payTo = null, network = null, amount = null
     listed: facts.listed,
     ...(ep && { endpoint: endpointView(ep, facts) }),
     ...(near && { path_match: { ...endpointView(near, null), note: 'another URL on the same path (a different query): shown for information only; the policy treats this URL as not listed' } }),
-    host: host ? { origin: cleanText(origin, 300), endpoints: host.endpoints, pay_to_observed: host.payTo.size, pay_to_seen_for_host: facts.pay_to_seen_for_host, pay_to_changed_days: changedDays, ...(changedDays != null && { pay_to_changed_days_is_lower_bound: Boolean(changeLower) }), ...(liveState && liveState !== 'unknown' && { live_pay_to: liveState }), ...(host.changedAt != null && { pay_to_last_changed_at: new Date(host.changedAt).toISOString() }), ...(host.firstAt != null && { pay_to_first_observed_at: new Date(host.firstAt).toISOString() }), ...(host.lastSeenAt != null && { pay_to_last_observed_at: new Date(host.lastSeenAt).toISOString() }), ...(host.lastSeenAt != null && !fresh && { observations_stale: true }) } : null,
+    host: host ? { origin: cleanText(origin, 300), endpoints: host.endpoints, pay_to_observed: host.payTo.size, pay_to_seen_for_host: facts.pay_to_seen_for_host, pay_to_changed_days: changedDays, ...(changedDays != null && { pay_to_changed_days_is_lower_bound: Boolean(changeLower) }), ...(liveState && liveState !== 'unknown' && { live_pay_to: liveState }), ...(host.changedAt != null && { pay_to_last_changed_at: new Date(host.changedAt).toISOString() }), ...(optStarts && { pay_to_option_first_offered_at: new Date(optAt).toISOString() }), ...(host.firstAt != null && { pay_to_first_observed_at: new Date(host.firstAt).toISOString() }), ...(host.lastSeenAt != null && { pay_to_last_observed_at: new Date(host.lastSeenAt).toISOString() }), ...(host.lastSeenAt != null && !fresh && { observations_stale: true }) } : null,
     ...(ep && { price: { observed_min: range?.min ?? null, observed_max: range?.max ?? null, live: DIGITS.test(String(amount ?? '')) ? String(amount) : null, over_max_pct: facts.price_over_max_pct, unit: 'atomic units of the asset' } }),
     pay_to: p ? { chain: 'base', address: live, age_days: age, age_is_lower_bound: lower, first_seen_at: isoOk(p.first_seen_at), older_than_at: isoOk(p.older_than_at), payers_24h: facts.payers_24h, transfers_24h: num(p.transfers_24h, { int: true }), as_of: isoOk(p.as_of) } : null,
     ...(ms.display && { merchant_statement: ms.display }),

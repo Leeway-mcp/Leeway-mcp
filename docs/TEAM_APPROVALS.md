@@ -149,6 +149,14 @@ Rules combine with AND, so a rule can only raise what a request needs: `default=
 
 **When it is used**, every vote is checked again: its signature must verify against the roster as it is now (a removed approver's votes stop counting), and the ledger must hold its `approval_vote` entry with the same approver, decision and signature hash. The quorum is the one recorded in the ledger when the request was created (`approval_quorum`, with the use-by time: editing the request's value, kind, agent or authority flag in `approvals.json` cannot lower its quorum, and stretching its use-by time voids it), raised by today's rules if they ask for more. Single use, the parameter hash and the agent binding are as before.
 
+**Paid MCP approvals refused for changed pins (1.13).** An `x402_mcp_pay` approval is bound to the pay-to and price pins in force when it was asked ([paid-mcp-tools.md](design/paid-mcp-tools.md#pins-price-and-pay-to-mid-session)). When the team approved it and it is then presented for exactly the terms it was asked for while those pins differ, it is refused and settled unused, as an owner's approval is: one `approval_voided` entry (reason `stale pins`), the request reads `expired` with the void, it never pays later (also when the pins return), and its parked `idempotency_key` asks the team again. The settle goes by what the ledger records and the votes prove, never by `approvals.json`:
+
+- the request's `approval_requested` entry records these terms for this agent (another agent's approval settles nothing);
+- the team's decision is its quorum of signed votes over the stored parameter hash, each with its `approval_vote` entry, against the quorum recorded when the request was created (`approval_quorum`) and checked against the roster as it is now, with no deny. The `approval_decided` entry the server writes when the quorum is met carries no signature, so it neither blocks nor allows a settle: a first one written by someone else (a deny before the team's) changes nothing;
+- a request whose quorum is not met (still pending, or a vote removed or forged in `approvals.json`), one whose votes no longer carry its quorum (an approver removed since, rules raised), or a request decided before team mode is refused and left as it is.
+
+No approver settles a request: a vote or a deny after the quorum is met is refused (`already approved`) and written to the ledger as `vote_refused`, and so is any vote on a settled request (`request expired`); `/team` shows it expired. The settle only takes permission away: the agent can settle only its own request, presented with its own terms.
+
 ## Ledger and audit
 
 Every decision is a hash-chained ledger entry, written before it is stored:
@@ -158,7 +166,8 @@ Every decision is a hash-chained ledger entry, written before it is stored:
 - `team_deny_veto` (1.5.3): the owner's deny veto setting (`team veto on|off`), signed with the owner key and bound to this ledger
 - `approval_quorum` (team requests): the rules the request needs and its use-by time, when it is created
 - `approval_vote`: subject, target id, the bound hash, the use-by time, approver, decision, channel (`key` or `telegram`), a hash of the signature and, for key-signed votes, the **signature itself** (Telegram attestations are HMACs keyed by the bot token and are kept as a hash only)
-- `approval_decided`: once, when the quorum is met (or the request is denied), as in single-owner mode, so spend radar counts it the same way
+- `approval_decided`: once, when the quorum is met (or the request is denied), as in single-owner mode, so spend radar counts it the same way (it is not signed: what makes a team approval usable, or lets a paid MCP approval be settled, is the votes)
+- `approval_voided` (1.13 in team mode): a paid MCP approval the team approved, settled unused because it was refused for changed pins (above)
 - `vote_refused`: a refused vote and why (rate-limited like the other radar events)
 - `approver_disabled` (0.9 registries; a roster removal is a `roster_changed` entry)
 

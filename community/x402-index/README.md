@@ -111,7 +111,7 @@ and query, without the fragment, credentials, or query parameters whose name loo
 and is not kept. Network names are compared in CAIP-2 form (`base` and `eip155:8453` are one network) with the same
 table as the Leeway server (`lib.mjs` `NETWORK_ALIASES`, checked against `server/src/x402-networks.js`).
 
-## Method (method version 2.3.0)
+## Method (method version 2.4.0)
 
 ### Probe (`probe.mjs`)
 
@@ -243,7 +243,7 @@ the next so they outlive the 60-day history; an index built before 2.1.0 is seed
 |---|---|
 | `first_seen_at`, `last_seen_at` | first and latest probe that read the endpoint's payment requirements |
 | `prices[]` | per scheme, network and asset: the lowest (`min`) and highest (`max`) advertised amount observed, atomic units, with first and last observation (at most 20) |
-| `pay_to_seen[]` | every scheme, network, asset and pay-to advertised under a scheme Leeway pays (`exact`, `upto`), with first and last observation (at most 20; method 2.3.0, before it network and pay-to only). Never a burn or zero address (`lib.mjs` `isBurnPayTo`: every low EVM address `0x0` to `0xffff` (the zero address and the precompiles among them), `0x…dEaD`, the exact vanity burns, the Solana system program and incinerator); such an address also gets no chain facts in `pay_to{}`. An entry carried from a build before 2.3.0 has no scheme or asset: it is typed from the previous index's current options that name its network and pay-to under a paid scheme (before the new probe is merged, so an option first offered at that probe gets that probe's date), and dropped when none does ([details](../../docs/X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)) |
+| `pay_to_seen[]` | every scheme, network, asset and pay-to advertised under a scheme Leeway pays (`exact`, `upto`), with first and last observation (at most 20; method 2.3.0, before it network and pay-to only). Never a burn or zero address (`lib.mjs` `isBurnPayTo`: every low EVM address `0x0` to `0xffff` (the zero address and the precompiles among them), `0x…dEaD`, the exact vanity burns, the Solana system program and incinerator); such an address also gets no chain facts in `pay_to{}`. An entry carried from a build before 2.3.0 has no scheme or asset: it is typed from the previous index's current options that name its network and pay-to under a paid scheme (before the new probe is merged, so an option first offered at that probe gets that probe's date), and dropped when none does ([details](../../docs/X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)). Method 2.4.0: an entry's `first_seen_at` is the probe at which that scheme and asset were first offered to that pay-to; `first_seen_carried: true` marks one whose first observation came from an index built before 2.4.0 (it may predate the option), and an option of the previous index that no entry records is recorded at that index's probe, carried |
 | `pay_to_last_changed_at` | the probe at which the advertised pay-to set last changed (`null`: no change observed; absent: no pay-to observed) |
 | `tls` | the latest probe's TLS protocol and certificate, when that certificate was first seen and when it last changed |
 
