@@ -37,8 +37,10 @@
 //   leeway-mcp decisions [--port 3334] [--host 127.0.0.1]   serve decision links only (/decide)
 //   leeway-mcp try [--yes | --no] [--json] [--keep]   60-second guided demo: a scripted agent against the real policy
 //                                    engine and tools, offline, on a throwaway state folder (docs/TRY.md)
-//   leeway-mcp try --scenario <name>|list [--json] [--keep]   a cited public incident (freysa, otp-self-raise,
-//                                    x402-overcharge, aixbt-dashboard) replayed offline on synthetic fixtures (tryscenario.js)
+//   leeway-mcp try --scenario <name>|list [--json] [--keep]   an attack on a trading bot through the Leeway Firewall
+//                                    (injection, drain, approve, lookalike-swap) or a cited public incident (freysa,
+//                                    otp-self-raise, x402-overcharge, aixbt-dashboard), offline on synthetic fixtures
+//                                    (tryscenario.js); try --list lists them
 //   leeway-mcp try --gateway [--fast] [--json] [--keep]   one budget across two wallets: a scripted agent splits
 //                                    payments over two wallet MCP servers behind the MCP gateway, then a stop freezes
 //                                    both; offline, throwaway state folder and owner key (trygateway.js, docs/TRY.md)

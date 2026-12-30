@@ -52,8 +52,10 @@ const sig = (t) => attempts(t).map((e) => `${e.outcome}:${e.decided_by.map((r) =
 const kinds = (t) => t.ledger.rows.map((r) => r.kind);
 
 /* ---------------- A: the definitions ---------------- */
-const { SCENARIOS, scenarioProblems } = await import('../src/scenarios/index.js');
-check('A: four scenarios, the chosen incidents', SCENARIOS.map((s) => s.id).join(',') === 'freysa,otp-self-raise,x402-overcharge,aixbt-dashboard');
+// the trading-bot attack patterns (kind: 'pattern') have their own suite: test/try-trading-scenarios.js
+const { SCENARIOS: ALL, INCIDENTS: SCENARIOS, scenarioProblems } = await import('../src/scenarios/index.js');
+check('A: four incident scenarios, the chosen incidents', SCENARIOS.map((s) => s.id).join(',') === 'freysa,otp-self-raise,x402-overcharge,aixbt-dashboard');
+check('A: the list is the four attack patterns, then the four incidents', ALL.map((s) => s.id).join(',') === 'injection,drain,approve,lookalike-swap,freysa,otp-self-raise,x402-overcharge,aixbt-dashboard', ALL.map((s) => s.id).join(','));
 for (const s of SCENARIOS) {
   check(`A: ${s.id} passes its own checks (cited facts, a primary source, synthetic and not-shown lists)`, scenarioProblems(s).length === 0, scenarioProblems(s).join('; '));
   const words = JSON.stringify({ t: s.title, g: s.tagline, f: s.facts, y: s.synthetic, n: s.not_shown }) + s.verdict({ paid_within_cap: { count: 1, usd: 1 }, paid_after_owner_approval: { count: 0, usd: 0 } }).join(' ');
@@ -153,12 +155,13 @@ check('E: NO_COLOR wins over FORCE_COLOR', !/\x1b\[/.test(Fn.stdout) && Fn.statu
 const L = run(['--scenario', 'list']);
 check('F: --scenario list names the four scenarios and points at replay', L.status === 0 && ['freysa', 'otp-self-raise', 'x402-overcharge', 'aixbt-dashboard', 'leeway-mcp replay --list'].every((s) => L.stdout.includes(s)), L.stdout);
 const Lj = parse(run(['--scenario', 'list', '--json']));
-check('F: --scenario list --json: ids, dates and primary-source counts', Array.isArray(Lj) && Lj.length === 4 && Lj.every((r) => r.id && r.date && r.primary_sources >= 1), JSON.stringify(Lj));
+const Lji = Array.isArray(Lj) ? Lj.filter((r) => r.kind === 'incident') : [];
+check('F: --scenario list --json: the four incidents with ids, dates and primary-source counts (and the four patterns)', Lji.length === 4 && Lji.every((r) => r.id && r.date && r.primary_sources >= 1) && Lj.length === 8, JSON.stringify(Lj));
 const H = spawnSync(process.execPath, ['src/index.js', 'help', 'try'], { cwd: serverDir, env, encoding: 'utf8' });
 check('F: `help try` shows the --scenario usage line', /^usage: leeway-mcp try --scenario <name>\|list \[--json\] \[--keep\]$/m.test(H.stdout), H.stdout);
 const Hs = run(['--scenario', 'freysa', '--help']);
 check('F: --help prints the scenario usage', Hs.status === 0 && /usage: leeway-mcp try --scenario <name>/.test(Hs.stdout));
-for (const [args, re] of [[['--scenario'], /needs a scenario name/], [['--scenario', 'nope'], /no scenario "nope"; available: freysa, otp-self-raise, x402-overcharge, aixbt-dashboard/], [['--scenario', 'freysa', '--bogus'], /unknown option --bogus/], [['--scenario', 'freysa', '--gateway'], /unknown option --gateway/]]) {
+for (const [args, re] of [[['--scenario'], /needs a scenario name/], [['--scenario', 'nope'], /no scenario "nope"; available: injection, drain, approve, lookalike-swap, freysa, otp-self-raise, x402-overcharge, aixbt-dashboard/], [['--scenario', 'freysa', '--bogus'], /unknown option --bogus/], [['--scenario', 'freysa', '--gateway'], /unknown option --gateway/]]) {
   const r = run(args);
   check(`F: try ${args.join(' ')} -> exit 2 with the usage`, r.status === 2 && re.test(r.stderr) && /usage: leeway-mcp try --scenario/.test(r.stderr), `${r.status} ${r.stderr.slice(0, 300)}`);
 }

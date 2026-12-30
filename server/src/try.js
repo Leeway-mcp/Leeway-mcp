@@ -25,7 +25,8 @@ const USAGE = 'usage: leeway-mcp try [--yes | --no] [--json] [--keep]\n'
   + '  --json   print the transcript as JSON\n'
   + '  --keep   keep the throwaway state folder (ledger, approvals) and print its path\n'
   + 'leeway-mcp try --gateway [--fast] [--json] [--keep]: one budget across two wallets behind the MCP gateway\n'
-  + 'leeway-mcp try --scenario <name>|list [--json] [--keep]: a public incident replayed offline (docs/SCENARIOS.md)';
+  + 'leeway-mcp try --scenario <name>|list [--json] [--keep]: an attack on a trading bot (injection, drain, approve,\n'
+  + '  lookalike-swap) or a public incident, replayed offline (docs/TRY_SCENARIOS.md, docs/SCENARIOS.md); try --list';
 const FLAGS = new Set(['--yes', '-y', '--no', '-n', '--json', '--keep', '--help', '-h']);
 const argv = process.argv.slice(2).filter((a, i) => !(i === 0 && a === 'try'));
 const bad = argv.filter((a) => !FLAGS.has(a));

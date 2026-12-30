@@ -22,12 +22,13 @@ export function tryEnv(from = process.env) {
   return env;
 }
 
-// `try --gateway`: one budget across two wallets behind the MCP gateway (trygateway.js); `try --scenario <name>`: a
-// cited public incident replayed on synthetic fixtures (tryscenario.js, docs/SCENARIOS.md); same isolation for all three
+// `try --gateway`: one budget across two wallets behind the MCP gateway (trygateway.js); `try --scenario <name>` (or
+// `try --list`): an attack on a trading bot, or a cited public incident, replayed on synthetic fixtures (tryscenario.js,
+// docs/TRY_SCENARIOS.md, docs/SCENARIOS.md); same isolation for all three
 if (process.argv[2] === 'try') {
   process.on('SIGINT', () => {}); // Ctrl-C: the child cleans up and exits 130; this process waits for it
   const rest = process.argv.slice(3);
-  const demo = rest.includes('--scenario') ? './tryscenario.js' : rest.includes('--gateway') ? './trygateway.js' : './try.js';
+  const demo = rest.includes('--scenario') || rest.includes('--list') ? './tryscenario.js' : rest.includes('--gateway') ? './trygateway.js' : './try.js';
   const r = spawnSync(process.execPath, [fileURLToPath(new URL(demo, import.meta.url)), ...process.argv.slice(3)], { stdio: 'inherit', env: tryEnv() });
   if (r.error) { console.error(`leeway-mcp try: ${r.error.message}`); process.exit(1); }
   process.exit(r.status ?? (r.signal === 'SIGINT' ? 130 : 1));
