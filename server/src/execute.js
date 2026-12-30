@@ -15,7 +15,8 @@ import { telegramEnabled } from './telegram.js';
 import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnabled } from './notify.js';
 import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
-import { passRevokeOnce } from './stopguard.js';
+import { passRevokeOnce, passExitOnce } from './stopguard.js';
+import { reduceExitSim, exitTradingCfg, exitParamsKey } from './reduceonly.js';
 import { record, markSent, recordEvent, paidMcpRecord, spendStop, stopReason, STOP_REVOKE_MAX_USD, takeStopRevoke, GUARD_CLASSES, reserveSpend, reserveAgain, releaseClaim, openReservation, reservationTtlMs, RESERVATION_MIN_MS, ownerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive, UNPRICED_REASON, tradeLossToday, tradeLossStop } from './policy.js';
 import { tradingConfig, tradeFacts, checkTrade, applyTrade } from './trading.js';
 import { CHAINS, X402_USDC, pinSymbol, pinSchemes, pinVersions, rpc as chainRpc } from './data.js';
@@ -372,7 +373,12 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
   // a decision taken just before the stop). The approval is not used. Only a revoke passes (revokeShaped)
   const stop = spendStop();
   const rk = stop ? revokeKind(params) : null;
-  if (stop && !rk) {
+  // reduce-only stop (1.15, reduceonly.js): an exit the check after the simulation let through (its verdict is bound to
+  // these very parameters) passes while the stop in force is still reduce-only; its exact calls are registered with the
+  // signer's own stop check (stopguard.js), which reads the mode again before each signature
+  const exitPass = Boolean(stop && !rk && stop.mode === 'reduce' && policy?.reduceExit && policy.reduceExit.key === exitParamsKey(params));
+  if (exitPass) passExitOnce(params.chain, policy.reduceExit.calls);
+  if (stop && !rk && !exitPass) {
     const why = stopReason(stop);
     denied({ ...policy, decision: 'deny', reasons: [why] }, meta, valueUsd);
     return { ok: false, out: { status: 'blocked', reason: why, stopped: { since: stop.since, by: stop.by, ...(stop.reason && { reason: stop.reason }), until: stop.until } } };
@@ -455,7 +461,7 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
       // the stop is checked again under the ledger lock where the approval is used (a stop written after the check above)
       // an owner-approved allowance-to-zero of any kind passes the stop (the owner decided); nothing else does
       const ownerRevoke = Boolean(revokeKind(params));
-      const use = { usd: unpriced ? null : Number(valueUsd) || 0, stopExempt: ownerRevoke };
+      const use = { usd: unpriced ? null : Number(valueUsd) || 0, stopExempt: ownerRevoke, reduceExit: exitPass };
       const why = consume(approvalId, params, bindId, use);
       if (why) {
         const late = /^spending is stopped/.test(why) ? spendStop() : null;
@@ -571,10 +577,14 @@ export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, pa
   const main = calls[calls.length - 1], pre = calls.slice(0, -1);
   // balance-diff measurement of every account-like address and known token, as for send_transaction; `fee`: the network
   // fee fields the client set (firewall eth_sendTransaction / eth_signTransaction), valued as native outflow
-  const sim = await simulateTx(measuring(ctx), { chain, from, to: main.to, data: main.data, valueWei: main.valueWei, preCalls: pre, ...(fee && { fee }) });
+  let sim = await simulateTx(measuring(ctx), { chain, from, to: main.to, data: main.data, valueWei: main.valueWei, preCalls: pre, ...(fee && { fee }) });
   const denyMeta = { tool: 'tx', chain, ...(lc(main.data || '0x').length >= 10 && { method: lc(main.data).slice(0, 10), to: lc(main.to) }), ...(agent?.id && { agentId: agent.id }), ...(client && { by: `firewall client ${client}` }) };
   // fail closed: a transaction that could not be simulated is never signed
   if (sim.status === 'unavailable') return { ok: false, out: { status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim } };
+  // reduce-only stop (1.15): an exit on the owner's list gets back the decision and verdict it had before the stop (with
+  // every simulation hold); the screening, strict contract calls, trading limits and the gate below apply to it as to any
+  // action. Anything else keeps the stop's deny, with why it is not an exit
+  sim = reduceExitSim(sim, sim.policy, { chain, calls, sim, from, params }).sim;
   if (['WILL_REVERT', 'DO_NOT_SIGN'].includes(sim.verdict)) return { ok: false, out: { status: 'blocked', reason: verdictReason(sim, denyMeta, sim.value_out_usd), simulation: sim } };
   // recipient screening of the calls (target, calldata) before the owner is asked: refused here, never parked
   const listed = screenBeforeGate(calls, sim, denyMeta, { erc20: (a) => knownToken(chain, a) });
@@ -588,7 +598,8 @@ export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, pa
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => !stricts.includes(r)), ...stricts] };
   }
   // trading limits (trading.js): every call of the request as it is forwarded, and their simulation
-  policy = tradingGate(policy, { chain, calls, sim, enforce: true });
+  // an exit while reduce-only: the daily loss cap does not refuse it or pull a stop (its loss is still recorded)
+  policy = tradingGate(policy, { chain, calls, sim, enforce: true, ...(policy.reduceExit && { cfg: exitTradingCfg() }) });
   const meta = { tool: 'tx', chain, ...(lc(main.data || '0x').length >= 10 && { method: lc(main.data).slice(0, 10), to: lc(main.to) }), ...(client && { by: `firewall client ${client}` }) };
   const g = await gate({ kind, params, summary: summaryOf(sim), valueUsd: simUsd(sim), policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable, next, meta, agent, unbounded: simUnbounded(sim) });
   if (!g.ok) return { ok: false, out: { ...g.out, simulation: sim } };
@@ -627,11 +638,14 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
   if (f?.route === 'block') return olBlocked(ol, f);
   const funded = f?.route === 'permission';
   const view = f ? { onchain: ol.view(f) } : {};
-  const sim = plan
+  let sim = plan
     ? await simulateTx(plannedCtx(measuring(ctx), plan), { chain, from: plan.from, to: plan.to, data: plan.data, valueWei: 0n, merchant: plannedPayee(chain, plan), action: plannedAction(chain, plan) })
     : await simulateTx(measuring(ctx), { chain, from, to, data, valueWei, ...(funded && { preCalls: f.calls, funding: ol.simFunding(f) }) });
   // fail closed: a transaction that could not be simulated is never signed
   if (sim.status === 'unavailable') return bail({ status: 'blocked', reason: `SIMULATION_UNAVAILABLE: ${sim.error}`, next: 'The transaction was not checked. Retry later; nothing was signed.', simulation: sim, ...view });
+  // reduce-only stop (1.15): an exit from the agent wallet itself (not a Safe module plan, not a spend the on-chain
+  // permission funds: those stay refused while stopped), as in guardCalls
+  if (!plan && !f) sim = reduceExitSim(sim, sim.policy, { chain, calls: [{ to, data: params.data, valueWei }], sim, from, params }).sim;
   // not covered on chain and the agent wallet cannot pay it yet: still ask the owner (approving never signs a call
   // that reverts: the approved retry is simulated again and blocked if it would still revert)
   const askAnyway = f?.route === 'approval' && sim.verdict === 'WILL_REVERT' && !approvalId;
@@ -652,7 +666,7 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => r !== human), human] };
   }
   // trading limits (trading.js): the call as the agent asked for it (a Safe module plan: the call the Safe makes)
-  policy = tradingGate(policy, { chain, calls: [plan ? { to: plan.inner.to, data: plan.inner.data, valueWei } : { to, data: params.data, valueWei }], sim, enforce: true });
+  policy = tradingGate(policy, { chain, calls: [plan ? { to: plan.inner.to, data: plan.inner.data, valueWei } : { to, data: params.data, valueWei }], sim, enforce: true, ...(policy.reduceExit && { cfg: exitTradingCfg() }) });
   const summary = (plan ? plan.summary : `${sim.method} → ${to} on ${chain}`) + (cents(valueUsd) ? `, sends $${cents(valueUsd)}` : valueUsd > 0 ? ', sends less than $0.01' : '') + (funded ? ', from your wallet via the on-chain permission' : '');
   const outChange = (sim.asset_changes || []).find((x) => x.direction === 'out');
   const outAsset = outChange?.symbol;

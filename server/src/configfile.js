@@ -12,7 +12,8 @@
 //     breaker (breaker.js) likewise: LEEWAY_BREAKER only on, its counts and amounts only lower, its windows only longer,
 //     LEEWAY_BREAKER_SIGNALS only adds to a list the environment set (unset is every signal); the trading limits
 //     (trading.js, 1.14): LEEWAY_TRADE_ROUTERS is set or intersected (env ∩ file), LEEWAY_TRADE_TOKEN_CAPS takes the lower
-//     cap for every chain and token, the loss caps only go lower; allowance alerts
+//     cap for every chain and token, the loss caps only go lower; the reduce-only exit list (reduceonly.js, 1.15) only
+//     narrows the environment's (env ∩ file; a file cannot add one) and LEEWAY_REDUCE_BASE is env-only; allowance alerts
 //     (LEEWAY_ALLOWANCE_ALERTS) can only be turned on, their interval only lowered, their rate, window and request budget
 //     only raised; the weekly owner digest (LEEWAY_TELEGRAM_DIGEST) can only be turned on, its day and hour fill in, and
 //     the Mini App URL its button opens (LEEWAY_MINIAPP_URL) is env-only; REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
@@ -61,6 +62,7 @@ import { SIGNER_ENV_KEYS } from './signers/keys.js';
 import { RPC_ENV } from './rpcenv.js';
 import { ECOSYSTEM_NAMES } from './ecosystem-names.js';
 import { parseRouters, intersectRouters, formatRouters, parseTokenCaps, lowerTokenCaps, formatTokenCaps } from './trading-core.js';
+import { parseExits, intersectExits, formatExits } from './reduceonly-core.js';
 // LEEWAY_QUORUM rule syntax, defined here because this module merges the config file before any other module reads the
 // environment; team.js parses the rules with the same expression: key=N[@role][ via:key]
 export const QUORUM_RULE_RE = /^(default|authority|over:(\d+(?:\.\d+)?)|agent:([a-z0-9][a-z0-9_-]{0,31})|kind:([a-z0-9_-]{1,32}))\s*=\s*(\d{1,2})(?:@([a-z0-9][a-z0-9_-]{0,31}))?(?:\s+via:(key))?$/;
@@ -249,6 +251,8 @@ Object.assign(ENV_ONLY, {
   LEEWAY_X402_CLIENT_TOKEN: 'the leeway-x402 hook token authenticates the app: set it in the environment',
   LEEWAY_HTTP_ALLOWED_ORIGINS: 'allowed browser origins open the MCP endpoint to web pages: set them in the environment',
   LEEWAY_HTTP_ALLOWED_HOSTS: 'the Host names the MCP endpoint answers decide who can reach it: set them in the environment',
+  // the reduce-only stop (reduceonly.js, 1.15): which assets count as base decides what an exit may swap into
+  LEEWAY_REDUCE_BASE: 'the reduce-only base assets decide what an exit may swap into: set them in the environment',
 });
 // Approval channels beyond Telegram and decision links (notify.js, decisions.js, outbound.js): environment only, even
 // in a trusted file. Each one either says where approval requests and their decision links are delivered (a changed
@@ -336,6 +340,8 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_BREAKER_FAILED_PAYMENTS', 'LEEWAY_BREAKER_FAILED_PAYMENTS_MIN',
   // trading limits (trading.js, docs/TRADING_LIMITS.md, 1.14): tighten-only in an untrusted file
   'LEEWAY_TRADE_ROUTERS', 'LEEWAY_TRADE_TOKEN_CAPS', 'LEEWAY_TRADE_MAX_LOSS_PCT', 'LEEWAY_TRADE_DAILY_LOSS_USD',
+  // the reduce-only stop (reduceonly.js, docs/STOP.md, 1.15): the exit list only narrows in a file, the base is env-only
+  'LEEWAY_REDUCE_EXITS', 'LEEWAY_REDUCE_BASE',
   // MCP spend firewall (upstreams.js, preview): env-only (ENV_ONLY)
   'LEEWAY_UPSTREAMS_FILE',
   // passkey approvals (passkeys.js, preview): env-only (CHANNEL_ENV_ONLY)
@@ -624,6 +630,15 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       const e = parseRouters(env[k]);
       if (e.errors.length) { st.overridden.push(k); continue; } // an invalid env value stops the server anyway
       set(k, formatRouters(intersectRouters(e, f)), how);
+    } else if (k === 'LEEWAY_REDUCE_EXITS') {
+      // the exits a bot may sign during a reduce-only stop (reduceonly.js, 1.15): an entry lets value through, so an
+      // untrusted file cannot add one; it may narrow the environment's list (env ∩ file, entry by entry)
+      if (!isSet(env, k)) { ignore(k, 'an untrusted config file cannot add reduce-only exits: set LEEWAY_REDUCE_EXITS in the client config env'); continue; }
+      const f = parseExits(fv);
+      if (f.errors.length) { st.errors.push(...f.errors.map((x) => `${x} (in the config file)`)); continue; }
+      const e = parseExits(env[k]);
+      if (e.errors.length) { st.overridden.push(k); continue; }
+      set(k, formatExits(intersectExits(e, f)) || 'none', how);
     } else if (k === 'LEEWAY_TRADE_TOKEN_CAPS') {
       // per-token caps per trade (trading.js): a file may set them, and lowers the environment's for every chain and
       // token (the lower of the two caps each list gives it; a token one list refuses stays refused)

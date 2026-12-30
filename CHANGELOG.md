@@ -2,6 +2,27 @@
 
 ## Server
 
+### Unreleased (1.15.0)
+
+Not on npm yet. Built on the 1.14.0 candidate (trading limits). Owner safety for trading bots.
+
+#### Reduce-only stop ([docs/STOP.md](docs/STOP.md#reduce-only-stop-115))
+
+**Added**
+- **`leeway-mcp stop --reduce-only`**, Telegram **`/reduce`** and a second stop card button, **🔻 Reduce-only**: a stop that refuses every new position but still signs the exits on the owner's list when the simulation shows value coming back to the wallet. Revokes pass as in any stop.
+- **`LEEWAY_REDUCE_EXITS`:** the exit list, `[exit|swap|repay:]chain:0xcontract#0xselector[@w.w]`. `exit`: value comes back and no base asset leaves; `swap`: out of non-base assets into base ones (the only kind that may send native value); `repay`: assets only leave, and the `@w` word naming whose debt must be the wallet. `@w`: calldata words that must equal the wallet. Unset: no exit.
+- **`LEEWAY_REDUCE_BASE`** (environment only): the base assets an exit moves toward; unset, the known stablecoins of each chain.
+- **`leeway-mcp resume --reduce-only`** (owner only): from a full stop to a reduce-only one. The reduce-only stop is written first, then the resume, under one lock.
+- `stop --status --json` carries `mode` (`full`, `reduce`); `/status`, `stop --status`, the stop switch row of `doctor` and the CLI say which mode holds; `doctor` has a `reduce-only exits` row.
+
+**How an exit is checked:** every call on the list, one kind per transaction, a measured and fully priced simulation that grants nothing, value back within the loss bound (`LEEWAY_TRADE_MAX_LOSS_PCT`, 3% when unset). It gets back the decision it had before the stop, with every simulation hold; screening, strict contract calls, the trading limits (not the daily loss cap: its loss is still recorded) and the gate apply as to any action, the reservation is re-checked under the ledger lock, and the signers pass only the exact calls while the mode is still reduce-only. Fail closed: anything else keeps the stop's deny, with why it is not an exit. A full stop over a reduce-only one makes the mode full. Safe module plans, spends funded by the on-chain permission and `execute_swap` stay refused in reduce-only mode.
+
+**Changed**
+- The exit list and base assets are anchored in the owner state (`limits.reduce`): widening the list or changing the base in a client is held until the owner confirms it, with the owner key only where one is set. An untrusted `config.env` may only narrow the list (env ∩ file). A `spend_stop` entry of a reduce-only stop carries `mode: "reduce"`; older versions read it as a full stop.
+- The stop card has two buttons. **Stop all spending** over a reduce-only stop tightens it to a full stop (before, a press while stopped wrote nothing).
+
+Docs: docs/STOP.md, docs/THREAT_MODEL.md (S79). Tests: `test/reduce-only-stop.js` (settings and config-file merge; the exit verdict with bypass attempts such as an unlisted router or selector, a receiver word that is not the wallet, native value on an exit, mixed kinds, an unmeasured or unpriced simulation, an allowance granted inside the exit, a swap into exposure, a lossy route; the ledger modes and `resume --reduce-only`; the owner-state anchoring; the Firewall end to end with the CLI; Telegram `/reduce`, `/status` and the card).
+
 ### Unreleased (1.14.0)
 
 Not on npm yet. Built on the 1.12.0 candidate.

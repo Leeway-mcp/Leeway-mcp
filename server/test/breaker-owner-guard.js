@@ -295,7 +295,8 @@ const sc = script(X, OWNER, `${START}
   out.tgSigner = P.resumeSpending({ signer: 'telegram', by: 'telegram' });
   out.after = P.spendStop(); console.log(JSON.stringify(out));`);
 const stopsNow = () => ledger(X).filter((e) => e.kind === 'spend_stop');
-check('stop card: one button, "Stop all spending", and it says lifting needs the owner key', sc.buttons?.length === 1 && /Stop all spending/.test(sc.buttons[0].text) && sc.buttons[0].callback_data === 'sa:all' && /needs the owner key/.test(sc.cardText ?? ''), sc.error ?? JSON.stringify(sc.buttons));
+// 1.15: a second button, "Reduce-only" (sa:reduce, test/reduce-only-stop.js); there is still no resume button
+check('stop card: "Stop all spending" and "Reduce-only", no resume button, and it says lifting needs the owner key', sc.buttons?.length === 2 && /Stop all spending/.test(sc.buttons[0].text) && sc.buttons[0].callback_data === 'sa:all' && sc.buttons[1].callback_data === 'sa:reduce' && /needs the owner key/.test(sc.cardText ?? ''), sc.error ?? JSON.stringify(sc.buttons));
 check('stop card: /stopcard answers only in the owner chat', sc.cmdOwner === true && sc.cmdStranger === null);
 check('stop card: a press from a stranger\'s chat is ignored ("Not authorised", nothing stopped)', sc.stranger === 'Not authorised' && sc.strangerStop === null);
 check('stop card: a press from the owner chat engages the stop switch (spend_stop by telegram:stop-card) and says how to lift it', sc.owner?.note === '⛔ Spending STOPPED' && sc.stop?.by === 'telegram:stop-card' && /leeway-mcp resume<\/code> in your own terminal \(owner key\)/.test(sc.owner.html ?? ''), JSON.stringify(sc.owner ?? null).slice(0, 300));

@@ -1313,6 +1313,9 @@ export function formatUnits(v, decimals = 18, maxFrac = 6) {
 }
 const round = (v, d = 2) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 10 ** d) / 10 ** d);
 const lc = (a) => String(a).toLowerCase();
+// the reduce-only stop's keys (policy.js PRE_STOP / PRE_VERDICT, by the global symbol registry: no import cycle)
+const PRE_STOP_KEY = Symbol.for('leeway.reduceOnly.preStop');
+const PRE_VERDICT_KEY = Symbol.for('leeway.reduceOnly.preVerdict');
 const topicAddr = (t) => '0x' + t.slice(26).toLowerCase();
 
 /* ---------------- tokens ---------------- */
@@ -2189,7 +2192,12 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const partyArgs = maxFee ? { partyValueUsd: outs.reduce((a, [, t, v]) => a + (exactUsd(t, v) ?? 0), 0), partyUnpriced: changes.some((x) => x.direction === 'out' && x.value_usd == null) || nfts.length > 0 } : {};
   const evalArgs = { valueUsd: outUsd, unpriced, ...partyArgs, movesValue, recipient: merchant ? '' : payee || to, merchant, flagged: Object.keys(flagged).length > 0, reputationUnavailable, grants: !unpriced && !approving && !reputationUnavailable && !untracedAccount && !unknownOutflow, ...(grantScope && { grantScope }), parties: [...recipients, ...approvals.filter(granting).map((x) => x.spender)], receivers, bind, ...(bindExchange && { bindExchange }), ...(bindUnverified.length && { bindUnverified }), screen: [...recipients, ...approvals.filter(granting).map((x) => x.spender), ...parties], lookalike: lookalikeCandidates, ...(lookalikeIncomplete && { lookalikeIncomplete: true }), ...(recipientCandidates && { recipients: recipientCandidates, called: calledContracts, ...(recipientsIncomplete && { recipientsIncomplete: true }) }), action: txAction({ action, chain, to, data, changes, symbol: c.symbol, approvals: approvals.filter(granting), metas }) };
   const namedArgsIn = { named, ...(namedRevoke.length && { namedRevoke }), namedSkip: [...measured] };
-  let policy = ctx.evaluate({ ...evalArgs, ...namedArgsIn });
+  // reduce-only stop (1.15, reduceonly.js): the stop's deny carries the decision it had before the stop. Every hold below
+  // applies to that decision as to any other (a deny would skip them), and the deny is put back over it at the end: the
+  // exit check after the simulation (execute.js) gets the fully held decision back, never a looser one
+  let reduceDeny = null;
+  const unwrapStop = (p) => { const pre = p?.[PRE_STOP_KEY]; reduceDeny = pre ? p : null; return pre ?? p; };
+  let policy = unwrapStop(ctx.evaluate({ ...evalArgs, ...namedArgsIn }));
   // N3 (1.12), LEEWAY_ALLOWLIST_PARTIES=on (a decision carries `bound` only then): the addresses the agent's calldata
   // names are parties too, so value credited to one inside the called contract (an escrow's depositFor(0xB…, amount)) is
   // bound like value that moves to it (namedArgs):
@@ -2229,7 +2237,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     const bindNamedContract = overCap ? [] : typedNamed.filter((a) => !codeless(a));
     const bindNamedLoose = overCap ? [] : looseNamed.filter(codeless);
     if (bindNamed.length || bindNamedContract.length || bindNamedLoose.length || bindNamedRevoke.length || overCap) {
-      policy = ctx.evaluate({ ...evalArgs, ...namedArgsIn, ...(bindNamed.length && { bindNamed }), ...(bindNamedContract.length && { bindNamedContract }), ...(bindNamedLoose.length && { bindNamedLoose }), ...(bindNamedRevoke.length && { bindNamedRevoke }), ...(overCap && { bindNamedUnread: cands.length, ...(capped && { bindNamedCapped: true }) }) });
+      policy = unwrapStop(ctx.evaluate({ ...evalArgs, ...namedArgsIn, ...(bindNamed.length && { bindNamed }), ...(bindNamedContract.length && { bindNamedContract }), ...(bindNamedLoose.length && { bindNamedLoose }), ...(bindNamedRevoke.length && { bindNamedRevoke }), ...(overCap && { bindNamedUnread: cands.length, ...(capped && { bindNamedCapped: true }) }) }));
     }
   }
   // the allow reasons ("moves no priced value", "within micro-payment allowance") would contradict the park
@@ -2281,10 +2289,14 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   if (simulationHolds.length && policy.decision !== 'deny') policy = { ...policy, simulationHolds };
 
   const high = warnings.some((w) => w.severity === 'high');
-  const verdict = status === 'reverted' ? 'WILL_REVERT'
-    : high || policy.decision === 'deny' ? 'DO_NOT_SIGN'
-    : policy.decision === 'needs_approval' ? 'NEEDS_APPROVAL'
-    : warnings.length ? 'REVIEW' : 'SAFE_TO_SIGN';
+  const verdictOf = (p) => (status === 'reverted' ? 'WILL_REVERT'
+    : high || p.decision === 'deny' ? 'DO_NOT_SIGN'
+    : p.decision === 'needs_approval' ? 'NEEDS_APPROVAL'
+    : warnings.length ? 'REVIEW' : 'SAFE_TO_SIGN');
+  // the reduce-only stop's deny back over the held decision, with the verdict that decision would have (symbol keys:
+  // never serialised; only reduceonly.js reduceExitGate reads them)
+  if (reduceDeny) { const pre = policy; policy = { ...reduceDeny, [PRE_STOP_KEY]: pre, [PRE_VERDICT_KEY]: verdictOf(pre) }; }
+  const verdict = verdictOf(policy);
 
   const selector = data.slice(0, 10);
   return {

@@ -36,6 +36,18 @@ import { radarConfig, radarDashboardData, RULES as RADAR_RULES } from './radar.j
 import { verifyThreadsSetting } from './ledgerverify.js';
 import { digestDoctor } from './digest.js';
 import { breakerConfig, breakerSummary, breakerStateOf, breakerLooser, breakerStricter } from './breaker.js';
+import { reduceStateConfigured, reduceStricterOf, reduceLooserOf, exitsOf as reduceExitsOf, baseOf as reduceBaseOf, formatBase as formatReduceBase } from './reduceonly.js';
+// the reduce-only exit list a server on this state folder keeps in force (doctor applies no owner state): the stricter of
+// the anchored list and these settings; `held` when these settings add exits or change the base
+function reduceInForce() {
+  let acc;
+  try { acc = evaluateOwnerState().accepted ?? null; } catch { acc = null; }
+  const mine = reduceStateConfigured();
+  const t = acc ? reduceStricterOf(acc.limits?.reduce ?? null, mine) : mine;
+  const x = reduceExitsOf(t), b = reduceBaseOf(t);
+  const kinds = [...new Set([...x.entries.values()].map((e) => e.kind))].join(', ');
+  return { exits: x.entries.size, kinds, base: b.set ? formatReduceBase(b) : 'the known stablecoins of each chain (default)', held: Boolean(acc) && reduceLooserOf(acc.limits?.reduce ?? null, mine).length > 0 };
+}
 import { agentsEnabled, listAgents, registryErrors, registrySource, registryNeedsOwnerKey, REGISTRY_NO_KEY_HINT } from './agents.js';
 import { teamEnabled, teamErrors, listApprovers, quorumRules, formatQuorum, vetoText, vetoOffIgnored, linkCanApprove, rosterState, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, rosterLegacyNote } from './team.js';
 import { printable } from './teamlog.js';
@@ -913,7 +925,14 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     return a.dead ? a.text : `when it is safe: ${a.text.replace(/^Lift it/, 'lift it')}`;
   };
   if (sp?.unverifiedResume) (health ? warn : bad)('stop switch', `UNVERIFIED RESUME (${sp.unverifiedResume.via === 'telegram' ? 'Telegram' : sp.unverifiedResume.via}, ledger entry ${sp.unverifiedResume.seq} at ${String(sp.unverifiedResume.at).slice(0, 16).replace('T', ' ')} UTC): not accepted here (${sp.unverifiedResume.why ?? 'its proof does not count here'}); other Leeway processes may treat spending as RESUMED. Here the stop since ${sp.since.slice(0, 16).replace('T', ' ')} UTC still holds${spWhy}`, 'if you did not resume: run `leeway-mcp stop` again now; restart the servers so they load the owner key in force');
-  else if (sp) (health ? warn : bad)('stop switch', `spending STOPPED since ${sp.since.slice(0, 16).replace('T', ' ')} UTC by ${sp.by}${sp.until ? `; lifts itself at ${sp.until.slice(0, 16).replace('T', ' ')} UTC` : ''}: every spend is refused${spWhy}`, spProbation ? `the owner key is on probation, so it lifts no stop until it is confirmed (see the owner trust row and docs/STOP.md#who-can-resume)${sp.until ? '; this stop lifts itself at its end' : ''}; then \`leeway-mcp resume\` in your own terminal` : spFix());
+  else if (sp) (health ? warn : bad)('stop switch', `spending STOPPED${sp.mode === 'reduce' ? ' (REDUCE-ONLY)' : ''} since ${sp.since.slice(0, 16).replace('T', ' ')} UTC by ${sp.by}${sp.until ? `; lifts itself at ${sp.until.slice(0, 16).replace('T', ' ')} UTC` : ''}: ${sp.mode === 'reduce' ? `every new position is refused; revokes and the exits on the owner's list (${reduceInForce().exits} in force) pass when the simulation shows value coming back` : 'every spend is refused'}${spWhy}`, spProbation ? `the owner key is on probation, so it lifts no stop until it is confirmed (see the owner trust row and docs/STOP.md#who-can-resume)${sp.until ? '; this stop lifts itself at its end' : ''}; then \`leeway-mcp resume\` in your own terminal` : spFix());
+  // the reduce-only exit list (1.15, docs/STOP.md "Reduce-only stop"): what a reduce-only stop still lets through. doctor
+  // applies no owner state: the list in force is the stricter of the anchored one and these settings, as a server keeps it
+  {
+    const ri = reduceInForce();
+    if (!ri.exits) ok('reduce-only exits', `none${ri.held ? ' in force (these settings add exits the owner state does not hold yet: held until the owner confirms)' : ''}: a reduce-only stop (\`leeway-mcp stop --reduce-only\`, /reduce) lets only revokes through, as a full stop does (LEEWAY_REDUCE_EXITS)`);
+    else ok('reduce-only exits', `${ri.exits} exit${ri.exits === 1 ? '' : 's'} on the owner's list in force (${ri.kinds}); base assets: ${ri.base}${ri.held ? ' · these settings add more: held until the owner confirms' : ''}`);
+  }
   // the loss-rate circuit breaker (breaker.js, docs/BREAKER.md): pulls the stop switch by itself; off by default
   // 1.11: whether the owner state holds it (an agent that edits config.env cannot loosen it without the owner key). doctor
   // does not apply the owner state: where this command's settings are looser than the anchored breaker, the row shows

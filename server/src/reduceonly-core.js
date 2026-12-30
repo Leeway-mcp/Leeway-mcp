@@ -1,0 +1,215 @@
+// Reduce-only stop (1.15, docs/STOP.md "Reduce-only stop"): the setting formats and the exit verdict, with no imports, so
+// the config file merge (configfile.js, which runs before the chain tables load), the owner state (ownerstate.js) and the
+// engine (reduceonly.js) read them the same way.
+//
+// LEEWAY_REDUCE_EXITS: the owner's exit list, comma separated, one entry per contract and selector:
+//   [kind:]chain:0xcontract#0xselector[@w.w...]
+//   kind  exit (default): something priced comes back to the wallet and no base asset leaves it
+//         swap: every asset that leaves is not a base asset, every asset that arrives is one (moves toward the base set)
+//         repay: assets only leave (to repay a debt); at least one @word is required (onBehalf / owner = the wallet)
+//   @w    calldata word indexes (0-based, after the selector) that must equal the sending wallet (a receiver, an owner,
+//         an onBehalfOf argument), separated by dots
+// Unset or `none`: no exit, so a reduce-only stop lets only revokes through (as a full stop does).
+// LEEWAY_REDUCE_BASE: the assets an exit moves toward, `chain:0xtoken` or `chain:native`, comma separated. Unset: the
+// chain's known stablecoins (reduceonly.js defaultBase).
+const lc = (s) => String(s ?? '').toLowerCase();
+const ADDR = /^0x[0-9a-f]{40}$/;
+const SEL = /^0x[0-9a-f]{8}$/;
+const CHAIN = /^[a-z0-9-]{1,32}$/;
+const KINDS = ['exit', 'swap', 'repay'];
+const MAX_ENTRIES = 128;
+const MAX_WORD = 31;
+
+/**
+ * LEEWAY_REDUCE_EXITS: { set: false } when unset, else { set: true, entries: Map key -> {kind, chain, to, sel, words} }
+ * (key `kind|chain|to|sel`; `none` or an empty result: no entry). `errors` lists malformed entries.
+ */
+export function parseExits(v, { chains = null } = {}) {
+  const errors = [], entries = new Map();
+  const s = String(v ?? '').trim();
+  if (!s) return { set: false, entries, errors };
+  if (lc(s) === 'none') return { set: true, entries, errors };
+  const parts = s.split(',').map((x) => x.trim()).filter(Boolean);
+  if (parts.length > MAX_ENTRIES) errors.push(`LEEWAY_REDUCE_EXITS has ${parts.length} entries: at most ${MAX_ENTRIES}`);
+  for (const p of parts.slice(0, MAX_ENTRIES)) {
+    const bad = (why) => errors.push(`LEEWAY_REDUCE_EXITS entry "${p.slice(0, 120)}" is invalid: ${why}`);
+    const bits = lc(p).split(':');
+    let kind = 'exit';
+    if (bits.length === 3) { kind = bits.shift(); if (!KINDS.includes(kind)) { bad(`unknown kind "${kind}" (exit, swap or repay)`); continue; } }
+    if (bits.length !== 2) { bad('expected [exit|swap|repay:]chain:0xcontract#0xselector[@word.word]'); continue; }
+    const [chain, rest] = bits;
+    const m = /^(0x[0-9a-f]{40})#(0x[0-9a-f]{8})(?:@([0-9]{1,2}(?:\.[0-9]{1,2})*))?$/.exec(rest);
+    if (!CHAIN.test(chain) || !m) { bad('expected [exit|swap|repay:]chain:0xcontract#0xselector[@word.word] (a chain name, a contract address, a 4-byte selector, word indexes after @)'); continue; }
+    if (chains && !chains.includes(chain)) { bad(`unknown chain "${chain}"`); continue; }
+    const words = m[3] ? [...new Set(m[3].split('.').map(Number))].sort((a, b) => a - b) : [];
+    if (words.some((w) => w > MAX_WORD)) { bad(`a word index is above ${MAX_WORD}`); continue; }
+    if (kind === 'repay' && !words.length) { bad('a repay entry must name the word that is the wallet (@w: onBehalfOf or owner), or anyone\'s debt could be repaid'); continue; }
+    const key = `${kind}|${chain}|${m[1]}|${m[2]}`;
+    const prev = entries.get(key);
+    // the same entry twice: the stricter (every self word of both)
+    entries.set(key, { kind, chain, to: m[1], sel: m[2], words: prev ? [...new Set([...prev.words, ...words])].sort((a, b) => a - b) : words });
+  }
+  return { set: true, entries, errors };
+}
+const entryText = (e) => `${e.kind === 'exit' ? '' : `${e.kind}:`}${e.chain}:${e.to}#${e.sel}${e.words.length ? `@${e.words.join('.')}` : ''}`;
+/** The canonical text of an exit list (sorted, lower case); '' for unset, 'none' for an empty one. */
+export function formatExits(x) {
+  if (!x?.set) return '';
+  const out = [...x.entries.values()].map(entryText).sort();
+  return out.length ? out.join(',') : 'none';
+}
+/**
+ * The stricter of two exit lists (env ∩ config file, the owner state): an entry both have, with the self words of both.
+ * Unset means no exit (the strictest), so unset on either side is unset.
+ */
+export function intersectExits(a, b) {
+  if (!a?.set || !b?.set) return { set: false, entries: new Map(), errors: [] };
+  const entries = new Map();
+  for (const [k, x] of a.entries) {
+    const y = b.entries.get(k);
+    if (y) entries.set(k, { ...x, words: [...new Set([...x.words, ...y.words])].sort((p, q) => p - q) });
+  }
+  return { set: true, entries, errors: [] };
+}
+/** Whether exit list `b` lets nothing through that `a` does not: each of its entries is one of `a`'s with at least its self words. */
+export function exitsWithin(a, b) {
+  if (!b?.set || !b.entries.size) return true;
+  if (!a?.set) return false;
+  for (const [k, y] of b.entries) {
+    const x = a.entries.get(k);
+    if (!x || !x.words.every((w) => y.words.includes(w))) return false;
+  }
+  return true;
+}
+
+/** LEEWAY_REDUCE_BASE: { set: false } when unset (the default stablecoins), else { set: true, assets: Set('chain:0xtoken' | 'chain:native') }. */
+export function parseBase(v, { chains = null } = {}) {
+  const errors = [], assets = new Set();
+  const s = String(v ?? '').trim();
+  if (!s) return { set: false, assets, errors };
+  if (lc(s) === 'none') return { set: true, assets, errors };
+  const parts = s.split(',').map((x) => lc(x).trim()).filter(Boolean);
+  if (parts.length > MAX_ENTRIES) errors.push(`LEEWAY_REDUCE_BASE has ${parts.length} entries: at most ${MAX_ENTRIES}`);
+  for (const p of parts.slice(0, MAX_ENTRIES)) {
+    const i = p.indexOf(':');
+    const chain = p.slice(0, i), token = p.slice(i + 1);
+    if (i <= 0 || !CHAIN.test(chain) || !(token === 'native' || ADDR.test(token))) { errors.push(`LEEWAY_REDUCE_BASE entry "${p.slice(0, 120)}" is invalid: expected chain:0xtoken or chain:native`); continue; }
+    if (chains && !chains.includes(chain)) { errors.push(`LEEWAY_REDUCE_BASE entry "${p.slice(0, 120)}" is invalid: unknown chain "${chain}"`); continue; }
+    assets.add(`${chain}:${token}`);
+  }
+  return { set: true, assets, errors };
+}
+export const formatBase = (b) => (!b?.set ? '' : b.assets.size ? [...b.assets].sort().join(',') : 'none');
+
+/* ---------------- the owner state's part (ownerstate.js `limits.reduce`) ---------------- */
+// { exits?, base? }: each present only when set, in its canonical text. Held only while one is set. Unlike the trading
+// limits, an unset exit list is the STRICTEST (no exit), so setting entries is a loosening. The base set has no stricter
+// direction (a larger one lets more swaps in, a smaller one lets more assets leave), so ANY change of the base assets is
+// held like a loosening, and the stricter of two states keeps the first one's base (the anchored one, the bound). What
+// protects value is not the base but the exit rules themselves: value back to the wallet, the loss bound, self words.
+const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+/** The owner state form of reduce settings `cfg` ({exits, base}: parseExits / parseBase results): null when neither is set. */
+export function reduceStateOf(cfg) {
+  if (!cfg) return null;
+  const s = {};
+  if (cfg.exits?.set) s.exits = formatExits(cfg.exits);
+  if (cfg.base?.set) s.base = formatBase(cfg.base);
+  return Object.keys(s).length ? s : null;
+}
+/** Why `t` (a record's `limits.reduce`) is not a value Leeway writes, or null. Unknown fields are allowed and ignored. */
+export function reduceStateInvalid(t) {
+  if (!isObj(t)) return 'not an object';
+  if (!('exits' in t) && !('base' in t)) return 'no reduce-only setting';
+  if ('exits' in t) { if (typeof t.exits !== 'string') return 'exits'; const x = parseExits(t.exits); if (!x.set || x.errors.length || formatExits(x) !== t.exits) return 'exits'; }
+  if ('base' in t) { if (typeof t.base !== 'string') return 'base'; const b = parseBase(t.base); if (!b.set || b.errors.length || formatBase(b) !== t.base) return 'base'; }
+  return null;
+}
+export const exitsOf = (t) => (isObj(t) && typeof t.exits === 'string' ? parseExits(t.exits) : { set: false, entries: new Map(), errors: [] });
+export const baseOf = (t) => (isObj(t) && typeof t.base === 'string' ? parseBase(t.base) : { set: false, assets: new Set(), errors: [] });
+/**
+ * How reduce state `b` is looser than `a`, as sentences. `defaults(chain)`: the default base assets of a chain (a Set of
+ * 'chain:token'), for an unset base; `chains`: the chains to resolve an unset base over.
+ */
+export function reduceLooser(a, b, { defaults = () => new Set(), chains = [] } = {}) {
+  const out = [];
+  const xa = exitsOf(a), xb = exitsOf(b);
+  if (!exitsWithin(xa, xb)) out.push(`LEEWAY_REDUCE_EXITS ${formatExits(xa) || 'unset'} -> ${formatExits(xb)}`);
+  const ba = baseOf(a), bb = baseOf(b);
+  if (!sameBase(ba, bb, { defaults, chains })) out.push(`LEEWAY_REDUCE_BASE ${formatBase(ba) || 'default'} -> ${formatBase(bb) || 'default'}`);
+  return out;
+}
+const resolvedBase = (x, { defaults, chains }) => (x.set ? x.assets : new Set(chains.flatMap((c) => [...defaults(c)])));
+function sameBase(ba, bb, opts) {
+  const ra = resolvedBase(ba, opts), rb = resolvedBase(bb, opts);
+  return ra.size === rb.size && [...ra].every((k) => rb.has(k));
+}
+/** The stricter of reduce states `a` and `b` (null: none set): the exits both have, and `a`'s base unless both name the same assets. */
+export function reduceStricter(a, b, { defaults = () => new Set(), chains = [] } = {}) {
+  const exits = intersectExits(exitsOf(a), exitsOf(b));
+  const ba = baseOf(a), bb = baseOf(b);
+  // the same assets: as `b` writes them; different: `a`'s (see above)
+  const base = sameBase(ba, bb, { defaults, chains }) ? bb : ba;
+  // an exit list neither side set stays unset (no exit), not "none": the same thing, written as the state had it
+  return reduceStateOf({ exits: exits.set ? exits : null, base });
+}
+
+/* ---------------- the exit verdict ---------------- */
+const word = (d, i) => d.slice(10 + i * 64, 10 + i * 64 + 64);
+const isSelfWord = (w, self) => /^0{24}[0-9a-f]{40}$/.test(w) && `0x${w.slice(24)}` === self;
+/** The default loss bound of an exit when LEEWAY_TRADE_MAX_LOSS_PCT is unset (percent of what leaves the wallet). */
+export const EXIT_MAX_LOSS_PCT_DEFAULT = 3;
+
+/**
+ * Whether the transaction `facts` (trading.js tradeFacts: calls, legs, granted, incomplete) is an exit the owner's list
+ * allows while a reduce-only stop is in force. `exits`: parseExits result; `isBase(chain, token)`: a base asset;
+ * `from`: the sending wallet; `maxLossPct`: the loss bound (null: EXIT_MAX_LOSS_PCT_DEFAULT); `isRevoke(call)`: a revoke
+ * the stop lets through anyway. Returns { ok: true, kind, entries, inUsd, outUsd, lossUsd } or { ok: false, why }.
+ * Fails closed: an unknown value is a refusal.
+ */
+export function exitVerdict(facts, { exits, isBase, from, maxLossPct = null, isRevoke = () => false }) {
+  const no = (why) => ({ ok: false, why: `reduce-only stop: ${why}` });
+  if (!facts || !Array.isArray(facts.calls) || !facts.calls.length) return no('nothing to check');
+  if (!exits?.set || !exits.entries.size) return no('the owner set no exit list (LEEWAY_REDUCE_EXITS), so only revokes pass');
+  const self = lc(from);
+  if (!ADDR.test(self)) return no('the sending wallet is not known');
+  const chain = lc(facts.chain);
+  const kinds = new Set(), hit = [];
+  for (const c of facts.calls) {
+    if (isRevoke(c)) continue;
+    const d = lc(c.data || '0x');
+    if (d.length < 10 || !SEL.test(d.slice(0, 10))) return no(`a call to ${c.to} carries no method: not an exit`);
+    const sel = d.slice(0, 10);
+    const e = [...exits.entries.values()].find((x) => x.chain === chain && x.to === lc(c.to) && x.sel === sel);
+    if (!e) return no(`${c.to}#${sel} on ${chain} is not on the owner's exit list (LEEWAY_REDUCE_EXITS)`);
+    for (const w of e.words) if (!isSelfWord(word(d, w), self)) return no(`word ${w} of the call to ${c.to}#${sel} is not the wallet ${self}: an exit pays only the wallet`);
+    if (c.valued && e.kind !== 'swap') return no(`the call to ${c.to}#${sel} carries native value: only a swap exit may sell native`);
+    kinds.add(e.kind); hit.push(entryText(e));
+  }
+  if (!kinds.size) return no('only revokes: the stop lets them through as it is');
+  if (kinds.size > 1) return no(`the transaction mixes exit kinds (${[...kinds].join(', ')}): send each kind on its own`);
+  const kind = [...kinds][0];
+  if (facts.incomplete) return no('the simulation did not measure every balance this transaction moves, so it cannot be shown to be an exit');
+  if (Array.isArray(facts.granted) && facts.granted.length) return no('the transaction grants an allowance, operator or authority: an exit grants nothing');
+  const legs = Array.isArray(facts.legs) ? facts.legs : [];
+  if (legs.some((l) => l.usd == null)) return no(`${[...new Set(legs.filter((l) => l.usd == null).map((l) => l.symbol))].join(', ')} could not be priced, so the value that comes back is unknown`);
+  const inUsd = legs.filter((l) => l.direction === 'in').reduce((a, l) => a + l.usd, 0);
+  const outUsd = legs.filter((l) => l.direction === 'out').reduce((a, l) => a + l.usd, 0);
+  const lossUsd = Math.max(0, outUsd - inUsd);
+  const pct = maxLossPct == null ? EXIT_MAX_LOSS_PCT_DEFAULT : Number(maxLossPct);
+  const money = (n) => `$${(Math.round(n * 100) / 100).toFixed(2)}`;
+  const base = (l) => isBase(chain, l.token);
+  if (kind === 'repay') {
+    if (legs.some((l) => l.direction === 'in')) return no('a repay exit receives nothing; this one receives assets (list it as exit or swap)');
+    if (!legs.some((l) => l.direction === 'out')) return no('the repay moves nothing');
+  } else {
+    if (!(inUsd > 0)) return no('nothing priced comes back to the wallet: an exit returns value');
+    if (kind === 'exit' && legs.some((l) => l.direction === 'out' && base(l))) return no(`a base asset (${legs.filter((l) => l.direction === 'out' && base(l)).map((l) => l.symbol).join(', ')}) leaves the wallet: that opens exposure, not an exit`);
+    if (kind === 'swap') {
+      const outBase = legs.filter((l) => l.direction === 'out' && base(l)), inOther = legs.filter((l) => l.direction === 'in' && !base(l));
+      if (outBase.length) return no(`the swap sells a base asset (${outBase.map((l) => l.symbol).join(', ')}): a swap exit only sells into the base assets`);
+      if (inOther.length) return no(`the swap buys ${inOther.map((l) => l.symbol).join(', ')}, not a base asset (LEEWAY_REDUCE_BASE)`);
+    }
+    if (outUsd > 0 && lossUsd > (outUsd * pct) / 100 + 1e-9) return no(`it gives ${money(outUsd)} and gets back ${money(inUsd)}, a loss of ${money(lossUsd)} (${((lossUsd / outUsd) * 100).toFixed(2)}%), above the ${pct}% an exit may lose`);
+  }
+  return { ok: true, kind, entries: hit, inUsd, outUsd, lossUsd };
+}

@@ -256,6 +256,12 @@ export function ownerChangeMessage(h, older = null) {
       `With an owner key, only the owner key confirms this: run <code>leeway-mcp owner-key confirm ${esc(h.change)}</code> in your own terminal. There is no Confirm button for it.`, 'To undo it, set the old value back and restart: that withdraws it.', ...olderLines, '', 'If you did not change the trading limits, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
     return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [keep] } };
   }
+  // widening the reduce-only exit list while an owner key is anchored (1.15): the owner key only, no button
+  if (h.reduceKey) {
+    const text = [`<b>Leeway · reduce-only exit list widened in a client</b>  <code>${esc(h.change)}</code>`, 'A server started with settings that add or widen an exit the bot may use during a reduce-only stop. The change is <b>held</b>: the anchored settings stay in force.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '',
+      `With an owner key, only the owner key confirms this: run <code>leeway-mcp owner-key confirm ${esc(h.change)}</code> in your own terminal. There is no Confirm button for it.`, 'To undo it, set the old value back and restart: that withdraws it.', ...olderLines, '', 'If you did not change the exit list, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
+    return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [keep] } };
+  }
   // turning LEEWAY_ALLOWLIST_PARTIES off while an owner key is anchored (1.11, G-2): the owner key only, no button
   if (h.flagKey) {
     const text = [`<b>Leeway · allowlist parties turned off in a client</b>  <code>${esc(h.change)}</code>`, 'A server started with settings that turn LEEWAY_ALLOWLIST_PARTIES off. The change is <b>held</b>: the anchored settings stay in force.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '',
@@ -275,6 +281,7 @@ function handleOwnerChangeCallback(op, id, tag, by) {
   // from an older message or a crafted callback decides nothing (decideChange refuses it too)
   if (op === 'oc' && h.breakerKey) return `Loosening the circuit breaker is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
   if (op === 'oc' && h.tradingKey) return `Loosening the trading limits is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
+  if (op === 'oc' && h.reduceKey) return `Widening the reduce-only exit list is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
   if (op === 'oc' && h.flagKey) return `Turning LEEWAY_ALLOWLIST_PARTIES off is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
   if (op === 'oc' && h.keyDowngrade) return `Removing the owner key is not confirmed in Telegram. If a client or service started without your owner key settings, give it the same LEEWAY_OWNER_PUBKEY${h.ownerKey ? ` (${h.ownerKey})` : ''} and restart it: that withdraws ${h.change}. To remove the owner key on purpose: leeway-mcp owner-key confirm ${h.change}, in your own terminal`;
   const r = decideChange(id, { signer: 'telegram', by, decision: op === 'oc' ? 'confirm' : 'reject', ev });
@@ -320,7 +327,7 @@ function ownerChatRefusal(q) {
 export function handleCallback(q) {
   // the stop card's button (1.11): stops every spend; anyone in the owner chat may press it, as anyone there may send /stop,
   // and it is taken wherever /stop is (stopCardPress checks the chat only)
-  if (String(q?.data) === STOP_CARD_DATA) return stopCardPress(q).note;
+  if (isStopCard(q?.data)) return stopCardPress(q).note;
   const refused = ownerChatRefusal(q);
   if (refused) return refused;
   const [op, id, tag, ...rest] = String(q.data).split(':');
@@ -472,7 +479,10 @@ export const pollRetryMs = (r) => (r?.ok === true ? 200 : r?.error_code === 409 
 // approvals; not in team mode, where a group member is not the owner: resume from the CLI there), /status shows it.
 // Messages from any other chat are ignored. Returns the reply (HTML), or null when the message is not one of these.
 export const STOP_CMD_MAX_AGE_MS = 120_000;
-const STOP_CMD_RE = /^\/(stop|resume|status)(?:@([A-Za-z0-9_]{5,32}))?(?:\s+([\s\S]*))?$/;
+// /reduce [reason] (1.15, docs/STOP.md "Reduce-only stop"): a reduce-only stop, as /stop (anyone in the owner chat may: with
+// a full stop in force it changes nothing, the stricter holds). Its own command, never a word inside /stop's reason
+const STOP_CMD_RE = /^\/(stop|reduce|resume|status)(?:@([A-Za-z0-9_]{5,32}))?(?:\s+([\s\S]*))?$/;
+const REDUCE_LINE = 'Reduce-only: new positions are refused; revokes and the exits on the owner\'s list (LEEWAY_REDUCE_EXITS) are signed when the simulation shows value coming back to the wallet.';
 const when = (t) => `${String(t).slice(0, 16).replace('T', ' ')} UTC`;
 // the reason is text whoever stopped wrote (an agent can stop too): labelled as theirs, never as a word from Leeway (red team R1)
 // an agent-written reason (stop_spending) in <code>: no client autolinks or turns anything in it into a command (self-stop red team R1 B-3);
@@ -498,15 +508,15 @@ export function handleStopCommand(message, { now = Date.now() } = {}) {
   if (tNow - sent > STOP_CMD_MAX_AGE_MS) return `Ignored /${cmd}: it was sent ${Math.round((tNow - sent) / 60_000)} min ago, while Leeway was not reading this chat. Send it again if you still mean it.`;
   const tg = Number.isSafeInteger(Number(message.message_id)) && Number(message.message_id) > 0 ? { chat: String(message.chat.id), msg: Number(message.message_id) } : null;
   try {
-    if (cmd === 'status') { const s = spendStop(now); return s ? `⛔ <b>Spending is STOPPED</b> ${stopLine(s)}.\n${keyed() ? keyLift() : 'Send /resume to lift it.'}` : '✅ Spending is not stopped. Send /stop to stop every spend at once.'; }
+    if (cmd === 'status') { const s = spendStop(now); return s ? `⛔ <b>Spending is STOPPED${s.mode === 'reduce' ? ' (reduce-only)' : ''}</b> ${stopLine(s)}.${s.mode === 'reduce' ? `\n${REDUCE_LINE}` : ''}\n${keyed() ? keyLift() : 'Send /resume to lift it.'}` : '✅ Spending is not stopped. Send /stop to stop every spend at once, or /reduce to let only the owner\'s exits through.'; }
     // one message acts once, in every process and after any restart (Telegram re-delivers an update until a later poll
     // confirms it): its id is in the ledger entry it made, attested under the bot token, matched exactly (red team R1 P2-2,
     // R2-2). Never silent: the owner is told it was already done
-    const seen = tg ? telegramCommandSeen(tg.chat, tg.msg, cmd === 'stop' ? 'stop' : 'resume') : 0;
+    const seen = tg ? telegramCommandSeen(tg.chat, tg.msg, cmd === 'stop' || cmd === 'reduce' ? 'stop' : 'resume') : 0;
     if (seen) return `Already done: this /${cmd} is ledger entry ${seen}. Nothing changed. Send /status to see the stop state.`;
-    if (cmd === 'stop') {
-      stopSpending({ by: 'telegram', reason: rest, tg }, now);
-      return stoppedReply(spendStop(now));
+    if (cmd === 'stop' || cmd === 'reduce') {
+      stopSpending({ by: 'telegram', reason: rest, tg, ...(cmd === 'reduce' && { mode: 'reduce' }) }, now);
+      return stoppedReply(spendStop(now), cmd === 'reduce');
     }
     if (teamEnabled()) return 'In team mode a stop is lifted from the CLI with the owner key (<code>leeway-mcp resume</code>): a member of the group chat is not the owner.';
     // with an owner key Telegram is stop-only (owner decision 8, red team R1 P2-1)
@@ -518,7 +528,7 @@ export function handleStopCommand(message, { now = Date.now() } = {}) {
 }
 
 // the owner chat's answer once spending is stopped from it (/stop, the stop card)
-const stoppedReply = (s) => `⛔ <b>Spending STOPPED</b> ${s ? stopLine(s) : ''}.\nEvery Leeway process on this ledger refuses every spend from its next decision on (revokes still pass). ${keyed() ? (onProbation() ? `${keyLift()} This chat can stop, not resume.` : 'Lift it with <code>leeway-mcp resume</code> in your own terminal (owner key): this chat can stop, not resume.') : teamEnabled() ? 'In team mode a stop is lifted from the CLI with the owner key (<code>leeway-mcp resume</code>).' : 'Send /resume to lift it.'}`;
+const stoppedReply = (s, askedReduce = false) => `⛔ <b>Spending STOPPED${s?.mode === 'reduce' ? ' (reduce-only)' : ''}</b> ${s ? stopLine(s) : ''}.\n${s?.mode === 'reduce' ? `Every Leeway process on this ledger refuses every new position from its next decision on. ${REDUCE_LINE}` : `Every Leeway process on this ledger refuses every spend from its next decision on (revokes still pass).${askedReduce ? ' A full stop is in force too, so the stricter one holds: no exit passes until it is lifted.' : ''}`} ${keyed() ? (onProbation() ? `${keyLift()} This chat can stop, not resume.` : 'Lift it with <code>leeway-mcp resume</code> in your own terminal (owner key): this chat can stop, not resume.') : teamEnabled() ? 'In team mode a stop is lifted from the CLI with the owner key (<code>leeway-mcp resume</code>).' : 'Send /resume to lift it.'}`;
 
 /* ---------------- the stop card (1.11, docs/STOP.md#the-stop-card-1110) ---------------- */
 // One message with one button, "Stop all spending", in the owner chat (send /stopcard there; pin it to keep it at hand;
@@ -530,10 +540,13 @@ const stoppedReply = (s) => `⛔ <b>Spending STOPPED</b> ${s ? stopLine(s) : ''}
 // stopped writes nothing. The button carries no secret and no state: anyone in the owner chat may press it, as anyone
 // there may send /stop. The stop entry records the chat, the card's message id and who pressed it (Telegram user id).
 export const STOP_CARD_DATA = 'sa:all';
+// the card's second button (1.15): a reduce-only stop, as /reduce
+export const STOP_CARD_REDUCE = 'sa:reduce';
+const isStopCard = (d) => String(d) === STOP_CARD_DATA || String(d) === STOP_CARD_REDUCE;
 export function stopCardMessage() {
   const lift = keyed() ? 'Lifting a stop needs the owner key: <code>leeway-mcp resume</code> in your own terminal (this chat can stop, not resume).' : teamEnabled() ? 'In team mode a stop is lifted from the CLI with the owner key (<code>leeway-mcp resume</code>).' : 'Lift a stop with /resume here or <code>leeway-mcp resume</code>.';
-  const text = ['<b>Leeway · stop switch</b>', 'One tap stops every spend on this ledger at once, in every Leeway process (revokes still pass). Nothing resumes on its own.', lift, '', 'Pin this message to keep the button at hand. Only a press in this chat counts.'].join('\n');
-  return { text, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '⛔ Stop all spending', callback_data: STOP_CARD_DATA }]] } };
+  const text = ['<b>Leeway · stop switch</b>', 'One tap stops every spend on this ledger at once, in every Leeway process (revokes still pass). Nothing resumes on its own.', '<b>Reduce-only</b> stops every new position but lets the bot close: the exits on your list (LEEWAY_REDUCE_EXITS) still pass when the simulation shows value coming back.', lift, '', 'Pin this message to keep the buttons at hand. Only a press in this chat counts.'].join('\n');
+  return { text, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '⛔ Stop all spending', callback_data: STOP_CARD_DATA }], [{ text: '🔻 Reduce-only', callback_data: STOP_CARD_REDUCE }]] } };
 }
 /** Sends the stop card to the owner chat (LEEWAY_TELEGRAM_CHAT_ID, where /stop is taken). @returns {Promise<boolean>} */
 export async function sendStopCard() {
@@ -548,11 +561,14 @@ export function stopCardPress(q, { now = Date.now() } = {}) {
   if (!q || String(q.message?.chat?.id) !== String(chatId)) return { note: 'Not authorised', html: null };
   try {
     const cur = spendStop(now);
-    if (cur) return { note: `⛔ Already stopped since ${when(cur.since)} by ${String(cur.by).slice(0, 40)}: nothing changed`, html: null };
+    // a full stop over a reduce-only one is a tightening (1.15): written; anything else while stopped changes nothing
+    const full = String(q.data) !== STOP_CARD_REDUCE;
+    if (cur && !(full && cur.mode === 'reduce')) return { note: `⛔ Already stopped${cur.mode === 'reduce' ? ' (reduce-only)' : ''} since ${when(cur.since)} by ${String(cur.by).slice(0, 40)}: nothing changed`, html: null };
     const msg = Number(q.message?.message_id), from = Number(q.from?.id);
     const tg = Number.isSafeInteger(msg) && msg > 0 ? { chat: String(q.message.chat.id), msg, ...(Number.isSafeInteger(from) && from > 0 && { from }) } : null;
-    stopSpending({ by: 'telegram:stop-card', tg, tgKind: 'stop-card' }, now);
-    return { note: '⛔ Spending STOPPED', html: stoppedReply(spendStop(now)) };
+    const reduce = String(q.data) === STOP_CARD_REDUCE;
+    stopSpending({ by: 'telegram:stop-card', tg, tgKind: 'stop-card', ...(reduce && { mode: 'reduce' }) }, now);
+    return { note: reduce ? '🔻 Spending STOPPED (reduce-only)' : '⛔ Spending STOPPED', html: stoppedReply(spendStop(now), reduce) };
   } catch (e) { return { note: 'The ledger could not be written: nothing changed', html: `The ledger could not be written: ${esc(String(e?.message ?? e).split('\n')[0].slice(0, 200))}. Nothing changed.` }; }
 }
 /** /stopcard in the owner chat: the stop card to send there, or null (another chat, another bot's command, not this command). */
@@ -602,7 +618,7 @@ export function startTelegramPolling() {
         const q = u.callback_query;
         if (!q) continue;
         // the stop card keeps its button (a pinned card is pressed again after a resume): answered, never edited
-        if (String(q.data) === STOP_CARD_DATA) {
+        if (isStopCard(q.data)) {
           const r = stopCardPress(q);
           await api('answerCallbackQuery', { callback_query_id: q.id, text: r.note.slice(0, 200) });
           if (r.html && String(q.message?.chat?.id) === String(chatId)) await api('sendMessage', { chat_id: chatId, text: r.html, parse_mode: 'HTML' });

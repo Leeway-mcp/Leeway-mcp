@@ -47,7 +47,8 @@ In a group owner chat, any member can send them, as any member can press the app
 
 ### The stop card (1.11.0)
 
-Send `/stopcard` in the Telegram owner chat: the bot answers with one message and one button, **⛔ Stop all spending**.
+Send `/stopcard` in the Telegram owner chat: the bot answers with one message and one button, **⛔ Stop all spending**
+(since 1.15 a second one, **🔻 Reduce-only**: see [Reduce-only stop](#reduce-only-stop-115)).
 Leeway also sends it once after each circuit breaker trip ([BREAKER.md](BREAKER.md)), after the breaker's message. Pin it
 to keep it at hand. A press stops every spend exactly as `/stop` does (a `spend_stop` entry by `telegram:stop-card`,
 every Leeway process on the ledger, revokes still pass), and the chat is told how to lift it. The entry records the
@@ -57,11 +58,79 @@ chat, the card's message id and the Telegram user id of who pressed it.
   `/stop` does, also while a changed bot or chat is held for the owner (the approval buttons are refused then): a stop
   only tightens. A press from any other chat is answered "Not authorised" and stops nothing; `/stopcard` from another
   chat gets no card.
-- A press while spending is stopped writes nothing. The card keeps its button (it is never edited), so the same pinned
+- A press while spending is stopped writes nothing (since 1.15, except **Stop all spending** over a reduce-only stop:
+  that tightens it to a full stop). The card keeps its button (it is never edited), so the same pinned
   card stops again after a resume.
 - There is no resume button. Lifting the stop is what it always was ([Who can resume](#who-can-resume)): with an owner
   key, `leeway-mcp resume` and the passphrase in your own terminal; without one, `/resume` in the chat or the CLI. In a
   group owner chat any member can press it, as any member can send `/stop` (it only tightens).
+
+### Reduce-only stop (1.15)
+
+A full stop also blocks the trades that would close a position. During an incident, a trading bot often has to get out
+of a position: sell the volatile asset back to a stablecoin, withdraw collateral, repay a loan. A **reduce-only stop**
+blocks every new position but still lets the bot sign the exits the owner listed, and only when the simulation shows
+value coming back to the wallet.
+
+```bash
+leeway-mcp stop --reduce-only --reason "market moved, closing out"   # anyone may: it only tightens
+leeway-mcp resume --reduce-only    # owner only: from a full stop to reduce-only (asks for the owner passphrase)
+leeway-mcp resume                  # owner only: lifts it, as any stop
+```
+
+In the Telegram owner chat: `/reduce <reason>`, and the stop card's second button, **🔻 Reduce-only**. `/status` and
+`stop --status` say which mode is in force (`--json`: `"mode": "reduce"` or `"full"`; exit 3 in both modes).
+
+**The exit list** is `LEEWAY_REDUCE_EXITS`, comma separated, one entry per contract and method:
+
+```
+[kind:]chain:0xcontract#0xselector[@w.w...]
+```
+
+| Kind | What it may do while reduce-only |
+|---|---|
+| `exit` (default) | Something priced comes back to the wallet and no base asset leaves it (a withdraw, a close) |
+| `swap` | Every asset that leaves is not a base asset, every asset that arrives is one (sell into a stablecoin). The only kind that may send native value |
+| `repay` | Assets only leave, to repay a debt. Needs `@w`: the word that names whose debt (onBehalfOf) must be the wallet |
+
+`@w` lists calldata word indexes (0-based, after the selector) that must equal the sending wallet: a receiver, an
+owner, an onBehalfOf. Example, for an Aave pool withdraw and a router on Base:
+
+```
+LEEWAY_REDUCE_EXITS=base:0xa238dd80c259a72e81d7e4664a9801593f98d1c5#0x69328dec@2,swap:base:0x6131b5fae19ea4f9d964eac0408e4408b66337b5#0xe21fd0e9
+```
+
+Unset or `none`: no exit, so a reduce-only stop lets only revokes through, as a full stop does. **Base assets**
+(`LEEWAY_REDUCE_BASE`, `chain:0xtoken` or `chain:native`, environment only): unset, the known stablecoins of each chain.
+
+**What an exit must show** (all of these, or the action keeps the stop's deny, with the reason why it is not an exit):
+
+- every call is on the list (contract, chain and selector), and every listed `@w` word is the wallet;
+- one kind per transaction; no native value except on a `swap`;
+- a simulation that measured every balance, every leg priced, no allowance or authority granted;
+- `exit` and `swap`: value comes back, and the loss (USD out minus USD in) is at most `LEEWAY_TRADE_MAX_LOSS_PCT` of
+  what leaves, 3% when it is unset;
+- `repay`: nothing arrives.
+
+An exit is then checked as any action: recipient screening, strict contract calls, the trading limits (router list,
+token caps, loss per trade) and the gate. It is exempt from the daily loss cap (closing a losing position must stay
+possible), but its loss is still recorded. The signers check the mode again right before they sign: an exit passes
+only while the stop in force is still reduce-only and only for the exact calls the check let through. A Safe module plan,
+a spend the on-chain permission funds, `execute_swap`, x402 and MPP payments and the MCP spend firewall's upstream tools
+stay refused in reduce-only mode (1.15): exits go through `send_transaction` or the Leeway Firewall.
+
+**Strictest wins.** A full stop over a reduce-only one (a `/stop`, the card's first button, the circuit breaker, the
+daily loss stop) makes the mode full until it is lifted. A reduce-only stop over a full one changes nothing.
+`resume --reduce-only` writes the reduce-only stop first, then the resume of the stops before it, under one lock: there
+is no moment without a stop. A stop the copies outside the state folder hold reads as a full stop.
+
+**Anchored.** The exit list and the base assets are part of the owner state (`limits.reduce`). Adding or widening an
+exit, or changing the base assets, in a client config is held until the owner confirms it; with an owner key, only the
+owner key confirms it (not the Telegram owner chat). An untrusted `config.env` may narrow the list (env ∩ file), never
+add to it. Older Leeway versions read a reduce-only stop as a full stop.
+
+`doctor` shows a `reduce-only exits` row (how many exits are in force, their kinds and the base assets) and the stop
+switch row says `REDUCE-ONLY` while one holds.
 
 ### `stop --status` exit codes
 
@@ -72,7 +141,7 @@ chat, the card's message id and the Telegram user id of who pressed it.
 | 4 | stopped here, but the ledger holds a resume of that stop that this process does not accept, and says why: a Telegram attestation it cannot check (no bot token here), a Telegram resume next to an owner key (a server started before the key may still obey it), an unsigned resume (a process run with the unkeyed opt-out would accept it), or a signature that does not verify here. Other processes may treat spending as **resumed** and may be paying. If you did not resume, run `leeway-mcp stop` again |
 | 5 | the ledger fails verification or went backwards (cut back or replaced: the head copies name entries it no longer has): every Leeway process refuses every spend, the stop state is unknown (`leeway-mcp ledger verify`) |
 
-`--json` carries `stopped` (every spend is refused here), `servers_may_pay` (some Leeway process may be paying: not stopped, or an unverified resume; read this one in a monitor), `ledger_ok` (and `ledger_error`), `stop` and `unverified_resume` (with `why`). `doctor` shows the same
+`--json` carries `stopped` (every spend is refused here), `mode` (1.15: `full`, `reduce` or null), `servers_may_pay` (some Leeway process may be paying: not stopped, or an unverified resume; read this one in a monitor), `ledger_ok` (and `ledger_error`), `stop` and `unverified_resume` (with `why`). `doctor` shows the same
 states (an unverified resume is a `✗ stop switch` row), and so does `leeway-mcp watch`.
 
 ## How it works

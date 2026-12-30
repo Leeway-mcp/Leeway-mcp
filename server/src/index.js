@@ -156,6 +156,9 @@ import { teamGrantsEnabled, proposeTeamGrant, voteTeamGrant, revokeTeamGrant, li
 import { remoteGrantVote, remoteGrantPropose, remoteGrantRevoke, remoteGrantWithdraw, remoteGrantProposals, revokeReport, recordedReport, UNCONFIRMED_EXIT } from './teamhttp.js';
 import { configErrors, mcpAppsSetting, ledgerRotateSetting, LEDGER_ROTATE_FIX } from './config.js';
 import { unknownOption } from './cliopts.js';
+import { reduceSummary, exitsOf as reduceExitsOf } from './reduceonly.js';
+// the exits a reduce-only stop lets through here (1.15): the anchored owner state's list, else this process's own
+const reduceExitCount = () => { const t = ownerEval?.effective?.limits?.reduce; return t ? reduceExitsOf(t).entries.size : reduceSummary().exits; };
 import { elicitSetting, elicitStartupProblem } from './elicit.js';
 import { activeTools } from './profiles.js';
 import { startRadar, formatRadar, analyze, radarAlerts } from './radar.js';
@@ -889,7 +892,9 @@ switch (cmd) {
     const { spendStop, stopSpending, STOP_REASON_MAX, stopReasonLabel, verifyLedgerFull, stopsSince } = await import('./policy.js');
     const cfgWarn = () => { if (configErrors.length) console.error(`[leeway-mcp] warning: the configuration is invalid (the stop works anyway; other commands refuse until it is fixed):\n  ${configErrors.map(printable).join('\n  ')}`); };
     const t16 = (t) => `${String(t).slice(0, 16).replace('T', ' ')} UTC`;
-    const show = (s) => (s ? `STOPPED since ${t16(s.since)} by ${s.by}${s.until ? `, lifts itself at ${t16(s.until)}` : ', until the owner resumes'}${s.count > 1 ? ` · ${s.count} stops in force` : ''}${s.reason ? `\n  ${printable(stopReasonLabel(s))}` : ''}` : 'not stopped: spending follows the limits and approvals as usual');
+    const show = (s) => (s ? `STOPPED${s.mode === 'reduce' ? ' (REDUCE-ONLY: revokes and the exits on the owner\'s list, LEEWAY_REDUCE_EXITS, still pass)' : ''} since ${t16(s.since)} by ${s.by}${s.until ? `, lifts itself at ${t16(s.until)}` : ', until the owner resumes'}${s.count > 1 ? ` · ${s.count} stops in force` : ''}${s.reason ? `\n  ${printable(stopReasonLabel(s))}` : ''}` : 'not stopped: spending follows the limits and approvals as usual');
+    // reduce-only (1.15, docs/STOP.md "Reduce-only stop"): blocks new exposure, lets the owner's exits through
+    const reduceOnly = argv.includes('--reduce-only');
     if (argv.includes('--status')) {
       // exit codes (docs/STOP.md): 0 not stopped, 3 stopped, 4 stopped here but the ledger holds a resume of that stop this
       // process does not accept (another process may treat spending as resumed), 5 the ledger fails verification or went
@@ -901,7 +906,8 @@ switch (cmd) {
       const ledgerWhy = v.ok ? null : v.chain_ok === false ? `fails verification: ${v.error ?? 'hash chain broken'} (entry ${v.firstBadSeq ?? '?'})` : `went backwards: ${v.rewind?.detail ?? v.error ?? 'the head copies name entries this ledger no longer has'}`;
       // stopped: every spend is refused here (a stop, or a ledger that fails); servers_may_pay: whether some Leeway process
       // may be paying (not stopped, or a resume this process does not accept; red team R2 I-5)
-      if (argv.includes('--json')) console.log(JSON.stringify({ stopped: Boolean(s) || !v.ok, servers_may_pay: v.ok && (Boolean(unv) || !s), ledger_ok: v.ok, ...(!v.ok && { ledger_error: ledgerWhy }), ...(s && { stop: s }), ...(unv && { unverified_resume: unv }) }, null, 2));
+      // mode (1.15): 'full', 'reduce' (only revokes and exits are signed) or null when not stopped
+      if (argv.includes('--json')) console.log(JSON.stringify({ stopped: Boolean(s) || !v.ok, mode: !v.ok ? 'full' : s ? s.mode ?? 'full' : null, servers_may_pay: v.ok && (Boolean(unv) || !s), ledger_ok: v.ok, ...(!v.ok && { ledger_error: ledgerWhy }), ...(s && { stop: s }), ...(unv && { unverified_resume: unv }) }, null, 2));
       else if (!v.ok) console.log(`LEDGER ${v.chain_ok === false ? 'FAILS VERIFICATION' : 'WENT BACKWARDS'} (${printable(ledgerWhy)}): every spend is refused by every Leeway process; the stop state is unknown. Run \`leeway-mcp ledger verify\`.`);
       else if (unv) console.log(`${show(s)}\nUNVERIFIED RESUME (${unv.via}, ledger entry ${unv.seq} at ${t16(unv.at)}, lifting stop ${unv.upTo}): this process does not accept it (${printable(unv.why ?? '')}). Other Leeway processes may treat spending as RESUMED and may be paying. If you did not resume, stop again from here: \`leeway-mcp stop\`.`);
       else console.log(show(s));
@@ -912,7 +918,7 @@ switch (cmd) {
     // fail closed (hands-on review 1.10, F3): an unknown option, a --for that is not a duration (`--for 30`, `--for 2q`,
     // `--for 0`) or an option without its value never keeps the stop from being recorded. A bad --for stops until the
     // owner resumes (the safe reading); every such problem is a warning on stderr after the stop, and the exit stays 0
-    const STOP_USAGE = 'usage: leeway-mcp stop [--reason <text>] [--for <N>m|<N>h|<N>d]   (--for: the stop lifts itself after that time)';
+    const STOP_USAGE = 'usage: leeway-mcp stop [--reduce-only] [--reason <text>] [--for <N>m|<N>h|<N>d]   (--for: the stop lifts itself after that time; --reduce-only: the exits on LEEWAY_REDUCE_EXITS still pass)';
     const stopWarnings = stopOptionWarning ? [stopOptionWarning] : [];
     const word = (name) => { const v = opt(name); return v == null || String(v).startsWith('--') ? null : v; };
     // every value given (re-review 1.10, R1: `stop --for 5m --for 30` lifted at 5m without a word)
@@ -936,12 +942,13 @@ switch (cmd) {
     const reason = reasons.length > 1 ? reasons.map(String).join(' / ') : String(word('reason') ?? '');
     if (reason.length > STOP_REASON_MAX) console.error(`[leeway-mcp] the reason is cut to ${STOP_REASON_MAX} characters`);
     let r;
-    try { r = stopSpending({ by: 'cli', reason, minutes }); } catch (e) { console.error(`the stop could not be written to the ledger: ${e.message}`); process.exit(1); }
+    try { r = stopSpending({ by: 'cli', reason, minutes, ...(reduceOnly && { mode: 'reduce' }) }); } catch (e) { console.error(`the stop could not be written to the ledger: ${e.message}`); process.exit(1); }
     cfgWarn();
     const s = spendStop();
-    console.log(`${show(s)}\nledger entry ${r.seq}. Every Leeway process on this ledger (MCP server, HTTP, Firewall, gateway) refuses every spend from its next decision on; a small revoke (approve(spender, 0) on a token Leeway knows, docs/STOP.md) still passes. ${stopAdvice(s?.until ?? r.until ?? null).text}`);
+    const reduceNote = !reduceOnly ? '' : s?.mode === 'reduce' ? ` Reduce-only: an exit on the owner's list (LEEWAY_REDUCE_EXITS, ${reduceExitCount()} entr${reduceExitCount() === 1 ? 'y' : 'ies'} in force here) is still signed when the simulation shows value coming back to the wallet.` : ' Reduce-only was asked, but a full stop is also in force, so the stricter one holds: nothing but revokes passes until it is resumed.';
+    console.log(`${show(s)}\nledger entry ${r.seq}. Every Leeway process on this ledger (MCP server, HTTP, Firewall, gateway) refuses every ${s?.mode === 'reduce' ? 'new position' : 'spend'} from its next decision on; a small revoke (approve(spender, 0) on a token Leeway knows, docs/STOP.md) still passes.${reduceNote} ${stopAdvice(s?.until ?? r.until ?? null).text}`);
     if (stopWarnings.length) console.error(`[leeway-mcp] warning: ${stopWarnings.join('\n[leeway-mcp] warning: ')}\n${STOP_USAGE}`);
-    const line = `Spending STOPPED from the CLI${r.until ? ` (lifts itself at ${r.until.slice(0, 16).replace('T', ' ')} UTC)` : ''}. Only the owner can resume it.${r.reason ? ` ${stopReasonLabel({ by: 'cli', reason: r.reason })}` : ''}`;
+    const line = `Spending STOPPED${reduceOnly ? ' (reduce-only: exits on the owner\'s list still pass)' : ''} from the CLI${r.until ? ` (lifts itself at ${r.until.slice(0, 16).replace('T', ' ')} UTC)` : ''}. Only the owner can resume it.${r.reason ? ` ${stopReasonLabel({ by: 'cli', reason: r.reason })}` : ''}`;
     // rate-limited (red team R1): a loop of `leeway-mcp stop` must not flood the owner's channels and bury approval prompts.
     // Counted from the ledger, so it holds across processes: at most 3 stop notifications in any 10 minutes
     const recent = stopsSince(Date.now() - 10 * 60_000);
@@ -964,6 +971,10 @@ switch (cmd) {
     const { spendStop, resumeSpending } = await import('./policy.js');
     const s = spendStop();
     if (!s) { console.log('not stopped: nothing to resume'); break; }
+    // --reduce-only (1.15): from a full stop to a reduce-only one, with the owner's proof (a reduce-only stop is written,
+    // then the resume of the stops before it); refused when the stop in force is reduce-only already
+    const toReduce = argv.includes('--reduce-only');
+    if (toReduce && s.mode === 'reduce') { console.log('the stop in force is reduce-only already: nothing to change (`leeway-mcp resume` lifts it)'); break; }
     console.error(`stopped since ${s.since.slice(0, 16).replace('T', ' ')} UTC by ${s.by}${s.reason ? ` (${printable(s.reason)})` : ''}${s.count > 1 ? `; ${s.count} stops in force, the resume lifts all of them` : ''}`);
     // an owner key on probation lifts no stop (policy.js resumeSpending, RT1-1): said before the passphrase is asked, as
     // `key export` and `key remove` do (hands-on review 1.9.0, P4-4)
@@ -972,13 +983,19 @@ switch (cmd) {
     try {
       if (!ownerKeyConfigured()) ownerGate('resume');
       const signer = await ownerSigner();
-      r = resumeSpending({ signer, by: 'cli' });
+      r = resumeSpending({ signer, by: 'cli', ...(toReduce && { toReduce: true }) });
     } catch (e) {
       // unkeyed: what lifts this stop here (P3-1), not `owner-key init` when a key made now starts on probation
       const adv = ownerKeyConfigured() ? null : stopAdvice(s.until ?? null);
       const msg = adv?.dead && ownerEval?.accepted && ownerEval.accepted.owner?.mode !== 'key' ? 'resume refused: no owner key.' : e.message;
       console.error(`${msg}${adv ? `\n${adv.text}` : ''}`);
       process.exit(1);
+    }
+    if (toReduce) {
+      if (!r.resumed) { console.error(`not moved to reduce-only: ${r.why ?? 'a full stop is still in force'} (the reduce-only stop, ledger entry ${r.reduceSeq ?? '?'}, is recorded: it holds once the other stops are lifted)`); process.exit(1); }
+      console.log(`reduce-only: new positions stay refused; revokes and the ${reduceExitCount()} exit${reduceExitCount() === 1 ? '' : 's'} on the owner's list (LEEWAY_REDUCE_EXITS) are signed when the simulation shows value coming back (ledger entries ${r.reduceSeq} and ${r.seq}). \`leeway-mcp resume\` lifts it.`);
+      await notifyOwner({ html: '<b>Leeway · reduce-only</b>\nThe owner moved the stop to reduce-only from the CLI: new positions stay refused, exits on the owner\'s list pass.', webhook: { type: 'spend_resume', alerts: ['The owner moved the stop to reduce-only from the CLI.'] } }).catch(() => {});
+      break;
     }
     if (!r.resumed) { console.error(`not resumed: ${r.why ?? 'a stop is still in force'}`); process.exit(1); }
     console.log(`resumed: spending follows the limits and approvals again (ledger entry ${r.seq})`);

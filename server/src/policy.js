@@ -316,6 +316,12 @@ const HOUR_MS = 60 * 60 * 1000;
 const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
 // the longest stop reason kept (stop switch, stopSpending): defined here, before the ledger is first read
 export const STOP_REASON_MAX = 160;
+/** The mode of a reduce-only stop (1.15, docs/STOP.md): new exposure refused, exits on the owner's exit list signed. */
+export const REDUCE_MODE = 'reduce';
+/** The key under which a reduce-only stop keeps the decision an action had before it (reduceonly.js). */
+export const PRE_STOP = Symbol.for('leeway.reduceOnly.preStop');
+// the simulation verdict the decision before a reduce-only stop would have (onchain.js simulateTx): restored with it
+export const PRE_VERDICT = Symbol.for('leeway.reduceOnly.preVerdict');
 // the agent's own stop (stop_spending, LEEWAY_AGENT_SELF_STOP=1; selfstop.js): the `by` of a stop the agent wrote through the
 // MCP tool. Its reason is the agent's text: wherever a stop is shown (deny reasons, my_budget, stop --status, doctor, Telegram
 // /status) it carries AGENT_REASON_LABEL, so it never reads as Leeway's
@@ -1140,7 +1146,7 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
   // it names); a resume is kept with its proof, which spendStop checks against the owner key or Telegram chat in force
   if (e?.kind === 'spend_stop') {
     const until = typeof e.until === 'string' && Number.isFinite(Date.parse(e.until)) ? new Date(Date.parse(e.until)).toISOString() : null;
-    c.stops.push({ seq: e.seq, hash: typeof e.hash === 'string' ? e.hash : null, at: typeof e.at === 'string' ? e.at : '', until, by: typeof e.by === 'string' ? e.by.slice(0, 48) : 'unknown', reason: typeof e.reason === 'string' ? e.reason.slice(0, STOP_REASON_MAX) : '', ...(e.by === BREAKER_STOP_BY && e.breaker && typeof e.breaker === 'object' && { breaker: true, ...(e.breaker.signal === 'trade_loss' && { tradeLoss: true }) }), ...tgTag(e.tg), ...(e.notified === true && { notified: true }) });
+    c.stops.push({ seq: e.seq, hash: typeof e.hash === 'string' ? e.hash : null, at: typeof e.at === 'string' ? e.at : '', until, by: typeof e.by === 'string' ? e.by.slice(0, 48) : 'unknown', reason: typeof e.reason === 'string' ? e.reason.slice(0, STOP_REASON_MAX) : '', ...(e.by === BREAKER_STOP_BY && e.breaker && typeof e.breaker === 'object' && { breaker: true, ...(e.breaker.signal === 'trade_loss' && { tradeLoss: true }) }), ...tgTag(e.tg), ...(e.notified === true && { notified: true }), ...(e.mode === REDUCE_MODE && { mode: REDUCE_MODE }) });
     c.valid++; c.last = e; return;
   }
   // a revoke that passed a stop without the owner (takeStopRevoke, red team R2-4): counted per stop, under the ledger lock
@@ -3015,7 +3021,8 @@ function stopIn(c, now) {
   // a stop the copies outside the state folder hold that this ledger no longer has (cut back or rebuilt to before it, and
   // then perhaps accepted by an owner-state reset): it still holds. Resuming restores it in the ledger first (resumeSpending)
   const lost = stopCopies().filter((x) => !(x.until && t >= Date.parse(x.until)) && !c.stops.some((s) => s.seq === x.seq && s.hash === x.hash));
-  if (lost.length) { const x = lost.sort((a, b) => b.seq - a.seq)[0]; return { since: x.at, lastAt: x.at, seq: x.seq, hash: x.hash, ...stopShown(x), until: x.until, count: live.length + 1, fromCopy: true }; }
+  // a stop only the copies hold reads as a full stop (the copies keep no mode: stricter)
+  if (lost.length) { const x = lost.sort((a, b) => b.seq - a.seq)[0]; return { since: x.at, lastAt: x.at, seq: x.seq, hash: x.hash, ...stopShown(x), until: x.until, count: live.length + 1, fromCopy: true, mode: 'full' }; }
   if (!live.length) return null;
   const last = live[live.length - 1];
   const timed = live.every((s) => s.until);
@@ -3027,7 +3034,9 @@ function stopIn(c, now) {
   // agent is the one shown (seq, hash and lastAt stay the latest stop's: the one a resume names)
   const shown = live.findLast((s) => s.by !== AGENT_STOP_BY) ?? last;
   const byAgent = live.filter((s) => s.by === AGENT_STOP_BY).length;
-  return { since: live[0].at, lastAt: last.at, seq: last.seq, hash: last.hash, ...stopShown(shown), until: timed ? live.map((s) => s.until).sort().at(-1) : null, count: live.length, ...(byAgent && { byAgent }), ...(lifted >= 0 && { resumedUpTo: lifted }), ...(unv && { unverifiedResume: { seq: unv.seq, at: unv.at, by: unv.by, via: unv.proof?.via ?? 'unsigned', upTo: unv.upTo, why: rejectedWhy(unv) } }) };
+  // reduce-only (1.15) only while every stop in force is a reduce-only stop: one full stop makes the mode full
+  const mode = live.every((s) => s.mode === REDUCE_MODE) ? REDUCE_MODE : 'full';
+  return { since: live[0].at, lastAt: last.at, seq: last.seq, hash: last.hash, ...stopShown(shown), mode, until: timed ? live.map((s) => s.until).sort().at(-1) : null, count: live.length, ...(byAgent && { byAgent }), ...(lifted >= 0 && { resumedUpTo: lifted }), ...(unv && { unverifiedResume: { seq: unv.seq, at: unv.at, by: unv.by, via: unv.proof?.via ?? 'unsigned', upTo: unv.upTo, why: rejectedWhy(unv) } }) };
 }
 // why this process does not accept a resume (stopIn's unverifiedResume)
 function rejectedWhy(r) {
@@ -3056,7 +3065,7 @@ export const stopReasonLabel = (s) => {
  */
 export const resumeWaysHere = (fmt) => resumeWays({ keyed: ownerKeyConfigured(), optOut: unkeyedOwnerActions(), telegram: telegramCanAttest() && Boolean(String(process.env.LEEWAY_TELEGRAM_CHAT_ID ?? '').trim()) }, fmt);
 /** The one-line reason a stopped spend carries. */
-export const stopReason = (s) => { const w = resumeWaysHere(); return `spending is stopped (${s.by} at ${String(s.since).slice(0, 16).replace('T', ' ')} UTC${s.reason ? `: ${s.reason}` : ''}${s.until ? `; lifts itself at ${s.until.slice(0, 16).replace('T', ' ')} UTC` : ''}): nothing is signed until ${s.until ? 'then, or until ' : ''}the owner resumes it (${w.length ? w.join(', or ') : `nothing on this install can resume it yet: ${NO_RESUME_WAY}`})`; };
+export const stopReason = (s) => { const w = resumeWaysHere(); return `spending is stopped${s.mode === REDUCE_MODE ? ' in reduce-only mode (only revokes and exits on the owner\'s exit list, LEEWAY_REDUCE_EXITS, are signed)' : ''} (${s.by} at ${String(s.since).slice(0, 16).replace('T', ' ')} UTC${s.reason ? `: ${s.reason}` : ''}${s.until ? `; lifts itself at ${s.until.slice(0, 16).replace('T', ' ')} UTC` : ''}): nothing is signed until ${s.until ? 'then, or until ' : ''}the owner resumes it (${w.length ? w.join(', or ') : `nothing on this install can resume it yet: ${NO_RESUME_WAY}`})`; };
 /**
  * Whether an action may still pass the gate while spending is stopped: only a revoke (an ERC-20 approve(spender, 0)
  * that grants nothing). Cutting allowances is what an owner wants during an incident; it still goes through every other check.
@@ -3071,14 +3080,14 @@ export function stopSpending(opts = {}, now = Date.now()) {
 }
 // stopSpending under the ledger lock (the circuit breaker writes its stop from appendEntry, where the lock is held).
 // `breaker`: the signal that tripped and its evidence (ledger seqs), kept in the entry
-function stopLocked({ by = 'cli', reason = '', minutes = null, tg = null, tgKind = 'stop', breaker = null } = {}, now = Date.now()) {
+function stopLocked({ by = 'cli', reason = '', minutes = null, tg = null, tgKind = 'stop', breaker = null, mode = 'full' } = {}, now = Date.now()) {
   const who = STOP_BY_RE.test(String(by)) ? String(by) : 'unknown';
   const why = stopText(reason, STOP_REASON_MAX);
   // never in the future (red team R2 I-3: a stop dated a year ahead made every /resume "sent before the stop")
   const t = Math.min(new Date(now).getTime(), Date.now());
   const at = new Date(t).toISOString();
   const until = Number(minutes) > 0 ? new Date(t + Math.min(Number(minutes), 366 * 24 * 60) * 60_000).toISOString() : null;
-  const e = appendEntry({ at, day: dayOf(at), kind: 'spend_stop', by: who, ...(why && { reason: why }), ...(until && { until }), ...tgStamp(tg, tgKind === 'stop-card' ? 'stop-card' : 'stop'), ...(breaker && { breaker }) });
+  const e = appendEntry({ at, day: dayOf(at), kind: 'spend_stop', by: who, ...(why && { reason: why }), ...(until && { until }), ...tgStamp(tg, tgKind === 'stop-card' ? 'stop-card' : 'stop'), ...(breaker && { breaker }), ...(mode === REDUCE_MODE && !breaker && { mode: REDUCE_MODE }) });
   // the stop in force, outside the state folder too (a verified resume clears it). A later stop replaces it unless it
   // ends sooner: a stop already over, or a timed one while the copy holds one in force that lasts as long or longer, never
   // replaces it (red team R2-8)
@@ -3089,7 +3098,7 @@ function stopLocked({ by = 'cli', reason = '', minutes = null, tg = null, tgKind
     const outlasted = until && cur.some((x) => !x.until || Date.parse(x.until) >= Date.parse(until));
     if (!over && !outlasted) writeStopCopies(logFile, { seq: e.seq, hash: e.hash, at, by: who, reason: why, until });
   }
-  return { seq: e.seq, hash: e.hash, at, until, by: who, reason: why };
+  return { seq: e.seq, hash: e.hash, at, until, by: who, reason: why, mode: mode === REDUCE_MODE && !breaker ? REDUCE_MODE : 'full' };
 }
 /*
  * The loss-rate circuit breaker (breaker.js, docs/BREAKER.md, LEEWAY_BREAKER=on): after a spend or a refusal this process
@@ -3242,11 +3251,15 @@ function resumeCutoff(c) {
  * passphrase), 'telegram' (the Telegram owner chat), or null where owner actions need no proof. Refused, and nothing
  * written, when nothing is stopped or the proof would not count.
  */
-export function resumeSpending({ signer = null, by = 'cli', notBefore = null, tg = null } = {}, now = Date.now()) {
+// `toReduce` (1.15, `leeway-mcp resume --reduce-only`): the full stops are lifted and a reduce-only stop takes their place.
+// The reduce-only stop is written first, then the resume of the stops before it, under the same lock: there is no moment
+// without a stop. The proof is the one a resume needs (the same payload: it lifts the same stops).
+export function resumeSpending({ signer = null, by = 'cli', notBefore = null, tg = null, toReduce = false } = {}, now = Date.now()) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
     let s = spendStop(now);
     if (!s) return { resumed: false, why: 'spending is not stopped' };
+    if (toReduce && s.mode === REDUCE_MODE) return { resumed: false, why: 'the stop in force is reduce-only already: `leeway-mcp resume` lifts it' };
     // with an owner key, Telegram may stop but not resume (owner decision 8; red team R1 P2-1): the bot token is in the MCP
     // client config an agent with a shell can read
     if (signer === 'telegram' && telegramResumeBarred()) return { resumed: false, why: `an owner key is set${ownerKeyConfigured() ? '' : ' (created after this server started: restart it to load the key)'}: the Telegram owner chat can stop spending, but only the owner key lifts a stop (\`leeway-mcp resume\` in your own terminal, with the passphrase)` };
@@ -3271,9 +3284,13 @@ export function resumeSpending({ signer = null, by = 'cli', notBefore = null, tg
     if (proof == null && ownerProofRequired()) return { resumed: false, why: `a stop is lifted only by the owner: ${ownerKeyConfigured() ? 'sign the resume with the owner key (leeway-mcp resume asks for the passphrase)' : `${OWNER_KEY_HINT}, or send /resume from the Telegram owner chat`}` };
     if (proof && !verifyProof(payload, proof)) return { resumed: false, why: proof.via === 'owner' ? 'the key that signed is not the owner key in force' : 'the Telegram attestation does not verify' };
     const who = STOP_BY_RE.test(String(by)) ? String(by) : 'unknown';
+    const reduced = toReduce ? stopLocked({ by: 'owner-resume', reason: 'the owner resumed to reduce-only (leeway-mcp resume --reduce-only)', mode: REDUCE_MODE }, now) : null;
     const e = appendEntry({ at, day: dayOf(at), kind: 'spend_resume', upTo: s.seq, upToHash: s.hash, by: who, ...(proof && { proof }), ...(tgT && tgStamp(tgT, 'resume')) });
     if (HWM_ON) writeStopCopies(logFile, null);
+    // the reduce-only stop is the one in force now: kept outside the state folder too (a copy reads as a full stop: stricter)
+    if (reduced && HWM_ON) writeStopCopies(logFile, { seq: reduced.seq, hash: reduced.hash, at: reduced.at, by: reduced.by, reason: reduced.reason, until: null });
     const after = spendStop(now);
+    if (reduced) return { resumed: after?.mode === REDUCE_MODE, reduceOnly: true, seq: e.seq, reduceSeq: reduced.seq, lifted: s, ...(after && { still: after }) };
     return { resumed: !after, seq: e.seq, lifted: s, ...(after && { still: after }) };
   });
 }
@@ -3408,7 +3425,7 @@ export function onLedgerAppend(fn) { appendListeners.add(fn); return () => appen
  * action is a revoke (execute.js revokeShaped), which may pass a stop.
  * @returns {string|null} null when recorded, otherwise why the approval may not be used
  */
-export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = null, { stopExempt = false } = {}) {
+export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = null, { stopExempt = false, reduceExit = false } = {}) {
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const v = verifyLedger();
@@ -3421,7 +3438,9 @@ export function markApprovalUsed(id, paramsHash, now = Date.now(), agentId = nul
     if (jp) return `${jp.replace(/^the /, 'approvals are refused: the ')}`;
     if (sync().consumed.has(String(id))) return `approval ${id} was already used`;
     if (sync().voided.has(String(id))) return APPROVAL_VOIDED_TEXT(id, sync().voided.get(String(id))?.reason);
-    if (!stopExempt) { const s = stopIn(sync(), now); if (s) return `${stopReason(s)}. Approval ${id} was not used: it still holds after the resume, until its use-by time`; }
+    // `reduceExit` (1.15): an exit the reduce-only stop lets through (reduceonly.js), used only while the stop in force is
+    // still reduce-only (a full stop written since refuses it)
+    if (!stopExempt) { const s = stopIn(sync(), now); if (s && !(reduceExit && s.mode === REDUCE_MODE)) return `${stopReason(s)}. Approval ${id} was not used: it still holds after the resume, until its use-by time`; }
     const at = new Date(now).toISOString();
     appendEntry({ at, day: dayOf(at), kind: 'approval_used', approval: String(id), paramsHash: String(paramsHash), ...agentTag(agentId) });
     return null;
@@ -4155,7 +4174,9 @@ function stopLayer(r, { now = Date.now(), action, valueUsd } = {}) {
     return { ...rest, decision: 'needs_approval', reasons: [`${stopReason(s)}; a revoke may pass it only when it costs at most $${STOP_REVOKE_MAX_USD} (fee included), this one is priced at $${v.toFixed(2)}: the owner decides`], stopped: s };
   }
   const { grant, session, mandate, coveredReasons, ...rest } = r;
-  return { ...rest, decision: 'deny', reasons: [stopReason(s), ...(r.decision === 'deny' ? r.reasons : [])], stopped: s };
+  // reduce-only (1.15): the decision it had before the stop is kept under a symbol key (never serialised), for the exit
+  // check after the simulation (reduceonly.js reduceExitGate); a deny stays a deny
+  return { ...rest, decision: 'deny', reasons: [stopReason(s), ...(r.decision === 'deny' ? r.reasons : [])], stopped: s, ...(s.mode === REDUCE_MODE && r.decision !== 'deny' && { [PRE_STOP]: r }) };
 }
 
 /**
@@ -5524,7 +5545,11 @@ function reserveLocked(prior, valueUsd, now, { reservation = null } = {}, entere
     // not go backwards (checked incrementally in evaluate, see sessionLedgerOk): editing or deleting session
     // spends or a session_ended entry stops every session instead of freeing budget
     // an x402 spend is re-evaluated as one (its canonical host decides whether a grant may cover it)
-    const p = evaluate({ ...args, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', x402Via: prior?.x402Via || '', sessions: Boolean(prior?.session), action: prior?.action, ledgerLocked: true });
+    const p0 = evaluate({ ...args, x402: Boolean(prior?.x402), x402Host: prior?.x402Host || '', x402Via: prior?.x402Via || '', sessions: Boolean(prior?.session), action: prior?.action, ledgerLocked: true });
+    // reduce-only (1.15): an exit the check after the simulation passed (reduceonly.js) is re-evaluated as any spend while
+    // the stop in force is still reduce-only (its budgets, velocity and grants below, as for any allowed spend); a full stop
+    // written since refuses it here
+    const p = prior?.reduceExit && p0.decision === 'deny' && p0.stopped?.mode === REDUCE_MODE && p0[PRE_STOP] ? p0[PRE_STOP] : p0;
     if (p.decision !== 'allow') return { policy: p };
     // a reservations file that cannot be read: never reserved over it, a $0 action included (claimsProblem)
     const cp = claimsProblem();

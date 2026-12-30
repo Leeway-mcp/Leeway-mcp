@@ -45,8 +45,8 @@ export const OPTIONS = Object.freeze({
   radar: { value: V('days'), flag: V('json') },
   digest: { subs: { preview: { flag: V('json') }, 'send-now': { flag: V('json', 'force') } } },
   // `stop` (not `stop --status`) never refuses on an option: it records the stop and warns (index.js; review 1.10, F3)
-  stop: { value: V('for', 'reason'), flag: V('status', 'json') },
-  resume: {},
+  stop: { value: V('for', 'reason'), flag: V('status', 'json', 'reduce-only') },
+  resume: { flag: V('reduce-only') },
   intent: { bare: 'list', subs: { list: NONE, show: NONE, end: NONE, approve: TEAM_VOTE, deny: TEAM_VOTE } },
   upstream: { value: V('agents', 'timeout-ms', 'name', 'via', 'command', 'url', 'env-from', 'bearer-env', 'days', 'preset', 'mapping'), flag: V('json', 'replace', 'no-pin', 'require-idempotency-key', 'confirm-unverified', 'trust-read-only-hint', 'deny-unmapped', 'accept-schema', 'stderr'), raw: V('arg') },
   gateway: {},

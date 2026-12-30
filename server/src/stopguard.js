@@ -37,12 +37,29 @@ export function takesAway(chain, call) {
 }
 
 const refuse = (s) => {
-  throw Object.assign(new Error(`refused before signing: spending is stopped (${s.by} at ${String(s.since).slice(0, 16).replace('T', ' ')} UTC): nothing is signed until the owner resumes it`), { broadcast: 'not_sent', kind: 'stopped' });
+  throw Object.assign(new Error(`refused before signing: spending is stopped${s.mode === 'reduce' ? ' (reduce-only: this call is not an exit the gate let through)' : ''} (${s.by} at ${String(s.since).slice(0, 16).replace('T', ' ')} UTC): nothing is signed until the owner resumes it`), { broadcast: 'not_sent', kind: 'stopped' });
 };
+// Reduce-only stop (1.15, reduceonly.js): an exit the gate let through registers its exact calls (chain, to, data, value)
+// for two minutes; the signer passes them only while the stop in force is still reduce-only (a full stop written since
+// refuses them). chain|to|data|value -> until
+const exits = new Map();
+// the value in one form (a bigint, a decimal or a 0x string: whatever the caller and the signer carry)
+const weiText = (v) => { try { return BigInt(v).toString(); } catch { return String(v); } };
+const exitKey = (chain, call) => `${String(chain).toLowerCase()}|${String(call?.to ?? '').toLowerCase()}|${String(call?.data ?? '0x').toLowerCase()}|${zero(valueOf(call)) ? '0' : weiText(valueOf(call))}`;
+/** Lets these exact calls pass the signer's check of a reduce-only stop for two minutes (execute.js gate, an exit). */
+export function passExitOnce(chain, calls) { const until = Date.now() + 120_000; for (const c of Array.isArray(calls) ? calls : [calls]) exits.set(exitKey(chain, c), until); if (exits.size > 512) for (const [k, t] of exits) if (t < Date.now()) exits.delete(k); }
+function exitPassed(chain, call) {
+  const k = exitKey(chain, call), until = exits.get(k);
+  if (!until) return false;
+  if (Date.now() < until) return true;
+  exits.delete(k);
+  return false;
+}
 /** Throws ('not_sent', kind 'stopped') when spending is stopped and any of `calls` does more than take authority away. */
 export function stopCalls(chain, calls) {
   const s = spendStop();
-  if (s && !(Array.isArray(calls) ? calls : [calls]).every((c) => takesAway(chain, c))) refuse(s);
+  // reduce-only: a call the gate let through as an exit passes too, while the stop is still reduce-only
+  if (s && !(Array.isArray(calls) ? calls : [calls]).every((c) => takesAway(chain, c) || (s.mode === 'reduce' && exitPassed(chain, c)))) refuse(s);
 }
 /** Throws ('not_sent', kind 'stopped') when spending is stopped (typed data: never exempt). */
 export function stopTyped() {

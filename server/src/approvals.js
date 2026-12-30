@@ -854,6 +854,8 @@ export function checkApproval(id, params, agentId = null) {
 // claim reserved for it, which the caller settles with record() or drops with releaseClaim(); `out.stopExempt`: see above
 export function consume(id, params, agentId = null, out = null) {
   const stopExempt = Boolean(out?.stopExempt);
+  // `out.reduceExit` (1.15): an exit a reduce-only stop lets through (execute.js gate); refused if the stop became a full one
+  const reduceExit = Boolean(out?.reduceExit);
   // the ledger lock around the whole use: the probation check, its claim and the single-use record are one step, so
   // parallel uses cannot each pass against the same remaining daily budget (hands-on review 1.9.0, P1-4)
   return locked(() => withLock(() => {
@@ -878,7 +880,7 @@ export function consume(id, params, agentId = null, out = null) {
       claim = r.claim;
     }
     // the durable single-use record: written to the hash-chained ledger first, refused if it is already there
-    const spent = markApprovalUsed(a.id, hash, Date.now(), a.agentId ?? null, { stopExempt });
+    const spent = markApprovalUsed(a.id, hash, Date.now(), a.agentId ?? null, { stopExempt, reduceExit });
     if (spent) { if (claim) releaseClaim(claim); return spent; }
     if (out && claim) out.claim = claim;
     a.used = true;
