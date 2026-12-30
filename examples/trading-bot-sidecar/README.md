@@ -24,6 +24,7 @@ This starts the signer, the firewall and a mock chain as local processes, each w
 the demo process. `leeway-mcp approve` plays the owner's Telegram tap, and `leeway-mcp stop` plays the stop. At the
 end it checks that:
 
+- a small trade to an address nobody listed was held, not sent (`LEEWAY_ALLOWLIST`, `LEEWAY_NEW_RECIPIENT=approve`);
 - the capped trade went through;
 - the over-limit trade was held and then sent;
 - the trade after the stop was refused;
@@ -41,7 +42,7 @@ address with `cast send` or `anvil_setBalance`). The firewall still simulates an
 ## In the sidecar
 
 [`deploy/sidecar/docker-compose.yml`](../../deploy/sidecar/docker-compose.yml) builds this folder as the `bot` service
-(`Dockerfile`: node, viem pinned to an exact version without a lockfile, and `bot.mjs`). To use your own bot, replace
+(`Dockerfile`: node, viem and its dependencies installed with `npm ci` from `package-lock.json`, and `bot.mjs`). To use your own bot, replace
 the service's `build` and `image` and keep the rest: `bot-net` only, the `io.leeway.sidecar.role: bot` label, no
 Leeway volume, no Docker socket, and no key in `bot.env`.
 

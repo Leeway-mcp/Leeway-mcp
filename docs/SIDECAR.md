@@ -14,7 +14,10 @@ simulation, limits, approvals and a stop switch. But while the bot holds the key
 ```
 
 - **signer** (`leeway-mcp signer-rpc`) holds the wallet key, in a volume nothing else mounts. It signs only what the
-  firewall forwards, only for its own address and only on the chain its RPC serves.
+  firewall forwards, only for its own address and only on the chain you set (`LEEWAY_SIGNER_RPC_CHAIN`), which its RPC
+  must serve. The firewall names that chain in every transaction it forwards, so a request checked for Base Sepolia is
+  never signed for another chain, even if the signer is later pointed at a mainnet RPC. It does not hand signed
+  transactions back (`eth_signTransaction`) unless you turn that on: a signed transaction would stay valid after a stop.
 - **firewall** (`leeway-mcp proxy`) simulates every send and signature, prices it and checks it against your limits.
   Over a limit it asks you in Telegram. After a stop it refuses. It keeps the hash-chained ledger and holds no key.
 - **bot** is your code. Its RPC URL is the firewall, and it is on an internal network where the firewall is the only
@@ -27,7 +30,7 @@ Custody does not move to anyone. The key is yours, on your server, in your volum
 ### 1. Start the sidecar that holds the key
 
 ```bash
-cd deploy/sidecar
+cd deploy/sidecar                            # Docker Compose 2.24 or later
 ./init.sh                                    # firewall.env, signer.env, bot.env with fresh tokens (mode 600)
 #   then in firewall.env: LEEWAY_TELEGRAM_BOT_TOKEN (a bot from @BotFather) and LEEWAY_TELEGRAM_CHAT_ID (your chat with it)
 docker compose build                         # the Leeway image and the example bot, from this checkout
@@ -72,6 +75,12 @@ leeway-mcp doctor --sidecar --project leeway-sidecar   # on the Docker host: LOC
 Calldata to a contract that is not on `LEEWAY_CONTRACT_ALLOWLIST` waits for you. List the router, pool or WETH
 contract your bot trades through in `firewall.env`.
 
+A bot that is taken over does not need to break a limit: it can send small trades, each under it, to its new owner.
+So `firewall.env` lists the bot's counterparties in `LEEWAY_ALLOWLIST` (anyone else is refused, above the
+micro-allowance) and sets `LEEWAY_NEW_RECIPIENT=approve` (the first payment to an address you never listed or approved
+waits for your tap, however small). The example lists the example bot's test address: replace it with your router or
+exchange deposit address.
+
 ### 3. Approve over the limit, stop with one command
 
 - **Over a limit**, the firewall holds the trade and answers `-32040` with `data.approval_id`. Telegram shows you the
@@ -86,15 +95,18 @@ contract your bot trades through in `firewall.env`.
 
 ## What `doctor --sidecar` checks
 
-Run it on the Docker host, as a user that may use Docker. Never run it as the bot. It reads the running containers
-labelled `io.leeway.sidecar.role` with `docker inspect` and `docker network inspect`:
+Run it on the Docker host, as a user that may use Docker. Never run it as the bot. It reads every running container
+with `docker inspect` and `docker network inspect` (the sidecar is the ones labelled `io.leeway.sidecar.role`; an
+unlabelled container on the key volume or a signer network counts too), and every container, stopped ones included,
+that uses the key volume:
 
 ```text
 Leeway doctor --sidecar
   ✓ lock: key            the wallet key lives in volume leeway-sidecar_leeway-key, mounted by the signer only: no bot can read it
   ✓ lock: network        the bot is on leeway-sidecar_bot-net (internal, no route out) with the firewall only: its one way to the chain is the firewall
-  ✓ lock: isolation      the firewall and the signer: non-root, read-only root filesystem, every capability dropped, no Docker socket; no bot has the Docker socket
-  ✓ lock: firewall       the firewall is healthy and forwards to the signer (the token in its URL is not shown)
+  ✓ lock: signer         the signer runs signer-rpc, publishes no port, and shares its networks (leeway-sidecar_signer-net, leeway-sidecar_signer-egress) with the firewall only
+  ✓ lock: isolation      the firewall and the signer: non-root, read-only root filesystem, every capability dropped, no Docker socket; no bot reaches the Docker daemon, the host or the signer's namespaces
+  ✓ lock: firewall       the firewall runs proxy, is healthy and forwards to the signer (the token in its URL is not shown)
   ✓ sidecar lock         LOCKED in compose project leeway-sidecar: the key is behind Leeway (signer only), the bot's only route is the firewall, isolation on. Docker's view, not proof: it holds while the bot cannot reach the Docker daemon (docs/SIDECAR.md)
 
 LOCKED
@@ -102,10 +114,11 @@ LOCKED
 
 | Row | ✓ when | ✗ (NOT LOCKED) when |
 |---|---|---|
-| `lock: key` | The signer's `/data` volume is mounted by the signer only | A bot mounts it or its host folder, or the firewall or another container does. A bot environment with a private key of its own (a `*PRIVATE_KEY*` / `MNEMONIC` name, or a 64-hex value) is a `!`, shown by name only |
+| `lock: key` | The signer's `/data` volume is mounted by the signer only | Any other container, labelled or not, mounts it, a host folder that holds it (`/`, `/var/lib/docker`, ...), or uses `volumes_from` the signer; a container shares the signer's pid, ipc or network namespace; a bot holds the signer's token. A bot environment with a private key of its own (a `*PRIVATE_KEY*` / `MNEMONIC` name, or a 64-hex value) is named too. A stopped container on the key volume is a warning |
 | `lock: network` | Every network a bot is on is `internal`, and the firewall is the only other container there | A network with a route out, the signer or any other container on the bot's network, the host network, another container's namespace |
-| `lock: isolation` | The firewall and the signer: non-root, read-only root filesystem, every capability dropped, `no-new-privileges`, not privileged, no Docker socket. No bot has the socket | Any of these is missing |
-| `lock: firewall` | Running and healthy, and `LEEWAY_PROXY_UPSTREAM` names the signer service | Unhealthy, or it forwards to a node that does not hold the key |
+| `lock: signer` | It runs `signer-rpc`, publishes no port, and every network it is on holds the firewall or nobody else | Another command or entrypoint, a published port, another container (an alias `signer` included) on `signer-net` or `signer-egress`, its token reused as a firewall client token. Listening on `0.0.0.0` or an address it does not have is a warning |
+| `lock: isolation` | The firewall and the signer: non-root, read-only root filesystem, every capability dropped, `no-new-privileges`, not privileged, no Docker socket. No bot reaches the Docker daemon, the host or the signer | Any of these is missing, or a bot has a Docker, Podman or containerd socket (rootless ones too), `DOCKER_HOST`, a host folder with Docker's data or sockets or `/proc`, a host or another container's pid / ipc namespace, root or the signer's user (65532), added capabilities or host devices. A published firewall port is a warning |
+| `lock: firewall` | It runs `proxy`, is running and healthy, and its upstream (the `--upstream` flag, else `LEEWAY_PROXY_UPSTREAM`) names the signer service | Another command, unhealthy, or it forwards to a node that does not hold the key |
 
 Exit code: 0 when locked, 1 otherwise. Without `docker` on the PATH it says it cannot read the lock, and exits 1.
 Before 1.14 is on npm, run it from this checkout: `(cd server && npm ci) && node server/src/index.js doctor --sidecar`.
@@ -122,6 +135,7 @@ node examples/trading-bot-sidecar/demo-offline.mjs
 This needs no Docker, no network and no funds. It runs the signer, the firewall and a mock chain as local processes,
 and the bot in the demo process. Then it checks the three outcomes:
 
+0. a small trade to an address nobody listed was held, not sent;
 1. the capped trade went through;
 2. the over-limit trade was held, and was sent once approved;
 3. the trade after `stop` was refused.
@@ -135,14 +149,17 @@ thing it cannot show: on loopback, every process reaches every port.
 - **The Docker daemon is the boundary.** Whoever can use Docker on the host can open a shell in the signer and read the
   key. So the bot must never get the Docker socket, and the bot's tools must not run as a host user in the `docker`
   group. `doctor --sidecar` checks the socket, not your host users ([ISOLATE.md](ISOLATE.md#what-isolate-does-not-do-and-what-stays-your-job)).
-- **The signer trusts its token.** Anything holding `LEEWAY_SIGNER_RPC_TOKEN` and reaching `signer-net` can have it
-  sign anything. Only the firewall has both. Keep `signer.env` and `firewall.env` out of the bot's reach, and never
-  attach another container to `signer-net`.
+- **The signer trusts its token.** Anything holding `LEEWAY_SIGNER_RPC_TOKEN` and reaching the signer can have it
+  sign anything. The token is in `firewall.env`, so the on-demand `leeway` and `owner` CLI services hold it too. They
+  do not reach the signer: it listens only on its fixed `signer-net` address (172.30.254.2), and `signer-net` holds the
+  firewall and the signer alone. Its RPC access goes over `signer-egress`, which no other container joins. Keep
+  `signer.env` and `firewall.env` out of the bot's reach, and never attach another container to `signer-net` or
+  `signer-egress` (`doctor --sidecar` reports one that is attached).
 - **What the firewall decides is what gets signed.** Its limits and checks are the ones in
   [FIREWALL.md](FIREWALL.md#threat-model-and-limits): simulation against Leeway's RPC and price sources (L5),
   `personal_sign` and unknown typed data need a human, and ERC-4337, deployments and EIP-7702 delegations are refused.
-- **Batches.** The signer signs one transaction at a time and does not serve `wallet_sendCalls`. Send the calls one
-  by one.
+- **Batches.** The signer signs one transaction at a time and does not serve `wallet_sendCalls` (EIP-5792). A JSON-RPC
+  batch array of up to 50 requests is served one request at a time. Send the calls one by one.
 - **Approval latency.** An approval waits for you, so it is a brake for trades above your limit. It is not meant
   for every trade. Set the per-transaction limit where a trade worth stopping starts.
 - **The host itself.** Root on the host, a compromised image, or a backup of the `leeway-key` volume in the wrong

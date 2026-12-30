@@ -1,24 +1,35 @@
 // `leeway-mcp doctor --sidecar` (1.14, docs/SIDECAR.md): is the bot's key behind Leeway? Run on the Docker host, it reads
-// the running sidecar (deploy/sidecar: containers labelled io.leeway.sidecar.role = firewall | signer | bot) with
-// `docker inspect` and `docker network inspect` and reports the lock in three parts:
-//   key        the key volume is mounted by the signer only: no bot mounts it, no bot shares its host folder, the
-//              firewall holds no key either; a bot environment that carries a private key of its own is named
+// every running container with `docker inspect` (the sidecar is the ones labelled io.leeway.sidecar.role = firewall |
+// signer | bot, deploy/sidecar) and `docker network inspect`, and reports the lock in these parts:
+//   key        the key volume is mounted by the signer only: no other container, labelled or not, mounts it, a host
+//              folder over it, or shares the signer's pid, ipc or network namespace; a bot that carries a key of its own
+//              or the signer's token is named
 //   network    every network a bot is on is `internal` (no route out), and the only other container on it is the
 //              firewall: the bot reaches neither the signer nor the internet
+//   signer     the signer runs `signer-rpc`, publishes no port, and each of its networks holds the firewall only
+//              (signer-net) or nobody else (signer-egress); it listens on its signer-net address, not everywhere
 //   isolation  the firewall and the signer run hardened (non-root, read-only root filesystem, every capability dropped,
-//              not privileged, no Docker socket), and no bot has the Docker socket or the host's network
-// plus the firewall's own state (running, healthy, its upstream is the signer service). These are what Docker says, not
-// proof: whoever can use Docker on this host can change all of it, so the bot must never reach the Docker daemon
-// (THREAT_MODEL L2 / L18). Every outside effect goes through `run` (test/sidecar.js passes recorded inspect output).
+//              not privileged, no Docker socket); no bot reaches the Docker daemon (socket, DOCKER_HOST, host folders
+//              that hold Docker's data or sockets), shares a host or container namespace, runs as root or as the
+//              signer's user, adds a capability or a device
+// plus the firewall itself (it runs `proxy`, running, healthy, its upstream - the --upstream flag over the environment -
+// is the signer service). These are what Docker says, not proof: whoever can use Docker on this host can change all of
+// it, so the bot must never reach the Docker daemon (THREAT_MODEL L2 / L18). Every outside effect goes through `run`
+// (test/sidecar.js passes recorded inspect output).
 import { spawnSync } from 'node:child_process';
 
 export const ROLE_LABEL = 'io.leeway.sidecar.role';
 const PROJECT_LABEL = 'com.docker.compose.project';
 const SERVICE_LABEL = 'com.docker.compose.service';
-const SOCKETS = ['/var/run/docker.sock', '/run/docker.sock'];
+// a Docker, Podman or containerd API socket, wherever it is mounted from (rootless: /run/user/<uid>/docker.sock)
+const SOCKET = /(^|\/)(docker|podman|containerd)\.sock$/;
+// host folders that hold Docker's data (every volume, the key's included), its sockets, or every process
+const HOST_SENSITIVE = ['/var/lib/docker', '/var/lib/containerd', '/var/lib/containers', '/var/run', '/run', '/proc'];
+const DAEMON_ENV = ['DOCKER_HOST', 'CONTAINER_HOST', 'PODMAN_HOST', 'CONTAINERD_ADDRESS'];
 // environment names and values that look like a private key or a seed (names only are ever printed)
 const KEY_NAME = /(PRIVATE_?KEY|SECRET_?KEY|MNEMONIC|SEED_?PHRASE|^LEEWAY_AGENT_KEY$|WALLET_KEY|SIGNER_KEY)/i;
 const KEY_VALUE = /^(0x)?[0-9a-fA-F]{64}$/;
+const SIGNER_UID = '65532';
 const printable = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '?').slice(0, 200);
 
 function defaultRun(cmd, args) {
@@ -28,15 +39,45 @@ function defaultRun(cmd, args) {
 const json = (r) => { try { return JSON.parse(r.stdout); } catch { return null; } };
 const nameOf = (c) => printable(c.Config?.Labels?.[SERVICE_LABEL] || String(c.Name ?? '').replace(/^\//, '') || String(c.Id ?? '').slice(0, 12));
 const roleOf = (c) => String(c.Config?.Labels?.[ROLE_LABEL] ?? '').trim().toLowerCase();
-// "signer", or "signer (my-signer)" when the service has another name
-const who = (c) => { const r = roleOf(c) || 'container', n = nameOf(c); return n === r ? r : `${r} (${n})`; };
+// "signer", or "signer (my-signer)" when the service has another name; an unlabelled container by its name
+const who = (c) => { const r = roleOf(c), n = nameOf(c); return !r ? `container ${n}` : n === r ? r : `${r} (${n})`; };
 const networksOf = (c) => Object.keys(c.NetworkSettings?.Networks ?? {});
 const mountsOf = (c) => (Array.isArray(c.Mounts) ? c.Mounts : []);
-const hasSocket = (c) => mountsOf(c).some((m) => SOCKETS.includes(String(m.Source ?? '')) || SOCKETS.includes(String(m.Destination ?? '')));
-const rootUser = (c) => { const u = String(c.Config?.User ?? '').split(':')[0].trim(); return u === '' || u === '0' || u === 'root'; };
+const hasSocket = (c) => mountsOf(c).some((m) => SOCKET.test(String(m.Source ?? '')) || SOCKET.test(String(m.Destination ?? '')));
+const uidOf = (c) => String(c.Config?.User ?? '').split(':')[0].trim();
+const rootUser = (c) => { const u = uidOf(c); return u === '' || u === '0' || u === 'root'; };
 const capsDropped = (c) => (c.HostConfig?.CapDrop ?? []).some((x) => /^(CAP_)?ALL$/i.test(String(x))) && !(c.HostConfig?.CapAdd ?? []).length;
 const noNewPrivs = (c) => (c.HostConfig?.SecurityOpt ?? []).some((x) => /^no-new-privileges(:true|=true)?$/i.test(String(x)));
 const envOf = (c) => (Array.isArray(c.Config?.Env) ? c.Config.Env : []).map((e) => { const i = String(e).indexOf('='); return i > 0 ? [e.slice(0, i), e.slice(i + 1)] : [String(e), '']; });
+const envGet = (c, k) => envOf(c).find(([n]) => n === k)?.[1];
+// the command line the container runs: the image's entrypoint and the command
+const argvOf = (c) => [...(Array.isArray(c.Config?.Entrypoint) ? c.Config.Entrypoint : []), ...(Array.isArray(c.Config?.Cmd) ? c.Config.Cmd : [])].map(String);
+/** The Leeway command a container runs (`proxy`, `signer-rpc`, ...), or null when it does not run Leeway. */
+function leewayCommand(c) {
+  const argv = argvOf(c);
+  const i = argv.findIndex((a) => /(^|\/)leeway-mcp$/.test(a) || /(^|\/)src\/index\.js$/.test(a));
+  if (i >= 0) return argv[i + 1] ?? '';
+  // no entrypoint recorded: the command is the Leeway image's argument list
+  return !(c.Config?.Entrypoint ?? []).length ? (argv[0] ?? '') : null;
+}
+const flagOf = (c, name) => { const a = argvOf(c), i = a.indexOf(`--${name}`); return i >= 0 && a[i + 1] ? a[i + 1] : undefined; };
+const norm = (p) => { const s = String(p ?? '').replace(/\/+$/, ''); return s === '' && String(p ?? '').startsWith('/') ? '/' : s; };
+// does host folder `a` hold `b` (the same folder or one above it)?
+const covers = (a, b) => { a = norm(a); b = norm(b); return !!a && !!b && (a === '/' || a === b || b.startsWith(`${a}/`)); };
+const isBind = (m) => String(m.Type ?? 'bind') === 'bind' && !m.Name;
+const published = (c) => {
+  const pb = Object.entries(c.HostConfig?.PortBindings ?? {}).filter(([, v]) => Array.isArray(v) && v.length).map(([k]) => k);
+  const np = Object.entries(c.NetworkSettings?.Ports ?? {}).filter(([, v]) => Array.isArray(v) && v.length).map(([k]) => k);
+  return [...new Set([...pb, ...np])].map(printable);
+};
+// a namespace mode that joins another container ("container:<id or name>") or the host
+const joins = (mode) => /^(host$|container:)/.test(String(mode ?? ''));
+const joinsContainer = (mode, c) => {
+  const m = /^container:(.+)$/.exec(String(mode ?? ''));
+  if (!m || !c) return false;
+  const x = m[1].trim(), id = String(c.Id ?? ''), name = String(c.Name ?? '').replace(/^\//, '');
+  return x === id || (x.length >= 12 && id.startsWith(x)) || x === name || x === c.Config?.Labels?.[SERVICE_LABEL];
+};
 
 /** The hardening a Leeway container is expected to run with; [] when all of it holds. */
 export function hardeningGaps(c) {
@@ -49,50 +90,96 @@ export function hardeningGaps(c) {
   if (hasSocket(c)) gaps.push('Docker socket mounted');
   if (String(c.HostConfig?.NetworkMode ?? '') === 'host') gaps.push('host network');
   if (String(c.HostConfig?.PidMode ?? '') === 'host') gaps.push('host pid namespace');
+  if (String(c.HostConfig?.IpcMode ?? '') === 'host') gaps.push('host ipc namespace');
+  if ((c.HostConfig?.Devices ?? []).length) gaps.push('host devices');
   return gaps;
 }
 
+/** What gives a bot a way around the lock (the Docker daemon, the host, another container's memory); [] when none. */
+function botGaps(b, sg) {
+  const g = [];
+  if (hasSocket(b)) g.push('a Docker socket is mounted: the bot controls every container on this host, the signer included');
+  const daemon = envOf(b).filter(([k]) => DAEMON_ENV.includes(k)).map(([k]) => k);
+  if (daemon.length) g.push(`${daemon.join(', ')} in its environment points it at a container daemon`);
+  for (const m of mountsOf(b).filter(isBind)) {
+    const src = String(m.Source ?? '');
+    const hits = HOST_SENSITIVE.filter((p) => covers(src, p) || covers(p, src));
+    if (hits.length) g.push(`it bind-mounts the host folder ${printable(src)}, which ${hits.some((p) => p.startsWith('/var/lib/')) ? 'holds every container volume, the key\'s included' : hits.includes('/proc') ? 'shows every process on the host' : 'holds the container daemon\'s sockets'}`);
+  }
+  if (b.HostConfig?.Privileged) g.push('privileged');
+  for (const [k, what] of [['PidMode', 'pid'], ['IpcMode', 'ipc']]) {
+    const mode = String(b.HostConfig?.[k] ?? '');
+    if (joins(mode)) g.push(`it shares ${mode === 'host' ? 'the host\'s' : joinsContainer(mode, sg) ? 'the signer\'s' : `another container's (${printable(mode)})`} ${what} namespace`);
+  }
+  if (rootUser(b)) g.push('it runs as root');
+  else if (uidOf(b) === SIGNER_UID || (sg && uidOf(b) === uidOf(sg))) g.push(`it runs as the signer's user (${printable(uidOf(b))})`);
+  const add = (b.HostConfig?.CapAdd ?? []).map(printable);
+  if (add.length) g.push(`it adds capabilities (${add.join(', ')})`);
+  const dev = (b.HostConfig?.Devices ?? []).map((d) => printable(d?.PathOnHost ?? d));
+  if (dev.length) g.push(`it has host devices (${dev.join(', ')})`);
+  return g;
+}
+
 /**
- * The lock, from inspect data: `containers` (docker inspect output, an array) and `networks` (docker network inspect
- * output). Returns { rows: [[mark, label, detail, fix?]], locked }. Pure: test/sidecar.js calls it with fixtures.
+ * The lock, from inspect data: `containers` (docker inspect output for every running container, labelled or not) and
+ * `networks` (docker network inspect output). `keyVolumeUsers`: ids of every container, stopped ones too, that uses the
+ * key volume (docker ps -a --filter volume=). Returns { rows: [[mark, label, detail, fix?]], locked, reasons }. Pure:
+ * test/sidecar.js calls it with fixtures.
  */
-export function evaluateLock(containers, networks, { project = null } = {}) {
+export function evaluateLock(containers, networks, { project = null, keyVolumeUsers = null } = {}) {
   const rows = [];
   const ok = (l, d) => rows.push(['✓', l, d]);
   const warn = (l, d, f) => rows.push(['!', l, d, f]);
   const bad = (l, d, f) => rows.push(['✗', l, d, f]);
-  const running = (containers ?? []).filter((c) => c?.State?.Running !== false && roleOf(c));
+  const reasons = [];
+  const fail = (l, d, f, why) => { bad(l, d, f); reasons.push(why); };
+  const all = (containers ?? []).filter((c) => c && c.State?.Running !== false);
+  const inProject = (c) => !project || c.Config?.Labels?.[PROJECT_LABEL] === project;
+  const running = all.filter((c) => roleOf(c) && inProject(c));
   const by = (role) => running.filter((c) => roleOf(c) === role);
   const firewalls = by('firewall'), signers = by('signer'), bots = by('bot');
   const where = project ? ` in compose project ${printable(project)}` : '';
-  const reasons = [];
   if (!running.length) {
     bad('sidecar', `no running container labelled ${ROLE_LABEL}${where}`, 'start the sidecar: cd deploy/sidecar && docker compose up -d (docs/SIDECAR.md), then run this again');
     return { rows, locked: false, reasons: ['no sidecar running'] };
   }
   const listNames = (cs) => cs.map(nameOf).join(', ');
-  if (firewalls.length !== 1) { bad('lock: firewall', firewalls.length ? `${firewalls.length} firewall containers (${listNames(firewalls)}): expected one` : `no firewall container${where}`, 'docker compose up -d firewall'); reasons.push('firewall'); }
-  if (signers.length !== 1) { bad('lock: key', signers.length ? `${signers.length} signer containers (${listNames(signers)}): expected one` : `no signer container${where}: nothing holds the key behind the firewall`, 'docker compose up -d signer'); reasons.push('signer'); }
+  if (firewalls.length !== 1) fail('lock: firewall', firewalls.length ? `${firewalls.length} firewall containers (${listNames(firewalls)}): expected one` : `no firewall container${where}`, 'docker compose up -d firewall', 'firewall');
+  if (signers.length !== 1) fail('lock: key', signers.length ? `${signers.length} signer containers (${listNames(signers)}): expected one` : `no signer container${where}: nothing holds the key behind the firewall`, 'docker compose up -d signer', 'signer');
   if (!bots.length) warn('lock: bot', `no bot container labelled ${ROLE_LABEL}=bot${where}: the network and key checks below have no bot to check`, `label your bot service with ${ROLE_LABEL}: bot (deploy/sidecar/docker-compose.yml shows how)`);
   const fw = firewalls[0], sg = signers[0];
   const netByName = new Map((networks ?? []).map((n) => [n.Name, n]));
+  const membersOf = (info) => Object.entries(info?.Containers ?? {}).map(([id, v]) => all.find((c) => c.Id === id) ?? { Id: id, Name: v?.Name ?? id, Config: { Labels: {} } });
 
-  // ---- key: the signer's /data volume is the key's home; nobody else may mount it or its host folder
+  // ---- key: the signer's /data volume is the key's home; nobody else may mount it, a host folder over it, or join the
+  // signer's namespaces (labelled or not: a backup job on the key volume reads the key as well as a bot does)
   if (sg) {
     const keyMount = mountsOf(sg).find((m) => m.Destination === '/data') ?? null;
-    if (!keyMount) { bad('lock: key', `the ${who(sg)} has no volume on /data: its key would be lost with the container, or it lives somewhere this check cannot see`, 'mount a named volume on /data in the signer service (deploy/sidecar)'); reasons.push('key volume'); }
+    if (!keyMount) fail('lock: key', `the ${who(sg)} has no volume on /data: its key would be lost with the container, or it lives somewhere this check cannot see`, 'mount a named volume on /data in the signer service (deploy/sidecar)', 'key volume');
     else {
-      const same = (m) => (keyMount.Name && m.Name === keyMount.Name) || (keyMount.Source && m.Source && m.Source === keyMount.Source);
-      const sharers = running.filter((c) => c !== sg && mountsOf(c).some(same));
-      const botSharers = sharers.filter((c) => roleOf(c) === 'bot');
-      if (botSharers.length) { bad('lock: key', `the key volume ${printable(keyMount.Name || keyMount.Source)} is mounted by ${botSharers.map((c) => `the ${who(c)}`).join(', ')}: the bot can read the wallet key`, 'remove that volume from the bot service: only the signer mounts it'); reasons.push('bot mounts the key'); }
-      else if (sharers.length) { bad('lock: key', `the key volume ${printable(keyMount.Name || keyMount.Source)} is also mounted by ${listNames(sharers)}`, 'only the signer mounts the key volume (the owner CLI never needs it)'); reasons.push('key volume shared'); }
-      else ok('lock: key', `the wallet key lives in volume ${printable(keyMount.Name || keyMount.Source)}, mounted by the ${who(sg)} only: no bot can read it${keyMount.Type === 'bind' ? ' (a host folder: keep it out of reach of the bot\'s host user too)' : ''}`);
+      const keyName = printable(keyMount.Name || keyMount.Source);
+      const reaches = (m) => (keyMount.Name && m.Name === keyMount.Name) || (keyMount.Source && m.Source && (m.Source === keyMount.Source || (isBind(m) && covers(m.Source, keyMount.Source))));
+      const fromSigner = (c) => (c.HostConfig?.VolumesFrom ?? []).some((v) => joinsContainer(`container:${String(v).split(':')[0]}`, sg));
+      const sharers = all.filter((c) => c !== sg && (mountsOf(c).some(reaches) || fromSigner(c)));
+      const botSharers = sharers.filter((c) => bots.includes(c));
+      const rest = sharers.filter((c) => !bots.includes(c));
+      if (botSharers.length) fail('lock: key', `the key volume ${keyName} is mounted by ${botSharers.map((c) => `the ${who(c)}`).join(', ')} (the volume, or a host folder that holds it): the bot can read the wallet key`, 'remove that volume or host folder from the bot service: only the signer mounts it', 'bot mounts the key');
+      if (rest.length) fail('lock: key', `the key volume ${keyName} is also mounted by ${rest.map(who).join(', ')} (the volume, or a host folder that holds it): it can read the wallet key`, 'only the signer mounts the key volume (the owner CLI never needs it); remove it from that container', 'key volume shared');
+      const stopped = (keyVolumeUsers ?? []).filter((id) => id !== sg.Id && !all.some((c) => c.Id === id));
+      if (stopped.length) warn('lock: key', `${stopped.length} stopped container${stopped.length > 1 ? 's' : ''} (${stopped.map((id) => printable(id).slice(0, 12)).join(', ')}) also use${stopped.length > 1 ? '' : 's'} the key volume ${keyName}: started again, ${stopped.length > 1 ? 'they' : 'it'} can read the key`, 'docker rm it, unless it is the signer of an earlier run');
+      if (!sharers.length) ok('lock: key', `the wallet key lives in volume ${keyName}, mounted by the ${who(sg)} only: no bot can read it${keyMount.Type === 'bind' ? ' (a host folder: keep it out of reach of the bot\'s host user too)' : ''}`);
+    }
+    for (const c of all.filter((x) => x !== sg)) {
+      const modes = [['NetworkMode', 'network'], ['PidMode', 'pid'], ['IpcMode', 'ipc']].filter(([k]) => joinsContainer(c.HostConfig?.[k], sg)).map(([, w]) => w);
+      if (modes.length) fail('lock: key', `the ${who(c)} shares the signer's ${modes.join(', ')} namespace: it can reach the key holder${modes.some((m) => m !== 'network') ? ' and read its memory' : ' without the firewall'}`, 'give that container its own namespaces (remove pid/ipc/network_mode: container:<signer>)', 'signer namespace shared');
     }
   }
+  const sgToken = sg ? envGet(sg, 'LEEWAY_SIGNER_RPC_TOKEN') ?? '' : '';
   for (const b of bots) {
     const keyEnv = envOf(b).filter(([k, v]) => KEY_NAME.test(k) || KEY_VALUE.test(v.trim())).map(([k]) => printable(k));
     if (keyEnv.length) { warn('lock: key', `the ${who(b)} has ${keyEnv.join(', ')} in its environment, which looks like a private key of its own: it can sign without the signer (the firewall still checks what it sends, but the key is not behind Leeway)`, 'remove the key from the bot; it sends eth_sendTransaction with the address from eth_accounts and the signer signs'); reasons.push('bot holds a key'); }
+    const tokenEnv = sgToken.length >= 8 ? envOf(b).filter(([, v]) => v.includes(sgToken)).map(([k]) => printable(k)) : [];
+    if (tokenEnv.length) fail('lock: key', `the ${who(b)} has the signer's token in its environment (${tokenEnv.join(', ')}; the value is not shown): with any route to the signer it signs without the firewall`, 'the bot gets the bot token only (FIREWALL_RPC_TOKEN); run ./init.sh again for new tokens', 'bot holds the signer token');
   }
 
   // ---- network: each bot only on internal networks, where the only other container is the firewall
@@ -100,8 +187,8 @@ export function evaluateLock(containers, networks, { project = null } = {}) {
   const sgNets = new Set(sg ? networksOf(sg) : []);
   for (const b of bots) {
     const mode = String(b.HostConfig?.NetworkMode ?? '');
-    if (mode === 'host') { bad('lock: network', `the ${who(b)} uses the host network: it reaches the internet and every port on this host`, 'put the bot on the internal network only (deploy/sidecar: networks: [bot-net])'); reasons.push('bot on host network'); continue; }
-    if (/^container:/.test(mode)) { bad('lock: network', `the ${who(b)} shares another container's network (${printable(mode)})`, 'give the bot its own network namespace on the internal network'); reasons.push('bot shares a namespace'); continue; }
+    if (mode === 'host') { fail('lock: network', `the ${who(b)} uses the host network: it reaches the internet and every port on this host`, 'put the bot on the internal network only (deploy/sidecar: networks: [bot-net])', 'bot on host network'); continue; }
+    if (/^container:/.test(mode)) { fail('lock: network', `the ${who(b)} shares another container's network (${printable(mode)})`, 'give the bot its own network namespace on the internal network', 'bot shares a namespace'); continue; }
     const nets = networksOf(b);
     if (!nets.length) { warn('lock: network', `the ${who(b)} is on no network: it cannot reach the firewall`, 'attach it to the network it shares with the firewall'); continue; }
     const problems = [];
@@ -110,45 +197,70 @@ export function evaluateLock(containers, networks, { project = null } = {}) {
       const info = netByName.get(n);
       if (!info) { problems.push(`network ${printable(n)} could not be inspected`); continue; }
       if (!info.Internal) problems.push(`network ${printable(n)} is not internal (it has a route out)`);
-      const members = Object.entries(info.Containers ?? {}).map(([id, v]) => running.find((c) => c.Id === id) ?? { Id: id, Name: v?.Name ?? id, Config: { Labels: {} } });
-      const others = members.filter((c) => c.Id !== b.Id && roleOf(c) !== 'bot');
-      for (const o of others) if (roleOf(o) !== 'firewall') problems.push(`${roleOf(o) === 'signer' ? 'the signer' : printable(nameOf(o))} is on network ${printable(n)} too${roleOf(o) === 'signer' ? ': the bot could reach the key holder without the firewall' : ''}`);
+      const others = membersOf(info).filter((c) => c.Id !== b.Id && !bots.some((x) => x.Id === c.Id));
+      for (const o of others) if (o !== fw) problems.push(`${o === sg ? 'the signer' : printable(nameOf(o))} is on network ${printable(n)} too${o === sg ? ': the bot could reach the key holder without the firewall' : ''}`);
       if (fwNets.has(n)) reachesFw = true;
-      if (sgNets.has(n) && !others.some((o) => roleOf(o) === 'signer')) problems.push(`the signer is on network ${printable(n)} too`);
+      if (sgNets.has(n) && !others.includes(sg)) problems.push(`the signer is on network ${printable(n)} too`);
     }
     if (!reachesFw && fw) problems.push('it shares no network with the firewall');
-    if (problems.length) { bad('lock: network', `the ${who(b)}: ${[...new Set(problems)].join('; ')}`, 'the bot\'s only network is an internal one it shares with the firewall alone (deploy/sidecar: bot-net, internal: true)'); reasons.push('bot network'); }
+    if (problems.length) fail('lock: network', `the ${who(b)}: ${[...new Set(problems)].join('; ')}`, 'the bot\'s only network is an internal one it shares with the firewall alone (deploy/sidecar: bot-net, internal: true)', 'bot network');
     else ok('lock: network', `the ${who(b)} is on ${nets.map(printable).join(', ')} (internal, no route out) with the firewall only: its one way to the chain is the firewall`);
   }
 
-  // ---- isolation: the firewall and the signer hardened; no bot with the Docker socket
-  for (const c of [fw, sg].filter(Boolean)) {
-    const g = hardeningGaps(c);
-    if (g.length) { bad('lock: isolation', `the ${who(c)}: ${g.join(', ')}`, 'run it with the hardening of deploy/sidecar (read_only, cap_drop ALL, no-new-privileges, user 65532, no Docker socket)'); reasons.push(`${roleOf(c)} hardening`); }
-  }
-  for (const b of bots) {
-    const g = [];
-    if (hasSocket(b)) g.push('the Docker socket is mounted: the bot controls every container on this host, the signer included');
-    if (b.HostConfig?.Privileged) g.push('privileged');
-    if (String(b.HostConfig?.PidMode ?? '') === 'host') g.push('host pid namespace');
-    if (g.length) { bad('lock: isolation', `the ${who(b)}: ${g.join('; ')}`, 'remove these from the bot service: the lock holds only while the bot cannot reach the Docker daemon'); reasons.push('bot isolation'); }
-  }
-  if (![fw, sg].filter(Boolean).some((c) => hardeningGaps(c).length) && !bots.some((b) => hasSocket(b) || b.HostConfig?.Privileged || String(b.HostConfig?.PidMode ?? '') === 'host') && (fw || sg)) {
-    ok('lock: isolation', `${`the ${[fw, sg].filter(Boolean).map(who).join(' and the ')}`}: non-root, read-only root filesystem, every capability dropped, no Docker socket${bots.length ? '; no bot has the Docker socket' : ''}`);
+  // ---- signer: runs signer-rpc, publishes nothing, and nobody but the firewall shares a network with it
+  if (sg) {
+    const before = reasons.length;
+    const cmd = leewayCommand(sg);
+    if (cmd !== 'signer-rpc') fail('lock: signer', `the ${who(sg)} does not run \`leeway-mcp signer-rpc\` (it runs ${printable(argvOf(sg)[0] ?? 'nothing')}${cmd ? ` ${printable(cmd)}` : ''}): this check cannot say what holds the key or what it signs`, 'run the Leeway image with command ["signer-rpc"] (deploy/sidecar)', 'signer command');
+    const ports = published(sg);
+    if (ports.length) fail('lock: signer', `the ${who(sg)} publishes ${ports.join(', ')} on the host: whatever reaches this host reaches the key holder without the firewall`, 'remove ports: from the signer service; only the firewall talks to it, over signer-net', 'signer port published');
+    for (const n of sgNets) {
+      const info = netByName.get(n);
+      if (!info) { fail('lock: signer', `the signer's network ${printable(n)} could not be inspected`, 'run this again', 'signer network'); continue; }
+      const outsiders = membersOf(info).filter((c) => c.Id !== sg.Id && c.Id !== fw?.Id && !bots.some((x) => x.Id === c.Id));
+      if (outsiders.length) fail('lock: signer', `the signer's network ${printable(n)} also holds ${outsiders.map(who).join(', ')}: ${outsiders.length > 1 ? 'they reach' : 'it reaches'} the key holder without the firewall`, 'the signer shares signer-net with the firewall alone and has signer-egress to itself (deploy/sidecar)', 'signer network');
+    }
+    const host = String(flagOf(sg, 'host') ?? envGet(sg, 'LEEWAY_SIGNER_RPC_HOST') ?? '127.0.0.1').trim();
+    const shared = Object.entries(sg.NetworkSettings?.Networks ?? {}).filter(([n]) => fwNets.has(n)).map(([, v]) => String(v?.IPAddress ?? '')).filter(Boolean);
+    if (/^(0\.0\.0\.0|::|\[::\]|)$/.test(host) && sgNets.size > 1) warn('lock: signer', `the ${who(sg)} listens on every network it is on (${[...sgNets].map(printable).join(', ')}): a container that joins one of them later reaches it`, 'set LEEWAY_SIGNER_RPC_HOST to its address on signer-net (deploy/sidecar: 172.30.254.2)');
+    else if (/^(127\.|localhost$|::1$)/.test(host)) warn('lock: signer', `the ${who(sg)} listens on ${printable(host)} only: the firewall cannot reach it`, 'set LEEWAY_SIGNER_RPC_HOST to its address on signer-net (deploy/sidecar: 172.30.254.2)');
+    else if (shared.length && !/^(0\.0\.0\.0|::|\[::\]|)$/.test(host) && !shared.includes(host)) warn('lock: signer', `the ${who(sg)} listens on ${printable(host)}, which is not its address on the network it shares with the firewall (${shared.map(printable).join(', ')})`, 'set LEEWAY_SIGNER_RPC_HOST to its address on signer-net');
+    if (fw && sgToken.length >= 8) {
+      const clientTokens = String(envGet(fw, 'LEEWAY_PROXY_CLIENT_TOKENS') ?? '').split(',').map((x) => x.slice(x.indexOf('=') + 1).trim()).filter(Boolean);
+      if (clientTokens.includes(sgToken) || envGet(fw, 'LEEWAY_PROXY_TOKEN') === sgToken) fail('lock: signer', 'the signer\'s token is also a firewall client token (the value is not shown): the client that holds it could call the signer directly', 'run ./init.sh again for separate tokens', 'signer token reused');
+    }
+    if (reasons.length === before) ok('lock: signer', `the ${who(sg)} runs signer-rpc, publishes no port, and shares its networks (${[...sgNets].map(printable).join(', ')}) with the firewall only`);
   }
 
-  // ---- the firewall: running, healthy, forwarding to the signer
+  // ---- isolation: the firewall and the signer hardened; no bot with a way to the Docker daemon, the host or the signer
+  let isolated = true;
+  for (const c of [fw, sg].filter(Boolean)) {
+    const g = hardeningGaps(c);
+    if (g.length) { isolated = false; fail('lock: isolation', `the ${who(c)}: ${g.join(', ')}`, 'run it with the hardening of deploy/sidecar (read_only, cap_drop ALL, no-new-privileges, user 65532, no Docker socket)', `${roleOf(c)} hardening`); }
+  }
+  for (const b of bots) {
+    const g = botGaps(b, sg);
+    if (g.length) { isolated = false; fail('lock: isolation', `the ${who(b)}: ${g.join('; ')}`, 'remove these from the bot service: the lock holds only while the bot cannot reach the Docker daemon, the host or the signer (deploy/sidecar: user 10000, no volumes, no socket)', 'bot isolation'); }
+  }
+  if (fw) { const ports = published(fw); if (ports.length) warn('lock: isolation', `the ${who(fw)} publishes ${ports.join(', ')} on the host: whatever reaches this host can send to it (it still needs a client token, and every request is checked)`, 'drop ports: unless a bot outside Docker needs it; then bind it to 127.0.0.1'); }
+  if (isolated && (fw || sg)) ok('lock: isolation', `the ${[fw, sg].filter(Boolean).map(who).join(' and the ')}: non-root, read-only root filesystem, every capability dropped, no Docker socket${bots.length ? '; no bot reaches the Docker daemon, the host or the signer\'s namespaces' : ''}`);
+
+  // ---- the firewall: runs Leeway's proxy, running, healthy, forwarding to the signer
   if (fw) {
     const health = fw.State?.Health?.Status ?? null;
-    const up = envOf(fw).find(([k]) => k === 'LEEWAY_PROXY_UPSTREAM')?.[1] ?? '';
+    const cmd = leewayCommand(fw);
+    // the --upstream flag wins over the environment, as in `leeway-mcp proxy`
+    const flag = flagOf(fw, 'upstream');
+    const up = flag ?? envGet(fw, 'LEEWAY_PROXY_UPSTREAM') ?? '';
     let upHost = null; try { upHost = new URL(up).hostname; } catch { /* below */ }
     const sgNames = sg ? new Set([sg.Config?.Labels?.[SERVICE_LABEL], String(sg.Name ?? '').replace(/^\//, ''), sg.Config?.Hostname, ...Object.values(sg.NetworkSettings?.Networks ?? {}).flatMap((n) => [...(n.Aliases ?? []), ...(n.DNSNames ?? []), n.IPAddress])].filter(Boolean).map(String)) : new Set();
     const toSigner = upHost && sgNames.has(upHost);
     const shares = sg && [...fwNets].some((n) => sgNets.has(n));
-    if (health && health !== 'healthy') { (health === 'starting' ? warn : bad)('lock: firewall', `the ${who(fw)} is ${printable(health)}`, `docker compose logs ${nameOf(fw)}`); if (health !== 'starting') reasons.push('firewall health'); }
-    else if (!toSigner) { bad('lock: firewall', `the ${who(fw)} forwards to ${upHost ? printable(upHost) : 'no valid upstream'}, not to the signer: signed requests would go to a node that does not hold the key${upHost ? ', or to one that holds it outside this check' : ''}`, 'set LEEWAY_PROXY_UPSTREAM=http://signer:8546/<signer token> in the firewall env'); reasons.push('firewall upstream'); }
-    else if (!shares) { bad('lock: firewall', `the ${who(fw)} shares no network with the signer`, 'put both on the signer network (deploy/sidecar: signer-net)'); reasons.push('firewall-signer network'); }
-    else ok('lock: firewall', `the ${who(fw)} is ${health ? 'healthy' : 'running (no healthcheck)'} and forwards to the ${who(sg)} (the token in its URL is not shown)`);
+    if (cmd !== 'proxy' && cmd !== 'firewall') fail('lock: firewall', `the ${who(fw)} does not run \`leeway-mcp proxy\` (it runs ${printable(argvOf(fw)[0] ?? 'nothing')}${cmd ? ` ${printable(cmd)}` : ''}): whatever it is, it is not the firewall that checks the bot's requests`, 'run the Leeway image with command ["proxy"] (deploy/sidecar)', 'firewall command');
+    else if (health && health !== 'healthy') { (health === 'starting' ? warn : bad)('lock: firewall', `the ${who(fw)} is ${printable(health)}`, `docker compose logs ${nameOf(fw)}`); if (health !== 'starting') reasons.push('firewall health'); }
+    else if (!toSigner) fail('lock: firewall', `the ${who(fw)} forwards to ${upHost ? printable(upHost) : 'no valid upstream'}${flag ? ' (its --upstream flag)' : ''}, not to the signer: signed requests would go to a node that does not hold the key${upHost ? ', or to one that holds it outside this check' : ''}`, 'set LEEWAY_PROXY_UPSTREAM=http://signer:8546/<signer token> in the firewall env, and no --upstream in its command', 'firewall upstream');
+    else if (!shares) fail('lock: firewall', `the ${who(fw)} shares no network with the signer`, 'put both on the signer network (deploy/sidecar: signer-net)', 'firewall-signer network');
+    else ok('lock: firewall', `the ${who(fw)} runs proxy, is ${health ? 'healthy' : 'running (no healthcheck)'} and forwards to the ${who(sg)} (the token in its URL is not shown)`);
   }
 
   const locked = !reasons.length && bots.length > 0;
@@ -157,10 +269,13 @@ export function evaluateLock(containers, networks, { project = null } = {}) {
   return { rows, locked, reasons };
 }
 
-/** Reads the sidecar from Docker and evaluates it. Resolves to { rows, locked }. */
+/**
+ * Reads the sidecar from Docker and evaluates it: every running container (an unlabelled one on the key volume or the
+ * signer's network counts too), their networks, and every container that uses the key volume. Resolves to
+ * { rows, locked, reasons }.
+ */
 export async function sidecarLock({ run = defaultRun, project = null } = {}) {
-  const filters = ['--filter', `label=${ROLE_LABEL}`, ...(project ? ['--filter', `label=${PROJECT_LABEL}=${project}`] : [])];
-  const ps = run('docker', ['ps', '-q', '--no-trunc', ...filters]);
+  const ps = run('docker', ['ps', '-q', '--no-trunc']);
   if (ps.error || ps.status == null) return { rows: [['!', 'sidecar', 'docker is not on the PATH or does not answer: the lock cannot be read from here', 'run `leeway-mcp doctor --sidecar` on the Docker host, as a user that may use Docker (never the bot)']], locked: false, reasons: ['no docker'] };
   if (ps.status !== 0) return { rows: [['✗', 'sidecar', `docker ps failed: ${printable(ps.stderr.split('\n')[0])}`, 'is the Docker daemon running, and may this user use it?']], locked: false, reasons: ['docker ps failed'] };
   const ids = ps.stdout.split(/\s+/).filter(Boolean);
@@ -171,7 +286,15 @@ export async function sidecarLock({ run = defaultRun, project = null } = {}) {
   const netNames = [...new Set(containers.flatMap(networksOf))];
   const nets = netNames.length ? run('docker', ['network', 'inspect', ...netNames]) : { status: 0, stdout: '[]' };
   const networks = nets.status === 0 ? json(nets) : null;
-  return evaluateLock(containers, Array.isArray(networks) ? networks : [], { project });
+  // every container that uses the key volume, stopped ones too
+  const sg = containers.find((c) => roleOf(c) === 'signer' && (!project || c.Config?.Labels?.[PROJECT_LABEL] === project));
+  const keyName = sg ? mountsOf(sg).find((m) => m.Destination === '/data')?.Name : null;
+  let keyVolumeUsers = null;
+  if (keyName && /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(keyName)) {
+    const u = run('docker', ['ps', '-a', '-q', '--no-trunc', '--filter', `volume=${keyName}`]);
+    if (u.status === 0) keyVolumeUsers = u.stdout.split(/\s+/).filter(Boolean);
+  }
+  return evaluateLock(containers, Array.isArray(networks) ? networks : [], { project, keyVolumeUsers });
 }
 
 /** Prints the rows the way doctor does and resolves to the exit code: 0 when locked, 1 otherwise. */

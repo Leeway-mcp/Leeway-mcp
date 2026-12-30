@@ -22,7 +22,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startMockChain } from './mock-chain.mjs';
-import { runBot } from './bot.mjs';
+import { runBot, connect, trade } from './bot.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.resolve(HERE, '../../server/src/index.js');
@@ -83,6 +83,8 @@ export async function demo({ keep = false, anvil = null, log = console.log } = {
       // trades under the limits go through without a tap; over the per-transaction limit (or the daily one) they wait for it
       LEEWAY_REQUIRE_APPROVAL: 'false',
       LEEWAY_MAX_TX_PER_HOUR: '100', LEEWAY_EXECUTION_CHAINS: 'base-sepolia',
+      // who the bot may pay, as in deploy/sidecar/firewall.env.example: its counterparty, and nobody new without a tap
+      LEEWAY_ALLOWLIST: '0x7e57000000000000000000000000000000000001', LEEWAY_NEW_RECIPIENT: 'approve',
       // a testnet demo with no owner key: `leeway-mcp approve` plays the owner's tap (refused on a mainnet)
       LEEWAY_UNKEYED_OWNER: 'agent-can-approve',
     });
@@ -94,6 +96,12 @@ export async function demo({ keep = false, anvil = null, log = console.log } = {
     // ---- bot: the firewall URL and its token, nothing else
     const botEnv = { FIREWALL_RPC_URL: `http://127.0.0.1:${fwPort}`, FIREWALL_RPC_TOKEN: botToken, BOT_LARGE_ETH: '0.005', BOT_POLL_S: '1', BOT_INTERVAL_S: '0.2', BOT_APPROVAL_WAIT_S: '60' };
     check('the bot\'s environment holds no key', !Object.entries(botEnv).some(([k, v]) => /KEY/i.test(k) || /^(0x)?[0-9a-f]{64}$/i.test(v)));
+    // a bot taken over pays its new owner in small trades, under every limit and within the micro-allowance: held for the
+    // owner (LEEWAY_NEW_RECIPIENT=approve), as the address is not one the owner listed or approved (above the
+    // micro-allowance the allowlist refuses it outright). The demo never approves it
+    const hijack = await trade(await connect({ url: botEnv.FIREWALL_RPC_URL, token: botEnv.FIREWALL_RPC_TOKEN }), { to: '0x00000000000000000000000000000000000bad01', eth: '0.0001' });
+    log(`0. a small trade to an address nobody listed: ${hijack.status === 'refused' ? 'REFUSED' : hijack.status === 'parked' ? 'HELD for the owner (never approved here)' : hijack.status.toUpperCase()}: ${hijack.reason ?? ''}`);
+    check('0. a small trade to an address the owner never listed was not sent', hijack.status === 'refused' || hijack.status === 'parked', hijack.status);
     let approved = null, stopped = false;
     const results = await runBot({
       env: botEnv, log: (l) => log(`  [bot] ${l}`), maxRounds: 3,

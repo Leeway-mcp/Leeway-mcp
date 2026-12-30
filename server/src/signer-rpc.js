@@ -7,17 +7,21 @@
 //
 // What it does NOT do: any policy. It trusts every request that carries its token, so the token goes to the firewall
 // only (in its LEEWAY_PROXY_UPSTREAM URL), and the network keeps everyone else away. It signs only for its own address,
-// only on the chain the upstream serves (which must be in LEEWAY_EXECUTION_CHAINS), never a contract creation, an
-// EIP-7702 delegation, a raw hash (`eth_sign`) or a batch; everything that is not a read it knows is refused.
+// only on LEEWAY_SIGNER_RPC_CHAIN (the chain the upstream must serve, in LEEWAY_EXECUTION_CHAINS), and only a transaction
+// that names that chain id (the firewall always sets it). Never a contract creation, an EIP-7702 delegation, a raw hash
+// (`eth_sign`) or an EIP-5792 call batch (`wallet_sendCalls`); a JSON-RPC batch array of up to 50 requests is served one
+// request at a time. `eth_signTransaction` hands back a signed transaction that stays valid after a stop, so it is refused
+// unless LEEWAY_SIGNER_RPC_SIGN_TRANSACTION=on (sidecar review L1). Everything that is not a read it knows is refused.
 //
 // Settings (environment only, configfile.js ENV_ONLY): LEEWAY_SIGNER_RPC_UPSTREAM (the real RPC), LEEWAY_SIGNER_RPC_TOKEN
-// (16+ characters, required), LEEWAY_SIGNER_RPC_HOST (127.0.0.1), LEEWAY_SIGNER_RPC_PORT (8546), LEEWAY_SIGNER_RPC_CHAIN
-// (optional: the chain the upstream must serve). The key is Leeway's agent key (LEEWAY_AGENT_KEY_FILE, `init-wallet`).
+// (16+ characters, required), LEEWAY_SIGNER_RPC_CHAIN (required), LEEWAY_SIGNER_RPC_HOST (127.0.0.1; in the sidecar its
+// static address on signer-net), LEEWAY_SIGNER_RPC_PORT (8546), LEEWAY_SIGNER_RPC_SIGN_TRANSACTION (off). The key is
+// Leeway's agent key (LEEWAY_AGENT_KEY_FILE, `init-wallet`).
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { getAddress } from 'viem';
 import { CHAINS } from './data.js';
-import { parseRpcJson, txObject, CanonError } from './canonical.js';
+import { parseRpcJson, txObject, CanonError, AmbiguousNumber } from './canonical.js';
 import { READ_METHODS } from './firewall.js';
 import { decodeAuthorizationPreimage } from './eip7702-core.js';
 
@@ -51,9 +55,14 @@ export function signerRpcSettings(env = process.env, cli = {}) {
   const portRaw = pick('LEEWAY_SIGNER_RPC_PORT', cli.port) || String(SIGNER_RPC_DEFAULT_PORT);
   const port = /^\d{1,5}$/.test(portRaw) && Number(portRaw) >= 1 && Number(portRaw) <= 65535 ? Number(portRaw) : null;
   if (port == null) errors.push(`port "${portRaw.slice(0, 20)}" is not a TCP port (1-65535)`);
+  // required (sidecar review M1): the chain is the owner's decision, never whatever the upstream happens to serve
   const chain = lc(pick('LEEWAY_SIGNER_RPC_CHAIN', cli.chain)) || null;
-  if (chain && !Object.hasOwn(CHAINS, chain)) errors.push(`unknown chain "${chain.slice(0, 40)}": use one of ${Object.keys(CHAINS).join(', ')}`);
-  return { upstream, upstreamRaw, token, host, port, chain, errors };
+  if (!chain) errors.push('no chain: set LEEWAY_SIGNER_RPC_CHAIN (or --chain) to the chain this key signs on, e.g. base-sepolia');
+  else if (!Object.hasOwn(CHAINS, chain)) errors.push(`unknown chain "${chain.slice(0, 40)}": use one of ${Object.keys(CHAINS).join(', ')}`);
+  const stRaw = lc(env.LEEWAY_SIGNER_RPC_SIGN_TRANSACTION).trim();
+  if (stRaw && !['on', 'off'].includes(stRaw)) errors.push('LEEWAY_SIGNER_RPC_SIGN_TRANSACTION must be on or off');
+  const signTransaction = stRaw === 'on';
+  return { upstream, upstreamRaw, token, host, port, chain, signTransaction, errors };
 }
 
 const rpcErr = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
@@ -90,7 +99,8 @@ export async function startSignerRpc(s, { account, execution, version = '', fetc
   const chainId = Number(BigInt(chainIdHex));
   const chain = Object.keys(CHAINS).find((k) => CHAINS[k].id === chainId) ?? null;
   if (!chain) throw new Error(`the upstream serves chain id ${chainId}, which Leeway does not know`);
-  if (s.chain && s.chain !== chain) throw new Error(`the upstream serves ${chain} (${chainId}), not ${s.chain} (LEEWAY_SIGNER_RPC_CHAIN)`);
+  if (!s.chain) throw new Error('no chain: set LEEWAY_SIGNER_RPC_CHAIN');
+  if (s.chain !== chain) throw new Error(`the upstream serves ${chain} (${chainId}), not ${s.chain} (LEEWAY_SIGNER_RPC_CHAIN)`);
   if (!execution.chains.includes(chain)) throw new Error(`execution is not on for ${chain}: add it to LEEWAY_EXECUTION_CHAINS (now: ${execution.chains.join(', ') || 'none'})${CHAINS[chain].testnet ? '' : '. It is not a testnet: real funds'}`);
 
   // one signature at a time: two sends must not read the same pending nonce
@@ -103,7 +113,10 @@ export async function startSignerRpc(s, { account, execution, version = '', fetc
     if (!t.from) throw invalid('"from" is required: the agent wallet address (eth_accounts)');
     if (getAddress(t.from) !== address) throw refuse(`this signer holds the key of ${address} only, not ${getAddress(t.from)}`);
     if (!t.to) throw refuse('contract creation (no "to") is not signed here');
-    if (t.chainId != null && t.chainId !== BigInt(chainId)) throw refuse(`the transaction names chain id ${t.chainId}, but this signer signs for ${chain} (${chainId})`);
+    // the chain id is required (sidecar review M1): the firewall sets the one it checked the request against, so a
+    // transaction checked for one chain is never signed for another
+    if (t.chainId == null) throw refuse(`the transaction names no chain id: this signer signs only a transaction for ${chain} (chain id ${chainId}) that says so`);
+    if (t.chainId !== BigInt(chainId)) throw refuse(`the transaction names chain id ${t.chainId}, but this signer signs for ${chain} (${chainId})`);
     const x = t.tx;
     const call = { from: address, to: getAddress(t.to), value: x.value ?? '0x0', data: t.data };
     const nonce = x.nonce != null ? Number(BigInt(x.nonce)) : Number(BigInt(await up('eth_getTransactionCount', [address, 'pending'])));
@@ -136,6 +149,9 @@ export async function startSignerRpc(s, { account, execution, version = '', fetc
         case 'eth_accounts': case 'eth_requestAccounts': return { jsonrpc: '2.0', id, result: [address] };
         case 'eth_chainId': return { jsonrpc: '2.0', id, result: `0x${chainId.toString(16)}` };
         case 'eth_sendTransaction': case 'eth_signTransaction': {
+          // a signed transaction handed back can be kept and broadcast later, after a stop, with any future nonce: off
+          // unless the owner turns it on (sidecar review L1)
+          if (method === 'eth_signTransaction' && !s.signTransaction) throw refuse('eth_signTransaction is off: a signed transaction handed back stays valid after a stop. Send it with eth_sendTransaction, or set LEEWAY_SIGNER_RPC_SIGN_TRANSACTION=on');
           return await serial(async () => {
             const tx = await prepare(params[0]);
             const signed = await account.signTransaction(tx);
@@ -156,12 +172,17 @@ export async function startSignerRpc(s, { account, execution, version = '', fetc
         case 'eth_signTypedData_v4': {
           const [who, data] = params;
           if (typeof who !== 'string' || lc(who) !== lc(address)) throw refuse(`this signer holds the key of ${address} only`);
+          // strict JSON for the inner string too (sidecar review L4): duplicate keys, also up to case, are refused, and a
+          // number that is not an exact safe integer is refused rather than rounded
           let typed;
-          try { typed = typeof data === 'string' ? JSON.parse(data) : data; } catch { throw invalid('the typed data is not JSON'); }
-          if (!typed || typeof typed !== 'object' || !typed.types || !typed.primaryType || !typed.domain) throw invalid('the typed data needs types, primaryType, domain and message');
+          if (typeof data === 'string') { const p = parseRpcJson(data); if (p.error || p.value === undefined) throw invalid('the typed data is not strict JSON (duplicate keys are refused)'); typed = p.value; } else typed = data;
+          const ambiguous = (v, d = 0) => d < 64 && (v instanceof AmbiguousNumber || (v && typeof v === 'object' && Object.values(v).some((x) => ambiguous(x, d + 1))));
+          if (ambiguous(typed)) throw invalid('the typed data holds a number that is not an exact safe integer: send large integers as strings');
+          if (!typed || typeof typed !== 'object' || Array.isArray(typed) || !typed.types || !typed.primaryType || !typed.domain) throw invalid('the typed data needs types, primaryType, domain and message');
           if (typed.domain.chainId != null && Number(typed.domain.chainId) !== chainId) throw refuse(`the typed data is for chain id ${typed.domain.chainId}, not ${chainId}`);
-          const { EIP712Domain, ...types } = typed.types;
-          return { jsonrpc: '2.0', id, result: await account.signTypedData({ domain: typed.domain, types, primaryType: typed.primaryType, message: typed.message ?? {} }) };
+          // EIP712Domain is passed as given (sidecar review L4): the domain hash is the one the firewall decided on, not one
+          // re-derived from the domain's fields
+          return { jsonrpc: '2.0', id, result: await account.signTypedData({ domain: typed.domain, types: typed.types, primaryType: typed.primaryType, message: typed.message ?? {} }) };
         }
         default:
           if (UPSTREAM_READS.has(method)) {
