@@ -22,11 +22,11 @@
     },
     "LEEWAY_NEW_RECIPIENT": {
       "value": "deny",
-      "why": "A first transfer or payment to anyone you never dealt with is refused, whoever asks for it. A router call that sends the bought token to a stranger is seen by the simulation's recipient tracing too."
+      "why": "A first transfer or payment to anyone you never dealt with is refused, whoever asks for it. A router call that sends the bought token to a stranger is not always seen here (the router pays them, not the wallet): the loss cap per trade catches it, as what does not come back counts as lost."
     },
     "LEEWAY_TRADE_ROUTERS": {
       "value": "base:0x6131b5fae19ea4f9d964eac0408e4408b66337b5",
-      "why": "The only contract a trade may call: the KyberSwap router on Base that Leeway's own swap uses. Replace it with the routers and pools your bot uses (chain:0xaddress). Any other contract, a multicall or smart account in front of a router, and an allowance to anyone else are refused, whoever approves."
+      "why": "The only contract a trade may call: the KyberSwap router on Base that Leeway's own swap uses. Replace it with the routers and pools your bot uses (chain:0xaddress). Any other contract, a multicall or smart account in front of a router, and an allowance a transaction grants to anyone else are refused, whoever approves (a signed permit waits for you). A listed aggregator can still forward funds anywhere: the loss cap per trade is what stops that."
     },
     "LEEWAY_TRADE_TOKEN_CAPS": {
       "value": "base:0x4200000000000000000000000000000000000006=50,base:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913=50,base:0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf=25,base:native=50",
@@ -38,7 +38,7 @@
     },
     "LEEWAY_TRADE_DAILY_LOSS_USD": {
       "value": "10",
-      "why": "Once the trades of a UTC day have given away $10 in all (summed from their simulations), the next trade that loses value is refused and Leeway stops all spending by itself. Only you resume."
+      "why": "Once the trades of a UTC day have given away $10 in all (summed from their simulations), the next trade that loses value is refused and Leeway stops all spending by itself. With an owner key, only you resume."
     },
     "LEEWAY_BREAKER": {
       "value": "on",
@@ -70,6 +70,6 @@
     "Slippage tolerance: Leeway does not read minOut from router calldata. The loss cap per trade bounds what a trade loses when it is checked, not what MEV can take within the bot's own minOut.",
     "Leverage: no perpetuals protocol is decoded; HyperCore actions always wait for you.",
     "Trading without a human above the micro-allowance: LEEWAY_REQUIRE_APPROVAL stays on and strict contract calls hold a router that is not on LEEWAY_CONTRACT_ALLOWLIST. Both loosen, so they are set in the MCP client or proxy env, never by a template.",
-    "Trades decided at the same moment are each checked against the day's losses before either is recorded: the loss cap per trade bounds each of them."
+    "A rolling window: the daily loss cap is per UTC calendar day. Trades you approve yourself are checked against the losses recorded when you approve them, not reserved against the trades in flight."
   ]
 }

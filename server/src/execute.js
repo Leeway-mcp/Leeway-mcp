@@ -557,7 +557,7 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
  */
 export function tradingGate(policy, { chain, calls, sim, enforce = false, cfg = tradingConfig }) {
   if (!cfg.active || !policy) return policy;
-  const facts = tradeFacts({ chain, calls, sim });
+  const facts = tradeFacts({ chain, calls, sim, cfg });
   const today = cfg.dailyLossUsd != null && facts.trade ? tradeLossToday() : null;
   const check = checkTrade(facts, { cfg, lossToday: cfg.dailyLossUsd != null && facts.trade ? (today ? today.usd : null) : 0 });
   if (enforce && check.stop) {
@@ -652,7 +652,7 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => r !== human), human] };
   }
   // trading limits (trading.js): the call as the agent asked for it (a Safe module plan: the call the Safe makes)
-  policy = tradingGate(policy, { chain, calls: [plan ? { to: plan.inner.to, data: plan.inner.data } : { to, data: params.data }], sim, enforce: true });
+  policy = tradingGate(policy, { chain, calls: [plan ? { to: plan.inner.to, data: plan.inner.data, valueWei } : { to, data: params.data, valueWei }], sim, enforce: true });
   const summary = (plan ? plan.summary : `${sim.method} → ${to} on ${chain}`) + (cents(valueUsd) ? `, sends $${cents(valueUsd)}` : valueUsd > 0 ? ', sends less than $0.01' : '') + (funded ? ', from your wallet via the on-chain permission' : '');
   const outChange = (sim.asset_changes || []).find((x) => x.direction === 'out');
   const outAsset = outChange?.symbol;
@@ -733,6 +733,9 @@ async function proposeTx(ctx, signer, { chain, to, data, valueWei, approvalId })
     const { grant, coveredReasons, ...rest } = policy;
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => r !== strict), strict] };
   }
+  // trading limits (review 1.14 F4): a proposal they refuse is not proposed, one they hold says why. They do not pull the
+  // daily loss stop here (nothing moves until the owners execute it); an executed proposal's loss counts from its entry
+  policy = tradingGate(policy, { chain, calls: [{ to, data: d, valueWei }], sim });
   const outChange = (sim.asset_changes || []).find((x) => x.direction === 'out');
   const outAsset = outChange?.symbol;
   const meta = { tool: 'tx', chain, asset: outAsset || (valueWei > 0n ? CHAINS[chain]?.symbol : undefined), ...rawOut(outChange), ...(d.length >= 10 && { method: d.slice(0, 10), to: lc(to) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
@@ -757,7 +760,7 @@ async function proposeTx(ctx, signer, { chain, to, data, valueWei, approvalId })
     return { status: 'failed', reason: broadcastReason(e), note: 'nothing was proposed: the Safe owners see nothing new. Fix the cause, then retry', signer: signer.name };
   }
   let ledgerWarning = null;
-  try { recordSafeProposal({ safeTxHash: p.safeTxHash, safe, chain, nonce: p.nonce, block: p.block, slot, usd: simUsd(sim) ?? 0, counterparty: policy.counterparty || lc(to), decision: policy.decision, reasons, action: policy.action, meta, agent: ctx.agent?.id ?? null }); }
+  try { recordSafeProposal({ safeTxHash: p.safeTxHash, safe, chain, nonce: p.nonce, block: p.block, slot, usd: simUsd(sim) ?? 0, counterparty: policy.counterparty || lc(to), decision: policy.decision, reasons, action: policy.action, meta, agent: ctx.agent?.id ?? null, trade: policy.trade ?? null }); }
   catch (e) { releaseSafeSlot(slot); ledgerWarning = `the proposal was made but could not be recorded in the ledger (${e?.message ?? e}); its spend will not be counted when it executes`; }
   return {
     status: 'proposed', safe, chain, safe_tx_hash: p.safeTxHash, nonce: p.nonce, proposer: p.sender, signer: signer.name,

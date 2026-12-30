@@ -250,6 +250,12 @@ export function ownerChangeMessage(h, older = null) {
       `With an owner key, only the owner key confirms this: run <code>leeway-mcp owner-key confirm ${esc(h.change)}</code> in your own terminal. There is no Confirm button for it.`, 'To undo it, set the old value back and restart: that withdraws it.', ...olderLines, '', 'If you did not change the breaker settings, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
     return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [keep] } };
   }
+  // loosening the trading limits while an owner key is anchored (1.14): the owner key only, no button
+  if (h.tradingKey) {
+    const text = [`<b>Leeway · trading limits loosened in a client</b>  <code>${esc(h.change)}</code>`, 'A server started with settings that remove or loosen the trading limits. The change is <b>held</b>: the anchored settings stay in force.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '',
+      `With an owner key, only the owner key confirms this: run <code>leeway-mcp owner-key confirm ${esc(h.change)}</code> in your own terminal. There is no Confirm button for it.`, 'To undo it, set the old value back and restart: that withdraws it.', ...olderLines, '', 'If you did not change the trading limits, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
+    return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [keep] } };
+  }
   // turning LEEWAY_ALLOWLIST_PARTIES off while an owner key is anchored (1.11, G-2): the owner key only, no button
   if (h.flagKey) {
     const text = [`<b>Leeway · allowlist parties turned off in a client</b>  <code>${esc(h.change)}</code>`, 'A server started with settings that turn LEEWAY_ALLOWLIST_PARTIES off. The change is <b>held</b>: the anchored settings stay in force.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '',
@@ -268,6 +274,7 @@ function handleOwnerChangeCallback(op, id, tag, by) {
   // a removal of the owner key is confirmed only with the anchored owner key, in a terminal (1.5.3, N3): a Confirm press
   // from an older message or a crafted callback decides nothing (decideChange refuses it too)
   if (op === 'oc' && h.breakerKey) return `Loosening the circuit breaker is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
+  if (op === 'oc' && h.tradingKey) return `Loosening the trading limits is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
   if (op === 'oc' && h.flagKey) return `Turning LEEWAY_ALLOWLIST_PARTIES off is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
   if (op === 'oc' && h.keyDowngrade) return `Removing the owner key is not confirmed in Telegram. If a client or service started without your owner key settings, give it the same LEEWAY_OWNER_PUBKEY${h.ownerKey ? ` (${h.ownerKey})` : ''} and restart it: that withdraws ${h.change}. To remove the owner key on purpose: leeway-mcp owner-key confirm ${h.change}, in your own terminal`;
   const r = decideChange(id, { signer: 'telegram', by, decision: op === 'oc' ? 'confirm' : 'reject', ev });

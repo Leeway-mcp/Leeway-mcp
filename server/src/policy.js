@@ -1140,7 +1140,7 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
   // it names); a resume is kept with its proof, which spendStop checks against the owner key or Telegram chat in force
   if (e?.kind === 'spend_stop') {
     const until = typeof e.until === 'string' && Number.isFinite(Date.parse(e.until)) ? new Date(Date.parse(e.until)).toISOString() : null;
-    c.stops.push({ seq: e.seq, hash: typeof e.hash === 'string' ? e.hash : null, at: typeof e.at === 'string' ? e.at : '', until, by: typeof e.by === 'string' ? e.by.slice(0, 48) : 'unknown', reason: typeof e.reason === 'string' ? e.reason.slice(0, STOP_REASON_MAX) : '', ...(e.by === BREAKER_STOP_BY && e.breaker && typeof e.breaker === 'object' && { breaker: true }), ...tgTag(e.tg), ...(e.notified === true && { notified: true }) });
+    c.stops.push({ seq: e.seq, hash: typeof e.hash === 'string' ? e.hash : null, at: typeof e.at === 'string' ? e.at : '', until, by: typeof e.by === 'string' ? e.by.slice(0, 48) : 'unknown', reason: typeof e.reason === 'string' ? e.reason.slice(0, STOP_REASON_MAX) : '', ...(e.by === BREAKER_STOP_BY && e.breaker && typeof e.breaker === 'object' && { breaker: true, ...(e.breaker.signal === 'trade_loss' && { tradeLoss: true }) }), ...tgTag(e.tg), ...(e.notified === true && { notified: true }) });
     c.valid++; c.last = e; return;
   }
   // a revoke that passed a stop without the owner (takeStopRevoke, red team R2-4): counted per stop, under the ledger lock
@@ -3160,7 +3160,10 @@ export function breakerAlertPlan(seq) {
  * Trading limits (trading.js, docs/TRADING_LIMITS.md, 1.14): the daily loss stop. Each signed trade's spend entry carries
  * `trade: { lossUsd }`, the value it gave away at the simulation's prices (never cut from the entry: ENTRY_KEEP). The
  * cache folds verified spend entries (ingest); the day's total counts only entries after the owner's last valid resume
- * of a stop Leeway wrote itself (the breaker's cutoff, resumeCutoff), so a resume is not undone by losses the owner saw.
+ * of a trading daily loss stop (tradeResumeCutoff), so that resume is not undone by the losses the owner saw. Resuming
+ * another stop (a refusal burst, an outflow spike) says nothing about losses and keeps the day's count. A reservation
+ * (reserveSpend, claimMandate) carries its trade's loss (`tradeLoss`) and counts against the cap until it is recorded or
+ * released (tradeRoom), so trades decided at the same moment cannot all pass against the same room.
  */
 function tradeTag(t) {
   const n = Number(t?.lossUsd);
@@ -3180,7 +3183,7 @@ export function tradeLossToday(now = Date.now()) {
   let c;
   try { c = readLog(); } catch { return null; }
   if (!c?.chainOk || ledgerDistrust(c)) return null;
-  const day = dayOf(now), cut = resumeCutoff(c);
+  const day = dayOf(now), cut = tradeResumeCutoff(c);
   let usd = 0;
   const seqs = [];
   for (const x of c.tradeLoss) if (x.day === day && x.seq > cut) { usd += x.usd; seqs.push(x.seq); }
@@ -3198,6 +3201,33 @@ export function tradeLossStop({ reason = '', evidence = [] } = {}, now = Date.no
     return stopLocked({ by: BREAKER_STOP_BY, reason: `trading daily loss stop: ${reason}`, breaker: { signal: 'trade_loss', evidence: (Array.isArray(evidence) ? evidence : []).filter(Number.isInteger).slice(-16) } }, now);
   });
 }
+// The seq of the owner's last valid resume that lifted a trading daily loss stop (0: none), as resumeCutoff below.
+function tradeResumeCutoff(c) {
+  let k = 0, lifted = -1;
+  for (const r of [...c.resumes].sort((a, b) => a.seq - b.seq)) {
+    if (!(r.upTo > lifted) || !resumeValid(c, r)) continue;
+    if (c.stops.some((s) => s.tradeLoss && s.seq > lifted && s.seq <= r.upTo)) k = r.seq;
+    lifted = r.upTo;
+  }
+  return k;
+}
+/**
+ * Under the ledger lock, with `claims` the reservations in flight: why a trade with a loss (`prior.trade`: { lossUsd,
+ * dailyCapUsd }, trading.js applyTrade) may not be reserved now, or null. The day's recorded losses plus the losses of
+ * the trades in flight plus this one may not go above the daily loss cap.
+ */
+function tradeRoom(prior, claims, t) {
+  const loss = tradeTag(prior?.trade)?.lossUsd, cap = Number(prior?.trade?.dailyCapUsd);
+  if (!(loss > 0) || prior?.trade?.dailyCapUsd == null || !Number.isFinite(cap)) return null;
+  const c = cache ?? sync();
+  if (!c?.chainOk || ledgerDistrust(c)) return 'trading limit (daily loss): today\'s trade losses could not be read from the ledger: refused rather than reserved without them; retry';
+  const day = dayOf(t), cut = tradeResumeCutoff(c);
+  const done = c.tradeLoss.filter((x) => x.day === day && x.seq > cut).reduce((a, x) => a + x.usd, 0);
+  const open = claims.filter((x) => Number(x.tradeLoss) > 0 && Number.isFinite(Number(x.at)) && dayOf(Number(x.at)) === day).reduce((a, x) => a + Number(x.tradeLoss), 0);
+  if (!(done + open + loss > cap + 1e-9)) return null;
+  return `trading limit (daily loss): trades lost $${done.toFixed(2)} today (UTC) and trades in flight would lose $${open.toFixed(2)}, so this one (a loss of $${loss.toFixed(2)}) would go above the $${cap.toFixed(2)} daily loss limit (LEEWAY_TRADE_DAILY_LOSS_USD): refused, nothing was signed`;
+}
+const tradeClaimTag = (prior) => { const l = tradeTag(prior?.trade)?.lossUsd; return l > 0 ? { tradeLoss: l } : {}; };
 function resumeCutoff(c) {
   let k = 0, lifted = -1;
   for (const r of [...c.resumes].sort((a, b) => a.seq - b.seq)) {
@@ -4829,7 +4859,7 @@ function journalProblem() {
 function journalClaims() {
   if (!journalPresent()) return [];
   const done = cache?.journaled ?? new Set();
-  return readJournal().items.filter((p) => !done.has(p.id)).map(({ id, spec: s }) => ({ id, journal: true, covers: s.claim ?? null, final: s.reservationFinal !== false, ...(s.grant && { grant: String(s.grant) }), ...(s.session && { session: String(s.session) }), ...(s.mandate && { mandate: String(s.mandate) }), ...(s.agentId != null && { agent: String(s.agentId) }), usd: s.valueUsd, who: cpText(s.counterparty), ...(s.action && { action: s.action }), at: Date.parse(s.at), pid: s.pid, until: Number.MAX_SAFE_INTEGER }));
+  return readJournal().items.filter((p) => !done.has(p.id)).map(({ id, spec: s }) => ({ id, journal: true, covers: s.claim ?? null, final: s.reservationFinal !== false, ...(s.grant && { grant: String(s.grant) }), ...(s.session && { session: String(s.session) }), ...(s.mandate && { mandate: String(s.mandate) }), ...(s.agentId != null && { agent: String(s.agentId) }), usd: s.valueUsd, who: cpText(s.counterparty), ...(s.action && { action: s.action }), ...(tradeTag(s.trade)?.lossUsd > 0 && { tradeLoss: tradeTag(s.trade).lossUsd }), at: Date.parse(s.at), pid: s.pid, until: Number.MAX_SAFE_INTEGER }));
 }
 // approvals.json as approvals.js keeps it (read here directly: approvals.js imports this module)
 const approvalsStore = env.LEEWAY_APPROVALS || path.join(os.homedir(), '.leeway-mcp', 'approvals.json');
@@ -5508,7 +5538,10 @@ function reserveLocked(prior, valueUsd, now, { reservation = null } = {}, entere
     const claims = readClaims();
     // a read of the reservations file failed while this was decided: the decision or the list below may lack the holds in flight
     if (claimsReadErrors !== e0) return { policy: { ...p, grant: undefined, session: undefined, decision: 'deny', reasons: [`the reservations file (${claimsFile}) could not be read for a moment: the spend was refused rather than reserved without the reservations in flight; retry`] } };
-    const claim = { id: 'C' + randomBytes(6).toString('hex'), ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), ...(p.agent && { agent: p.agent }), usd: Number(valueUsd), who: p.counterparty, ...(p.action && { action: p.action }), at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
+    // trading limits (1.14): the day's loss room, with every trade in flight
+    const room = tradeRoom(prior, claims, t);
+    if (room) return { policy: { ...p, grant: undefined, session: undefined, decision: 'deny', reasons: [room] } };
+    const claim = { id: 'C' + randomBytes(6).toString('hex'), ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), ...(p.agent && { agent: p.agent }), usd: Number(valueUsd), who: p.counterparty, ...(p.action && { action: p.action }), ...tradeClaimTag(prior), at: new Date(now).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
     writeClaims([...claims, claim]);
     return { claim: claim.id, ...(p.grant && { grant: p.grant }), ...(p.session && { session: p.session }), policy: p };
   });
@@ -6616,6 +6649,8 @@ export function claimMandate({ prior, valueUsd, allowanceUsd = 0, pick, now = Da
     const day = dayOf(new Date(now).getTime());
     const today = round((c.byDay.get(day) ?? []).filter((e) => e.kind === 'mandate_used').reduce((a, e) => a + e.valueUsd + allowanceOf(e), 0) + claims.filter((x) => x.mandate).reduce((a, x) => a + x.usd, 0));
     if (round(today + (Number(valueUsd) || 0)) > policy.intentDailyCapUsd) return { refused: [{ why: `$${Number(valueUsd) || 0} is above what is left today of the daily cap for mandate-covered spending ($${today.toFixed(2)} of $${policy.intentDailyCapUsd}, LEEWAY_INTENT_DAILY_CAP_USD)` }], policy: p };
+    const room = tradeRoom(prior, claims, now);
+    if (room) return { refused: [{ why: room }], policy: { ...p, decision: 'deny', reasons: [room] } };
     const r = pick((id) => mandateUsageIn(c, claims, String(id)), now);
     if (!r?.mandate) return { refused: r?.refused?.length ? r.refused : [{ why: 'no active mandate covers this' }], policy: p };
     const covered = { ...p, decision: 'allow', reasons: [r.reason], ...(p.decision === 'needs_approval' && { coveredReasons: p.reasons }), mandate: r.mandate };
@@ -6623,7 +6658,7 @@ export function claimMandate({ prior, valueUsd, allowanceUsd = 0, pick, now = Da
     const layered = radarLayer(policyLayer(covered, args), args);
     if (layered.decision !== 'allow') return { refused: [{ mandate: r.mandate, why: `the mandate covers it, but ${layered.radarPause ? 'the spend radar pause' : 'the policy file'} tightens the decision: ${layered.reasons.filter((x) => !p.reasons.includes(x)).join('; ') || layered.reasons.join('; ')}` }], policy: layered };
     // `allowanceUsd`: the part of `usd` that is pinned allowances (intents.js pinValue), written to the mandate_used entry
-    const claim = { id: 'C' + randomBytes(6).toString('hex'), mandate: r.mandate, usd: Number(valueUsd) || 0, ...(Number(allowanceUsd) > 0 && { allowanceUsd: round(Number(allowanceUsd)) }), who: p.counterparty, ...(p.agent && { agent: p.agent }), ...(r.tag && typeof r.tag === 'object' && { tag: { rail: String(r.tag.rail ?? ''), payee: String(r.tag.payee ?? '') } }), at: new Date(asked).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
+    const claim = { id: 'C' + randomBytes(6).toString('hex'), mandate: r.mandate, ...tradeClaimTag(prior), usd: Number(valueUsd) || 0, ...(Number(allowanceUsd) > 0 && { allowanceUsd: round(Number(allowanceUsd)) }), who: p.counterparty, ...(p.agent && { agent: p.agent }), ...(r.tag && typeof r.tag === 'object' && { tag: { rail: String(r.tag.rail ?? ''), payee: String(r.tag.payee ?? '') } }), at: new Date(asked).getTime(), pid: process.pid, until: Date.now() + CLAIM_MS };
     writeClaims([...claims, claim]);
     return { claim: claim.id, mandate: r.mandate, policy: layered };
   });
@@ -6686,14 +6721,14 @@ export function releaseSafeSlot(id) {
  * same lock. `block`: the chain's block number read before the proposal was made (reconcile searches the Safe's
  * execution events from there).
  */
-export function recordSafeProposal({ safeTxHash, safe, chain, nonce, block = null, slot = null, usd, counterparty = '', decision, reasons = [], action = null, meta, agent = null, now = Date.now() }) {
+export function recordSafeProposal({ safeTxHash, safe, chain, nonce, block = null, slot = null, usd, counterparty = '', decision, reasons = [], action = null, meta, agent = null, trade = null, now = Date.now() }) {
   const h = String(safeTxHash).toLowerCase();
   if (!SAFE_TX_RE.test(h)) throw new Error('safeTxHash must be 0x followed by 64 hex characters');
   const act = normAction(action);
   return withLock(() => {
     if (!sync().lines) importLegacy();
     const at = new Date(now).toISOString();
-    const e = appendEntry({ at, day: dayOf(at), kind: 'safe_proposed', safeTxHash: h, safe: String(safe).toLowerCase(), chain: /^[a-z0-9-]{1,32}$/.test(String(chain)) ? String(chain) : '', nonce: Number(nonce), ...(Number.isSafeInteger(block) && block >= 0 && { block }), usd: round(Number(usd) || 0), counterparty: cpText(counterparty), decision: ['allow', 'needs_approval'].includes(decision) ? decision : 'needs_approval', reasons: ledgerReasons(reasons).map(cleanText), ...(Object.keys(act).length && { action: act }), ...cleanMeta(meta), ...agentTag(agent) });
+    const e = appendEntry({ at, day: dayOf(at), kind: 'safe_proposed', safeTxHash: h, safe: String(safe).toLowerCase(), chain: /^[a-z0-9-]{1,32}$/.test(String(chain)) ? String(chain) : '', nonce: Number(nonce), ...(Number.isSafeInteger(block) && block >= 0 && { block }), usd: round(Number(usd) || 0), counterparty: cpText(counterparty), decision: ['allow', 'needs_approval'].includes(decision) ? decision : 'needs_approval', reasons: ledgerReasons(reasons).map(cleanText), ...(Object.keys(act).length && { action: act }), ...cleanMeta(meta), ...agentTag(agent), ...((t) => t && { trade: t })(tradeTag(trade)) });
     if (slot) { const all = readSlots(); const kept = all.filter((x) => x.id !== slot); if (kept.length !== all.length) writeSlots(kept); }
     return e;
   });
@@ -6741,7 +6776,7 @@ export function settleSafeProposal(safeTxHash, { outcome, txHash = null, execute
       else if (bt > rec + SAFE_SKEW_MS) note = `dated by the record time: the block time read (${new Date(bt).toISOString()}) is in the future`;
       else { dated = 'block'; note = `dated by the ExecutionSuccess block time${blockNo != null ? ` (block ${blockNo})` : ''}`; }
       const at = new Date(dated === 'block' ? bt : rec).toISOString();
-      return append({ at, valueUsd: Number(p.usd) || 0, counterparty: p.counterparty || '', memo: `safe tx ${tx ?? '(hash unknown)'} on ${p.chain} (proposal ${h.slice(0, 10)}…, executed by the Safe owners; ${note})`, action: p.action, safeTx: { hash: h, ...(tx && { tx }), nonce: p.nonce, safe: p.safe, dated, ...(dated === 'block' && blockNo != null && { block: blockNo }) }, meta: { tool: p.tool, chain: p.chain, asset: p.asset, method: p.method, to: p.to }, agentId: p.agentId ?? null });
+      return append({ at, valueUsd: Number(p.usd) || 0, counterparty: p.counterparty || '', memo: `safe tx ${tx ?? '(hash unknown)'} on ${p.chain} (proposal ${h.slice(0, 10)}…, executed by the Safe owners; ${note})`, action: p.action, safeTx: { hash: h, ...(tx && { tx }), nonce: p.nonce, safe: p.safe, dated, ...(dated === 'block' && blockNo != null && { block: blockNo }) }, meta: { tool: p.tool, chain: p.chain, asset: p.asset, method: p.method, to: p.to }, agentId: p.agentId ?? null, trade: p.trade });
     }
     const at = new Date(rec).toISOString();
     return appendEntry({ at, day: dayOf(at), kind: 'safe_settled', safeTxHash: h, outcome, ...(tx && { tx }), ...agentTag(p.agentId) });

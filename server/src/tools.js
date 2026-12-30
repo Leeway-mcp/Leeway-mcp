@@ -334,7 +334,7 @@ export function createServer({ agent = null, tools = agent?.tools ?? activeTools
     // trading limits (trading.js): previewed as send_transaction and the Firewall enforce them (a preview never pulls the
     // daily loss stop)
     if (tradingConfig.active && sim?.policy && sim.status !== 'unavailable') {
-      const p = tradingGate(sim.policy, { chain, calls: [{ to, data: calldata }], sim });
+      const p = tradingGate(sim.policy, { chain, calls: [{ to, data: calldata, valueWei: parseUnits(value, 18) }], sim });
       if (p.trading_limits) sim = { ...sim, policy: p, verdict: p.decision === 'deny' ? 'DO_NOT_SIGN' : p.decision === 'needs_approval' && ['SAFE_TO_SIGN', 'REVIEW'].includes(sim.verdict) ? 'NEEDS_APPROVAL' : sim.verdict };
     }
     // from the agent's own account: preview what send_transaction enforces (account-management targets are refused)

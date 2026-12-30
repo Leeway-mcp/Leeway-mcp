@@ -137,3 +137,65 @@ export function routersWithin(a, b) {
   }
   return true;
 }
+
+/* ---------------- the owner state's part (review 1.14 F2, ownerstate.js) ---------------- */
+// The four settings are part of the owner state as `limits.trading`, held only while one of them is set (an owner state
+// anchored by an older version has no such field and reads as unset): { routers?, tokens?, maxLossPct?, dailyLossUsd? },
+// each present only when set, the lists in their canonical text (formatRouters, formatTokenCaps). Unset is the loosest:
+// setting one is a tightening, removing one a loosening, as for the circuit breaker.
+const TRADE_NAMES = { routers: 'LEEWAY_TRADE_ROUTERS', tokens: 'LEEWAY_TRADE_TOKEN_CAPS', maxLossPct: 'LEEWAY_TRADE_MAX_LOSS_PCT', dailyLossUsd: 'LEEWAY_TRADE_DAILY_LOSS_USD' };
+const TRADE_MAX = { maxLossPct: 100, dailyLossUsd: 1e9 };
+const isObj = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+/** The owner state's form of trading settings `cfg` (loadTradingConfig's cfg): null when none is set. */
+export function tradingStateOf(cfg) {
+  if (!cfg) return null;
+  const s = {};
+  if (cfg.routers && !cfg.routers.all) s.routers = formatRouters(cfg.routers);
+  if (cfg.tokens && !cfg.tokens.all) s.tokens = formatTokenCaps(cfg.tokens);
+  if (cfg.maxLossPct != null) s.maxLossPct = cfg.maxLossPct;
+  if (cfg.dailyLossUsd != null) s.dailyLossUsd = cfg.dailyLossUsd;
+  return Object.keys(s).length ? s : null;
+}
+/**
+ * Why `t` (a record's `limits.trading`) is not a value Leeway writes, or null: anything but an object with at least one
+ * known field, each a list that parses back to itself or a number from 0 (the strictest) to the setting's maximum. Unknown fields are allowed
+ * (a later version's) and ignored here.
+ */
+export function tradingStateInvalid(t) {
+  if (!isObj(t)) return 'not an object';
+  if (!Object.keys(TRADE_NAMES).some((k) => k in t)) return 'no trading setting';
+  if ('routers' in t) { if (typeof t.routers !== 'string') return 'routers'; const r = parseRouters(t.routers); if (r.all || r.errors.length || formatRouters(r) !== t.routers) return 'routers'; }
+  if ('tokens' in t) { if (typeof t.tokens !== 'string') return 'tokens'; const c = parseTokenCaps(t.tokens); if (c.all || c.errors.length || formatTokenCaps(c) !== t.tokens) return 'tokens'; }
+  for (const k of ['maxLossPct', 'dailyLossUsd']) if (k in t && !(typeof t[k] === 'number' && Number.isFinite(t[k]) && t[k] >= 0 && t[k] <= TRADE_MAX[k])) return k;
+  return null;
+}
+const routersOf = (t) => (isObj(t) && typeof t.routers === 'string' ? parseRouters(t.routers) : { all: true, routers: new Map(), errors: [] });
+const tokensOf = (t) => (isObj(t) && typeof t.tokens === 'string' ? parseTokenCaps(t.tokens) : { all: true, caps: new Map(), errors: [] });
+const numOf = (t, k) => (isObj(t) && typeof t[k] === 'number' && Number.isFinite(t[k]) ? t[k] : null);
+/** How trading state `b` is looser than `a`, as sentences (empty when it is the same or stricter in every part). */
+export function tradingLooser(a, b) {
+  if (!isObj(a)) return [];
+  const out = [];
+  const ra = routersOf(a), rb = routersOf(b);
+  if (!ra.all && !routersWithin(ra, rb)) out.push(`${TRADE_NAMES.routers} ${a.routers} -> ${rb.all ? 'unset' : formatRouters(rb)}`);
+  const ta = tokensOf(a), tb = tokensOf(b);
+  if (!ta.all && !tokenCapsWithin(ta, tb)) out.push(`${TRADE_NAMES.tokens} ${a.tokens} -> ${tb.all ? 'unset' : formatTokenCaps(tb)}`);
+  for (const k of ['maxLossPct', 'dailyLossUsd']) { const x = numOf(a, k), y = numOf(b, k); if (x != null && (y == null || y > x)) out.push(`${TRADE_NAMES[k]} ${x} -> ${y ?? 'unset'}`); }
+  return out;
+}
+/** The stricter of trading states `a` and `b` in every part (null: none set), as the owner state holds it. */
+export function tradingStricter(a, b) {
+  const cfg = {
+    routers: intersectRouters(routersOf(a), routersOf(b)),
+    tokens: lowerTokenCaps(tokensOf(a), tokensOf(b)),
+    maxLossPct: ((x, y) => (x == null ? y : y == null ? x : Math.min(x, y)))(numOf(a, 'maxLossPct'), numOf(b, 'maxLossPct')),
+    dailyLossUsd: ((x, y) => (x == null ? y : y == null ? x : Math.min(x, y)))(numOf(a, 'dailyLossUsd'), numOf(b, 'dailyLossUsd')),
+  };
+  return tradingStateOf(cfg);
+}
+/** The engine's settings (loadTradingConfig's cfg shape) for owner state form `t`. */
+export function tradingCfgOf(t) {
+  const cfg = { routers: routersOf(t), tokens: tokensOf(t), maxLossPct: numOf(t, 'maxLossPct'), dailyLossUsd: numOf(t, 'dailyLossUsd') };
+  cfg.active = !cfg.routers.all || !cfg.tokens.all || cfg.maxLossPct != null || cfg.dailyLossUsd != null;
+  return cfg;
+}

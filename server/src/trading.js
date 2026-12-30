@@ -33,9 +33,9 @@ import { configErrors } from './config.js';
 import { CHAINS } from './data.js';
 import { TOKENS } from './onchain.js';
 import { knownToken } from './contracts.js';
-import { parseRouters, parseTokenCaps, routerListed, tokenCap, formatRouters, formatTokenCaps } from './trading-core.js';
+import { parseRouters, parseTokenCaps, routerListed, tokenCap, formatRouters, formatTokenCaps, tradingStateOf, tradingStricter, tradingCfgOf } from './trading-core.js';
 
-export { parseRouters, parseTokenCaps, routerListed, tokenCap, formatRouters, formatTokenCaps, intersectRouters, lowerTokenCaps, tokenCapsWithin, routersWithin } from './trading-core.js';
+export { parseRouters, parseTokenCaps, routerListed, tokenCap, formatRouters, formatTokenCaps, intersectRouters, lowerTokenCaps, tokenCapsWithin, routersWithin, tradingStateOf, tradingStateInvalid, tradingLooser, tradingStricter, tradingCfgOf } from './trading-core.js';
 
 export const TRADE_KEYS = ['LEEWAY_TRADE_ROUTERS', 'LEEWAY_TRADE_TOKEN_CAPS', 'LEEWAY_TRADE_MAX_LOSS_PCT', 'LEEWAY_TRADE_DAILY_LOSS_USD'];
 export const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
@@ -67,8 +67,21 @@ export function loadTradingConfig(env = process.env, { chains = Object.keys(CHAI
 }
 const loaded = loadTradingConfig();
 configErrors.push(...loaded.errors);
-/** The settings of this process (read once at start, after the config file was applied). */
-export const tradingConfig = loaded.cfg;
+/** The settings as this process's environment and config file set them (before the owner state applied the anchored ones). */
+export const tradingConfigured = Object.freeze({ ...loaded.cfg });
+/** The settings in force (read once at start, after the config file was applied; the owner state tightens them). */
+export const tradingConfig = { ...loaded.cfg };
+/**
+ * Puts the owner state's trading settings in force (ownerstate.js, review 1.14 F2): the stricter of the anchored state `t`
+ * (owner state form, trading-core.js tradingStateOf; null: none anchored) and this process's own settings, never looser
+ * than either. An invalid anchored value never reaches here (the owner state sets it aside).
+ */
+export function applyTradingState(t) {
+  const eff = tradingCfgOf(tradingStricter(tradingStateOf(tradingConfigured), t ?? null));
+  // an invalid setting of this process stays as loaded (the strictest value, and the server refuses to start)
+  Object.assign(tradingConfig, { routers: eff.routers, tokens: eff.tokens, maxLossPct: eff.maxLossPct, dailyLossUsd: eff.dailyLossUsd, active: eff.active });
+  return tradingConfig;
+}
 
 /** The settings as one line each (doctor, docs, policy_check). */
 export function tradingSummary(cfg = tradingConfig) {
@@ -98,46 +111,65 @@ export function isPayment(chain, call) {
   if (d === '0x') return true;
   return d.length === 138 && d.startsWith(SEL.transfer) && addrWord(word(d, 0)) != null && knownToken(chain, call.to);
 }
+// Whether `to` is a token whose approve / revoke calldata means what it says: a token Leeway knows (contracts.js
+// knownToken) or one the owner gave its own cap in LEEWAY_TRADE_TOKEN_CAPS (chain:0xtoken=usd, above 0). Any other
+// contract can give these selectors any meaning (review 1.14 F1): its calls are router calls.
+function tokenLike(chain, to, cfg) {
+  if (knownToken(chain, to)) return true;
+  const cap = cfg && !cfg.tokens.all ? cfg.tokens.caps.get(`${lc(chain)}:${to}`) : undefined;
+  return cap != null && cap > 0;
+}
 /**
  * What a call with calldata is, for the router list: { router } (the target), { approve, spender } (an allowance on the
- * target token), { revoke } or { wrap }; `spender` is lower case.
+ * target token), { revoke } or { wrap }; `spender` is lower case. Approve and revoke shapes count only on a token
+ * (tokenLike) or, for its own approve and lockdown, the canonical Permit2; a wrap only on the wrapped native token. A
+ * call that carries native value is a router call, except deposit() on the wrapped native token.
  */
-function callShape(chain, call) {
+function callShape(chain, call, cfg = tradingConfig) {
   const to = lc(call.to), d = lc(call.data || '0x'), sel = d.slice(0, 10);
-  if ((sel === SEL.approve || sel === SEL.increaseAllowance || sel === SEL.increaseApproval) && d.length === 138) {
-    const spender = addrWord(word(d, 0));
-    if (spender) return sel === SEL.approve && zeroWord(word(d, 1)) ? { revoke: true } : { approve: true, spender };
-  }
-  if (sel === SEL.decreaseAllowance && d.length === 138 && addrWord(word(d, 0))) return { revoke: true };
-  if (sel === SEL.setApprovalForAll && d.length === 138 && addrWord(word(d, 0)) && zeroWord(word(d, 1))) return { revoke: true };
+  if (call.valued) return to === wrappedNative(chain) && sel === SEL.deposit && d.length === 10 ? { wrap: true } : { router: to };
   if (to === PERMIT2 && sel === SEL.p2approve && d.length === 266) {
     const spender = addrWord(word(d, 1));
     if (spender) return zeroWord(word(d, 2)) ? { revoke: true } : { approve: true, spender, permit2: true };
   }
   if (to === PERMIT2 && sel === SEL.p2lockdown) return { revoke: true };
   if (to === wrappedNative(chain) && ((sel === SEL.deposit && d.length === 10) || (sel === SEL.withdraw && d.length === 74))) return { wrap: true };
+  if (!tokenLike(chain, to, cfg)) return { router: to };
+  if ((sel === SEL.approve || sel === SEL.increaseAllowance || sel === SEL.increaseApproval) && d.length === 138) {
+    const spender = addrWord(word(d, 0));
+    if (spender) return sel === SEL.approve && zeroWord(word(d, 1)) ? { revoke: true } : { approve: true, spender };
+  }
+  if (sel === SEL.decreaseAllowance && d.length === 138 && addrWord(word(d, 0))) return { revoke: true };
+  if (sel === SEL.setApprovalForAll && d.length === 138 && addrWord(word(d, 0)) && zeroWord(word(d, 1))) return { revoke: true };
   return { router: to };
 }
+const valuedOf = (v) => { try { return v != null && v !== '' && BigInt(v) > 0n; } catch { return true; } }; // unreadable: counts as value
 
 /**
  * The facts the check reads: the chain, the calls (each { to, data }), the simulated legs ({ token, direction, usd }: usd
  * null when no price), the allowances granted (from the simulation) and whether any call is a trade (calldata other than
  * a payment). `sim` is simulateTx's result (asset_changes, granted_allowances).
  */
-export function tradeFacts({ chain, calls = [], sim = null }) {
-  const cs = (Array.isArray(calls) ? calls : []).map((c) => ({ to: lc(c?.to), data: lc(c?.data || '0x') }));
+export function tradeFacts({ chain, calls = [], sim = null, cfg = tradingConfig }) {
+  // `valueWei` / `value`: native value the call carries (review 1.14 F1: a call with value is never an approve or a revoke)
+  const cs = (Array.isArray(calls) ? calls : []).map((c) => ({ to: lc(c?.to), data: lc(c?.data || '0x'), valued: valuedOf(c?.valueWei ?? c?.value) }));
+  // a token whose metadata could not be read (simulateTx falls back to 18 decimals and the symbol "???") has no
+  // trustworthy amount: its leg counts as unpriced (review 1.14 F7)
   const legs = (Array.isArray(sim?.asset_changes) ? sim.asset_changes : []).filter((x) => x && (x.direction === 'in' || x.direction === 'out')).map((x) => ({
     token: lc(x.token === 'native' ? 'native' : x.token), symbol: String(x.symbol ?? '???').slice(0, 32), direction: x.direction,
-    usd: x.value_usd == null || !Number.isFinite(Number(x.value_usd)) ? null : Number(x.value_usd),
+    usd: x.value_usd == null || !Number.isFinite(Number(x.value_usd)) || (x.token !== 'native' && String(x.symbol ?? '???') === '???') ? null : Number(x.value_usd),
   }));
   const granted = (Array.isArray(sim?.granted_allowances) ? sim.granted_allowances : []).map((g) => ({
     token: lc(g?.token), spender: g?.spender ? lc(g.spender) : null, kind: g?.all ? 'all' : g?.operator ? 'operator' : g?.authority ? 'authority' : g?.token_id != null ? 'nft' : g?.malformed ? 'malformed' : 'amount',
     label: g?.from_calldata || g?.from_logs || g?.operator || null,
   }));
-  // a trade: a call with calldata other than a payment or a revoke (revokes stay possible whatever the limits say)
   // incomplete: no simulation, or one whose balances were not measured: the legs are not the whole trade
   const incomplete = !sim || sim.status === 'unavailable' || sim.balances?.measured === false;
-  return { chain: lc(chain), calls: cs, legs, granted, incomplete, trade: cs.some((c) => !isPayment(chain, c) && !callShape(chain, c).revoke) };
+  // a trade: a call with calldata other than a payment or a revoke on a token (revokes stay possible whatever the limits
+  // say); a batch of revokes only is a trade too when value leaves the measured accounts (review 1.14 F1)
+  const trade = cs.some((c) => !isPayment(chain, c) && !callShape(chain, c, cfg).revoke)
+    || (!cs.some((c) => isPayment(chain, c)) && (legs.some((l) => l.direction === 'out') || incomplete) && cs.length > 0);
+  return { chain: lc(chain), calls: cs, legs, granted, incomplete, trade };
 }
 
 /* ---------------- the check ---------------- */
@@ -160,7 +192,7 @@ export function checkTrade(facts, { cfg = tradingConfig, lossToday = 0 } = {}) {
   if (!cfg.routers.all) {
     for (const c of facts.calls) {
       if (isPayment(chain, c)) continue;
-      const s = callShape(chain, c);
+      const s = callShape(chain, c, cfg);
       if (s.revoke || s.wrap) continue;
       if (s.approve) {
         if (routerListed(cfg.routers, chain, s.spender) || (!s.permit2 && s.spender === PERMIT2)) continue;
@@ -208,8 +240,13 @@ export function checkTrade(facts, { cfg = tradingConfig, lossToday = 0 } = {}) {
         const which = [...new Set(unpricedLegs.map((l) => l.symbol))].join(', ');
         hit(cfg.maxLossPct != null ? 'max_loss' : 'daily_loss', cfg.maxLossPct != null ? 'LEEWAY_TRADE_MAX_LOSS_PCT' : 'LEEWAY_TRADE_DAILY_LOSS_USD', 'needs_approval', `trading limit (loss): ${which} could not be priced, so what this trade loses is unknown: a human decides`);
       } else {
-        const pct = out > 0 ? (lossUsd / out) * 100 : 0;
-        if (cfg.maxLossPct != null && lossUsd > 0 && pct > cfg.maxLossPct) hit('max_loss', 'LEEWAY_TRADE_MAX_LOSS_PCT', 'deny', `trading limit (loss per trade): this trade sells ${money(out)} and gets back ${money(inn)}, a loss of ${money(lossUsd)} (${pct.toFixed(2)}%), above the ${cfg.maxLossPct}% cap (LEEWAY_TRADE_MAX_LOSS_PCT); value the wallet does not get back counts as lost`);
+        // the share is of the net value sold (per token, what leaves minus what comes back of it, review 1.14 F5): a wrap and
+        // unwrap round trip, or any token sent and returned in the same batch, does not dilute it
+        const net = new Map();
+        for (const l of facts.legs) net.set(l.token, (net.get(l.token) ?? 0) + (l.direction === 'out' ? l.usd : -l.usd));
+        const sold = [...net.values()].reduce((a, v) => a + Math.max(0, v), 0);
+        const pct = sold > 0 ? (lossUsd / sold) * 100 : lossUsd > 0 ? 100 : 0;
+        if (cfg.maxLossPct != null && lossUsd > 0 && pct > cfg.maxLossPct) hit('max_loss', 'LEEWAY_TRADE_MAX_LOSS_PCT', 'deny', `trading limit (loss per trade): this trade sells ${money(sold)} (net) and gets back ${money(Math.max(0, sold - lossUsd))}, a loss of ${money(lossUsd)} (${pct.toFixed(2)}%), above the ${cfg.maxLossPct}% cap (LEEWAY_TRADE_MAX_LOSS_PCT); value the wallet does not get back counts as lost`);
         if (cfg.dailyLossUsd != null) {
           if (lossToday == null || !Number.isFinite(Number(lossToday))) hit('daily_loss', 'LEEWAY_TRADE_DAILY_LOSS_USD', 'needs_approval', 'trading limit (daily loss): today\'s trade losses could not be read from the ledger: a human decides');
           else if (Number(lossToday) >= cfg.dailyLossUsd || Number(lossToday) + lossUsd > cfg.dailyLossUsd) {
@@ -223,7 +260,7 @@ export function checkTrade(facts, { cfg = tradingConfig, lossToday = 0 } = {}) {
     }
   }
   const decision = triggered.reduce((d, t) => (RANK[t.effect] > RANK[d] ? t.effect : d), 'allow');
-  return { decision, triggered, lossUsd: facts.trade ? lossUsd : null, stop };
+  return { decision, triggered, lossUsd: facts.trade ? lossUsd : null, stop, dailyCapUsd: cfg.dailyLossUsd ?? null };
 }
 
 /**
@@ -233,7 +270,7 @@ export function checkTrade(facts, { cfg = tradingConfig, lossToday = 0 } = {}) {
  */
 export function applyTrade(policy, check) {
   if (!check || !policy) return policy;
-  const trade = check.lossUsd != null ? { trade: { lossUsd: check.lossUsd } } : {};
+  const trade = check.lossUsd != null ? { trade: { lossUsd: check.lossUsd, ...(check.dailyCapUsd != null && { dailyCapUsd: check.dailyCapUsd }) } } : {};
   if (!check.triggered.length) return { ...policy, ...trade };
   const info = { trading_limits: { decision: check.decision, triggered: check.triggered } };
   if (RANK[check.decision] <= RANK[policy.decision] && check.decision !== 'deny') {

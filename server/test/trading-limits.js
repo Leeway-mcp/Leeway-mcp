@@ -192,6 +192,46 @@ const simOf = (changes, granted = []) => ({ asset_changes: changes, ...(granted.
   r = T.checkTrade(T.tradeFacts({ chain: 'base', calls: [{ to: ROUTER2, data: '0x3593564c' }], sim: null }), { cfg, lossToday: 0 });
   check('missing simulation: held, and an unlisted router is still refused', r.decision === 'deny' && limits(r).includes('router_allowlist') && r.triggered.some((t) => /unmeasured trade/.test(t.reason)));
 
+  // review 1.14 F1 (probe1 P1, P1b, P1c, P2): approve and revoke calldata mean what they say only on a token
+  const decr = encodeFunctionData({ abi: ERC20, functionName: 'decreaseAllowance', args: [ATTACKER, 1n] });
+  let f = T.tradeFacts({ chain: 'base', calls: [{ to: ATTACKER, data: decr }], sim: simOf([leg('native', 'out', 45, 'ETH')]) });
+  r = T.checkTrade(f, { cfg, lossToday: 0 });
+  check('F1 bypass: decreaseAllowance-shaped calldata to an unlisted contract, $45 out, is a trade and refused (router allowlist)', f.trade && r.decision === 'deny' && limits(r).includes('router_allowlist') && /0x4444/.test(r.triggered[0].reason), JSON.stringify(r.triggered));
+  for (const [label, data] of [['approve(x, 0)', approveData(ATTACKER, 0n)], ['setApprovalForAll(x, false)', '0xa22cb465' + pad(ATTACKER) + pad(0)]]) {
+    const f2 = T.tradeFacts({ chain: 'base', calls: [{ to: ATTACKER, data }], sim: simOf([leg('native', 'out', 45, 'ETH')]) });
+    check(`F1 bypass: ${label} sent to an unlisted contract is refused`, f2.trade && T.checkTrade(f2, { cfg }).decision === 'deny');
+  }
+  check('F1 bypass: the same revoke-shaped call is refused once the day\'s loss limit is reached', T.checkTrade(f, { cfg, lossToday: 10 }).decision === 'deny');
+  r = run([{ to: ATTACKER, data: approveData(KROUTER, 1n) }], [leg('native', 'out', 45, 'ETH')], [], 0, cfgOf({ LEEWAY_TRADE_ROUTERS: `base:${KROUTER}` }));
+  check('F1 bypass: approve(listed router, n) sent to a contract that is not a token is a router call, refused', r.decision === 'deny' && /contract 0x4444.* is not a listed router/.test(r.triggered[0]?.reason), JSON.stringify(r.triggered));
+  r = T.checkTrade(T.tradeFacts({ chain: 'base', calls: [{ to: USDC_BASE, data: approveData(ATTACKER, 0n), valueWei: 10n ** 16n }], sim: simOf([leg('native', 'out', 30, 'ETH')]) }), { cfg });
+  check('F1 bypass: a revoke on a known token that carries native value is a router call, refused', r.decision === 'deny' && limits(r).includes('router_allowlist'));
+  r = T.checkTrade(T.tradeFacts({ chain: 'base', calls: [{ to: USDC_BASE, data: approveData(ATTACKER, 0n) }], sim: simOf([leg('native', 'out', 30, 'ETH')]) }), { cfg });
+  check('F1: a batch of revokes only, during which value leaves, is a trade (its loss counts)', r.decision === 'deny' && limits(r).includes('max_loss'), JSON.stringify(r.triggered));
+  const LONGTAIL = '0x5555555555555555555555555555555555555555';
+  r = run([{ to: LONGTAIL, data: approveData(KROUTER) }], [], [{ token: LONGTAIL, spender: KROUTER, amount: '1' }], 0, cfgOf({ LEEWAY_TRADE_ROUTERS: `base:${KROUTER}`, LEEWAY_TRADE_TOKEN_CAPS: `base:${LONGTAIL}=10` }));
+  check('F1: an approve to the listed router on a token the owner gave its own cap passes', r.decision === 'allow', JSON.stringify(r.triggered));
+  r = run([{ to: LONGTAIL, data: approveData(KROUTER) }], [], [{ token: LONGTAIL, spender: KROUTER, amount: '1' }], 0, cfgOf({ LEEWAY_TRADE_ROUTERS: `base:${KROUTER}`, LEEWAY_TRADE_TOKEN_CAPS: 'base:*=10' }));
+  check('F1: ... and on a token only a chain default covers, it is a router call (refused)', r.decision === 'deny' && limits(r).includes('router_allowlist'));
+
+  // review 1.14 F5 (probe1 P3): wrap and unwrap round trips do not dilute the loss share
+  const cfgLoss = cfgOf({ LEEWAY_TRADE_ROUTERS: `base:${KROUTER}`, LEEWAY_TRADE_MAX_LOSS_PCT: '3' });
+  const wraps = [];
+  for (let i = 0; i < 20; i++) wraps.push({ to: WETH, data: '0xd0e30db0' }, { to: WETH, data: '0x2e1a7d4d' + pad((10n ** 16n).toString(16)) });
+  r = run([...wraps, ...swap], [leg('native', 'out', 1000, 'ETH'), leg(WETH, 'in', 1000, 'WETH'), leg(WETH, 'out', 1000, 'WETH'), leg('native', 'in', 1000, 'ETH'), leg(USDC_BASE, 'out', 30, 'USDC')], [], 0, cfgLoss);
+  check('F5 bypass: $30 given away behind 20 wrap round trips of $50 is a 100% loss of the net sale, refused', r.decision === 'deny' && limits(r).includes('max_loss') && Math.abs(r.lossUsd - 30) < 1e-9 && /\(100\.00%\)/.test(r.triggered.find((t) => t.limit === 'max_loss').reason), JSON.stringify(r.triggered));
+  r = run([{ to: WETH, data: '0xd0e30db0' }, ...swap], [leg('native', 'out', 50, 'ETH'), leg(WETH, 'in', 50, 'WETH'), leg(WETH, 'out', 50, 'WETH'), leg(USDC_BASE, 'in', 49.5, 'USDC')], [], 0, cfgLoss);
+  check('F5: a wrap then a swap is measured on the net sale ($50 of ETH for $49.50: 1%), passes', r.decision === 'allow' && Math.abs(r.lossUsd - 0.5) < 1e-9, JSON.stringify(r.triggered));
+  r = run([...swap, { to: USDC_BASE, data: encodeFunctionData({ abi: ERC20, functionName: 'transfer', args: [ATTACKER, 1n] }) }], [leg(USDC_BASE, 'out', 50, 'USDC'), leg(WETH, 'in', 49.9, 'WETH'), leg(USDC_BASE, 'out', 20, 'USDC')], [], 0, cfgLoss);
+  check('probe1 P5: a swap with a transfer to an attacker in the same batch counts the transfer as loss, refused', r.decision === 'deny' && Math.abs(r.lossUsd - 20.1) < 1e-6);
+
+  // review 1.14 F7: a token whose metadata was not read (simulateTx's "???" fallback, 18 decimals assumed) is unpriced
+  r = run(swap, [leg(USDC_BASE, 'out', 10, 'USDC'), leg(UNKNOWN, 'in', 9.9, '???')], [], 0, cfgStar);
+  check('F7: a leg of a token whose decimals could not be read waits for the owner, its value is not trusted', r.decision === 'needs_approval' && /could not be priced/.test(r.triggered[0]?.reason), JSON.stringify(r.triggered));
+  // review 1.14 F3: the decision carries the daily cap for the reservation
+  const p0 = T.applyTrade({ decision: 'allow', reasons: [] }, run(swap, clean));
+  check('F3: a passing trade carries its loss and the daily cap into the reservation (trade.dailyCapUsd)', p0.trade?.lossUsd === 0.5 && p0.trade?.dailyCapUsd === 10, JSON.stringify(p0.trade));
+
   // never looser than the policy decision
   const deny = run([{ to: ROUTER2, data: '0x3593564c' }], clean);
   const allowWithGrant = { decision: 'allow', reasons: ['within all limits'], grant: 'G1', coveredReasons: ['over the micro-allowance'] };
@@ -324,6 +364,51 @@ try {
   const p4 = await startProxy(envFor(D4, { LEEWAY_CONFIG: file, LEEWAY_TRADE_ROUTERS: `base-sepolia:${KROUTER}` }));
   r = await rpc(p4.port, 'eth_sendTransaction', tx(KROUTER, krouterSwap(USDC_BS, usdc(5), NATIVE, eth(5))));
   check('config file: a router list in config.env narrows the env one (nothing in common: every router refused)', refused(r, /router allowlist/), r.error?.message?.slice(0, 200));
+  children.pop().kill();
+
+  // review 1.14 F1 end to end (probe3b E2): revoke-shaped calldata with value to an unlisted contract that answers
+  // decimals() and allowance() (STUB_ALLOWANCE), strict contract calls on and off
+  for (const [label, extra] of [['strict contract calls on', {}], ['strict contract calls off', { LEEWAY_STRICT_CONTRACT_CALLS: 'off' }]]) {
+    const DF = scratch(`fw-f1-${label.replace(/\W+/g, '-')}`);
+    const pf = await startProxy(envFor(DF, { STUB_ALLOWANCE: '1', LEEWAY_TRADE_DAILY_LOSS_USD: '1', ...extra }));
+    n = seen.length;
+    r = await rpc(pf.port, 'eth_sendTransaction', tx(UNKNOWN, '0xa457c2d7' + pad(UNKNOWN) + pad('1'), eth(30)));
+    check(`F1 Firewall (${label}): decreaseAllowance-shaped calldata with $30 of ETH to an unlisted contract is refused, nothing forwarded`, refused(r, /router allowlist/) && !seen.slice(n).some((x) => x.method === 'eth_sendTransaction'), r.error?.message?.slice(0, 240) ?? 'FORWARDED');
+    n = seen.length;
+    r = await rpc(pf.port, 'eth_sendTransaction', tx(UNKNOWN, approveData(KROUTER, 1n)));
+    check(`F1 Firewall (${label}): approve(listed router) sent to a contract that is not a token is refused`, refused(r, /router allowlist/) && !seen.slice(n).some((x) => x.method === 'eth_sendTransaction'), r.error?.message?.slice(0, 240) ?? 'FORWARDED');
+    children.pop().kill();
+  }
+
+  // review 1.14 F3 (probe3 E1): 10 trades at once, each losing $0.40, against a $1 daily loss cap
+  const DR = scratch('fw-race');
+  const pr = await startProxy(envFor(DR, { LEEWAY_TRADE_DAILY_LOSS_USD: '1' }));
+  n = seen.length;
+  const rs = await Promise.all(Array.from({ length: 10 }, (_, i) => rpc(pr.port, 'eth_sendTransaction', tx(KROUTER, krouterSwap(USDC_BS, usdc(20 + i * 0.01), NATIVE, eth(19.6 + i * 0.01))))));
+  const fwd = seen.slice(n).filter((x) => x.method === 'eth_sendTransaction').length;
+  const lost = ledger(DR).filter((e) => e.trade).reduce((acc, e) => acc + e.trade.lossUsd, 0);
+  check('F3: 10 concurrent trades losing $0.40 each: at most 2 forwarded, the recorded losses stay within the $1 cap', fwd <= 2 && fwd >= 1 && lost <= 1 + 1e-9 && rs.filter((x) => x.result).length === fwd, `forwarded ${fwd}, lost $${lost.toFixed(2)}, ${[...new Set(rs.filter((x) => x.error).map((x) => x.error.message.slice(0, 90)))].join(' | ')}`);
+  check('F3: the trades refused for the room in flight name the daily loss limit', rs.filter((x) => x.error).every((x) => /daily loss/.test(x.error.message)), [...new Set(rs.filter((x) => x.error).map((x) => x.error.message.slice(0, 120)))].join(' | '));
+  children.pop().kill();
+
+  // review 1.14 F2: the trading limits are anchored in the owner state. A restart that drops them (an agent editing the
+  // proxy env) is held, and the anchored limits stay in force. Strict owner mode (no opt-out: with the opt-out the owner
+  // asked for no protection and every change is taken, as for every other limit)
+  const DA = scratch('fw-anchor');
+  const strict = (x) => { const e = envFor(DA, x); delete e.LEEWAY_UNKEYED_OWNER; return e; };
+  const pa = await startProxy(strict({}));
+  r = await rpc(pa.port, 'eth_sendTransaction', tx(ROUTER2, '0x3593564c' + '00'.repeat(64)));
+  check('F2: the first start anchors the trading limits (an unlisted router refused)', refused(r, /router allowlist/), r.error?.message?.slice(0, 160));
+  children.pop().kill();
+  const anchored = (() => { try { return fs.readFileSync(path.join(DA, 'ledger.owner.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } })();
+  check('F2: the owner state anchor holds limits.trading', anchored.some((x) => x.kind === 'anchor' && x.state?.limits?.trading?.routers === `base-sepolia:${KROUTER}`), JSON.stringify(anchored.map((x) => x.kind)));
+  const pb = await startProxy(strict({ LEEWAY_TRADE_ROUTERS: '', LEEWAY_TRADE_TOKEN_CAPS: '', LEEWAY_TRADE_MAX_LOSS_PCT: '', LEEWAY_TRADE_DAILY_LOSS_USD: '' }));
+  n = seen.length;
+  r = await rpc(pb.port, 'eth_sendTransaction', tx(ROUTER2, '0x3593564c' + '00'.repeat(64)));
+  check('F2: a restart with the trading settings removed from the env: the anchored router list stays in force (refused)', refused(r, /router allowlist/) && !seen.slice(n).some((x) => x.method === 'eth_sendTransaction'), r.error?.message?.slice(0, 200) ?? 'FORWARDED');
+  check('F2: ... and the start says the loosening is HELD, naming every trading setting it would remove', /owner change C[0-9A-F]+ HELD[^\n]*LEEWAY_TRADE_ROUTERS [^\n]*-> unset[^\n]*LEEWAY_TRADE_DAILY_LOSS_USD 100 -> unset/.test(pb.err()), pb.err().split('\n').filter((l) => /HELD/.test(l)).join(' / ').slice(0, 600));
+  const recs = (() => { try { return fs.readFileSync(path.join(DA, 'ledger.owner.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } })();
+  check('F2: the Firewall follows the anchored owner state and records nothing of the loosening (the anchor is unchanged)', recs.length === anchored.length && recs.every((x) => x.kind !== 'tightened' && x.kind !== 'confirmed'), JSON.stringify(recs.map((x) => x.kind)));
   children.pop().kill();
 
   /* ---------------- 4. policy_check explains which limit triggered ---------------- */
