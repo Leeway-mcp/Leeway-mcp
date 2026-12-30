@@ -139,6 +139,36 @@ check('CLI sanctions status: shows the malicious list, its sources with licences
 const c3 = cli(['sanctions', 'check', FBI], { LEEWAY_MALICIOUS_LIST: 'off' });
 check('CLI with LEEWAY_MALICIOUS_LIST=off: the FBI address is not listed (exit 0)', c3.status === 0 && /^not listed/m.test(c3.stdout), c3.stdout);
 
+/* ---------------- a uint written as short hex (both bundled lists) ---------------- */
+const zeroNibble = [...on.map.entries()].filter(([a]) => a.startsWith('0x0'));
+const shortHex = (a) => '0x' + BigInt(a).toString(16);
+const hitsOf = (payload) => (S.screenPayloadDetail(payload, on)?.sanctioned ?? []).map((h) => h.address);
+const zMal = zeroNibble.filter(([, e]) => e.kind === 'malicious'), zOfac = zeroNibble.filter(([, e]) => e.kind !== 'malicious');
+const missed = zeroNibble.filter(([a]) => !hitsOf({ message: { receiver: shortHex(a) } }).includes(a));
+check(`every listed address whose first nibble is 0 (${zMal.length} malicious, ${zOfac.length} OFAC) is found when a uint field carries it as short hex (no leading zeros)`, zMal.length === 49 && zOfac.length === 8 && missed.length === 0, missed.map(([a]) => a).slice(0, 5).join(','));
+check('… and as upper-case hex with 0X, and as a hex uint with leading zeros (64 digits)', zeroNibble.every(([a]) => hitsOf({ message: { maker: '0X' + BigInt(a).toString(16).toUpperCase() } }).includes(a)) && zeroNibble.every(([a]) => hitsOf({ message: { n: '0x' + BigInt(a).toString(16).padStart(64, '0') } }).includes(a)));
+check('… and as a decimal uint, as before', zeroNibble.every(([a]) => hitsOf({ message: { n: BigInt(a).toString() } }).includes(a)));
+const hi = zOfac[0][0];
+check('a 64-digit hex uint whose low 160 bits are a listed address is a hit (high bits set)', hitsOf({ message: { n: '0x' + 'ab'.repeat(12) + BigInt(hi).toString(16).padStart(40, '0') } }).includes(hi));
+check('short hex that is not a listed address is not a hit (nonces, amounts, chain ids, a 1-nibble value, a bytes32 hash, max uint256)', S.screenPayloadDetail({ message: { nonce: '0x1', zero: '0x0', amount: '0xde0b6b3a7640000', chainId: '0x2105', h: '0x' + 'ab'.repeat(32), max: '0x' + 'f'.repeat(64) } }, on) === null);
+// false positives: small numbers and common amounts never match unless their low 160 bits are a listed address
+const MASK = (1n << 160n) - 1n;
+const listedLow = (n) => on.map.has('0x' + (n & MASK).toString(16).padStart(40, '0'));
+const small = Array.from({ length: 65536 }, (_, i) => BigInt(i));
+const common = new Set();
+for (let k = 0n; k <= 77n; k++) common.add(10n ** k);
+for (let k = 0n; k <= 256n; k++) { common.add(1n << k); if (k) common.add((1n << k) - 1n); }
+for (const d of [6n, 8n, 9n, 12n, 18n]) for (const m of [1n, 2n, 5n, 10n, 25n, 50n, 100n, 250n, 500n, 1000n, 10000n, 1000000n]) common.add(m * 10n ** d);
+for (const t of [1700000000n, 1767225600n, 1798761600n, 4294967295n, 8453n, 42161n, 999n, 998n, 10n, 137n, 56n]) common.add(t);
+const nums = [...small, ...common].filter((n) => n < 1n << 256n);
+const expected = nums.filter(listedLow);
+const asHex = nums.map((n) => '0x' + n.toString(16)), asDec = nums.map((n) => n.toString());
+check(`${nums.length} small numbers (0..65535) and common amounts (powers of 10 and 2, token amounts, timestamps, chain ids), in hex and decimal: no hit, none of them is a listed address`, expected.length === 0 && S.screenPayloadDetail({ message: { v: asHex } }, on) === null && S.screenPayloadDetail({ message: { v: asDec } }, on) === null && S.screenPayloadDetail({ message: { v: asHex.map((x) => x.toUpperCase()) } }, on) === null, expected.map(String).slice(0, 3).join(','));
+check('a value equal to a listed address among those numbers is the only hit', (() => { const h = hitsOf({ message: { v: [...asHex, shortHex(hi)] } }); return h.length === 1 && h[0] === hi; })());
+check('not a uint: "0x" alone, hex with a stray character, 65 hex digits of zeros and an odd prefix are not read as numbers', S.screenPayloadDetail({ message: { a: '0x', b: '0x' + BigInt(hi).toString(16) + 'g', c: '0x' + '0'.repeat(65), d: 'x' + BigInt(hi).toString(16), e: '00x' + BigInt(hi).toString(16) } }, on) === null);
+const C2Probe = S.screenPayloadDetail({ message: { receiver: shortHex(zMal[0][0]) } }, on);
+check('a short-hex hit reads like any malicious hit (source and date named)', /counterparty is flagged as malicious \(/.test(C2Probe?.reason ?? ''), C2Probe?.reason);
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log(failed ? `\n${failed} of ${passed + failed} malicious-list checks FAILED` : `\nall ${passed} malicious-list checks passed`);
 process.exit(failed ? 1 : 0);

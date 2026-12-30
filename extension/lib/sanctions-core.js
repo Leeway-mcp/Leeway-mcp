@@ -155,7 +155,9 @@ function payloadHits(v, s, hits, depth = 0) {
   if (typeof v === 'string') {
     // a 0x address, or one without 0x, anywhere in the string, at any byte offset and either nibble alignment
     for (const m of lc(v).matchAll(/[0-9a-f]{40,}/g)) { for (const a of namedIn(m[0], s)) hits.add(a); for (const a of namedIn(m[0].slice(1), s)) hits.add(a); }
-    if (/^\d{1,78}$/.test(v)) lowBits(BigInt(v), s, hits);
+    // a uint written as a number: decimal, or hex of any length (a wallet accepts "0x…" for uint fields, and an address
+    // whose first nibbles are 0 is shorter than 40 hex characters then)
+    if (/^\d{1,78}$/.test(v) || /^0[xX][0-9a-fA-F]{1,64}$/.test(v)) lowBits(BigInt(v), s, hits);
     return;
   }
   if (typeof v === 'bigint') { lowBits(v, s, hits); return; }
@@ -170,7 +172,7 @@ function lowBits(n, s, hits) {
 }
 /**
  * Listed addresses anywhere in a typed-data payload or message: any string that is or holds one (with or without 0x,
- * at any offset), and any uint field whose low 160 bits are one (decimal strings, numbers, bigints).
+ * at any offset), and any uint field whose low 160 bits are one (decimal or 0x hex strings of any length, numbers, bigints).
  * @returns {{reason: string, sanctioned: object[]}|null}
  */
 export function screenPayloadDetail(payload, s) {
