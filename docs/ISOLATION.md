@@ -146,7 +146,7 @@ Clients that speak Streamable HTTP connect directly, for example Claude Code:
 claude mcp add --transport http leeway http://127.0.0.1:3333/mcp --header "Authorization: Bearer <agent token>"
 ```
 
-**Set `LEEWAY_HTTP_ALLOWED_HOSTS` in `leeway.env`** (from 1.11). Inside the container Leeway binds `0.0.0.0`, where
+**Set `LEEWAY_HTTP_ALLOWED_HOSTS` in `leeway.env`** (from 1.14.0). Inside the container Leeway binds `0.0.0.0`, where
 it cannot tell which names are this machine, so it checks the `Host` header of `/mcp` requests only against that list;
 unset, any Host passes there (the `Origin` check still refuses web pages). List the names your clients use, for this
 compose file `LEEWAY_HTTP_ALLOWED_HOSTS=leeway:3333,localhost:3333,127.0.0.1:3333`. Then a DNS-rebinding page that

@@ -1,6 +1,6 @@
 # Trading limits
 
-_Unreleased (built for 1.14). Off until you set one of the settings below, or apply the `trading` template._
+_New in 1.14.0. Off until you set one of the settings below, or apply the `trading` template._
 
 These limits are for a trading or DeFi bot that builds its own transactions and reaches the chain through Leeway: the
 [Leeway Firewall](FIREWALL.md) (`leeway-mcp proxy`), `send_transaction` or `execute_swap`. Every limit reads only facts
@@ -121,6 +121,14 @@ taken as it is, as for every other limit. Each server start also records the tra
 (`owner_limits_recorded`, with the spend limits and the breaker), so a state anchored again after an owner-state reset is
 bounded by the strictest trading limits the ledger recorded, as it is for the spend limits and the breaker. The Firewall
 follows the owner state and records nothing: a ledger only the Firewall ever started on has no recorded bound.
+
+**An older version does not enforce them.** leeway-mcp 1.9.1 and earlier do not know the four settings:
+
+- with one of them in the config file (`template apply trading` writes them there), 1.9.1 refuses to start ("unknown
+  setting … in the config file"). Take them out of the config file before you go back;
+- with them only in the MCP client env, 1.9.1 starts and decides with no trading limit. Back on 1.14.0, nothing names
+  what it decided in that time: the older-version warning covers `LEEWAY_ALLOWLIST_PARTIES` only. Review those ledger
+  entries yourself (`leeway-mcp ledger export`), as for the circuit breaker ([BREAKER.md](BREAKER.md)).
 
 ## The `trading` template
 

@@ -60,7 +60,7 @@ The bot presents its token in one of three ways:
 | Form | Use it for | In error text |
 |---|---|---|
 | `Authorization: Bearer lwa_…` (`firewallTransport({ url, token })` sends it) | the send transport | never |
-| HTTP Basic: `http://agent:lwa_…@127.0.0.1:8545` (the user name is ignored; since 1.14) | a setting that takes a URL only, such as AgentKit's `rpcUrl` or `RPC_URL` | viem 2.57 (Leeway's) turns the credentials into an `Authorization: Basic` header and strips them from its errors. **viem 2.47.4, which `@coinbase/agentkit` 0.11.0 pins, prints the URL whole in a JSON-RPC error**, credentials included: wrap the actions with `leewayAgentKitActions()` (it masks agent tokens and URL credentials in what the model reads, since 1.14) |
+| HTTP Basic: `http://agent:lwa_…@127.0.0.1:8545` (the user name is ignored; since 1.14.0) | a setting that takes a URL only, such as AgentKit's `rpcUrl` or `RPC_URL` | viem 2.57 (Leeway's) turns the credentials into an `Authorization: Basic` header and strips them from its errors. **viem 2.47.4, which `@coinbase/agentkit` 0.11.0 pins, prints the URL whole in a JSON-RPC error**, credentials included: wrap the actions with `leewayAgentKitActions()` (it masks agent tokens and URL credentials in what the model reads, since 1.14.0) |
 | the path: `http://127.0.0.1:8545/lwa_…` | the last resort | printed whole by every viem version |
 
 viem prints the RPC URL in its error messages, and AgentKit passes those messages to the model, so a token anywhere in a URL can end up in the model's context and in your logs. The token lets its holder spend as that agent, within its limits, from wherever the firewall is reachable.

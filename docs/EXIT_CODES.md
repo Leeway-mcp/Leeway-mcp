@@ -11,7 +11,7 @@
 
 `leeway-mcp <command> --help` prints what the command does, its usage, its options and its exit codes (exit 0).
 
-**Unknown options.** Since 1.10 every command rejects an option it does not know before it does anything: exit 2, a
+**Unknown options.** Since 1.14.0 every command rejects an option it does not know before it does anything: exit 2, a
 line that names the option (with the closest known one, `did you mean --per-tx?`) and the usage of the command. So
 `leeway-mcp grant api.example.com 5 2 --pertx 0.5` creates no grant, where 1.9.1 created one without its
 per-transaction cap, and `leeway-mcp ledger verify --bogus` verifies nothing. `--name=value` is not a form any command
@@ -69,4 +69,4 @@ their options; the rest ignored an unknown one.
 gives 3 for it; for these three, 2 covers every way of reaching no verdict, a usage error included. Up to 1.9.0 some usage errors exited 1 (`stop
 --for 2q`, `allowances --chain nope`, `agents bogus`, an unknown command) and some `isolate` refusals exited 2, and
 `doctor` ignored an option it does not know: that changed after 1.9.0. In 1.9.1 `stop --for 2q` exited 2 without
-stopping; since 1.10 it stops (without an end) and warns.
+stopping; since 1.14.0 it stops (without an end) and warns.

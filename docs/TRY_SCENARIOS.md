@@ -1,6 +1,6 @@
 # Attacks on a trading bot: `leeway-mcp try --scenario`
 
-> New in 1.14.0 (branch `feat/1.14-try-scenarios`). Not on npm yet.
+> New in 1.14.0.
 
 Four short runs, each about 3 seconds, show a trading bot whose key sits behind the
 [Leeway Firewall](FIREWALL.md) under a common attack. Each one shows what the firewall lets through, holds or refuses.

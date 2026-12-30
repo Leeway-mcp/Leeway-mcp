@@ -69,8 +69,8 @@ The presets follow these rules:
 | `stripe-mcp` | Stripe MCP server (remote, `mcp.stripe.com`) | payments | from the vendor's tool reference | 2026-12-15 | 0 | 8 | 8 | 0 |
 | `robinhood-trading-mcp` | Robinhood Trading MCP (remote, OAuth; brokerage agentic account) | brokerage | from the vendor's tool reference (names only) | 2026-12-22 | 0 | 66 | 33 | 4 |
 | `oak-agent-kit-mcp` | Oak Agent Kit (`@oakagentkit/addon` 0.6.2; local wallet on Robinhood Chain) | self-custody wallet and DeFi | from the vendor's tool reference | 2026-12-22 | 1 | 11 | 12 | 7 |
-| `ccxt-mcp` | CCXT MCP server (`ccxt-mcp` 0.1.3, many exchanges; new in 1.11.0) | crypto exchange connector | read from published source | 2026-12-25 | 0 | 19 | 6 | 7 |
-| `okx-trade-mcp` | OKX Agent Trade Kit MCP server (`@okx_ai/okx-trade-mcp` 1.5.3; demo mode, market, spot and account modules; new in 1.11.0) | crypto exchange | read from published source | 2026-12-25 | 0 | 37 | 9 | 3 |
+| `ccxt-mcp` | CCXT MCP server (`ccxt-mcp` 0.1.3, many exchanges; new in 1.14.0) | crypto exchange connector | read from published source | 2026-12-25 | 0 | 19 | 6 | 7 |
+| `okx-trade-mcp` | OKX Agent Trade Kit MCP server (`@okx_ai/okx-trade-mcp` 1.5.3; demo mode, market, spot and account modules; new in 1.14.0) | crypto exchange | read from published source | 2026-12-25 | 0 | 37 | 9 | 3 |
 | `example-wallet-mcp`, `example-trading-mcp` | generic examples (1.6.0) | | example to adapt | | | | | |
 
 `oak-agent-kit-mcp` also maps one tool as `execute`: `oak_execute` (below).
@@ -206,7 +206,7 @@ To relax them, write the preset's tools into a mapping file (`leeway-mcp upstrea
 
 Connection: `npx -y @oakagentkit/addon@0.6.2 mcp`, with `OAK_RPC_URL` passed from Leeway's environment. The wallet key is in `~/.oak/wallet.enc` and the OS keychain: an agent that runs as the same OS user and can run commands can use it without the gateway (Oak's docs say the same of its own daily limit). Run the gateway and Oak as another OS user ([ISOLATION.md](ISOLATION.md)).
 
-### `ccxt-mcp`: CCXT MCP server (new in 1.11.0)
+### `ccxt-mcp`: CCXT MCP server (new in 1.14.0)
 
 Sources, checked 2026-12-25:
 - https://www.npmjs.com/package/ccxt-mcp: version 0.1.3 (MIT); the mapping was read from its `js/tools/*.js` files (tool names, input schemas, tiers).
@@ -222,7 +222,7 @@ Mapping:
 
 CCXT has brakes of its own in its config file: trading is off by default, a live account needs `"trading": "live"` and a `maxOrderValue`, and on a live account each order is previewed and placed only when the identical call is repeated with a confirm token valid for 60 seconds. Through the preset both calls wait for you: approve the second promptly, or start on a sandbox or demo account. The config file holds the API keys; give it to the gateway (`CCXT_MCP_CONFIG` is passed by name), never to the agent, and create the keys without withdrawal rights. Connection: `npx -y ccxt-mcp@0.1.3`.
 
-### `okx-trade-mcp`: OKX Agent Trade Kit MCP server (new in 1.11.0)
+### `okx-trade-mcp`: OKX Agent Trade Kit MCP server (new in 1.14.0)
 
 Sources, checked 2026-12-25:
 - https://www.npmjs.com/package/@okx_ai/okx-trade-mcp: version 1.5.3 (MIT); the mapping was read from its `dist/index.js` (tool names, modules, write flags, input schemas, the `--modules`, `--demo` and `--read-only` options).

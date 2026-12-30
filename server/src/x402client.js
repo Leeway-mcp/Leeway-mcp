@@ -12,7 +12,7 @@
 // reservations). The action and the ledger entry carry `via: "sdk"`, and the approval parameters do too: an x402_pay
 // approval is never used here, or the other way round (red team 1.11 RT-4).
 //
-// The rules specific to this path (red team 1.11, D:/leeway-review/pay-from-code/REDTEAM.md):
+// The rules specific to this path (red team 1.11):
 //
 //   1. Provenance: the requirements are never taken from the caller alone. Leeway requests the URL itself (the declared
 //      method, no body, no caller headers, through the outbound guard, redirects refused) and pays the option x402_pay

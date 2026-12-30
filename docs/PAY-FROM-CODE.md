@@ -1,7 +1,7 @@
 # Pay from code: Leeway for `@x402/fetch` and `@x402/axios` · preview
 
-Status: **preview, off by default, not on npm yet (planned for 1.11).** With `LEEWAY_X402_CLIENT` unset or `off`, the
-tool list is byte-identical to 1.10's and nothing on this page runs. The client package is `leeway-x402` (working name),
+Status: **preview, off by default, from 1.14.0.** With `LEEWAY_X402_CLIENT` unset or `off`, the
+tool list is byte-identical to the one without the preview and nothing on this page runs. The client package is `leeway-x402` (working name),
 in this repository under [`packages/x402-guard`](../packages/x402-guard), `"private": true` until it is published.
 
 Code that pays x402 APIs with the x402 client SDKs, [`@x402/fetch`](https://www.npmjs.com/package/@x402/fetch) or

@@ -1,6 +1,6 @@
 # Templates: sane limits for your kind of agent
 
-> In development on the `feat/next-policy-templates` branch. Not on npm yet.
+> New in 1.14.0 (built as 1.10).
 
 A new install starts with Leeway's defaults ($50 a day, $25 per transaction, a $500 hard cap, every tool visible). A
 template replaces them with limits that fit one kind of agent, in one command, and says why each setting is there.
@@ -27,9 +27,9 @@ These are not the policy-file templates of `leeway-mcp policy templates` ([POLIC
 | `research-agent` | An agent that buys data from paid APIs over x402 | Profile `payments`; calls up to $0.05 pass, $1 a day of those; every call above $0.05 asks (above $0.50 it is also over the per-call limit); $3 a day; above $2 refused |
 | `shopping-agent` | An agent that buys from a few merchants you name | Profile `payments`; asks for the merchant allowlist; every purchase asks; $20 per purchase, $40 a day; above $100 refused; first payments to new recipients parked |
 | `trading-bot` | An agent that trades through the guarded swap | A tool list with `execute_swap` and no transfers or x402; trades up to $1 pass (Leeway's default micro-allowance), every trade above $1 asks (above $20 it is also over the per-trade limit); $50 a day; above $200 refused; 12 trades an hour; radar pause; companions for slippage caps and a gateway preset |
-| `dex-trading-guard` (1.11) | A trading agent that swaps on its own, usually under an intent mandate | The `trading-bot` tool list; $20 a trade, $50 a day, above $100 refused; mandates of 12 hours and $50 at most; new recipients refused; the circuit breaker on (40% of the daily limit sold in an hour, or 8 refusals in 30 minutes, stops everything); companion: the `trading-guard` policy template ([TRADING.md](TRADING.md)) |
-| `trading` (unreleased) | A trading or DeFi bot that builds its own transactions and sends them through the Firewall | Calls only to listed routers; a USD cap per token per trade; a trade that loses more than 3% of what it sells is refused; a $10 daily loss stop; $20 a trade, $50 a day, above $100 refused; new recipients refused; the circuit breaker on ([TRADING_LIMITS.md](TRADING_LIMITS.md)) |
-| `exchange-trading-guard` (1.11) | A trading agent on an exchange, behind the MCP spend firewall | Leeway signs nothing; every exchange order waits for you; withdrawals, transfers and leverage refused; the circuit breaker on (5 refusals in 30 minutes stop everything); companions: the `ccxt-mcp` and `okx-trade-mcp` gateway presets ([TRADING.md](TRADING.md)) |
+| `dex-trading-guard` (1.14.0) | A trading agent that swaps on its own, usually under an intent mandate | The `trading-bot` tool list; $20 a trade, $50 a day, above $100 refused; mandates of 12 hours and $50 at most; new recipients refused; the circuit breaker on (40% of the daily limit sold in an hour, or 8 refusals in 30 minutes, stops everything); companion: the `trading-guard` policy template ([TRADING.md](TRADING.md)) |
+| `trading` (1.14.0) | A trading or DeFi bot that builds its own transactions and sends them through the Firewall | Calls only to listed routers; a USD cap per token per trade; a trade that loses more than 3% of what it sells is refused; a $10 daily loss stop; $20 a trade, $50 a day, above $100 refused; new recipients refused; the circuit breaker on ([TRADING_LIMITS.md](TRADING_LIMITS.md)) |
+| `exchange-trading-guard` (1.14.0) | A trading agent on an exchange, behind the MCP spend firewall | Leeway signs nothing; every exchange order waits for you; withdrawals, transfers and leverage refused; the circuit breaker on (5 refusals in 30 minutes stop everything); companions: the `ccxt-mcp` and `okx-trade-mcp` gateway presets ([TRADING.md](TRADING.md)) |
 | `devops-agent` | An agent that pays cloud and API usage, and may loop | Profile `payments`; asks for a daily budget per provider; charges up to $0.25 pass, every charge above $0.25 asks (above $10 it is also over the per-charge limit); $25 a day; above $50 refused; velocity limits; radar pause |
 
 `leeway-mcp template show <name>` prints each setting with its reason. The files are in `server/src/agent-templates/`.
@@ -119,7 +119,7 @@ Not covered: a stop on profit and loss. Leeway counts what is spent or sold, not
 
 ### dex-trading-guard
 
-New in 1.11.0. It limits the blast radius of a bad or hijacked agent: it does not protect against losses from market
+New in 1.14.0. It limits the blast radius of a bad or hijacked agent: it does not protect against losses from market
 moves ([TRADING.md](TRADING.md)).
 
 | Setting | Value | Why |
@@ -146,7 +146,7 @@ loosening it is held until the owner key confirms it ([BREAKER.md](BREAKER.md#ow
 
 ### trading
 
-Unreleased. For a trading or DeFi bot that builds its own transactions and reaches the chain through Leeway Firewall
+New in 1.14.0. For a trading or DeFi bot that builds its own transactions and reaches the chain through Leeway Firewall
 (`leeway-mcp proxy`) or `send_transaction`. It uses the trading limits ([TRADING_LIMITS.md](TRADING_LIMITS.md)), which
 read each trade's simulation. Like the other trading templates, it limits the blast radius of a bad or hijacked bot. It
 does not protect against losses from market moves.
@@ -174,7 +174,7 @@ contract calls stay on, so a trade above the micro-allowance asks you unless you
 
 ### exchange-trading-guard
 
-New in 1.11.0. For an agent that trades on an exchange through an exchange MCP server behind `leeway-mcp gateway`
+New in 1.14.0. For an agent that trades on an exchange through an exchange MCP server behind `leeway-mcp gateway`
 ([SPEND_FIREWALL.md](SPEND_FIREWALL.md)). It limits the blast radius of a bad or hijacked agent: it does not protect
 against losses from market moves.
 
@@ -228,7 +228,7 @@ Companion (optional): the `x402-api-consumer` policy template.
 - **Set an env-only setting** (the policy file path, approval channels, the owner key, signers, RPCs). Those stay the
   owner's, in the MCP client config env.
 
-### Circuit breaker settings (1.11.0)
+### Circuit breaker settings (1.14.0)
 
 A template may hold the circuit breaker's settings ([BREAKER.md](BREAKER.md)), with the same rule as a config file:
 `LEEWAY_BREAKER` only `on`; the counts and the outflow share or amount only lower than the default
@@ -278,7 +278,7 @@ before it writes anything. Only the templates shipped with Leeway can be applied
 A template never loosens anything unless you pass `--loosen`. Then:
 
 1. Only settings that Leeway's owner state anchors can be loosened: the limits and caps, `LEEWAY_REQUIRE_APPROVAL`, the
-   lists, `LEEWAY_NEW_RECIPIENT`, `LEEWAY_ALLOWLIST_PARTIES` (1.11) and execution ([AGENT_PROOF.md](AGENT_PROOF.md)). The tool profile is never loosened
+   lists, `LEEWAY_NEW_RECIPIENT`, `LEEWAY_ALLOWLIST_PARTIES` (1.14.0) and execution ([AGENT_PROOF.md](AGENT_PROOF.md)). The tool profile is never loosened
    by a template: the owner state does not anchor it, so nothing would hold the change for you.
 2. The owner state must be anchored (Leeway has started on this state folder) with an owner key or a Telegram owner chat
    that can confirm a change. Before the first start, nothing would hold it, so `--loosen` is refused. While the owner

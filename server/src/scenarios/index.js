@@ -4,7 +4,7 @@
 // the sources describe (and, marked as such, what an attacker would try next), Leeway's real code decides, and the run
 // prints which rule decided, the outcome and the ledger rows. Every fact a scenario prints about the incident carries
 // the numbers of the sources it comes from ([1], [2]); the sources list says which are primary.
-// D:/leeway-review/replays/SOURCES.md (outside the package) holds the quotes.
+// The quotes are kept outside the package.
 //
 // Attack scenarios (kind: 'pattern': injection, drain, approve, lookalike-swap) are not one incident: each tells a
 // documented attack on a trading bot generically, with no victim, company or incident named, so it has no facts, date

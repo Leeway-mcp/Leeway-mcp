@@ -6,7 +6,7 @@ Two products share one engine: **Leeway MCP** (the MCP server) and **Leeway Guar
 
 Status keys: ✅ shipped · 🔨 in progress · 🧭 planned
 
-Last updated 2026-12-25. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.9.1 (1.9.0 carried everything prepared for 1.6.0, 1.7.0 and 1.8.0, which were not published on npm separately; 1.5.1 carried everything prepared for 1.5.0, which was not published on npm; 1.4.0 carried everything prepared for 1.1.0, 1.2.0 and 1.3.0, which were not published on npm separately).
+Last updated 2026-12-25. This page gives order, not dates: "Now" is being built, "Next" follows it, "After" comes after that. Nothing below has a promised ship date. Only what is on npm is called shipped: today that is Leeway MCP 1.9.1 (1.9.0 carried everything prepared for 1.6.0, 1.7.0 and 1.8.0, which were not published on npm separately; 1.5.1 carried everything prepared for 1.5.0, which was not published on npm; 1.4.0 carried everything prepared for 1.1.0, 1.2.0 and 1.3.0, which were not published on npm separately). 1.10.0 to 1.13.0 were never published on npm; everything labelled with them ships first in 1.14.0.
 
 The [$LEEWAY token track](#leeway-token-track) and what we will [not do](#not-doing) with the token are at the end.
 
@@ -169,7 +169,7 @@ Published on npm as `leeway-mcp@1.9.1` on 2026-12-25. Release notes: [v1.9.1](re
 | Area | What | Status |
 |---|---|---|
 | Break Leeway Round 1 | The low-rated reports still open after 1.9.0; each has a GitHub security advisory, published after the release with the hunters' credits | ✅ 1.9.1 |
-| Team approvals (preview) | `LEEWAY_TEAM_HOST`; version 1 approver signatures deprecated (refused from 1.10); the approver CLI sends version 2 only | ✅ 1.9.1 |
+| Team approvals (preview) | `LEEWAY_TEAM_HOST`; version 1 approver signatures deprecated (refused from 1.14.0); the approver CLI sends version 2 only | ✅ 1.9.1 |
 | CLI | Exit code 2 for usage errors, `<command> --help`, `setup` exits 1 when not done, `doctor` rejects unknown options ([EXIT_CODES.md](EXIT_CODES.md)) | ✅ 1.9.1 |
 | Every command rejects an unknown option | Some commands still ignore one | 🧭 1.10 |
 | Leeway Guard | The badge fix for pages that link more than one agent profile, in the next Guard build | 🔨 next Guard build |

@@ -80,7 +80,7 @@ Every row ends in `blocked` with a reason, nothing signed; `x402_quote` shows th
   `permit2Address`. `chainId` not an integer or not a pinned USDC network; `currency` not Circle's native USDC on that chain; mainnets
   outside `LEEWAY_EXECUTION_CHAINS`.
 - `amount` not a positive integer string without leading zeros; `recipient` not a valid EIP-55 address, the USDC contract itself,
-  or an address that is never a payee, as for x402 (since 1.11; the set since 1.12): every low address `0x0` to `0xffff` (the zero
+  or an address that is never a payee, as for x402 (since 1.14.0): every low address `0x0` to `0xffff` (the zero
   address, precompiles and chain system addresses), `0x…dEaD`, the exact vanity burn `0xdead000000000000000042069420694206942069`,
   Permit2, the x402 upto proxy, Circle's GatewayWallet, every pinned stablecoin contract and every public executor contract, on every chain
   ([the list](POLICY.md#pay-tos-that-are-never-paid)).

@@ -57,7 +57,7 @@ it asks your passphrase.
 machine's **key fingerprint** (`Pair your phone with this machine (key 17:BA:94:16:3D:A2:16:24)`). Scan the QR code with
 your phone camera (with the app link it opens the Mini App with the pairing in it; without it, scan it from the Owner
 Console screen of the Mini App), or open the link, or paste the string. Then the codes go **both ways** (pairing exchange
-v3, since 1.10):
+v3, since 1.14.0):
 
 1. The phone shows a code like `K7QPM-2ZD4W`. Type it in the terminal.
 2. Once it matches, the terminal shows **its own code** (`code2`, same shape) and the key fingerprint the phone should
@@ -91,7 +91,7 @@ link it printed, so anyone can build such a link. If the machine does not answer
 Leeway"), the phone stops waiting, drops the mailbox it claimed at the relay and says what to do (run `console pair`
 again; each link works once). Nothing changes on the console.
 
-A phone paired before 1.10 (pairing v2) is not used as a console any more: it shows "Pair this phone again", and
+A phone paired by an earlier build (pairing v2) is not used as a console any more: it shows "Pair this phone again", and
 `leeway-mcp console list` marks those devices. Pair it again, then revoke the old device.
 
 **No restart needed.** A Leeway server (stdio or HTTP) that runs with `LEEWAY_CONSOLE=preview` and `LEEWAY_CONSOLE_RELAY`
@@ -164,7 +164,7 @@ envelopes between your machine and your phone. Every envelope is **encrypted end
   away).
 - **Probation** (1.9.0): a device enrolled with an owner key on probation approves only within the per-transaction limit
   and what is left of the daily limit, like a passkey enrolled by that key.
-- **Settings list** (1.11.0): the state carries `settings`, a list of rows the phone shows (display only, nothing in it
+- **Settings list** (1.14.0): the state carries `settings`, a list of rows the phone shows (display only, nothing in it
   decides anything). Today two rows, the circuit breaker and `LEEWAY_ALLOWLIST_PARTIES` (`id: "allowlist_parties"`,
   the same fields; `held` lists held changes that turn it off, [POLICY.md](POLICY.md)). The breaker row: `{ id: "circuit_breaker", label, on, value, owner_protected,
   protected_by, held, note }`, where `value` is what trips it in this process, `owner_protected` says whether it is

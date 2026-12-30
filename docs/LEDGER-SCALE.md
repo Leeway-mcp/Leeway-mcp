@@ -1,6 +1,6 @@
 # Ledger scale
 
-_Status: planned for 1.10.0, on top of 1.9.0. Nothing here is released yet. Every new behaviour is opt-in; with no new
+_Status: from 1.14.0 (built as 1.10.0, on top of 1.9.0). Every new behaviour is opt-in; with no new
 setting, the ledger format on disk and what every check decides are the same as before. The measurements below were
 taken on a Windows laptop on 2026-12-23, against the pre-1.9.0 development base; they were not repeated on 1.9.0._
 

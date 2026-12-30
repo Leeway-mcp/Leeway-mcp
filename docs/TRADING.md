@@ -1,6 +1,6 @@
 # Trading agents: the guard pack
 
-> In development on the `feat/1.11-trading-pack` branch, for 1.11.0. Not on npm yet.
+> New in 1.14.0 (built as 1.11).
 
 An agent that trades on its own can lose money in two very different ways: the market moves against it, or the agent
 does something it should not (a prompt injection in a token description, a units mistake, a loop, a hijacked chat).
@@ -165,7 +165,7 @@ funds you replace it with `--live` in the upstream entry yourself.
 - **Know who instructed the agent.**
 - **Cover an agent that holds the exchange API keys or the wallet key**, or runs its own copy of the exchange MCP server:
   it can bypass the gateway ([WALLET_PRESETS.md](WALLET_PRESETS.md#direct-access-the-gateways-blind-spot)).
-- **Protect the breaker without an owner key.** Since 1.11 the breaker settings are part of the owner state: once a
+- **Protect the breaker without an owner key.** Since 1.14.0 the breaker settings are part of the owner state: once a
   start has recorded them, turning the breaker off or loosening it in `config.env` is held until the owner key confirms
   it ([BREAKER.md](BREAKER.md#owner-protected-1110)). Without an owner key only the Telegram owner chat confirms it, and
   anything that can read the bot token can too: set an owner key (`leeway-mcp owner-key init`). A stop the breaker

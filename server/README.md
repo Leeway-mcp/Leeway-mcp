@@ -28,6 +28,13 @@ x402: `exact` and `upto` (x402 v2) in Circle USDC at pinned addresses on Base, P
 
 Tokenized stocks: xStocks and Ondo Global Markets (Ethereum, Arbitrum, BNB Chain) and, since 0.7.4, Robinhood Chain stock tokens (TSLA, AAPL, NVDA, MSFT, SPY). Robinhood tokens are priced from their Chainlink feed on-chain, adjusted by `uiMultiplier()`, and fail closed when paused, when the feed is older than its heartbeat or when there is no reference price. They are tokenized shares with issuer rules (pause, role-gated mint/burn, chain-level transaction screening), not the stock itself. Buying them needs `LEEWAY_EXECUTION_CHAINS=robinhood`.
 
+**New in 1.14.0: for trading and DeFi bots.** The work built as 1.10 to 1.14 reaches npm in this release ([CHANGELOG](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/CHANGELOG.md)).
+
+- **The key behind Leeway: the sidecar.** `leeway-mcp signer-rpc` holds the wallet key and signs only what the firewall forwards. The `deploy/sidecar` compose recipe runs it in its own container with the key in a volume nothing else mounts; the firewall keeps your limits, the Telegram approvals and the ledger, and holds no key; the bot gets a URL and a token, never a key. `leeway-mcp doctor --sidecar` prints `LOCKED`, or what is missing. Tested offline; treat it as a preview until its Docker path has run live ([docs/SIDECAR.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/SIDECAR.md)).
+- **Trading limits.** A router and pool allowlist (`LEEWAY_TRADE_ROUTERS`), a USD cap per token in each trade (`LEEWAY_TRADE_TOKEN_CAPS`), a loss cap per trade (`LEEWAY_TRADE_MAX_LOSS_PCT`) and a daily loss stop that pulls the stop switch by itself (`LEEWAY_TRADE_DAILY_LOSS_USD`). Off until you set one; `leeway-mcp template apply trading` sets them up ([docs/TRADING_LIMITS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/TRADING_LIMITS.md)).
+- **Attacks on a trading bot, offline.** `leeway-mcp try --scenario injection|drain|approve|lookalike-swap`: a trading bot behind the firewall under a poisoned market feed, a looping drain, a malicious allowance and a look-alike token swap, each about 3 seconds, with what the firewall lets through, holds or refuses ([docs/TRY_SCENARIOS.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/TRY_SCENARIOS.md)).
+- **In front of Coinbase AgentKit, viem and ethers bots.** Point the bot's RPC URL at the firewall (`leeway-mcp proxy`) and give it an agent token; which AgentKit wallet modes the firewall sees, and which sign and send through a vendor API it never sees ([docs/GUARD_COINBASE_AGENTKIT.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/GUARD_COINBASE_AGENTKIT.md)).
+
 **Policy as code.** `LEEWAY_POLICY_FILE=leeway.policy.json` adds named rules (chain, action, asset, counterparty, contract and method, USD range, UTC hours and days, slippage; effect allow / needs_approval / deny, optional budgets) as a last layer that can only restrict. `leeway-mcp policy check`, `policy test <dir>`, `policy replay --since 30d`; MCP tool `policy_explain`. See docs/POLICY.md in the repository.
 
 **Spend radar.** Analytics and anomaly alerts over the verified ledger (first-ever counterparty, spend spikes, denial bursts, limit probing, new contract methods, unusual hours, x402 price changes, approvals expiring unused), sent to your Telegram chat and webhook. Alerts never block unless you list a rule in `LEEWAY_RADAR_PAUSE_ON`. See [docs/RADAR.md](https://github.com/Leeway-mcp/Leeway-mcp/blob/main/docs/RADAR.md).
@@ -58,10 +65,13 @@ npx leeway-mcp stop            # 1.9.0: every spend refused at once, in every Le
 npx leeway-mcp resume          # owner only: lifts the stop (owner passphrase)
 npx leeway-mcp watch           # 1.9.0: every decision live in your terminal, read-only
 npx leeway-mcp owner-state acknowledge-setup   # 1.9.0, last step of a new keyed install: after `upstream add` / `agents add` and the first start, sign that those setup records are yours
-npx leeway-mcp owner-state acknowledge-older   # 1.11: after an older version (1.10 or earlier) ran while LEEWAY_ALLOWLIST_PARTIES was on, sign that you reviewed it (stops the start warning for that record)
+npx leeway-mcp owner-state acknowledge-older   # 1.14.0: after an older version (1.9.1 or earlier) ran while LEEWAY_ALLOWLIST_PARTIES was on, sign that you reviewed it (stops the start warning for that record)
 npx leeway-mcp ledger acknowledge-rewind   # owner, in a terminal: accept a ledger that went backwards (see the main README)
 npx leeway-mcp http            # remote agents over Streamable HTTP
 npx leeway-mcp proxy --upstream <rpc-url>   # Leeway Firewall: the same policy in front of any wallet (JSON-RPC proxy on 127.0.0.1:8545)
+npx leeway-mcp try --scenario injection   # 1.14.0: a trading bot behind the firewall under attack, offline (also drain, approve, lookalike-swap)
+npx leeway-mcp template apply trading   # 1.14.0: the trading limits for a trading or DeFi bot (--dry-run shows the plan)
+npx leeway-mcp doctor --sidecar   # 1.14.0, on the Docker host: LOCKED, or what is missing
 ```
 
 Full docs, configuration and roadmap: [github.com/Leeway-mcp/Leeway-mcp](https://github.com/Leeway-mcp/Leeway-mcp) · [Website](https://leeway.icu/) · [X](https://x.com/Leewayicu) · [Telegram](https://t.me/leewaymcp)

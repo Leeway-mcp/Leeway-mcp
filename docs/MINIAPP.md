@@ -72,10 +72,10 @@ the published index. Watching stores the Telegram id and the watched hosts (`x40
 clears them (privacy.html#crew and the bot's /privacy say so).
 Setup (`#/setup`, `#/setup/<step>`) walks the five steps of `npx leeway-mcp setup` (client, profile, limits, install,
 verify) and builds the command and the config it writes, then ends on a sixth step, Phone: `leeway-mcp console pair`
-(needs leeway-mcp 1.10 or later) and "Pair this phone" into `#/console/pair` (outside Telegram, "Open in Telegram to
+(needs leeway-mcp 1.14 or later) and "Pair this phone" into `#/console/pair` (outside Telegram, "Open in Telegram to
 pair", the `console__pair` start link). Inside Telegram, Telegram approvals are on by default and the chat id is filled
 in from the Telegram account (display-only, editable). Step 3 offers the 1.10 agent templates only once the
-homepage names 1.10.0 or later as the latest release. Health (`#/health`) scores a pasted `doctor` output and the
+homepage names 1.14.0 or later as the latest release. Health (`#/health`) scores a pasted `doctor` output and the
 Owner Console's last state (health/bridge.js, this tab's sessionStorage, a day at most). Home shows "Connect your
 agent" while nothing is paired, and the health score once the Console has reported.
 The Owner Console (screens/console) pairs with the pairing exchange v3: the phone's code goes into the terminal, the

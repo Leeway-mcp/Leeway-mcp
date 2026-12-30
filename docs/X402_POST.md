@@ -1,7 +1,7 @@
 # x402 POST bodies · preview
 
-Status: **preview, off by default, not on npm yet (since 1.10; changed in 1.13, see below).** With it off, every request
-Leeway sends and every approval hash are the same as in 1.9.0, and `x402_pay` takes only the 1.13 `max_response_chars`
+Status: **preview, off by default, from 1.14.0.** With it off, every request
+Leeway sends and every approval hash are the same as in 1.9.0, and `x402_pay` takes only the 1.14.0 `max_response_chars`
 in addition ([Response size](#response-size-max_response_chars), not part of the preview). Design: [design/x402-post.md](design/x402-post.md).
 
 Some merchants sell x402 only on a `POST` route that takes a JSON body (an image model, a transcription job). Before
@@ -49,7 +49,7 @@ server where `x402_pay` is visible too (not with `LEEWAY_PROFILE=readonly`, for 
 | Argument | Rule |
 |---|---|
 | `method` | `"GET"` (the default) or `"POST"`, exactly in that case. Nothing else: `PUT`, `PATCH` and `DELETE` are refused |
-| `body` | POST only. A JSON object is sent as canonical JSON (keys sorted, no whitespace, at most 32 levels deep, no `__proto__`); a string is sent as written (UTF-8). At most **16,384 bytes** after serialisation (64 KiB before 1.13) |
+| `body` | POST only. A JSON object is sent as canonical JSON (keys sorted, no whitespace, at most 32 levels deep, no `__proto__`); a string is sent as written (UTF-8). At most **16,384 bytes** after serialisation (64 KiB in earlier preview builds) |
 | `content_type` | POST with a body only: `application/json` (the default), `text/plain` or `application/x-www-form-urlencoded`. Multipart and every other type are refused |
 
 Refused before anything is requested, with the reason:
@@ -69,8 +69,8 @@ Refused before anything is requested, with the reason:
 | Where | A POST adds |
 |---|---|
 | The approval's bound parameters | `method: "POST"`, the SHA-256 of the exact bytes sent, the content type |
-| The approval card (every channel) | The summary says `for POST <url> (body N bytes <type>, sha256 0123…cdef)`; a Request line (1.13) says `Request: POST · body N bytes <type> · sha256 <full digest>` and what the preview hides; the first warning carries the full SHA-256 and says the body was written by the agent; the body itself is on the "Body (written by the agent)" line, escaped (bidi, zero-width and line-separator characters are shown as `\uXXXX`), with secret-looking values hidden (below), and cut per channel with the number of bytes not shown. `leeway-mcp approvals <id>` shows up to 64 Ki characters of it, redacted the same way |
-| The ledger entry (spend, denial, parked request, reservation) | `httpMethod: "POST"`, `bodyDigest` (64 hex) and, since 1.13, `bodyBytes` (the size). Never the body |
+| The approval card (every channel) | The summary says `for POST <url> (body N bytes <type>, sha256 0123…cdef)`; a Request line (1.14.0) says `Request: POST · body N bytes <type> · sha256 <full digest>` and what the preview hides; the first warning carries the full SHA-256 and says the body was written by the agent; the body itself is on the "Body (written by the agent)" line, escaped (bidi, zero-width and line-separator characters are shown as `\uXXXX`), with secret-looking values hidden (below), and cut per channel with the number of bytes not shown. `leeway-mcp approvals <id>` shows up to 64 Ki characters of it, redacted the same way |
+| The ledger entry (spend, denial, parked request, reservation) | `httpMethod: "POST"`, `bodyDigest` (64 hex) and, since 1.14.0, `bodyBytes` (the size). Never the body |
 | The tool result | `method: "POST"` and `body_sha256` |
 | The idempotency key | The body, method and content type are arguments: the same key with another body is refused (`max_response_chars` is not: the same key with another response cap replays the outcome) |
 
@@ -81,7 +81,7 @@ given again with its keys in another order is the same canonical body.
 What the owner approves is the URL, the method and the body digest, plus the price, pay-to, asset and network the 402
 named. It is not "this body buys this output": the merchant decides what the body buys.
 
-### Secret-looking values in the preview (1.13)
+### Secret-looking values in the preview (1.14.0)
 
 The body is written by the agent and may carry a secret (an API key the merchant asks for, a password, a key a prompt
 injection asked the agent to send). The preview goes to chat services and into the approval store, so Leeway replaces

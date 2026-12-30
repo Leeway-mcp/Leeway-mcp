@@ -11,10 +11,10 @@ money needs five things that the demo sets up or skips for you. Do them in this 
 4. [The key behind Leeway, away from the bot](#4-isolate-put-the-key-behind-leeway)
 5. [A stop you have tested](#5-stop)
 
-Each step is short and links the guide with the details. Versions: `leeway-mcp` 1.9.1 is the latest on npm. A step
-marked **from 1.14.0** is built on this branch and is not on npm yet; until it is, run it from a checkout.
+Each step is short and links the guide with the details. Versions: a step marked **from 1.14.0** needs
+`leeway-mcp` 1.14.0 or later; everything else works on 1.9.1 too.
 
-| Step | On npm today (1.9.1) | From 1.14.0 |
+| Step | Since 1.9.1 | From 1.14.0 |
 |---|---|---|
 | 1. Owner key | `owner-key init`, `setup`, the `LEEWAY_OWNER_PUBKEY` pin | |
 | 2. Limits | per-transaction, daily and hard cap, velocity, allowlists, policy files | trading limits and the `trading` template |
@@ -111,7 +111,7 @@ Docker host, `leeway-mcp doctor --sidecar` prints `LOCKED`, or what is missing. 
 [SIDECAR.md](SIDECAR.md). It is tested offline; treat it as a preview until its Docker path has run live
 ([status](SIDECAR.md#status)).
 
-**On 1.9.1 today.** Run the firewall in Docker with the bot on an internal network whose only route out is the
+**Without the sidecar (also on 1.9.1).** Run the firewall in Docker with the bot on an internal network whose only route out is the
 firewall ([ISOLATION.md, the firewall in Docker](ISOLATION.md#1b-the-firewall-in-docker-proxy-port-8545)). Then either
 the upstream holds the key and signs (`eth_sendTransaction`), or the bot signs raw transactions that can reach the
 chain only through the firewall. In the second case the key is still in the bot: if it leaks from the container,

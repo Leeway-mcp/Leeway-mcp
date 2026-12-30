@@ -1,6 +1,6 @@
 # Put your bot's key behind Leeway
 
-> **New in 1.14, not on npm yet.** The recipe is [`deploy/sidecar`](../deploy/sidecar/docker-compose.yml) and the example
+> **New in 1.14.0.** The recipe is [`deploy/sidecar`](../deploy/sidecar/docker-compose.yml) and the example
 > bot is [`examples/trading-bot-sidecar`](../examples/trading-bot-sidecar). No Leeway image is published: the compose file
 > builds it from this checkout.
 
@@ -132,7 +132,7 @@ node-exporter`. `--accept` covers only that finding: a bind of the host's `/` or
 accepts a container that mounts the key or state volume itself or joins the signer's namespaces, nor any container
 with a sidecar role label (firewall, signer, bot) of any project. It matches the exact container name, or an id prefix
 of 12 or more characters, and accepts nothing when more than one container matches.
-Before 1.14 is on npm, run it from this checkout: `(cd server && npm ci) && node server/src/index.js doctor --sidecar`.
+From a checkout instead of npm: `(cd server && npm ci) && node server/src/index.js doctor --sidecar`.
 
 Inside the containers, the image's own checks still run: `docker compose exec firewall node /app/src/index.js doctor`.
 Its isolation row reports the container and the read-only root.

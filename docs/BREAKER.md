@@ -2,7 +2,7 @@
 
 > **New in 1.9.0**, built on the stop switch ([STOP.md](STOP.md)).
 > Off by default (`LEEWAY_BREAKER=on` turns it on); the thresholds below are the defaults.
-> **Since 1.11.0** it is owner-protected: once on, only the owner key turns it off or loosens it ([below](#owner-protected-1110)).
+> **Since 1.14.0** it is owner-protected: once on, only the owner key turns it off or loosens it ([below](#owner-protected-1110)).
 
 If money leaves faster than you expect, or the agent keeps failing or being refused, Leeway stops every spend on its
 own, the same way `leeway-mcp stop` does, and tells you. Nothing resumes by itself: only you lift it.
@@ -105,7 +105,7 @@ that evidence, so it still counts (an agent cannot stop itself and ask you to re
 | `LEEWAY_BREAKER_DENIALS` | `15` | 2 to 2000 | only lower |
 | `LEEWAY_BREAKER_DENIALS_MIN` | `10` | 1 to 1440 | only longer |
 
-Since 1.11.0 an agent template may hold these settings under the same rules ([TEMPLATES.md](TEMPLATES.md#circuit-breaker-settings-1110)):
+Since 1.14.0 an agent template may hold these settings under the same rules ([TEMPLATES.md](TEMPLATES.md#circuit-breaker-settings-1110)):
 `dex-trading-guard` and `exchange-trading-guard` turn the breaker on with tighter thresholds ([TRADING.md](TRADING.md)).
 The breaker counts what is spent or sold and what is refused; it is not a stop on profit and loss.
 
@@ -122,9 +122,9 @@ owner's whatever agent spent it. A trip still stops all spending, for every agen
 stop), and the reason names the agent (`... by agent intern`). In single-agent mode an agent label on an entry changes
 nothing: everything is counted together. This is the default; whether to change it is an owner decision (below).
 
-## Owner-protected (1.11.0)
+## Owner-protected (1.14.0)
 
-The breaker's settings live in the MCP client config or `config.env`, which an agent with a shell can edit. Since 1.11.0
+The breaker's settings live in the MCP client config or `config.env`, which an agent with a shell can edit. Since 1.14.0
 they are part of the owner state ([AGENT_PROOF.md](AGENT_PROOF.md)), like the spending limits:
 
 - **Tightening is free.** Turning it on, lowering a count or amount, making a window longer or adding a signal is
@@ -157,10 +157,10 @@ they are part of the owner state ([AGENT_PROOF.md](AGENT_PROOF.md)), like the sp
   none.
 
 How it is stored: the owner state holds the breaker as `limits.breaker` while it is on, with every threshold and the
-signals (off is the default and holds nothing, so an owner state anchored by 1.10 or earlier reads as off). An anchor
+signals (off is the default and holds nothing, so an owner state anchored by 1.9.1 or earlier reads as off). An anchor
 with a breaker value Leeway never writes (a threshold out of the breaker's range or of the wrong type or missing, a
 malformed signal or field name, `null`, `false`, `{"on": false}`) is set aside like any other invalid record. A later
-record with one (an agent can append it as a tightening, which needs no proof) is taken, as 1.10 and earlier take it, on
+record with one (an agent can append it as a tightening, which needs no proof) is taken, as 1.9.1 and earlier take it, on
 the same owner state head, and that field is read as the breaker in force: such a value never changes the breaker, and
 a held change that carries one says so in its list before you confirm. An anchored value that is not valid puts the breaker on at Leeway's defaults
 (or stricter settings), never at thresholds only the running process chose. A confirmation counts for the breaker only
@@ -173,7 +173,7 @@ unknown to it watches every signal it knows), and a start of this version keeps 
 
 Older versions on the same state folder fail closed:
 
-- Leeway 1.10 and earlier do not know the field. They read this version's records to the same owner state head and take
+- Leeway 1.9.1 and earlier do not know the field. They read this version's records to the same owner state head and take
   them (their other limits are what this version reads), and keep reading the breaker from their own settings, as
   before. A decision this version writes carries the v2 and v3 signatures they check.
 - A record an older version writes has no breaker: this version keeps the anchored breaker (a start of an older version
@@ -189,8 +189,8 @@ Older versions on the same state folder fail closed:
 
 ## Limits
 
-- **The settings an older version reads are in the agent's reach.** Since 1.11.0 the owner state holds the breaker
-  (above); an agent that runs an older Leeway (1.10 or earlier) on the state folder gets the breaker of that version's
+- **The settings an older version reads are in the agent's reach.** Since 1.14.0 the owner state holds the breaker
+  (above); an agent that runs an older Leeway (1.9.1 or earlier) on the state folder gets the breaker of that version's
   own settings. A stop the breaker already wrote stays until the owner resumes, whatever the settings say later.
   Isolation ([ISOLATION.md](ISOLATION.md)) is what puts the settings and the versions out of its reach.
 - **The process that trips it sends the message.** A server process (stdio, HTTP, Firewall, gateway) does. If a CLI

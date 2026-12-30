@@ -86,7 +86,7 @@ duplicate keys at any depth, unknown keys, comments, trailing commas, data after
 | Version | Adds |
 |---|---|
 | `1` | The original schema: list conditions as a string or a list, `utc_hours`, `days` (UTC), `per_tx_usd` and `daily_usd` budgets |
-| `2` (leeway-mcp 1.1.0 and later) | [`in` / `not_in`](#allow-lists-in-and-not_in) on every list condition, [`merchant`](#conditions) and [`agent`](#agents), [`hours` and `tz`](#time-zones) (also for `days`), [`weekly_usd`, `monthly_usd`, `window`, `per`](#effects-and-budgets) and a budget `tz`; from 1.10, [`http_method`](#conditions) (x402 POST preview); from 1.11, [`via`](#conditions) (pay from code preview) |
+| `2` (leeway-mcp 1.1.0 and later) | [`in` / `not_in`](#allow-lists-in-and-not_in) on every list condition, [`merchant`](#conditions) and [`agent`](#agents), [`hours` and `tz`](#time-zones) (also for `days`), [`weekly_usd`, `monthly_usd`, `window`, `per`](#effects-and-budgets) and a budget `tz`; from 1.14.0, [`http_method`](#conditions) (x402 POST preview); from 1.14.0, [`via`](#conditions) (pay from code preview) |
 
 A version 1 file loads exactly as before: the same rules, the same canonical form, the same sha256. A version 1 file
 that uses a version 2 key is refused with the reason (`condition "agent" needs "version": 2`), never read in part, and
@@ -125,7 +125,7 @@ string is a one-entry list. Empty lists are refused (they would never match). Wi
 | `usd` | USD value, `min` and / or `max`, both inclusive | `{ "min": 100.01 }` |
 | `slippage_bps` | Swap slippage in basis points, `min` and / or `max` | `{ "min": 101 }` |
 | `protocol` | The wire protocol of an `x402` payment: `x402` (the x402 header or body) or `mpp` (an MPP `WWW-Authenticate: Payment` challenge, preview, see [MPP.md](MPP.md)). Applies to `action: x402` only; an x402-type action that does not state it fails closed against a `deny` or `needs_approval` rule | `["mpp"]` |
-| `http_method` | Version 2, 1.10. The HTTP method of an `x402` payment: `GET` or `POST` (any case; stored upper case). A POST sends a body the agent wrote with the payment ([X402_POST.md](X402_POST.md), preview). An x402 payment that names no method is a GET: every x402 payment before 1.10, and every MPP charge. Applies to `action: x402` only. Not `method`: that is the contract method (a selector), and a `method` rule never applies to x402 payments. A payment from code (`via: sdk`) states its method but Leeway does not see the request, so every `http_method` rule matches it, whichever method it names | `"POST"` |
+| `http_method` | Version 2, 1.10. The HTTP method of an `x402` payment: `GET` or `POST` (any case; stored upper case). A POST sends a body the agent wrote with the payment ([X402_POST.md](X402_POST.md), preview). An x402 payment that names no method is a GET: every x402 payment before 1.14.0, and every MPP charge. Applies to `action: x402` only. Not `method`: that is the contract method (a selector), and a `method` rule never applies to x402 payments. A payment from code (`via: sdk`) states its method but Leeway does not see the request, so every `http_method` rule matches it, whichever method it names | `"POST"` |
 | `via` | Version 2, 1.11. Who sends the paid request of an `x402` payment: `http` (Leeway, `x402_pay`), `mcp` (a paid MCP tool call, `x402_mcp_pay`) or `sdk` (your app's own HTTP client with a header Leeway signed, `x402_authorize`, [PAY-FROM-CODE.md](PAY-FROM-CODE.md), preview). An x402 payment that names none is `http`. Every payment from code asks the owner unless an `allow` rule names `via: sdk` and a `merchant` list ([the one exception](#why-the-file-can-only-restrict) to "the file can only restrict"; an `http_method` without POST in it lifts nothing). Applies to `action: x402` only | `"sdk"` |
 | `utc_hours` | UTC hour of the action, `from` (inclusive, 0-23) to `to` (exclusive, 1-24); wraps past midnight. Always UTC (with `tz`, use `hours`) | `{ "from": 22, "to": 7 }` |
 | `hours` | Version 2. Local time of the action in `tz` (default UTC), `"HH:MM"` or whole hours, `from` inclusive to `to` exclusive (`"24:00"` for midnight); wraps past midnight, never the whole day ([Time zones](#time-zones)) | `{ "from": "09:30", "to": "16:00" }` |
@@ -294,23 +294,23 @@ To let value reach only listed addresses, there are two ways:
   row whenever an allowlist is set or the switch is on: the setting in force (the anchored owner state, not the
   terminal's environment), and what it binds. Without an owner key, where only the Telegram owner chat confirms turning
   it off, the row is a `!` and says so, as the circuit breaker row does; the Owner Console's settings list shows it with
-  `protected_by: "telegram"` ([OWNER_CONSOLE.md](OWNER_CONSOLE.md)). An older version (1.10 or earlier) that starts on the same state folder
+  `protected_by: "telegram"` ([OWNER_CONSOLE.md](OWNER_CONSOLE.md)). An older version (1.9.1 or earlier) that starts on the same state folder
   does not enforce the switch, though the state keeps it. Every start of 1.11 then warns about it (doctor shows it
   too), so you can review what that version decided. Leeway reads the whole owner-state history for it, so a record
   appended later does not hide it. Once you have reviewed those entries, `leeway-mcp owner-state acknowledge-older`
   in your own terminal signs, with the owner key, that you reviewed the records listed (every one not acknowledged
   yet, the earliest first, with the ledger entry each start wrote): starts stop warning about them, and `doctor`
-  shows ✓ for them only. A later recording start of an older version warns again. Since 1.12 Leeway also sees what an
-  older version decided in the ledger, whatever it recorded in the owner state: every entry 1.12 and later write
+  shows ✓ for them only. A later recording start of an older version warns again. Since 1.14.0 Leeway also sees what an
+  older version decided in the ledger, whatever it recorded in the owner state: every entry 1.14.0 and later write
   carries a marker (`"lw":1`), and decision entries without it after the marker's era began (the first 1.12 start
   that records anything), while the switch was on, warn too, by ledger entry range (an older firewall proxy, which
-  records nothing in the owner state, included); `acknowledge-older` signs those ranges too. Since 1.13 a running
+  records nothing in the owner state, included); `acknowledge-older` signs those ranges too. Since 1.14.0 a running
   server sees such a range while it runs too (on its own ledger reads and appends, and once a minute): it logs the
   warning, sends it to the owner's channels once per incident (and again at most once an hour when new ranges in it
   spend), marks it in `doctor`, and keeps enforcing every limit
   ([AGENT_PROOF.md](AGENT_PROOF.md#what-152-adds-on-a-shared-machine)). 1.11 enforces the switch
   but writes no marker, so a 1.11 run after 1.12 shows there as well: review and acknowledge those entries. With an
-  owner key, only that acknowledgement, or an owner-state reset of 1.12 or later that you accept while the owner key anchored after it
+  owner key, only that acknowledgement, or an owner-state reset of 1.14.0 or later that you accept while the owner key anchored after it
   is confirmed (not on probation), clears the ranges; confirming a change does not (without an owner key, a change confirmed in the Telegram
   owner chat clears the ranges that ended before the start that held it). What the marker does not prove (a rewrite of
   the ledger together with the head copies outside the state folder, with no Telegram pin naming a later entry):
@@ -334,9 +334,9 @@ What the switch binds, besides the counterparty:
 | x402 / MPP payment | The merchant host | The pay-to the merchant names (the MPP recipient) |
 | Transfer (native, or a plain `transfer` of a curated token) | The payee | Anything else the simulation traces receiving value |
 | Transfer of any other token | The token contract | The payee, and every address the simulation traces receiving value |
-| Contract call (a batch too) | The called contract | Every address the simulation traces receiving value, whoever moved it (shares minted to someone, value the contract forwards, a payout to a beneficiary stored earlier), the recipient of a known bridge call (one no address can stand for is parked), every spender granted a right (`approve`, `setApprovalForAll`, Permit2, operators), and, from 1.12, the addresses the calldata names ("Addresses the calldata names" below) |
+| Contract call (a batch too) | The called contract | Every address the simulation traces receiving value, whoever moved it (shares minted to someone, value the contract forwards, a payout to a beneficiary stored earlier), the recipient of a known bridge call (one no address can stand for is parked), every spender granted a right (`approve`, `setApprovalForAll`, Permit2, operators), and, from 1.14.0, the addresses the calldata names ("Addresses the calldata names" below) |
 | Approval (`approve(spender, amount)`, `setApprovalForAll`) | The token contract | The spender (parked: nothing moves) |
-| Revoke (`approve(spender, 0)`) | The token contract | None for the revoked spender: a revoke grants nothing, wherever it is in a batch. From 1.12, a revoke Leeway cannot confirm ("Addresses the calldata names" below) is parked when its spender is not on the list |
+| Revoke (`approve(spender, 0)`) | The token contract | None for the revoked spender: a revoke grants nothing, wherever it is in a batch. From 1.14.0, a revoke Leeway cannot confirm ("Addresses the calldata names" below) is parked when its spender is not on the list |
 | Permit signed through the firewall (EIP-2612, DAI, Permit2) | The first spender | Every spender the permit names (parked: nothing moves) |
 | EIP-3009 transfer authorization, delegation (firewall) | The payee, the delegate | None besides it |
 | Marketplace order signed through the firewall (Seaport) | The verifying contract | None: an order is always an owner decision, whatever the lists say |
@@ -345,10 +345,9 @@ What the switch binds, besides the counterparty:
 
 `check_policy` (the policy preview) of a swap binds the `parties` it is given: it has no simulation to apply the swap-route rule with, so a preview can be stricter than the real swap.
 
-**Addresses the calldata names (1.12).** A contract can credit an address in its own storage and move the value to
-itself only: `depositFor(0xB…, amount)` on an escrow or a staking contract books the deposit to `0xB…`, and no transfer
-names `0xB…`. Since 1.12 both lists read the calldata of every simulated transaction (the agent's calls, also inside a
-multicall, a Safe or a smart account; never the planner's funding pull):
+**Addresses the calldata names (1.14.0).** A contract can credit an address in its own storage, so a transfer does not
+always name who gains from a call. Both lists read the calldata of every simulated transaction (the agent's calls, also
+inside a multicall, a Safe or a smart account; never the planner's funding pull):
 
 - **The denylist**, whatever the switch: a listed address the calldata names anywhere (an argument, a packed path, a
   word with dirty upper bytes, nested calldata; every 20 bytes at a byte boundary, as recipient screening reads
@@ -445,7 +444,7 @@ the key holder signed counts. `doctor` warns while the index is unsigned.
 | `returned_402_7d` | range, 0-1 | Share of those probes that answered 402 |
 | `price_changes_30d` | range, whole number | Changes of the advertised options (scheme, network, asset, amount) between consecutive probes, last 30 days |
 | `flags` | list of pattern ids, or `"any"` | Text patterns found in the description fields of the 402 the endpoint itself served (never in a listing about it): `pattern-instruction-override`, `pattern-role-reassignment`, `pattern-chat-markup`, `pattern-user-concealment`, `pattern-approval-bypass`, `pattern-secret-phrase`, `pattern-tool-name`, `pattern-invisible-characters`; matches when the endpoint has any listed id. Any other id is an error |
-| `pay_to_matches` | `true` / `false` | The pay-to of this 402, on its network, is one the index saw this endpoint advertise (the same address on another network does not count). Since 1.11 only options under a scheme Leeway pays (`exact`, `upto`) count, and a burn or zero address (`0x0…0`, `0x…dEaD`, the precompiles) is never a known pay-to ([details](X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)); since 1.12, with an index of method 2.3.0, the scheme and the asset must match too (an older index compares network and pay-to); the same for the two `pay_to_seen_*` facts |
+| `pay_to_matches` | `true` / `false` | The pay-to of this 402, on its network, is one the index saw this endpoint advertise (the same address on another network does not count). Since 1.14.0 only options under a scheme Leeway pays (`exact`, `upto`) count, and a burn or zero address (`0x0…0`, `0x…dEaD`, the precompiles) is never a known pay-to ([details](X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)); since 1.14.0, with an index of method 2.3.0, the scheme and the asset must match too (an older index compares network and pay-to); the same for the two `pay_to_seen_*` facts |
 | `age_days` | range | Base only (unknown for a burn or zero address, and so is `payers_24h`): days since the pay-to was first seen, as far as a bounded scan can tell. A lower bound when it held USDC or had a nonce at a checkpoint (30, 7 or 1 day back); otherwise days since its earliest USDC transfer received in the last 24 hours, which is not necessarily its first ever (an address emptied through signed authorizations looks new) |
 | `payers_24h` | range, whole number | Base only: distinct senders of USDC to the pay-to in the last 24 hours. Anyone can manufacture payers (wash payments): never read it alone |
 | `pay_to_seen_for_endpoint` | `true` / `false` | Preview, 1.5.0 ([x402 Trust Index](X402_TRUST_INDEX.md), index method 2.1.0): the pay-to of this 402, on its network, is one the index observed on this exact endpoint (same endpoint key). Unknown when the endpoint is not listed under its key |
@@ -454,7 +453,7 @@ the key holder signed counts. `doctor` warns while the index is unsigned.
 | `merchant_statement_valid` | `true` / `false` | Preview, 1.8.0 ([spec](specs/merchant-statement-v1.md), index method 2.2.0): the paid origin serves a merchant statement at `/.well-known/leeway-merchant.json` that verifies here (signature, the merchant's key document, validity window, domain = the paid host). The index carries the document; the server verifies it again, so an index can withhold a statement (unknown) but cannot make one up. `false`: none served, or invalid or expired. Unknown: the index has no record for the origin or could not read it |
 | `pay_to_in_merchant_statement` | `true` / `false` | Preview, 1.8.0: the live pay-to, on its network and asset, is one the merchant signed for this URL (method GET, the earliest matching endpoint entry). Unknown without a valid statement or a comparable live option. The reason of a rule that parks it reads "pay_to not in merchant statement" when you use that wording in its description |
 | `price_within_statement` | `true` / `false` | Preview, 1.8.0: the live amount is at or below the signed `max_amount` for this endpoint, scheme, network, asset and pay-to (false too when the pay-to, scheme or endpoint is not in the statement) |
-| `pay_to_changed_days` | range, from 0 | Preview, 1.5.0: days the index observed the origin's pay-to unchanged (from the later of the last observed change and the first observation, up to the newest readable observation on the origin, floored to 0.1). Without an observed change it is a lower bound, and a range it cannot decide (`{ "max": 14 }` on a host observed for 3 days) is unknown, so a restricting rule applies. A live pay-to the index never observed on the origin, or one no longer in its current options, is a change now (`0`); an origin the probes have not read for more than two days is unknown. Since 1.13, with an index of method 2.4.0 or later, it is per (scheme, asset): the count restarts, exact, when the live option itself (its scheme, network and asset, to that pay-to) was first offered on the origin, if that is later, so an `upto` or another-token option newly offered to a long-known address reads recent ([X402_TRUST_INDEX.md](X402_TRUST_INDEX.md)) |
+| `pay_to_changed_days` | range, from 0 | Preview, 1.5.0: days the index observed the origin's pay-to unchanged (from the later of the last observed change and the first observation, up to the newest readable observation on the origin, floored to 0.1). Without an observed change it is a lower bound, and a range it cannot decide (`{ "max": 14 }` on a host observed for 3 days) is unknown, so a restricting rule applies. A live pay-to the index never observed on the origin, or one no longer in its current options, is a change now (`0`); an origin the probes have not read for more than two days is unknown. Since 1.14.0, with an index of method 2.4.0 or later, it is per (scheme, asset): the count restarts, exact, when the live option itself (its scheme, network and asset, to that pay-to) was first offered on the origin, if that is later, so an `upto` or another-token option newly offered to a long-known address reads recent ([X402_TRUST_INDEX.md](X402_TRUST_INDEX.md)) |
 
 Ranges take `min` and / or `max`, both inclusive, so "uptime below 90%" is `{ "max": 0.89 }`. An index older than one
 already accepted from the same source and key is stale like one older than 8 days (every fact unknown), and a load
@@ -519,17 +518,17 @@ calls (they all pay through `x402_pay`), MPP (`request.recipient`) and the Firew
 payment, a Permit2 witness transfer to the x402 upto proxy) refuse a pay-to that is never a payee. A
 payment there is lost: no one can spend from the address, it is a contract that credits a plain token transfer to no
 one, or it is a contract anyone can make move the tokens it holds. The Firewall also refuses an EIP-3009
-`ReceiveWithAuthorization` made out to any of these addresses (1.12), except Circle's GatewayWallet, which submits its
+`ReceiveWithAuthorization` made out to any of these addresses (1.14.0), except Circle's GatewayWallet, which submits its
 own deposits. Nothing is signed, reserved or recorded, the refusal names the address, and no approval can allow it. When the
 merchant also offers an option with a real pay-to, that one is paid. `policy_explain` gives the same refusal for the
 pay-to (its first party) with `refused_before_policy: true`.
 
 | Set | Addresses | Chains |
 |---|---|---|
-| Burn, zero and low addresses | every address `0x0` to `0xffff` (1.12; before, the zero address and the precompiles `0x…0001` to `0x…0011` and `0x…0100`): no key signs for one and a contract address is a hash, so what lives there is a precompile or a chain's system address, such as the ArbOS precompiles (`0x…0064` to `0x…0072`, `0x…00c8`, `0x…00c9`, `0x…00ff`) on Arbitrum and Orbit chains; `0x…dEaD`; the exact vanity burn `0xdead000000000000000042069420694206942069` (1.12) | every chain |
-| Leeway's own contracts (1.12) | Permit2, the x402 upto proxy (`x402UptoPermit2Proxy`), Circle's GatewayWallet (testnet and mainnet) | every chain |
-| Pinned stablecoins (1.12) | every pinned x402 asset (USDC, USDG on Robinhood Chain), USDC on Arc, the curated USDC, USDT and DAI | every chain, not only the option's own |
-| Public executor contracts (1.12) | contracts anyone can make move the tokens they hold, so a token sent there can be taken by whoever calls them next: Multicall3, Multicall2, Multicall (v1), Vectorized's Multicaller, MulticallerWithSender and MulticallerWithSigner, Safe's MultiSendCallOnly 1.3.0, 1.4.1 and 1.5.0, UniswapInterfaceMulticall, Uniswap SwapRouter and SwapRouter02 and the V3 NonfungiblePositionManager (public `sweepToken`), the Uniswap Universal Router deployments (public `SWEEP`), the Uniswap V4 PositionManager (its `SWEEP` action), PancakeSwap's SmartRouter and V3 NonfungiblePositionManager (`sweepToken`) and Universal Router (`SWEEP`), Biconomy's trusted forwarder. 83 addresses in `server/src/public-executors.js`, each with the chains where its code was read and checked on 2026-12-28 (266 deployments, the code hash of each). The refusal names the contract ("Multicall3: anyone can make it move tokens it holds") | every chain. On a chain where the table does not list the address, the refusal says that the address holds the executor on the chains listed and that its code on this chain was not read or is other code (at 56 such pairs other code lives, often the same deployer's other contracts); it is refused there too |
+| Burn, zero and low addresses | every address `0x0` to `0xffff` (1.14.0): no key signs for one and a contract address is a hash, so what lives there is a precompile or a chain's system address, such as the ArbOS precompiles (`0x…0064` to `0x…0072`, `0x…00c8`, `0x…00c9`, `0x…00ff`) on Arbitrum and Orbit chains; `0x…dEaD`; the exact vanity burn `0xdead000000000000000042069420694206942069` (1.14.0) | every chain |
+| Leeway's own contracts (1.14.0) | Permit2, the x402 upto proxy (`x402UptoPermit2Proxy`), Circle's GatewayWallet (testnet and mainnet) | every chain |
+| Pinned stablecoins (1.14.0) | every pinned x402 asset (USDC, USDG on Robinhood Chain), USDC on Arc, the curated USDC, USDT and DAI | every chain, not only the option's own |
+| Public executor contracts (1.14.0) | contracts anyone can make move the tokens they hold, so a token sent there can be taken by whoever calls them next: Multicall3, Multicall2, Multicall (v1), Vectorized's Multicaller, MulticallerWithSender and MulticallerWithSigner, Safe's MultiSendCallOnly 1.3.0, 1.4.1 and 1.5.0, UniswapInterfaceMulticall, Uniswap SwapRouter and SwapRouter02 and the V3 NonfungiblePositionManager (public `sweepToken`), the Uniswap Universal Router deployments (public `SWEEP`), the Uniswap V4 PositionManager (its `SWEEP` action), PancakeSwap's SmartRouter and V3 NonfungiblePositionManager (`sweepToken`) and Universal Router (`SWEEP`), Biconomy's trusted forwarder. 83 addresses in `server/src/public-executors.js`, each with the chains where its code was read and checked on 2026-12-28 (266 deployments, the code hash of each). The refusal names the contract ("Multicall3: anyone can make it move tokens it holds") | every chain. On a chain where the table does not list the address, the refusal says that the address holds the executor on the chains listed and that its code on this chain was not read or is other code (at 56 such pairs other code lives, often the same deployer's other contracts); it is refused there too |
 
 How a public executor was admitted: on each chain, its code was read from the chain's public RPC (`eth_getCode`); Sourcify
 verifies that address on that chain as the named contract, or the code hash equals such a verified deployment, or (seven
@@ -549,12 +548,12 @@ in the same change, or the server does not start. Not in the table: Safe's
 executors may call them), routers whose rescue function is owner-only, and settlement contracts where solvers decide.
 
 A permit whose spender is a public executor that calls any contract for any caller (the multicalls, Safe's
-MultiSendCallOnly, the forwarder: `anyCall` in the table) is refused by the Firewall with `-32041` (1.12): an EIP-2612 or
+MultiSendCallOnly, the forwarder: `anyCall` in the table) is refused by the Firewall with `-32041` (1.14.0): an EIP-2612 or
 DAI `Permit` and every Permit2 form (`PermitSingle`, `PermitBatch`, `PermitTransferFrom`, witness transfers). Anyone can
 make such a contract call `transferFrom` or Permit2 for the owner's tokens, so the allowance is anyone's. A permit to a
 router or a position manager, which pulls only from its own caller, is held for the owner as every permit is.
 
-From 1.13 the same holds for transactions. `send_transaction`, the Firewall (`eth_sendTransaction`,
+From 1.14.0 the same holds for transactions. `send_transaction`, the Firewall (`eth_sendTransaction`,
 `eth_signTransaction`, `eth_sendRawTransaction`, every call of a `wallet_sendCalls` batch) and every signer at the last
 step refuse a call that grants such a contract an allowance or an operator right: ERC-20 `approve` and
 `increaseAllowance` (and the other allowance setters Leeway decodes), Permit2 `approve(token, spender, amount,
@@ -582,7 +581,7 @@ levels); a message beyond those bounds is refused unread. A struct whose `approv
 are all `false` is a signed revocation and is not refused for its own party fields, unless the struct, or a struct inside
 it, also has an amount-like field (`value`, `amount`, `allowance`, `wad`, `limit`, `cap`) or an `allowed` flag that is not
 `false`. A permit the Firewall decodes
-(EIP-2612, DAI, Permit2) to such a contract is refused whatever its amount or flag (1.12). An allowance to a router or a
+(EIP-2612, DAI, Permit2) to such a contract is refused whatever its amount or flag (1.14.0). An allowance to a router or a
 position manager is judged as before.
 
 Exact addresses and fixed ranges only: a real merchant's address cannot fall into any of them by chance (outside the
@@ -680,7 +679,7 @@ Give it a proposed action (`action`, `value_usd`, and whatever else you know: `c
 alone would reach, and `rule_trace`: every rule, whether it matched, the first condition that did not, and per-rule
 budget use (today, this week, this month). It does not check reputation, simulate, sign or record anything, and does not consider budget
 sessions (`x402_quote` does). It is in every profile, `readonly` included. For action `x402` with a party (the pay-to)
-that no one can spend from (every low address `0x0` to `0xffff`, `0x…dEaD`, the exact vanity burns), or (1.12) a
+that no one can spend from (every low address `0x0` to `0xffff`, `0x…dEaD`, the exact vanity burns), or (1.14.0) a
 first party that is never a payee ([the list](#pay-tos-that-are-never-paid)), it
 answers `deny` with the refusal `x402_pay` gives before any limit or rule, `refused_before_policy: true`, and the
 policy's own answer in `policy_decision` ([details](X402_TRUST_INDEX.md#what-counts-as-an-observed-pay-to)). With an
@@ -823,7 +822,7 @@ leeway-mcp policy replay --policy examples/policies/conservative.json --since 30
 
 ## Templates
 
-Since 1.1.0, [`examples/policies/templates/`](../examples/policies/templates/README.md) has eleven templates (`trading-guard` since 1.11.0), each a
+Since 1.1.0, [`examples/policies/templates/`](../examples/policies/templates/README.md) has eleven templates (`trading-guard` since 1.14.0), each a
 `leeway.policy.json` with its `policy test` cases (`cases.json`) in its own folder, shipped in the npm package.
 **Templates are starting points, not compliance or legal advice**: hosts and addresses are placeholders and the
 amounts are examples. Copy one with `leeway-mcp policy init --template <name>`, change it, update its cases, replay it

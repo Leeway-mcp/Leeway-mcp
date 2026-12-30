@@ -106,7 +106,7 @@ which `verify-export` reports) and the Verified statement (`approval.owner`).
   a reset keep the bound.
 - A state anchored after an owner-state reset (or on a ledger that already had entries) is bounded by Leeway's
   defaults and the strictest limits the ledger recorded at earlier starts (`owner_limits_recorded`). Execution is off
-  in that bound. Since 1.11.0 the bound also keeps the strictest circuit breaker those entries recorded: a breaker that
+  in that bound. Since 1.14.0 the bound also keeps the strictest circuit breaker those entries recorded: a breaker that
   was on stays on ([BREAKER.md](BREAKER.md#owner-protected-1110)).
 
 **What lifts probation:**
@@ -224,7 +224,7 @@ ledger (`ledger.owner.jsonl`), with a copy outside the state folder. The copy go
 - the limits: daily, per transaction, hard cap, micro allowance, the micro daily cap (1.5.3), velocity, the grant, session and intent caps, and
   `LEEWAY_REQUIRE_APPROVAL`;
 - the allowlist, denylist, counterparty limits and `LEEWAY_NEW_RECIPIENT`;
-- since 1.11: `LEEWAY_ALLOWLIST_PARTIES` (turning it off is held, turning it on applies at once). A state anchored by an
+- since 1.14.0: `LEEWAY_ALLOWLIST_PARTIES` (turning it off is held, turning it on applies at once). A state anchored by an
   older version reads as off; an older version that starts on the state folder keeps it as it is (it does not enforce
   it), and a confirmation signed with an older version never turns it off;
 - whether execution is on, and on which chains;
@@ -403,7 +403,7 @@ its setup records, and acknowledging it hides that trace.
 - It changes no owner setting, limit or trust label. An owner-state reset clears the row and the acknowledgement with
   it.
 
-**After an older version ran: `leeway-mcp owner-state acknowledge-older`** (1.11). An older Leeway (1.10 or earlier)
+**After an older version ran: `leeway-mcp owner-state acknowledge-older`** (1.14.0). An older Leeway (1.9.1 or earlier)
 that starts on the state folder while `LEEWAY_ALLOWLIST_PARTIES` is on does not enforce the switch, and every 1.11
 start then warns about it, with a `! allowlist parties` row in `doctor` ([POLICY.md](POLICY.md)). The warning lists
 every older-version record not acknowledged yet, the earliest first: its owner state head, its time (shown as "an
@@ -417,18 +417,18 @@ with the owner key in force. The signature covers every record listed (its head 
 the acknowledgement follows (its place in the ledger) and the entry's `by` and `reason`. If the records change while
 you type (another older start, or a record appended), nothing is signed and it asks you to run it again. Starts then
 stop warning about those records, and `doctor` shows
-`✓ allowlist parties  an older Leeway version (1.10 or earlier) started on this state folder at … acknowledged by the
-owner on <date> UTC (ledger entry N, owner key …). A later decision of an older version warns again: …`. Since 1.12
+`✓ allowlist parties  an older Leeway version (1.9.1 or earlier) started on this state folder at … acknowledged by the
+owner on <date> UTC (ledger entry N, owner key …). A later decision of an older version warns again: …`. Since 1.14.0
 the same command also lists and signs the ranges of ledger entries an older version decided (below). It follows the
 same rules as `acknowledge-setup`:
 - It names those records only. A later recording start of an older version writes a new record, and the warning and
   the `!` row come back for it. The old acknowledgement, left in place or copied after the new record, does not
   cover it. A record the agent appends cannot hide an earlier one: it only adds to the list, and the review starts
   no later than the ledger entries of the records before it.
-- **What an older version decided is seen in the ledger too (1.12).** Up to 1.11, Leeway saw an older version only
+- **What an older version decided is seen in the ledger too (1.14.0).** Without the ledger marker, Leeway would see an older version only
   through the owner state record its start writes, so a start that records nothing (an older firewall proxy, which
   follows the state without writing to it, or an older start after something running as your OS user put an
-  older-shaped record in the owner state file and took it out again) left no trace. Since 1.12 every ledger entry
+  older-shaped record in the owner state file and took it out again) left no trace. Since 1.14.0 every ledger entry
   Leeway writes carries a marker, `"lw":1` right after its `seq` (team entries excepted); 1.11 and earlier never write
   it. A decision entry without the marker (a spend, a refusal, an approval asked or used, a hold, a Safe proposal, a
   paid MCP or x402 refusal) written after the marker's era began, while the switch was on, is an older version's
@@ -452,8 +452,8 @@ same rules as `acknowledge-setup`:
   entry and its count; past 32 ranges it signs the oldest 32, and you run it again for the rest). A later decision of
   an older version is a new range, which warns again; an acknowledgement copied after it, or with its ranges rewritten,
   does not cover it. 1.11 enforces the switch but writes no marker either: running 1.11 on the state folder after 1.12
-  shows the same warning (if it was 1.11, review and acknowledge the entries).
-- **What clears these ranges.** With an owner key: only an acknowledgement signed with it, or an owner-state reset of 1.12 or later
+  shows the same warning.
+- **What clears these ranges.** With an owner key: only an acknowledgement signed with it, or an owner-state reset of 1.14.0 or later
   that you accept (`owner-state accept-reset`) while the owner key anchored after it is confirmed (not on probation), and only when
   that anchoring names an owner state no ledger entry named before the reset. Confirming a held change does not clear
   them: `owner-key changes` and `owner-key confirm` list the ranges waiting, as the reset warning and the
@@ -481,7 +481,7 @@ same rules as `acknowledge-setup`:
   purpose means changing those files or rewriting the ledger from entry 1, the limits above. On a custom ledger path (`LEEWAY_LEDGER`) there are no files
   outside the state folder: there the era is the first marked entry, or `ledger.era.json`, which anything that can
   write the state folder can delete. The marker is read
-  at start and by `doctor`, and since 1.13 also while a server runs. A running server compares the ledger tail it knows
+  at start and by `doctor`, and since 1.14.0 also while a server runs. A running server compares the ledger tail it knows
   with the file on its own reads and appends, and once a minute when nothing calls it; on that timer it also reads the
   era recorded outside the ledger. It also looks once when it starts. When a range that warns as above appears or grows, it logs the same
   warning and sends it to the owner's channels once per incident. An incident ends when none of the ranges it named
@@ -493,7 +493,7 @@ same rules as `acknowledge-setup`:
   an `older_seen_live` entry naming the ranges (it ends no range), and `doctor` adds "A running Leeway server saw entries of this range appear while it ran" to its `!` row.
   The server keeps enforcing every limit. That entry is a record for `doctor`, not proof, and it never mutes an alert:
   each server process sends its own alerts, so two servers on one state folder each send it. Its own
-  entries, other processes of 1.12 or later, a rotation and `ledger join` are never counted (1.11 is, as above). A 1.12
+  entries, other processes of 1.14.0 or later, a rotation and `ledger join` are never counted (1.11 is, as above). A 1.12
   server only names an older version's decisions at the next start. An older start that decides nothing leaves no trace, and needs none. An older version pointed at another state folder (another `LEEWAY_LEDGER`, `HOME` or
   `USERPROFILE`) writes to that folder's ledger, not this one: the "other owner states" warning covers that. Keep older
   versions off the state folder, and see [Isolation](ISOLATION.md): an agent that cannot write the state folder can do
