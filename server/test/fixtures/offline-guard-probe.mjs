@@ -27,7 +27,9 @@ const A = allowed.address().port, B = other.address().port;
 let late = null;
 process.on('uncaughtException', (e) => { late = e; });
 const attempt = (fn) => new Promise((ok) => {
-  const t = setTimeout(() => ok('timeout'), 3000);
+  // refusals are immediate (thrown, or a callback on the next tick); only a path that gets through waits on the other
+  // side, so the limit is generous: a loaded machine must not turn 'through' into 'timeout'
+  const t = setTimeout(() => ok('timeout'), 120_000);
   const done = (v) => { clearTimeout(t); ok(v); };
   try {
     const r = fn((err) => done(err ? (err.code === 'ELEEWAYOFFLINE' ? 'refused' : `error ${err.code ?? err.message}`) : 'through'));

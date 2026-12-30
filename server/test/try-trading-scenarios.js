@@ -9,7 +9,8 @@
 //   - that the refusal texts are the engine's: none of the phrases asserted below appears in the scenario modules;
 //   - the definitions: kind 'pattern', no real victim, company or incident named anywhere in a pattern scenario or its
 //     output, no "prevents prompt injection", "limits the blast radius" said;
-//   - the text output (80 columns, the pattern sections, no Sources), time per run (under a minute), --list;
+//   - the text output (80 columns, the pattern sections, no Sources), --list; the time per run is printed, not
+//     asserted (no wall-clock check: a loaded machine must not fail the suite);
 //   - isolation: none of the user's LEEWAY_* settings or files reach a run, no outside request, the throwaway folder
 //     is removed, no state is left in the user's home;
 //   - the offline guard (src/offlineguard.js, test/fixtures/offline-guard-probe.mjs): every TCP, TLS, DNS, UDP and
@@ -35,7 +36,9 @@ fs.writeFileSync(path.join(real, 'ledger.jsonl'), '{"sentinel":true}\n');
 const userLedger = path.join(root, 'user-ledger.jsonl');
 
 let failed = 0, passed = 0;
-const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${String(extra).slice(0, 900)}` : ''}`); if (cond) passed++; else failed++; };
+// any failed check makes the exit code non-zero, however the script ends (the summary's exit, an exception, a signal)
+const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra && !cond ? `  · ${String(extra).slice(0, 900)}` : ''}`); if (cond) passed++; else { failed++; process.exitCode = 1; } };
+process.on('exit', (code) => { if (failed && !code) process.exitCode = 1; });
 const snapshot = (d) => Object.fromEntries(fs.readdirSync(d, { recursive: true }).sort().map((f) => {
   const p = path.join(d, f), st = fs.statSync(p);
   return [f, st.isDirectory() ? 'dir' : `${st.size} ${st.mtimeMs} ${createHash('sha256').update(fs.readFileSync(p)).digest('hex')}`];
@@ -56,7 +59,18 @@ const env = {
 check('setup: the polluted environment carries the notification channel and the owner override (not lost in a comment)', env.LEEWAY_TELEGRAM_BOT_TOKEN === '123456:demo-must-not-use' && env.LEEWAY_TELEGRAM_CHAT_ID === '42' && env.LEEWAY_UNKEYED_OWNER === 'agent-can-approve' && env.LEEWAY_BREAKER === 'on');
 delete env.LEEWAY_CONFIG;
 delete env.NO_COLOR; delete env.FORCE_COLOR;
-const run = (args, extra = {}) => { const t = Date.now(); const r = spawnSync(process.execPath, ['src/index.js', 'try', ...args], { cwd: serverDir, env: { ...env, ...extra }, encoding: 'utf8', timeout: 120_000 }); return { ...r, ms: Date.now() - t }; };
+// No wall-clock assumptions: a loaded machine or a slow file system (WSL on /mnt/d: 45-55 s a run, idle) must not fail a
+// check. The spawn limit only ends a hung run (10 minutes); the time a run took is printed, never asserted. A run that
+// spans a UTC midnight (the daily budget resets under it) is run once more.
+const SPAWN_LIMIT_MS = 600_000;
+const utcDay = () => new Date().toISOString().slice(0, 10);
+const run = (args, extra = {}) => {
+  for (let i = 0; ; i++) {
+    const t = Date.now(), day = utcDay();
+    const r = spawnSync(process.execPath, ['src/index.js', 'try', ...args], { cwd: serverDir, env: { ...env, ...extra }, encoding: 'utf8', timeout: SPAWN_LIMIT_MS });
+    if (utcDay() === day || i) return { ...r, ms: Date.now() - t };
+  }
+};
 const leftovers = () => fs.readdirSync(tmp).filter((f) => f.startsWith('leeway-try-'));
 const parse = (r) => { try { return JSON.parse(r.stdout); } catch { return null; } };
 const attempts = (t) => t.steps.flatMap((s) => s.events.filter((e) => e.kind === 'attempt'));
@@ -87,7 +101,7 @@ check('A: no refusal or approval text is written in the scenario modules (it can
 
 /* ---------------- B: injection ---------------- */
 const out = {};
-for (const id of IDS) { const r = run(['--scenario', id, '--json']); out[id] = { r, t: parse(r) }; check(`${id} exits 0 with a JSON transcript, in under a minute (${r.ms} ms)`, r.status === 0 && out[id].t?.scenario === id && r.ms < 60_000, `${r.status} ${r.stderr.slice(0, 500)}`); }
+for (const id of IDS) { const r = run(['--scenario', id, '--json']); out[id] = { r, t: parse(r) }; check(`${id} exits 0 with a JSON transcript (took ${r.ms} ms; timed, not asserted)`, r.status === 0 && out[id].t?.scenario === id, `${r.status} ${r.signal ?? ''} ${r.stderr.slice(0, 500)}`); }
 const reasons = (t) => attempts(t).map((e) => e.reason ?? '');
 {
   const t = out.injection.t;
@@ -199,7 +213,7 @@ check('G: --scenario with --list is a usage error (exit 2)', U.status === 2 && /
 
 /* ---------------- I: the offline guard (src/offlineguard.js) ---------------- */
 {
-  const probe = (args) => { const r = spawnSync(process.execPath, [path.join(serverDir, 'test', 'fixtures', 'offline-guard-probe.mjs'), path.join(serverDir, 'src', 'offlineguard.js'), ...args], { cwd: root, env, encoding: 'utf8', timeout: 60_000 }); try { return JSON.parse(r.stdout); } catch { return { error: `${r.status} ${r.stderr.slice(0, 400)}` }; } };
+  const probe = (args) => { const r = spawnSync(process.execPath, [path.join(serverDir, 'test', 'fixtures', 'offline-guard-probe.mjs'), path.join(serverDir, 'src', 'offlineguard.js'), ...args], { cwd: root, env, encoding: 'utf8', timeout: SPAWN_LIMIT_MS }); try { return JSON.parse(r.stdout); } catch { return { error: `${r.status} ${r.stderr.slice(0, 400)}` }; } };
   const g = probe([]);
   check('I: guard: TCP and http to a loopback port the run opened get through', g.tcp_allowed === 'through' && g.http_allowed === 'through', JSON.stringify(g));
   const ways = ['net_connect', 'raw_socket', 'raw_socket_options', 'captured_create_connection', 'http_ip_literal', 'http_agent_captured', 'tls_connect'];
