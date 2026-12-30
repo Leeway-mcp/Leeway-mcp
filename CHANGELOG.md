@@ -103,6 +103,23 @@ Tests: `test/agentkit-style-guard.js` (Basic auth in both auth modes, the URL le
 
 Not on npm yet. Built on the 1.12.0 candidate.
 
+#### In-flight spends after a clock step ([docs/design/authorized-max-budget.md](docs/design/authorized-max-budget.md))
+
+**Changed**
+- **A hold stamped far ahead of the clock does not count again when the clock catches up to its stamp.** Since 1.12 such a hold lapses one time to live after this process first sees it stamped ahead. Once the clock got within 30 s of its stamp, 1.12 counted it again until its stamped `until`. It now keeps the end it had (approvals-hardening review I6).
+- **The time since such a hold was first seen is measured on the monotonic clock** (`performance.now()`), not the wall clock. A step of the wall clock after it was seen no longer ends it before one real time to live, while the clock stays before its stamped `until`: neither a step forward to its stamp or part of the way (1.12 ended it at once), nor a step back (which no longer makes it count for longer). Real time here is the monotonic clock, which may not advance while the machine sleeps: the hold then counts longer, never past its `until`.
+
+Tests: `test/pending-clock-step.js` S5 (the clock catches up to the stamps of holds already lapsed, and steps back again) and S6 (a correction forward to the stamps, a step forward part of the way, a step back after the hold was seen).
+
+#### Older versions seen while a server runs ([docs/AGENT_PROOF.md](docs/AGENT_PROOF.md#what-152-adds-on-a-shared-machine))
+
+**Added**
+- **A running server notices an older version deciding on its state folder.** Since 1.12 every start and `doctor` name the decision entries without the ledger marker (`"lw":1`) that an older version wrote while `LEEWAY_ALLOWLIST_PARTIES` was on. A server now notices them while it runs as well. It checks on its own ledger reads and appends, where the ledger cache already compares the tail it knows with the file. It also checks once a minute when nothing calls it, on an `unref()`ed timer that also reads the era recorded outside the ledger. When nothing changed, that check is a tail compare and a few small file reads. When a range that warns appears, or a range the start named grows, the server logs the start's warning with the new ranges named. It also sends the warning to the owner's channels (webhook `owner_alert`, event `older_version_live`) once per incident. An incident ends when none of the ranges it named waits any more (the owner acknowledged them, for example), or 24 hours after its alert; the next older decision after that alerts again. Within an incident, new ranges are logged and recorded; when they add spends, the warning naming them is sent again at most once an hour, and spends still held for that hour when the 24 hours end open the next incident. The server also looks once when it starts, so a decision made between the start's warning and the watch is seen at once. The 24 hours and the hour run on the monotonic clock, so a step of the wall clock neither delays detection nor ends an incident early.
+- An `older_seen_live` ledger entry records the ranges a running server saw. `doctor`'s `!` row then says "A running Leeway server saw entries of this range appear while it ran". The entry is a record, not proof, and it never mutes an alert: each server process sends its own alerts. It ends no range either: an older version deciding next to an idle server stays one range.
+- Nothing changes a limit: the server keeps enforcing everything. Its own entries, those of other processes of 1.12 or later, a rotation, `ledger join` and a full re-read raise nothing. A 1.11 process counts as an older version (as at start since 1.12).
+
+Tests: `test/older-live.js` (this process as the running server: its own writes, three concurrent processes of this version, a real 1.5.2 and 1.5.3 deciding concurrently with `LEEWAY_TEST_OLDER_152` / `_153`, simulated without them, the same incident, an acknowledgement that ends the incident in the same running server and a new incident after it, a rotation, `ledger join`, a re-read and `ledger.head.json` without the era, a range the start named that grows and is seen by the timer, a decision made before the watch starts, 15 decisions next to an idle server that stay one range, a $0 denial followed by spends that are sent again after the interval, spends held for the hour when the 24 hours end, the wall clock stepping back 1 hour and 30 days and forward 25 hours, and the stdio server sending the webhook after the next tool call).
+
 #### x402 Trust Index: pay_to_changed_days per (scheme, asset) (index method 2.4.0; [docs/X402_TRUST_INDEX.md](docs/X402_TRUST_INDEX.md))
 
 **Changed**

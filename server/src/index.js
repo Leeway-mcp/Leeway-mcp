@@ -141,6 +141,7 @@ import { applyOwnerStateWithTrust, selfDeclared, markSeen, ownerTrust, alertDue,
 import { resumeAdvice } from './stopadvice.js';
 import { onProbation, ownerTrustNow, PROBATION_WHY, PROBATION_HOW, PROBATION_RESUME, probationRosterSignProblem, probationVetoOffProblem, probationGrantProblem } from './probation.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
+import { startOlderWatch } from './olderwatch.js';
 import { evaluateOwnerState, configuredStateWithKey, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords, olderAckView, olderAckRefusal, olderAckRecords, olderAckRuns, olderReviewFrom, olderReviewWhy, acknowledgeOlderRecord, olderRunsLine, resetRunsText, fold as foldOwnerState } from './ownerstate.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
@@ -355,6 +356,8 @@ function commitOwnerState(prefix = '[leeway-mcp]', { follow = false } = {}) {
 // The roster problems this process has sent to the owner's channels: each one once per process, so the owner is alerted at
 // every start while the problem lasts. Nothing on disk decides it (a file the agent can write must never mute an alert)
 const rosterAlerted = new Set();
+// the live older-version watch (olderwatch.js), started once per server process by ownerStateStartup
+let olderWatch = null;
 // What the server says about the owner state at start, and the alerts it sends (held changes with Confirm buttons in Telegram)
 // Returns a promise that settles once the owner alerts were sent (or failed), for a start that exits right after
 function ownerStateStartup(logRaw) {
@@ -440,6 +443,18 @@ function ownerStateStartup(logRaw) {
     logf(`WARNING: ${t}`);
     notifyOwner({ html: `<b>Leeway · owner key</b>\n${t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [t] } }).catch(() => {});
   });
+  // 1.13: an older version deciding on this state folder while this server runs (olderwatch.js): the same warning, logged,
+  // sent to the owner's channels once per incident, recorded for doctor; nothing changes a limit
+  if (!olderWatch) {
+    olderWatch = startOlderWatch({
+      log: logf,
+      baseline: ownerEval.olderRecord ?? null,
+      notify: (t0) => {
+        const t = printableText(t0);
+        return notifyOwner({ html: `<b>Leeway · owner settings</b>\n${t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', event: 'older_version_live', alerts: [t] } });
+      },
+    });
+  }
   return Promise.allSettled(sends);
 }
 // The lines every channel shows for a request (content.js approvalLines: agent, value, Out / In, allowances, risk, why),
