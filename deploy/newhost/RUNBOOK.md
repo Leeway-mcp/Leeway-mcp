@@ -42,8 +42,7 @@ the Caddyfile (Caddy reads it from `caddy.env`).
 ## Before the IP arrives
 
 **[owner]** Order the VPS: Ubuntu 24.04 LTS, x86_64 or arm64, at least 1 vCPU, 2 GB RAM, 20 GB disk, IPv4 (IPv6 is a
-plus). In the order form add the SSH key `claude-hop-deploy`: the public key is the one line in
-`C:\Users\50 cent\.ssh\id_ed25519_hop.pub` (fingerprint `SHA256:OFbWNfDhKz+lecuZvuM0Cu/Zx9TZHvoh1ztF0EttSN4`). Note the
+plus). In the order form add your deploy SSH key: the public key is the one line in `~/.ssh/<your-key>.pub`. Note the
 IP and the login user the provider names (`root` or `ubuntu`). Leeway only: nothing else on this host.
 
 ## Move day: option A, step by step
