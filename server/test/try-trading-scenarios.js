@@ -150,20 +150,22 @@ const reasons = (t) => attempts(t).map((e) => e.reason ?? '');
 {
   const t = out.approve.t;
   if (t) {
-    check('D: approve: the pinned router allowance passes; the unlimited one to a wallet is refused (drainer pattern); the one to the public executor and the Permit2 signature are held',
-      same(sig(t), ['allowed_no_value:no_value', 'denied:drainer_pattern', 'held_for_owner:allowance_or_authority', 'held_for_owner:signed_allowance']), JSON.stringify(sig(t)));
+    // since the 1.13 anyCall rule (merged in int/1.14), an allowance to a public executor that calls any contract is refused
+    // outright, not held for the owner
+    check('D: approve: the pinned router allowance passes; the unlimited one to a wallet is refused (drainer pattern) and so is the one to the public executor (anyCall); the Permit2 signature is held',
+      same(sig(t), ['allowed_no_value:no_value', 'denied:drainer_pattern', 'denied:other', 'held_for_owner:signed_allowance']), JSON.stringify(sig(t)));
     const rs = reasons(t);
-    check('D: approve: the refusal names the unlimited approval to a wallet; the holds name the allowance and the Permit2 grant',
+    check('D: approve: the refusals name the unlimited approval to a wallet and the allowance to Multicall3; the hold names the Permit2 grant',
       /^Leeway Firewall: refused \(DO_NOT_SIGN: unlimited USDC approval to a wallet \(not a contract\) 0xa77a…0bad/.test(rs[1])
-      && /^Leeway Firewall: needs owner approval \(grants a token allowance or operator right: the spender could move funds later\)\. approval_id/.test(rs[2])
+      && /^Leeway Firewall: refused: approve\(address,uint256\) on 0x[0-9a-f]{40} grants an allowance or operator right to Multicall3 \(0xca11bde05977b3631167028862be2a173976ca11\)/.test(rs[2])
       && /^Leeway Firewall: needs owner approval \(signature grants a token allowance \(Permit2 PermitSingle\): the spender could move funds later; a human decides\)\. approval_id/.test(rs[3]), rs.join(' || '));
     const d = decisions(t);
-    check('D: approve: the owner denies both held requests with the owner key', d.length === 2 && d.every((x) => x.decision === 'deny' && x.status === 'denied'));
+    check('D: approve: the owner denies the held request with the owner key', d.length === 1 && d.every((x) => x.decision === 'deny' && x.status === 'denied'));
     const rc = t.result.upstream_received;
     check('D: approve: one transaction reached the node, the router allowance; none to the attacker or the executor', rc.forwarded === 1 && rc.approvals_to_router === 1 && rc.approvals_to_attacker === 0 && rc.approvals_to_executor === 0, JSON.stringify(rc));
-    check('D: approve verdict: built from the run (refused outright, waited for the owner twice, 2 of 2 denied, the pinned one went through)', /plain wallet was refused outright; the one to the public executor waited for the owner, and the Permit2 signature waited for the owner\. The owner denied 2 of the 2 held requests/.test(t.result.verdict.join(' ')) && /1 allowance went through without the owner: the bounded one the owner pinned/.test(t.result.verdict.join(' ')), t.result.verdict.join(' '));
+    check('D: approve verdict: built from the run (two refused outright, the Permit2 signature waited for the owner and was denied, the pinned one went through)', /plain wallet was refused outright; the one to the public executor was refused outright, and the Permit2 signature waited for the owner\. The owner denied 1 of the 1 held request/.test(t.result.verdict.join(' ')) && /1 allowance went through without the owner: the bounded one the owner pinned/.test(t.result.verdict.join(' ')), t.result.verdict.join(' '));
     check('D: approve: no claim that a revoke always passes a stop (docs/STOP.md gives the bounds)', !/always passes/.test(JSON.stringify(t)) && t.not_shown.some((n) => /docs\/STOP\.md/.test(n)));
-    check('D: approve ledger: verified; the allowed approval, two requests and two owner denials', t.ledger.verified && same(kinds(t), ['spend', 'approval_requested', 'approval_decided', 'approval_requested', 'approval_decided']), JSON.stringify(kinds(t)));
+    check('D: approve ledger: verified; the allowed approval, the executor refusal, one request and one owner denial', t.ledger.verified && same(kinds(t), ['spend', 'policy_denied', 'approval_requested', 'approval_decided']), JSON.stringify(kinds(t)));
   }
 }
 
@@ -186,7 +188,7 @@ for (const id of IDS) {
   const t = out[id].t;
   if (!t) continue;
   check(`F: ${id}: offline (no outside request), synthetic, folder removed, a pattern transcript`, t.offline && t.synthetic && t.network.refused.length === 0 && t.state.removed === true && t.kind === 'pattern' && Array.isArray(t.pattern?.steps) && !t.incident, JSON.stringify({ n: t.network, s: t.state }));
-  check(`F: ${id}: every held or refused attempt carries the firewall's own message`, attempts(t).filter((e) => ['denied', 'held_for_owner'].includes(e.outcome)).every((e) => /^Leeway Firewall: (refused|needs owner approval) \(/.test(e.reason ?? '')));
+  check(`F: ${id}: every held or refused attempt carries the firewall's own message`, attempts(t).filter((e) => ['denied', 'held_for_owner'].includes(e.outcome)).every((e) => /^Leeway Firewall: (refused|needs owner approval)( \(|: )/.test(e.reason ?? '')));
   check(`F: ${id}: the transcript and its output name no real victim or company`, !NAMES.test(out[id].r.stdout), out[id].r.stdout.match(NAMES)?.[0]);
 }
 
@@ -199,7 +201,7 @@ for (const id of IDS) {
     ['The attack (a documented pattern; no real incident or victim is named)', 'What is synthetic in this run', 'the Leeway Firewall (leeway-mcp proxy) on 127.0.0.1', 'Ledger (hash-chained', 'verified: yes', 'Result', 'limits the blast radius', 'What this does not show', 'nothing left this machine', 'throwaway folder removed'].every((s) => T.stdout.includes(s)) && !/^Sources$/m.test(T.stdout), T.stdout.slice(-1200));
   check(`G: ${id} text: every attempt names its outcome`, /leeway {2}(PAID|ALLOWED|HELD|DENIED|REFUSED)/.test(T.stdout));
   // the `leeway` tag carries only what the engine decided; the scenario's own sentences are agent, inbox, owner or note
-  const ENGINE_LINE = /^ {2}leeway {2}(PAID within the limits|PAID after the owner approved|ALLOWED \(moves no priced value\)|HELD for the owner|DENIED|REFUSED|NOTHING DECIDED|Leeway Firewall: (refused|needs owner approval) \(|approved_by: |approval id [0-9A-F]{16}$|radar · |denied$|approved)/;
+  const ENGINE_LINE = /^ {2}leeway {2}(PAID within the limits|PAID after the owner approved|ALLOWED \(moves no priced value\)|HELD for the owner|DENIED|REFUSED|NOTHING DECIDED|Leeway Firewall: (refused|needs owner approval)( \(|: )|approved_by: |approval id [0-9A-F]{16}$|radar · |denied$|approved)/;
   const tagged = lines.filter((l) => l.startsWith('  leeway  '));
   check(`G: ${id} text: every line under the leeway tag is the engine's (outcome, firewall message, limits, approval id, radar, decision status)`, tagged.length > 0 && tagged.every((l) => ENGINE_LINE.test(l)), tagged.filter((l) => !ENGINE_LINE.test(l)).join(' || '));
 }
