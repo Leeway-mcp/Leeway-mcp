@@ -287,10 +287,36 @@ export function passThrough(method) {
   if (/^(eth|net|web3)_/.test(method)) return { ok: false, why: 'it is not on the firewall\'s list of read methods (eth_decrypt and eth_getEncryptionPublicKey use the node\'s key; private-transaction, mining and other methods that are not reads are refused)' };
   if (/^personal_/.test(method)) return { ok: false, why: 'personal_* methods unlock, import or use node-held keys' };
   if (/^(anvil|hardhat|evm|ganache|tenderly)_/.test(method)) return { ok: false, why: 'development-node methods can impersonate accounts or rewrite state' };
+  // viem (a JSON-RPC account) sends eth_sendTransaction and, when that fails with invalid input, invalid params, method
+  // not found or not supported, tries wallet_sendTransaction and reports THAT answer. A -32042 here hid the real reason
+  // (the firewall's own invalid-params refusal, the upstream's "unknown account"). Method not found makes viem report the
+  // eth_sendTransaction error and stop trying the wallet namespace. Never forwarded either way
+  if (method === 'wallet_sendTransaction') return { ok: false, code: -32601, why: 'the firewall evaluates sends as eth_sendTransaction; send the transaction with eth_sendTransaction' };
   if (/^wallet_/.test(method)) return { ok: false, why: 'wallet methods that change chains, permissions or accounts are not passed through' };
   return { ok: false, why: 'it is not on the pass-through list (the eth_*, net_* and web3_* read methods, debug_trace*, trace_*, txpool_*)' };
 }
 
+/**
+ * The tokens a client presents (1.14: also HTTP Basic): `header`, from the Authorization header, and `path`, from the
+ * URL path. `Authorization: Bearer <token>`; `Authorization: Basic base64(<user>:<token>)` with the user name ignored
+ * (`agent` by convention), which is what an HTTP client sends for a URL with credentials, http://agent:<token>@host:port,
+ * so a setting that takes only a URL can carry the token outside the path (viem 2.57 strips URL credentials from its
+ * error text; a path is printed whole); any other value is the token itself, as before. A Basic value that is not strict
+ * base64 of "<user>:<token>" presents '' (authenticates nothing). `header` is null when no Authorization header is sent.
+ */
+export function presentedTokens(authorization, pathname) {
+  let path = '';
+  try { path = decodeURIComponent(String(pathname ?? '').replace(/^\/+/, '').replace(/\/+$/, '')); } catch { /* not a token */ }
+  const h = String(authorization ?? '').trim();
+  if (!h) return { header: null, path };
+  const basic = /^Basic\s+(.*)$/i.exec(h);
+  if (!basic) return { header: h.replace(/^Bearer\s+/i, ''), path };
+  const b64 = basic[1].trim();
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64) || b64.length % 4 !== 0 || b64.length > 1024) return { header: '', path };
+  const text = Buffer.from(b64, 'base64').toString('utf8');
+  const i = text.indexOf(':');
+  return { header: i < 0 ? '' : text.slice(i + 1), path };
+}
 const rpcErr = (id, code, message, data) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data !== undefined && { data }) } });
 class Refusal extends Error { constructor(code, message, data) { super(message); this.code = code; this.data = data; } }
 const bad = (msg) => new Refusal(-32602, `Leeway Firewall: invalid params: ${msg}`);
@@ -734,7 +760,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       else if (method === 'net_version') r = { jsonrpc: '2.0', id: rid, result: String(chainId) };
       else {
         const p = passThrough(method);
-        r = p.ok ? (await forward(build(el.params))).resp : rpcErr(rid, PROXY_CODES.METHOD_REFUSED, `Leeway Firewall: ${method} is not allowed through the firewall: ${p.why}`, { leeway: 'method_refused', reason: p.why });
+        r = p.ok ? (await forward(build(el.params))).resp : rpcErr(rid, p.code ?? PROXY_CODES.METHOD_REFUSED, `Leeway Firewall: ${method} is not allowed through the firewall: ${p.why}`, { leeway: 'method_refused', reason: p.why });
       }
     } catch (e0) {
       const e = asRefusal(e0);
@@ -773,29 +799,25 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       // every request is one registered agent (constant-time compare against every token hash, agents.js)
       const ip = String(req.socket?.remoteAddress ?? '?'), now = Date.now();
       const f = (fails.get(ip) ?? []).filter((t) => now - t < 60_000);
-      const bearer = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
-      let path = '';
-      try { path = decodeURIComponent(url.pathname.replace(/^\/+/, '').replace(/\/+$/, '')); } catch { /* not a token */ }
-      const r = AG.authenticate(bearer || path);
+      const t = presentedTokens(req.headers.authorization, url.pathname);
+      const r = AG.authenticate(t.header ?? t.path);
       if (!r.ok) {
         if (f.length >= 20) { fails.set(ip, f); return send(429, rpcErr(null, PROXY_CODES.UNAUTHORIZED, 'Leeway Firewall: too many failed token attempts, retry in a minute'), { 'retry-after': '60' }); }
         if (fails.size > 10_000) fails.clear();
         f.push(now); fails.set(ip, f);
-        return send(401, rpcErr(null, PROXY_CODES.UNAUTHORIZED, 'Leeway Firewall: unauthorized: multi-agent mode, send "Authorization: Bearer <agent token>" or use http://host:port/<agent token>'));
+        return send(401, rpcErr(null, PROXY_CODES.UNAUTHORIZED, 'Leeway Firewall: unauthorized: multi-agent mode, send "Authorization: Bearer <agent token>", or use http://agent:<agent token>@host:port (or http://host:port/<agent token>)'));
       }
       agent = r.agent; client = r.agent.id;
     } else if (s.tokens.length) {
       const ip = String(req.socket?.remoteAddress ?? '?'), now = Date.now();
       const f = (fails.get(ip) ?? []).filter((t) => now - t < 60_000);
-      const bearer = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
-      let path = '';
-      try { path = decodeURIComponent(url.pathname.replace(/^\/+/, '').replace(/\/+$/, '')); } catch { /* not a token */ }
-      const hit = s.tokens.find((t) => (bearer && same(bearer, t.token)) || (path && same(path, t.token)));
+      const { header, path } = presentedTokens(req.headers.authorization, url.pathname);
+      const hit = s.tokens.find((t) => (header && same(header, t.token)) || (path && same(path, t.token)));
       if (!hit) {
         if (f.length >= 20) { fails.set(ip, f); return send(429, rpcErr(null, PROXY_CODES.UNAUTHORIZED, 'Leeway Firewall: too many failed token attempts, retry in a minute'), { 'retry-after': '60' }); }
         if (fails.size > 10_000) fails.clear(); // bounded memory on a public bind
         f.push(now); fails.set(ip, f);
-        return send(401, rpcErr(null, PROXY_CODES.UNAUTHORIZED, 'Leeway Firewall: unauthorized: send "Authorization: Bearer <token>" or use http://host:port/<token>'));
+        return send(401, rpcErr(null, PROXY_CODES.UNAUTHORIZED, 'Leeway Firewall: unauthorized: send "Authorization: Bearer <token>", or use http://agent:<token>@host:port (or http://host:port/<token>)'));
       }
       client = hit.name === 'default' ? null : hit.name;
     }
