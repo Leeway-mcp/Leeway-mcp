@@ -250,6 +250,7 @@ export const STEPS = [
   "node test/x402-trust-index.js",
   "node test/x402-payto-burn.js",
   "node test/payee-checks.js",
+  "node test/public-executors.js",
   "node ../community/x402-index/test/x402-index.test.mjs",
   "node test/merchant-statements.js",
   "node ../community/x402-index/test/merchant.test.mjs",

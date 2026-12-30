@@ -513,8 +513,10 @@ Before any limit, rule, grant, session, mandate or approval, `x402_pay`, `x402_q
 calls (they all pay through `x402_pay`), MPP (`request.recipient`) and the Firewall (an EIP-3009
 `TransferWithAuthorization`, the way an x402 client pays through the proxy, and the `witness.to` of an x402 upto
 payment, a Permit2 witness transfer to the x402 upto proxy) refuse a pay-to that is never a payee. A
-payment there is lost: no one can spend from the address, or it is a contract that credits a plain token transfer to no
-one. Nothing is signed, reserved or recorded, the refusal names the address, and no approval can allow it. When the
+payment there is lost: no one can spend from the address, it is a contract that credits a plain token transfer to no
+one, or it is a contract anyone can make move the tokens it holds. The Firewall also refuses an EIP-3009
+`ReceiveWithAuthorization` made out to any of these addresses (1.12), except Circle's GatewayWallet, which submits its
+own deposits. Nothing is signed, reserved or recorded, the refusal names the address, and no approval can allow it. When the
 merchant also offers an option with a real pay-to, that one is paid. `policy_explain` gives the same refusal for the
 pay-to (its first party) with `refused_before_policy: true`.
 
@@ -523,6 +525,30 @@ pay-to (its first party) with `refused_before_policy: true`.
 | Burn, zero and low addresses | every address `0x0` to `0xffff` (1.12; before, the zero address and the precompiles `0x…0001` to `0x…0011` and `0x…0100`): no key signs for one and a contract address is a hash, so what lives there is a precompile or a chain's system address, such as the ArbOS precompiles (`0x…0064` to `0x…0072`, `0x…00c8`, `0x…00c9`, `0x…00ff`) on Arbitrum and Orbit chains; `0x…dEaD`; the exact vanity burn `0xdead000000000000000042069420694206942069` (1.12) | every chain |
 | Leeway's own contracts (1.12) | Permit2, the x402 upto proxy (`x402UptoPermit2Proxy`), Circle's GatewayWallet (testnet and mainnet) | every chain |
 | Pinned stablecoins (1.12) | every pinned x402 asset (USDC, USDG on Robinhood Chain), USDC on Arc, the curated USDC, USDT and DAI | every chain, not only the option's own |
+| Public executor contracts (1.12) | contracts anyone can make move the tokens they hold, so a token sent there can be taken by whoever calls them next: Multicall3, Multicall2, Multicall (v1), Vectorized's Multicaller, MulticallerWithSender and MulticallerWithSigner, Safe's MultiSendCallOnly 1.3.0, 1.4.1 and 1.5.0, UniswapInterfaceMulticall, Uniswap SwapRouter and SwapRouter02 and the V3 NonfungiblePositionManager (public `sweepToken`), the Uniswap Universal Router deployments (public `SWEEP`), the Uniswap V4 PositionManager (its `SWEEP` action), PancakeSwap's SmartRouter and V3 NonfungiblePositionManager (`sweepToken`) and Universal Router (`SWEEP`), Biconomy's trusted forwarder. 83 addresses in `server/src/public-executors.js`, each with the chains where its code was read and checked on 2026-12-28 (266 deployments, the code hash of each). The refusal names the contract ("Multicall3: anyone can make it move tokens it holds") | every chain. On a chain where the table does not list the address, the refusal says that the address holds the executor on the chains listed and that its code on this chain was not read or is other code (at 56 such pairs other code lives, often the same deployer's other contracts); it is refused there too |
+
+How a public executor was admitted: on each chain, its code was read from the chain's public RPC (`eth_getCode`); Sourcify
+verifies that address on that chain as the named contract, or the code hash equals such a verified deployment, or (seven
+Universal Router deployments and the V4 PositionManager on Celo, which have no Sourcify record) the code differs from a
+verified one of the same contract and size only in runs of at most 32 bytes
+(constructor values and the metadata hash); and in a read-only `eth_call` with a state override that credits the
+contract a balance (1,000,000 units of a token on that chain, or one native coin), an arbitrary caller made it send that
+whole balance to another arbitrary address, read in the same call, while one unit more reverted (UniswapInterfaceMulticall's
+inner call fails without reverting, and nothing moved; the V4 PositionManager's `SWEEP` takes the whole balance). A state
+override applies to that one call only: nothing on chain changes. MulticallerWithSigner and Biconomy's forwarder act only
+on a signed request, so they were checked from their verified source (the signer is any key). The table is pinned by its
+SHA-256 (`PUBLIC_EXECUTORS_SHA256`, with a second copy in `test/public-executors.js`): an edited table that does not match
+its pin stops the server from loading. `server/scripts/public-executors-pin.mjs --digest` prints the digest (offline) and
+`--verify` re-reads every code hash (read-only RPC; not part of CI). A chain removed from `data.js` must leave the table
+in the same change, or the server does not start. Not in the table: Safe's
+`MultiSend` (it refuses a direct call; it is used through a Safe's delegatecall), Gelato's ERC-2771 relays (only Gelato's
+executors may call them), routers whose rescue function is owner-only, and settlement contracts where solvers decide.
+
+A permit whose spender is a public executor that calls any contract for any caller (the multicalls, Safe's
+MultiSendCallOnly, the forwarder: `anyCall` in the table) is refused by the Firewall with `-32041` (1.12): an EIP-2612 or
+DAI `Permit` and every Permit2 form (`PermitSingle`, `PermitBatch`, `PermitTransferFrom`, witness transfers). Anyone can
+make such a contract call `transferFrom` or Permit2 for the owner's tokens, so the allowance is anyone's. A permit to a
+router or a position manager, which pulls only from its own caller, is held for the owner as every permit is.
 
 Exact addresses and fixed ranges only: a real merchant's address cannot fall into any of them by chance (outside the
 exact lists, only an address with 36 leading zero hex digits matches; `0x…10000` does not), so this refusal cannot be turned against a
@@ -531,8 +557,10 @@ legitimate merchant. The x402 index uses the burn set only ([details](X402_TRUST
 Not covered:
 - other vanity burn addresses: an address that merely looks like a burn (`0xdead…`, many zeros) is never guessed;
 - system contracts above `0xffff` (OP Stack predeploys at `0x4200…`, for example);
-- `ReceiveWithAuthorization` through the Firewall (its `to` is the contract that submits it), plain transfers and MCP
-  gateway spends, where the payee is the agent's own argument and the limits decide.
+- public executor contracts that are not in the table (other deployments, other chains' own multicalls), and chains whose
+  public RPC did not answer when the table was read (Arc: HTTP 403 from where it was read);
+- an `approve` transaction whose spender is a public executor: it is judged as any other transaction;
+- plain transfers and MCP gateway spends, where the payee is the agent's own argument and the limits decide.
 
 ### Effects and budgets
 

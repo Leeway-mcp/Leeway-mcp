@@ -13,14 +13,25 @@
 //   3. The pinned stablecoin contracts, on every chain (not only the option's own chain): every X402_USDC pin (USDC, and
 //      USDG on Robinhood Chain), USDC on Arc whether or not LEEWAY_CIRCLE=preview is on, and the curated USDC, USDT and
 //      DAI of onchain.js TOKENS. A token contract is never a merchant's account.
+//   4. Public executor contracts (public-executors.js), on every chain: contracts anyone can make move the tokens they
+//      hold (Multicall3 and the other multicalls, Safe's MultiSendCallOnly, the Uniswap routers' public sweeps, a trusted
+//      forwarder that forwards any signed request, the Uniswap and PancakeSwap position managers). A token sent there can
+//      be taken by whoever calls it next. The table lists, per address, the chains where its code was read and checked
+//      (with the code hash). The address is refused on every chain: on a chain where its code was not read it may hold
+//      other code or none, and the refusal says so. The table is pinned by its SHA-256 (PUBLIC_EXECUTORS_SHA256): a table
+//      edited without updating its pin stops the module from loading. The entries marked anyCall (they call any contract
+//      for any caller: the multicalls, MultiSendCallOnly, the forwarder) are also never the spender of a signed permit
+//      (anyCallSpender; the firewall refuses one): an allowance to one can be used by anyone.
 //
 // Exact addresses and one fixed range only: no pattern, no heuristic, nothing read from the network. Set 1 matches only
-// an address with 36 leading zero hex digits or an exact listed address; sets 2 and 3 are exact addresses. A real
+// an address with 36 leading zero hex digits or an exact listed address; sets 2, 3 and 4 are exact addresses. A real
 // merchant's address cannot fall into any of them by chance, so this check cannot be turned against a legitimate
 // merchant. Not covered (documented limit, docs/POLICY.md): other vanity burns (an address that merely looks like a
 // burn is never guessed), and system contracts above 0xffff.
-import { X402_USDC, pinSymbol } from './data.js';
-import { GATEWAY_WALLETS, ARC_X402_USDC } from './circle.js';
+import { createHash } from 'node:crypto';
+import { X402_USDC, pinSymbol, CHAINS } from './data.js';
+import { GATEWAY_WALLETS, ARC_X402_USDC, ARC_CHAINS } from './circle.js';
+import { PUBLIC_EXECUTORS, PUBLIC_EXECUTORS_SHA256 } from './public-executors.js';
 import { TOKENS } from './onchain.js';
 import { burnPayToName, BURN_PAY_TO_HINT } from './x402index.js';
 
@@ -31,24 +42,72 @@ export const PERMIT2_ADDRESS = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
 /** The x402 upto proxy (x402UptoPermit2Proxy), the Permit2 spender of every x402 "upto" payment Leeway signs. */
 export const X402_UPTO_PROXY = '0x4020A4f3b7b90ccA423B9fabCc0CE57C6C240002';
 
-// address (lower case) -> what it is, for a refusal. Fixed text, built here from pins: never other input
-const INFRA = new Map();
-const put = (address, what) => { const a = lc(address); if (/^0x[0-9a-f]{40}$/.test(a) && !INFRA.has(a)) INFRA.set(a, what); };
+// address (lower case) -> what it is, for a refusal. Fixed text, built here from pins: never other input. The Map stays
+// private and every row is frozen: other modules get the read-only view INFRA (exported as NEVER_A_PAYEE)
+const ROWS = new Map();
+const put = (address, what) => { const a = lc(address); if (/^0x[0-9a-f]{40}$/.test(a) && !ROWS.has(a)) ROWS.set(a, Object.freeze(what)); };
 put(PERMIT2_ADDRESS, { kind: 'infrastructure', name: 'Permit2' });
 put(X402_UPTO_PROXY, { kind: 'infrastructure', name: 'the x402 upto proxy (x402UptoPermit2Proxy)' });
 for (const [chain, a] of Object.entries(GATEWAY_WALLETS)) put(a, { kind: 'infrastructure', name: `Circle's GatewayWallet${/testnet|sepolia|amoy/.test(chain) ? ' (testnet)' : ''}` });
 for (const [chain, p] of Object.entries({ ...X402_USDC, ...ARC_X402_USDC })) put(p.address, { kind: 'stablecoin', name: `the ${pinSymbol(p)} token contract on ${chain}` });
 for (const [chain, list] of Object.entries(TOKENS)) for (const sym of ['USDC', 'USDT', 'DAI']) if (list[sym]) put(list[sym][0], { kind: 'stablecoin', name: `the ${sym} token contract on ${chain}` });
-/** The never-a-payee contracts (sets 2 and 3): lower-case address -> { kind: 'infrastructure' | 'stablecoin', name }. */
+
+/** SHA-256 of a public-executor table: one line per deployment, "name\thow\tanyCall\taddress\tchain\tcodehash", sorted. */
+export function publicExecutorsDigest(table) {
+  const lines = [];
+  for (const e of table ?? []) for (const [address, chains] of Object.entries(e?.deployments ?? {})) for (const [chain, hash] of Object.entries(chains ?? {})) lines.push([e.name, e.how, e.anyCall, address, chain, hash].join('\t'));
+  return createHash('sha256').update(lines.sort().join('\n')).digest('hex');
+}
+/** What is wrong with a public-executor table (empty when it is sound and matches `pin`, its SHA-256). */
+export function publicExecutorProblems(table, pin) {
+  const errors = [], seen = new Set(), chainNames = new Set([...Object.keys(CHAINS), ...Object.keys(ARC_CHAINS)]);
+  if (!Array.isArray(table) || !table.length) return ['the public-executor table is empty or not a list'];
+  for (const e of table) {
+    // the digest joins fields with a tab and lines with a newline: neither may appear in a field
+    if (typeof e?.name !== 'string' || !/^[\w .()'-]{2,80}$/.test(e.name) || typeof e.how !== 'string' || !/^[^\t\n\r]{1,200}$/.test(e.how)) { errors.push(`entry ${JSON.stringify(e?.name)}: a name and a "how" (one line, at most 200 characters) are required`); continue; }
+    if (typeof e.anyCall !== 'boolean') errors.push(`${e.name}: anyCall must be true or false`);
+    const deps = Object.entries(e.deployments ?? {});
+    if (!deps.length) errors.push(`${e.name}: no deployment`);
+    for (const [address, chains] of deps) {
+      if (!/^0x[0-9a-f]{40}$/.test(address)) errors.push(`${e.name}: ${address} is not a lower-case address`);
+      if (seen.has(address)) errors.push(`${e.name}: ${address} is listed twice`);
+      seen.add(address);
+      const list = Object.entries(chains ?? {});
+      if (!list.length) errors.push(`${e.name}: ${address} names no chain`);
+      for (const [chain, hash] of list) {
+        // (a chain removed from data.js CHAINS must leave the table in the same change, or the server does not start)
+        if (!chainNames.has(chain)) errors.push(`${e.name}: ${address} names ${chain}, not a Leeway chain`);
+        if (!/^0x[0-9a-f]{64}$/.test(String(hash))) errors.push(`${e.name}: ${address} on ${chain}: the code hash is not 32 bytes of hex`);
+      }
+    }
+  }
+  const digest = publicExecutorsDigest(table);
+  if (digest !== pin) errors.push(`the public-executor table's SHA-256 is ${digest}, the pinned value is ${pin} (the table was edited: reinstall the package)`);
+  return errors;
+}
+{
+  const problems = publicExecutorProblems(PUBLIC_EXECUTORS, PUBLIC_EXECUTORS_SHA256);
+  if (problems.length) throw new Error(`server/src/public-executors.js: ${problems.join('; ')}`);
+}
+for (const e of PUBLIC_EXECUTORS) for (const [address, chains] of Object.entries(e.deployments)) put(address, { kind: 'public-executor', name: e.name, how: e.how, chains: Object.freeze(Object.keys(chains).sort()), anyCall: e.anyCall });
+// a read-only view of ROWS with the Map's read methods (get, has, keys, values, entries, forEach, size, iteration)
+const INFRA = Object.freeze({
+  get: (a) => ROWS.get(a), has: (a) => ROWS.has(a), keys: () => ROWS.keys(), values: () => ROWS.values(), entries: () => ROWS.entries(),
+  forEach: (f) => ROWS.forEach((v, k) => f(v, k, INFRA)), get size() { return ROWS.size; }, [Symbol.iterator]: () => ROWS.entries(),
+});
+/** The never-a-payee contracts (sets 2, 3 and 4), read-only (rows frozen): lower-case address -> { kind: 'infrastructure' |
+ *  'stablecoin', name } or { kind: 'public-executor', name, how, chains, anyCall } (chains: where its code was read and
+ *  checked; it is refused on every chain. anyCall: it calls any contract for any caller). */
 export const NEVER_A_PAYEE = INFRA;
 
 const NOT_CREDITED_HINT = 'a token sent there with a transfer authorization is credited to no one, so a payment there is lost. Ask the merchant for the address it is actually paid at; no approval, grant or limit can allow this';
 
 /**
- * Why `address` is never a payee, or null. Every set applies on every chain; `chain` (a Leeway chain name or null) is
- * kept for callers and future per-chain entries. @returns {{ kind: 'burn' | 'infrastructure' | 'stablecoin', what: string, hint: string } | null}
+ * Why `address` is never a payee, or null. Every set applies on every chain; `chain` (a Leeway chain name or null) only
+ * changes the wording for a public executor on a chain where its code was not read.
+ * @returns {{ kind: 'burn' | 'infrastructure' | 'stablecoin' | 'public-executor', what: string, hint: string } | null}
  * `what` names the address ("the burn address 0x…dEaD", "the reserved low address 0x…0064 (…)", "Permit2 (0x0000…8ba3)",
- * "the USDC token contract on base (0x8335…2913)"); fixed text, never other input.
+ * "the USDC token contract on base (0x8335…2913)", "Multicall3 (0xca11…ca11)"); fixed text, never other input.
  */
 export function neverAPayee(chain, address) {
   if (typeof address !== 'string') return null;
@@ -57,6 +116,28 @@ export function neverAPayee(chain, address) {
   const a = lc(address);
   if (!/^0x[0-9a-f]{40}$/.test(a)) return null;
   const c = INFRA.get(a);
+  if (c?.kind === 'public-executor') {
+    const ask = 'Ask the merchant for the address it is actually paid at; no approval, grant or limit can allow this';
+    // a chain the table does not list it on (its code there was not read, or is other code): the address may
+    // hold other code there, or none (the refusal stays)
+    if (typeof chain === 'string' && chain && !c.chains.includes(chain)) return { kind: c.kind, what: `the ${c.name} address (${a})`, hint: `this address holds ${c.name}, a public executor, on ${c.chains.join(', ')}: there anyone can make it move tokens it holds (${c.how}). On ${chain} the table does not list it (its code there was not read, or is other code): the address may hold other code there, or none. It is never a payee on any chain. ${ask}` };
+    return { kind: c.kind, what: `${c.name} (${a})`, hint: `${c.name}: anyone can make it move tokens it holds (${c.how}), so tokens sent there can be taken by whoever calls it next and a payment there is lost. ${ask}` };
+  }
   if (c) return { kind: c.kind, what: `${c.name} (${a})`, hint: c.kind === 'stablecoin' ? `a token contract is never a merchant's account: ${NOT_CREDITED_HINT}` : `a contract Leeway uses to sign payments, not a merchant's account: ${NOT_CREDITED_HINT}` };
   return null;
+}
+
+/**
+ * Whether `address` is a public executor that calls any contract for any caller (the table's anyCall entries: the
+ * multicalls, Safe's MultiSendCallOnly, the forwarder), on every chain, or null. An allowance to one is an allowance to
+ * anyone: anyone can make it call transferFrom (or Permit2) for the owner's tokens. A router or a position manager pulls
+ * only from its own caller, so an allowance to one is ordinary (null here).
+ * @returns {{ what: string, hint: string } | null}
+ */
+export function anyCallSpender(chain, address) {
+  const a = lc(address);
+  const c = /^0x[0-9a-f]{40}$/.test(a) ? ROWS.get(a) : null;
+  if (c?.kind !== 'public-executor' || !c.anyCall) return null;
+  const unread = typeof chain === 'string' && chain && !c.chains.includes(chain) ? ` (on ${chain} the table does not list it: its code there was not read, or is other code; the address is refused as a spender on every chain)` : '';
+  return { what: `${c.name} (${a})`, hint: `${c.name}: anyone can make it call any contract (${c.how}), so an allowance to it can be used by anyone to move the owner's tokens${unread}. A permit to it is never signed` };
 }
