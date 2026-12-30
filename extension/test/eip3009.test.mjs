@@ -189,11 +189,13 @@ check('R2-S2: TransferWithAuthorization to Multicall3 → Do not sign: never a p
 // the public executors are table-driven: a server row of kind 'public-executor' (feat/1.12-public-executors) drops in
 const MC2 = '0x5ba1e12693dc8f9c48aad8770482f4739beed696';
 check('R2-S2: Multicall3 is a public executor from Guard\'s own entry until the server table lands; a plain address is not', publicExecutor(MC3)?.name === 'Multicall3' && publicExecutor(PAYEE) === null && payeeCheck(null, MC3)?.kind === 'public-executor');
-NEVER_A_PAYEE.set(MC2, { kind: 'public-executor', name: 'Multicall2' });
+// since the server table landed (int/1.14), sync-core carries Multicall2 with its full row: the test adds one only if absent
+const hadMC2 = NEVER_A_PAYEE.has(MC2);
+if (!hadMC2) NEVER_A_PAYEE.set(MC2, { kind: 'public-executor', name: 'Multicall2' });
 r = await sign(pay({ to: MC2 }));
 const r2 = await sign(pay({ pt: 'ReceiveWithAuthorization', to: MC2 }));
-NEVER_A_PAYEE.delete(MC2);
-check('R2-S2: a public-executor row in payees-data (as sync-core will carry it) is read for Transfer and Receive with no code change', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /goes to Multicall2 \(0x5ba1/) && r2.verdict === 'DO_NOT_SIGN' && has(r2, 'high', /^the receiver is Multicall2 \(0x5ba1…d696\), which anyone can make call anything/), `${show(r)} ## ${show(r2)}`);
+if (!hadMC2) NEVER_A_PAYEE.delete(MC2);
+check('R2-S2: a public-executor row in payees-data (as sync-core will carry it) is read for Transfer and Receive with no code change', r.verdict === 'DO_NOT_SIGN' && has(r, 'high', /goes to (the )?Multicall2( address)? \(0x5ba1/) && r2.verdict === 'DO_NOT_SIGN' && has(r2, 'high', /^the receiver is Multicall2 \(0x5ba1…d696\), which anyone can make call anything/), `${show(r)} ## ${show(r2)}`);
 
 r = await sign(pay({ types: { TransferWithAuthorization: T.filter((f) => f.name !== 'to') } }));
 check('types that do not declare `to` → "not the standard EIP-3009 layout"', r.verdict === 'REVIEW' && has(r, 'medium', /not the standard EIP-3009 layout \(to missing or retyped\)/), show(r));
@@ -238,9 +240,12 @@ check('a never-a-payee pay-to is not offered to the memory', !r.counterparties, 
 const fw = JSON.parse(fs.readFileSync(new URL('./fixtures/eip3009-firewall-vectors.json', import.meta.url), 'utf8'));
 check('the firewall vector file holds canonical typed data (a declared EIP712Domain on every vector)', fw.vectors.length >= 30 && fw.vectors.every((v) => Array.isArray(v.typed.types.EIP712Domain) && v.typed.types.EIP712Domain.length >= 3), String(fw.vectors.length));
 const fill = (v, sender, now) => JSON.parse(JSON.stringify(v), (k, x) => (x === '@sender' ? sender : typeof x === 'string' && /^@now([+-]\d+)?$/.test(x) ? String(now + Number(x.slice(4) || 0)) : x));
-// where Guard is stricter than the firewall, on purpose (each named, so a new difference fails)
-// (Multicall3 as a payee: the server's public-executor table is being added on feat/1.12-public-executors)
-const STRICTER = new Set(['ReceiveWithAuthorization to Multicall3 (anyone can make it call)', 'TransferWithAuthorization to Multicall3 (a public executor)']);
+// where Guard is stricter than the firewall, on purpose (each named, so a new difference fails). Since the server's
+// public-executor table landed (int/1.14) the firewall refuses Multicall3 as a payee too, so none is left
+const STRICTER = new Set([]);
+// where the firewall refuses and Guard says Review, on purpose: a receive authorization to the zero address can be
+// submitted by no one (S3 above), so Guard shows it as needless rather than as a loss
+const FW_REFUSES_GUARD_REVIEWS = new Set(['ReceiveWithAuthorization to the zero address']);
 const h = await proxyHarness('leeway-guard-3009-');
 const seen = { signed: 0, human: 0, never: 0, invalid: 0 };
 try {
@@ -254,7 +259,9 @@ try {
     const neverLine = has(r, 'high', /which is never a payee/);
     const unreadable = (r.warnings || []).some((w) => /^Guard cannot read|no readable/.test(w.message));
     let ok2;
-    if (fwSays === 'never') ok2 = r.verdict === 'DO_NOT_SIGN' && neverLine;
+    if (fwSays === 'never' && FW_REFUSES_GUARD_REVIEWS.has(v.name)) ok2 = r.verdict === 'REVIEW' && has(r, 'medium', /no one can submit this authorization/);
+    // a receive authorization to a public executor: Guard's line names who can trigger it (S3) rather than "never a payee"
+    else if (fwSays === 'never') ok2 = r.verdict === 'DO_NOT_SIGN' && (neverLine || has(r, 'high', /^the receiver is .+, which anyone can make call anything/));
     else if (fwSays === 'invalid') ok2 = /message\.(value|to)\b/.test(res.error.message) ? r.verdict === 'DO_NOT_SIGN' && unreadable : r.verdict !== 'SAFE_TO_SIGN' && (r.verdict === 'DO_NOT_SIGN' || unreadable);
     else if (fwSays === 'signed' || fwSays === 'human') ok2 = STRICTER.has(v.name) ? r.verdict === 'DO_NOT_SIGN' : r.verdict === 'REVIEW' && !neverLine;
     else ok2 = false;
