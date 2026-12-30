@@ -102,6 +102,7 @@ export const OPTIONS = Object.freeze({
   'safe-proposals': { flag: V('json') },
   http: { value: V('port', 'host') },
   proxy: { value: V('upstream', 'host', 'port', 'chain') },
+  'signer-rpc': { value: V('upstream', 'host', 'port', 'chain'), flag: V('health') },
   // merchant.js (an early command, merchant-entry.js)
   merchant: { value: V('key', 'domain', 'draft', 'passphrase-env', 'keys', 'expires', 'out', 'from', 'add-issuer', 'rotate-out', 'revoke', 'reason', 'now'), flag: V('json') },
   // these check their own options and exit 2 on an unknown one

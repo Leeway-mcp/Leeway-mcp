@@ -494,7 +494,11 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       // the upstream signs whatever fee fields it is given: the ones the client set are valued as native outflow
       // (gas limit x fee cap), so a fee cannot move more than the limits allow (docs/FIREWALL.md, threat model L18)
       const fee = ['gas', 'gasPrice', 'maxFeePerGas', 'maxPriorityFeePerGas'].some((k) => tx.tx[k] != null) ? { gas: tx.tx.gas ?? null, gasPrice: tx.tx.gasPrice ?? null, maxFeePerGas: tx.tx.maxFeePerGas ?? null, maxPriorityFeePerGas: tx.tx.maxPriorityFeePerGas ?? null } : null;
-      return guardTx({ req, fwd: req.build([tx.tx]), method: req.method, from: tx.from, calls: [tx], params, fee, ...x });
+      // the chain id is always forwarded (1.14, sidecar review M1): the upstream signs for the chain this firewall checked
+      // the request against, or refuses; an upstream that moved to another chain since the start (a signer restarted on a
+      // mainnet RPC) can never sign there what was checked here
+      const fwdTx = tx.tx.chainId != null ? tx.tx : { ...tx.tx, chainId: `0x${chainId.toString(16)}` };
+      return guardTx({ req, fwd: req.build([fwdTx]), method: req.method, from: tx.from, calls: [tx], params, fee, ...x });
     },
     async eth_sendRawTransaction(req, x) {
       const raw = Array.isArray(req.params) && req.params.length === 1 ? req.params[0] : null;
@@ -723,6 +727,11 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         if (typeof k !== 'string' || !I.KEY_RE.test(k)) throw bad(`params must be [idempotency key]; ${I.KEY_RULE}`);
         r = { jsonrpc: '2.0', id: rid, result: I.idempotencyLookup(I.firewallScope(rq.agent?.bindId ?? null, rq.client), k) };
       } else if (Object.hasOwn(INTERCEPT, method)) r = await INTERCEPT[method](req, { approvalId: approvalId == null ? null : String(approvalId).toUpperCase(), idempotencyKey, client: rq.client, agent: rq.agent ?? null });
+      // eth_chainId is the chain this firewall guards and checks requests against (1.14, sidecar review M1), answered here:
+      // a client never learns another chain from an upstream that moved since the start
+      else if (method === 'eth_chainId') r = { jsonrpc: '2.0', id: rid, result: `0x${chainId.toString(16)}` };
+      // net_version too (sidecar round-2 note): the decimal chain id, never another chain's from a moved upstream
+      else if (method === 'net_version') r = { jsonrpc: '2.0', id: rid, result: String(chainId) };
       else {
         const p = passThrough(method);
         r = p.ok ? (await forward(build(el.params))).resp : rpcErr(rid, PROXY_CODES.METHOD_REFUSED, `Leeway Firewall: ${method} is not allowed through the firewall: ${p.why}`, { leeway: 'method_refused', reason: p.why });

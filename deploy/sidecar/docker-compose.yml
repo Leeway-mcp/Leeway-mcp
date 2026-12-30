@@ -1,0 +1,195 @@
+# Put your bot's key behind Leeway: the sidecar. Guide: docs/SIDECAR.md
+#
+#   ./init.sh                                         # firewall.env, signer.env, bot.env with fresh tokens (mode 600)
+#   docker compose build                              # the Leeway image and the example bot, from this checkout
+#   docker compose run --rm signer init-wallet        # the wallet key, written to the signer's own volume
+#   docker compose up -d                              # signer, firewall, bot
+#   leeway-mcp doctor --sidecar --project leeway-sidecar   # on this host: LOCKED or what is missing
+#   docker compose run --rm leeway stop               # freeze every spend (or /stop in the Telegram owner chat)
+#
+# Who holds what:
+#   signer    holds the wallet key (volume leeway-key, mounted by nothing else). Signs what the firewall forwards.
+#             Networks: signer-net (internal: the firewall only), where it listens on its fixed address 10.254.254.2,
+#             and signer-egress (its own way to the real RPC: no other container is on it).
+#   firewall  Leeway Firewall: simulation, limits, the owner's approvals in Telegram, the stop, the ledger
+#             (volume leeway-state). Holds no key. Networks: bot-net, signer-net, egress (simulation RPC, prices,
+#             reputation, Telegram).
+#   bot       your trading bot. Only on bot-net (internal: no route out), where the only other container is the
+#             firewall. No key, no volume, no Docker socket. Its RPC URL is http://firewall:8545 with its token.
+#
+# Compose 2.24 or later (env_file with path/required). signer-net is 10.254.254.0/29, outside Docker's default address
+# pools (172.17.0.0/16 to 172.31.0.0/16, 192.168.0.0/16), so no other network takes it first. If it is taken on this
+# host, pick another small private subnet and change it in three places: signer-net's subnet, the signer's
+# ipv4_address and LEEWAY_SIGNER_RPC_HOST.
+#
+# The lock holds while the bot cannot reach the Docker daemon: never mount /var/run/docker.sock into the bot, and do
+# not run the bot's tools as a user in the docker group on this host (docs/SIDECAR.md, "What it does not protect").
+#
+# No Leeway image is published yet: `docker compose build` builds it from server/Dockerfile as leeway-mcp:local
+# (LEEWAY_IMAGE picks another tag once you have one you verified).
+
+name: leeway-sidecar
+
+x-hardening: &hardening
+  read_only: true                 # root filesystem is read-only; state only in /data
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  user: "65532:65532"
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=16m
+  ipc: private
+
+x-limits: &limits
+  deploy:
+    resources:
+      limits:
+        cpus: "1.0"
+        memory: 512M
+        pids: 128
+  ulimits:
+    nofile: { soft: 4096, hard: 4096 }
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  # The key holder. Reachable from signer-net only, by a request carrying LEEWAY_SIGNER_RPC_TOKEN, which only the
+  # firewall has (in its upstream URL). It does no policy itself: the firewall decides, the signer signs. It listens on
+  # its signer-net address only, so a container on signer-egress (there should be none) does not reach it either.
+  signer:
+    image: ${LEEWAY_IMAGE:-leeway-mcp:local}
+    build:
+      context: ../../server
+    <<: [*hardening, *limits]
+    command: ["signer-rpc"]
+    env_file:
+      - path: ./signer.env        # the signer token and the real RPC; chmod 600
+        required: true
+    environment:
+      LEEWAY_SIGNER_RPC_HOST: 10.254.254.2   # its address on signer-net (below): not 0.0.0.0
+      LEEWAY_SIGNER_RPC_PORT: "8546"
+    volumes:
+      - leeway-key:/data          # the wallet key (agent-key.json). Mounted by the signer only
+    networks:
+      signer-net:
+        ipv4_address: 10.254.254.2
+      signer-egress: {}           # the real RPC; the signer's alone
+    labels:
+      io.leeway.sidecar.role: signer
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "/app/src/index.js", "signer-rpc", "--health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 15s
+      retries: 3
+
+  # Leeway Firewall in front of the signer. Every send and signature the bot asks for is simulated, priced and checked
+  # against the limits; over them it waits for the owner's tap in Telegram; after a stop it is refused.
+  firewall:
+    image: ${LEEWAY_IMAGE:-leeway-mcp:local}
+    build:
+      context: ../../server
+    <<: [*hardening, *limits]
+    command: ["proxy"]
+    env_file:
+      - path: ./firewall.env      # limits, the owner's Telegram, the bot token, the signer URL; chmod 600
+        required: true
+    environment:
+      LEEWAY_PROXY_HOST: 0.0.0.0
+      LEEWAY_PROXY_PORT: "8545"
+    volumes:
+      - leeway-state:/data        # ledger, approvals, grants, the stop, owner state. No key
+    networks: [bot-net, signer-net, egress]
+    labels:
+      io.leeway.sidecar.role: firewall
+    depends_on:
+      signer: { condition: service_healthy }
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "/app/src/index.js", "doctor", "--health", "--probe", "http://127.0.0.1:8545/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+
+  # Your bot. This is examples/trading-bot-sidecar; replace build/image/command with yours and keep the rest:
+  # bot-net only, the label, no volume of Leeway's, no Docker socket, no key in bot.env.
+  bot:
+    image: ${BOT_IMAGE:-leeway-sidecar-bot:local}
+    build:
+      context: ../../examples/trading-bot-sidecar
+    <<: *hardening
+    user: "10000:10000"
+    env_file:
+      - path: ./bot.env           # FIREWALL_RPC_URL and FIREWALL_RPC_TOKEN, nothing else
+        required: true
+    networks: [bot-net]           # internal: the firewall is the only thing it can reach
+    labels:
+      io.leeway.sidecar.role: bot
+    depends_on:
+      firewall: { condition: service_healthy }
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+
+  # Leeway CLI on the state volume, on demand: `docker compose run --rm leeway <command>`
+  #   stop [--reason <text>] [--for 30m]   anyone may stop: no passphrase      stop --status
+  #   approvals                            what waits for the owner            watch
+  # Approving and resuming are owner actions: the Telegram owner chat, or the `owner` service below with an owner key.
+  leeway:
+    image: ${LEEWAY_IMAGE:-leeway-mcp:local}
+    profiles: ["cli"]
+    <<: *hardening
+    env_file:
+      - path: ./firewall.env
+        required: true
+    volumes:
+      - leeway-state:/data
+    networks: [egress]            # tells the Telegram owner chat about a stop
+    labels:
+      io.leeway.sidecar.role: cli
+    healthcheck:
+      disable: true
+
+  # Owner CLI with the encrypted owner key, read-only from LEEWAY_OWNER_KEY_DIR (default /etc/leeway-owner;
+  # `sudo install -d -m 700 -o 65532 -g 65532 /etc/leeway-owner`, docs/ISOLATION.md). The passphrase is typed here.
+  #   docker compose --profile owner run --rm owner approve <id>      docker compose --profile owner run --rm owner resume
+  owner:
+    image: ${LEEWAY_IMAGE:-leeway-mcp:local}
+    profiles: ["owner"]
+    <<: *hardening
+    env_file:
+      - path: ./firewall.env
+        required: true
+    environment:
+      LEEWAY_OWNER_KEY_FILE: /run/leeway-owner/owner-key.json
+    volumes:
+      - leeway-state:/data
+      - type: bind
+        source: ${LEEWAY_OWNER_KEY_DIR:-/etc/leeway-owner}
+        target: /run/leeway-owner
+        read_only: true
+    network_mode: none            # signing a decision needs no network
+    labels:
+      io.leeway.sidecar.role: owner
+    healthcheck:
+      disable: true
+    stdin_open: true
+    tty: true
+
+volumes:
+  leeway-key:                     # the wallet key: back it up offline, never mount it anywhere else
+  leeway-state:
+
+networks:
+  bot-net:
+    internal: true                # no route to the internet: the bot reaches the firewall and nothing else
+  signer-net:
+    internal: true                # the firewall and the signer only
+    ipam:
+      config:
+        - subnet: 10.254.254.0/29
+  signer-egress: {}               # the signer's way to the real RPC: no other container joins it
+  egress: {}                      # the firewall's (and the CLI's) outbound access: the RPC, prices, reputation, Telegram
