@@ -4,6 +4,7 @@
 // call them unknown settings (re-review 1.10, R2). Each is followed by where it is first documented.
 export const ECOSYSTEM_NAMES = Object.freeze(new Map([
   ['LEEWAY_ADAPTER_FRAMEWORKS', 'docs/design/adapters.md'],
+  ['LEEWAY_AGENT_TOKEN', 'docs/GUARD_COINBASE_AGENTKIT.md'],
   ['LEEWAY_ANNOUNCE_STATE', 'community/announce/test/announce.test.mjs'],
   ['LEEWAY_CHROME', 'community/crew/test/join-browser.test.mjs, community/crew/test/profile-browser.test.mjs'],
   ['LEEWAY_DEMO_PRELOAD', 'examples/adapters/adk/leeway-demo.mjs, examples/adapters/agentkit/leeway-demo.mjs'],

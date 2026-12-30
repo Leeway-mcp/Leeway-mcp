@@ -421,7 +421,12 @@ check('env examples (L2): the firewall holds payments to new recipients and list
 check('env examples: testnet only, approvals over the limit only', /^LEEWAY_EXECUTION_CHAINS=base-sepolia$/m.test(envEx('firewall.env.example')) && /^LEEWAY_EXECUTION_CHAINS=base-sepolia$/m.test(envEx('signer.env.example')) && /^LEEWAY_REQUIRE_APPROVAL=false$/m.test(envEx('firewall.env.example')));
 const guide = fs.readFileSync(path.join(ROOT, 'docs/SIDECAR.md'), 'utf8');
 for (const cmd of ['./init.sh', 'docker compose run --rm signer init-wallet', 'docker compose up -d', 'doctor --sidecar', 'docker compose run --rm leeway stop', 'FIREWALL_RPC_URL=http://firewall:8545']) check(`the guide shows: ${cmd}`, guide.includes(cmd));
-check('README links the guide once', (fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8').match(/\]\(docs\/SIDECAR\.md\)/g) ?? []).length === 1);
+{
+  // the README top (production for a trading bot) and the Leeway Firewall section both link the guide (1.14
+  // integration with feat/1.14-readme-focus); the Firewall section's sidecar line is there once
+  const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+  check('README links the guide, its Firewall section once', (readme.match(/\]\(docs\/SIDECAR\.md\)/g) ?? []).length >= 1 && readme.split("**Put your bot's key behind Leeway:**").length === 2);
+}
 const C = await import('../src/configfile.js');
 check('the signer settings are known and environment only', ['UPSTREAM', 'TOKEN', 'HOST', 'PORT', 'CHAIN', 'SIGN_TRANSACTION'].every((k) => C.KNOWN_KEYS.has(`LEEWAY_SIGNER_RPC_${k}`) && Object.hasOwn(C.ENV_ONLY, `LEEWAY_SIGNER_RPC_${k}`)));
 
