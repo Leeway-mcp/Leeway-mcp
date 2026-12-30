@@ -35,7 +35,7 @@ const bind = (src, dst) => ({ Type: 'bind', Source: src, Destination: dst, RW: t
 const vol = (name, dest = '/data') => ({ Type: 'volume', Name: name, Source: `/var/lib/docker/volumes/${name}/_data`, Destination: dest, RW: true });
 function world(mut = (w) => w) {
   const w = {
-    signer: { Id: 'sig1', Name: '/leeway-sidecar-signer-1', State: { Running: true, Health: { Status: 'healthy' } }, Config: { User: '65532:65532', Labels: label('signer', 'signer'), Env: ['LEEWAY_SIGNER_RPC_TOKEN=abcdefabcdefabcdefabcdef0123', 'LEEWAY_SIGNER_RPC_UPSTREAM=https://sepolia.base.org', 'LEEWAY_SIGNER_RPC_HOST=172.30.254.2'], Hostname: 'sig1', Entrypoint: ENTRY, Cmd: ['signer-rpc'] }, HostConfig: { ...HARD, NetworkMode: 'leeway-sidecar_signer-net', PortBindings: {} }, Mounts: [vol('leeway-sidecar_leeway-key')], NetworkSettings: { Ports: { '8546/tcp': null }, Networks: { ...net(['leeway-sidecar_signer-net', 'leeway-sidecar_signer-egress'], { 'leeway-sidecar_signer-net': ['leeway-sidecar-signer-1', 'signer'] }), 'leeway-sidecar_signer-net': { Aliases: ['leeway-sidecar-signer-1', 'signer'], DNSNames: ['leeway-sidecar-signer-1', 'signer'], IPAddress: '172.30.254.2' } } } },
+    signer: { Id: 'sig1', Name: '/leeway-sidecar-signer-1', State: { Running: true, Health: { Status: 'healthy' } }, Config: { User: '65532:65532', Labels: label('signer', 'signer'), Env: ['LEEWAY_SIGNER_RPC_TOKEN=abcdefabcdefabcdefabcdef0123', 'LEEWAY_SIGNER_RPC_UPSTREAM=https://sepolia.base.org', 'LEEWAY_SIGNER_RPC_HOST=10.254.254.2'], Hostname: 'sig1', Entrypoint: ENTRY, Cmd: ['signer-rpc'] }, HostConfig: { ...HARD, NetworkMode: 'leeway-sidecar_signer-net', PortBindings: {} }, Mounts: [vol('leeway-sidecar_leeway-key')], NetworkSettings: { Ports: { '8546/tcp': null }, Networks: { ...net(['leeway-sidecar_signer-net', 'leeway-sidecar_signer-egress'], { 'leeway-sidecar_signer-net': ['leeway-sidecar-signer-1', 'signer'] }), 'leeway-sidecar_signer-net': { Aliases: ['leeway-sidecar-signer-1', 'signer'], DNSNames: ['leeway-sidecar-signer-1', 'signer'], IPAddress: '10.254.254.2' } } } },
     firewall: { Id: 'fw1', Name: '/leeway-sidecar-firewall-1', State: { Running: true, Health: { Status: 'healthy' } }, Config: { User: '65532:65532', Labels: label('firewall', 'firewall'), Env: ['LEEWAY_PROXY_UPSTREAM=http://signer:8546/abcdefabcdefabcdefabcdef0123', 'LEEWAY_PROXY_CLIENT_TOKENS=bot=0123456789abcdef0123456789'], Entrypoint: ENTRY, Cmd: ['proxy'] }, HostConfig: { ...HARD }, Mounts: [vol('leeway-sidecar_leeway-state')], NetworkSettings: { Networks: net(['leeway-sidecar_bot-net', 'leeway-sidecar_signer-net', 'leeway-sidecar_egress'], { 'leeway-sidecar_bot-net': ['firewall'], 'leeway-sidecar_signer-net': ['firewall'] }) } },
     bot: { Id: 'bot1', Name: '/leeway-sidecar-bot-1', State: { Running: true }, Config: { User: '10000:10000', Labels: label('bot', 'bot'), Env: ['FIREWALL_RPC_URL=http://firewall:8545', 'FIREWALL_RPC_TOKEN=0123456789abcdef0123456789', 'NODE_ENV=production'], Entrypoint: ['docker-entrypoint.sh'], Cmd: ['node', 'bot.mjs'] }, HostConfig: { ...HARD }, Mounts: [], NetworkSettings: { Networks: net(['leeway-sidecar_bot-net']) } },
     extra: [],
@@ -61,11 +61,11 @@ check('… firewall: healthy, forwards to the signer, the token not shown', row(
 check('… the summary says LOCKED and that it is Docker\'s view, not proof', /^LOCKED in compose project leeway-sidecar: .*not proof.*Docker daemon/.test(row(good, 'sidecar lock')?.[2] ?? ''));
 
 const k1 = lock((w) => { w.bot.Mounts = [vol('leeway-sidecar_leeway-key', '/stolen')]; });
-check('the bot mounts the key volume: ✗ key, NOT LOCKED', !k1.locked && row(k1, 'lock: key')?.[0] === '✗' && /mounted by the bot \(the volume, or a host folder that holds it\): the bot can read the wallet key/.test(row(k1, 'lock: key')[2]), text(k1));
+check('the bot mounts the key volume: ✗ key, NOT LOCKED', !k1.locked && row(k1, 'lock: key')?.[0] === '✗' && /mounted by the bot \(the volume, a host folder that holds it, or volumes_from\): the bot can read the wallet key/.test(row(k1, 'lock: key')[2]), text(k1));
 const k2 = lock((w) => { w.bot.Mounts = [{ Type: 'bind', Source: '/var/lib/docker/volumes/leeway-sidecar_leeway-key/_data', Destination: '/k', RW: false }]; });
 check('… also as a bind mount of the volume\'s host folder', !k2.locked && row(k2, 'lock: key')?.[0] === '✗');
 const k3 = lock((w) => { w.firewall.Mounts.push(vol('leeway-sidecar_leeway-key', '/key')); });
-check('the firewall mounts the key volume too: ✗ (only the signer holds the key)', !k3.locked && row(k3, 'lock: key')?.[0] === '✗' && /also mounted by firewall/.test(row(k3, 'lock: key')[2]));
+check('the firewall mounts the key volume too: ✗ (only the signer holds the key)', !k3.locked && row(k3, 'lock: key')?.[0] === '✗' && /also mounted by the firewall/.test(row(k3, 'lock: key')[2]));
 const k4 = lock((w) => { w.bot.Config.Env.push('TRADER_PRIVATE_KEY=0x' + 'ab'.repeat(32)); });
 check('a key of its own in the bot env: ! named, value never shown, NOT LOCKED', !k4.locked && rowsOf(k4, 'lock: key').some((x) => x[0] === '!' && /TRADER_PRIVATE_KEY/.test(x[2])) && !text(k4).includes('abab'));
 const k5 = lock((w) => { w.bot.Config.Env.push('SOMETHING=' + 'cd'.repeat(32)); });
@@ -124,15 +124,52 @@ const h9 = lock((w) => { w.firewall.NetworkSettings.Ports = { '8545/tcp': [{ Hos
 check('H1: the firewall publishes 8545: a warning (it still needs a token), LOCKED', h9.locked && rowsOf(h9, 'lock: isolation').some((x) => x[0] === '!' && /publishes 8545\/tcp/.test(x[2])), text(h9));
 const backup = { Id: 'x1', Name: '/backup', State: { Running: true }, Config: { User: '', Labels: {} }, HostConfig: { NetworkMode: 'bridge' }, Mounts: [vol('leeway-sidecar_leeway-key', '/backup')], NetworkSettings: { Networks: net(['bridge']) } };
 const h10 = lock((w) => { w.extra.push(backup); });
-check('H1: an unlabelled container mounts the key volume: ✗ key, named', !h10.locked && /also mounted by container backup/.test(keyRows(h10)), text(h10));
+check('H1: an unlabelled container mounts the key volume: ✗ key, named', !h10.locked && /also mounted by the container backup/.test(keyRows(h10)), text(h10));
 const h11 = lock((w) => { w.extra.push({ ...backup, Id: 'x2', Name: '/node-exporter', Mounts: [bind('/', '/host', true)] }); });
-check('H1: an unlabelled container with the host\'s / (a monitoring agent): ✗ key, it can read the key volume', !h11.locked && /also mounted by container node-exporter/.test(keyRows(h11)));
+check('H1: an unlabelled container with the host\'s / (a monitoring agent): ✗ key, worded as a host-level agent, the fix names --accept', !h11.locked && /container node-exporter is a host-level agent that can read every file on this host/.test(keyRows(h11)) && rowsOf(h11, 'lock: key').some((x) => /--accept node-exporter/.test(x[3] ?? '')), text(h11));
+// R2-3: --accept <container> for an audited host-level agent
+const exporter = { ...backup, Id: 'x2', Name: '/node-exporter', Mounts: [bind('/', '/host')] };
+const cadvisor = { ...backup, Id: 'x2c', Name: '/cadvisor', Mounts: [bind('/var/lib/docker', '/var/lib/docker')] };
+const a1 = lock((w) => { w.extra.push(exporter, cadvisor); }, { accept: ['node-exporter', 'cadvisor'] });
+check('R2-3: node-exporter and cadvisor accepted: LOCKED with accepted exceptions, each still on the report as a warning', a1.locked && /^LOCKED with accepted exceptions: node-exporter, cadvisor/.test(row(a1, 'sidecar lock')?.[2] ?? '') && rowsOf(a1, 'lock: key').filter((x) => x[0] === '!' && /Accepted with --accept/.test(x[2])).length === 2 && a1.accepted.length === 2, text(a1));
+const a2 = lock((w) => { w.extra.push(exporter, cadvisor); }, { accept: ['node-exporter'] });
+check('R2-3: only the one accepted: cadvisor still ✗, NOT LOCKED', !a2.locked && /cadvisor is a host-level agent/.test(keyRows(a2)));
+const a3 = lock((w) => { w.bot.Mounts = [vol('leeway-sidecar_leeway-key', '/k')]; }, { accept: ['bot', 'leeway-sidecar-bot-1'] });
+check('R2-3: a bot is never accepted: NOT LOCKED, and the --accept that matched nothing is named', !a3.locked && /mounted by the bot/.test(keyRows(a3)) && rowsOf(a3, 'sidecar').some((x) => x[0] === '!' && /--accept bot matches no container/.test(x[2])));
+const a4 = lock(() => {}, { accept: ['ghost'] });
+check('R2-3: --accept of a name with no finding: a warning, the verdict stays plain LOCKED', a4.locked && /^LOCKED in compose project/.test(row(a4, 'sidecar lock')?.[2] ?? '') && rowsOf(a4, 'sidecar').some((x) => /--accept ghost matches no container/.test(x[2])));
 const h12 = lock((w) => { w.extra.push({ ...backup, Id: 'x3', Name: '/debug', Mounts: [], HostConfig: { PidMode: 'container:leeway-sidecar-signer-1' } }); });
 check('H1: an unlabelled container in the signer\'s pid namespace (by name): ✗ key', !h12.locked && /container debug shares the signer's pid namespace: .*read its memory/.test(keyRows(h12)));
 const h13 = lock((w) => { w.extra.push({ ...backup, Id: 'x4', Name: '/sidekick', Mounts: [], HostConfig: { NetworkMode: 'container:sig1' } }); });
 check('H1: an unlabelled container in the signer\'s network namespace: ✗ key', !h13.locked && /sidekick shares the signer's network namespace/.test(keyRows(h13)));
 const h14 = lock((w) => { w.extra.push({ ...backup, Id: 'x5', Name: '/copy', Mounts: [], HostConfig: { VolumesFrom: ['leeway-sidecar-signer-1:ro'] } }); });
-check('H1: --volumes-from the signer: ✗ key', !h14.locked && /also mounted by container copy/.test(keyRows(h14)));
+check('H1: --volumes-from the signer: ✗ key', !h14.locked && /also mounted by the container copy/.test(keyRows(h14)));
+// R2-1: a user given as a name says nothing about the uid
+for (const u of ['leeway', 'leeway:leeway', 'node']) {
+  const r = lock((w) => { w.bot.Config.User = u; });
+  check(`R2-1: the bot's user "${u}" (a name): ✗ isolation, cannot tell its uid`, !r.locked && /its user is a name .*cannot tell its uid/.test(iso(r)), text(r));
+}
+const u2 = lock((w) => { w.bot.Config.User = '10000:65532'; });
+check('R2-1: the bot in the signer\'s group (10000:65532): ✗', !u2.locked && /its group is the signer's \(65532\)/.test(iso(u2)));
+const u3 = lock((w) => { w.bot.HostConfig.GroupAdd = ['65532']; });
+check('R2-1: group_add 65532: ✗', !u3.locked && /its group is the signer's/.test(iso(u3)));
+const u4 = lock((w) => { w.bot.HostConfig.GroupAdd = ['docker']; });
+check('R2-1: group_add by name: ✗, cannot tell the gid', !u4.locked && /group docker is a name/.test(iso(u4)));
+const u5 = lock((w) => { w.bot.Config.User = '10000'; });
+check('R2-1: a numeric uid without a group: LOCKED', u5.locked, text(u5));
+const u6 = lock((w) => { w.bot.HostConfig.SecurityOpt = ['no-new-privileges:true', 'seccomp=unconfined']; });
+check('a bot with seccomp=unconfined: a warning, still LOCKED', u6.locked && rowsOf(u6, 'lock: isolation').some((x) => x[0] === '!' && /seccomp=unconfined/.test(x[2])));
+// R2-2: the firewall's state volume (approvals, the stop, the ledger)
+const stRows = (r) => rowsOf(r, 'lock: state').filter((x) => x[0] === '✗').map((x) => x[2]).join(' | ');
+check('R2-2: the recipe: ✓ state, mounted by the firewall only', row(good, 'lock: state')?.[0] === '✓' && /leeway-sidecar_leeway-state, mounted by the firewall/.test(row(good, 'lock: state')[2]));
+const sv1 = lock((w) => { w.bot.Mounts = [vol('leeway-sidecar_leeway-state', '/state')]; });
+check('R2-2: the bot mounts the state volume: ✗ state, it could approve its own trades', !sv1.locked && /mounted by the bot .*approve its own trades/.test(stRows(sv1)), text(sv1));
+const sv2 = lock((w) => { w.bot.HostConfig.VolumesFrom = ['leeway-sidecar-firewall-1']; });
+check('R2-2: the bot with volumes_from: firewall: ✗ state', !sv2.locked && /mounted by the bot/.test(stRows(sv2)));
+const sv3 = lock((w) => { w.extra.push({ ...backup, Id: 'x8', Name: '/sync', Mounts: [vol('leeway-sidecar_leeway-state', '/s')] }); });
+check('R2-2: an unlabelled container on the state volume: ✗ state', !sv3.locked && /also mounted by the container sync/.test(stRows(sv3)));
+const sv4 = lock((w) => { w.extra.push({ Id: 'x9', Name: '/leeway-sidecar-owner-run-1', State: { Running: true }, Config: { User: '65532:65532', Labels: label('owner', 'owner') }, HostConfig: { ...HARD, NetworkMode: 'none' }, Mounts: [vol('leeway-sidecar_leeway-state'), bind('/etc/leeway-owner', '/run/leeway-owner')], NetworkSettings: { Networks: {} } }); });
+check('R2-2: the owner CLI service on the state volume: allowed, LOCKED', sv4.locked, text(sv4));
 const h15 = lock(() => {}, { keyVolumeUsers: ['sig1', 'old123456789abcdef'] });
 check('H1: a stopped container on the key volume: a warning, still LOCKED', h15.locked && rowsOf(h15, 'lock: key').some((x) => x[0] === '!' && /1 stopped container \(old123456789\)/.test(x[2])));
 
@@ -144,7 +181,7 @@ const m3 = lock((w) => { w.extra.push({ Id: 'x7', Name: '/leeway-sidecar-leeway-
 check('M2: another container on the signer\'s egress network: ✗ signer', !m3.locked && /signer-egress also holds cli \(leeway\)/.test(sgRows(m3)), text(m3));
 const m4 = lock((w) => { w.signer.Config.Env[2] = 'LEEWAY_SIGNER_RPC_HOST=0.0.0.0'; });
 check('M2: the signer listening on 0.0.0.0 with two networks: a warning to pin its address', rowsOf(m4, 'lock: signer').some((x) => x[0] === '!' && /listens on every network/.test(x[2])));
-const m5 = lock((w) => { w.signer.Config.Env[2] = 'LEEWAY_SIGNER_RPC_HOST=172.30.254.9'; });
+const m5 = lock((w) => { w.signer.Config.Env[2] = 'LEEWAY_SIGNER_RPC_HOST=10.254.254.9'; });
 check('M2: the signer listening on an address it does not have on signer-net: a warning', rowsOf(m5, 'lock: signer').some((x) => x[0] === '!' && /not its address/.test(x[2])));
 check('M2: the recipe\'s signer: ✓ signer row, its networks shared with the firewall only', row(good, 'lock: signer')?.[0] === '✓' && /signer-net, leeway-sidecar_signer-egress\) with the firewall only/.test(row(good, 'lock: signer')[2]));
 
@@ -190,6 +227,18 @@ const fake = (cmd, args) => {
 };
 const viaDocker = await sidecarLock({ run: fake, project: 'leeway-sidecar' });
 check('sidecarLock reads every running container (unlabelled ones count), inspect, network inspect and the key volume\'s users', viaDocker.locked && calls[0] === 'docker ps -q --no-trunc' && calls.some((c) => c.startsWith('docker network inspect')) && calls.includes('docker ps -a -q --no-trunc --filter volume=leeway-sidecar_leeway-key'), calls.join(' | '));
+check('R2-4: only the sidecar\'s networks are inspected', calls.filter((c) => c.startsWith('docker network inspect')).every((c) => !/\bbridge\b/.test(c)));
+// a container gone between ps and inspect: docker exits 1 but prints the others (R2-4)
+const flaky = (cmd, args) => {
+  if (args[0] === 'ps') return { status: 0, stdout: [...containers.map((c) => c.Id), 'gone1234567890'].join('\n'), stderr: '' };
+  if (args[0] === 'inspect') return { status: 1, stdout: JSON.stringify(containers), stderr: 'Error: No such object: gone1234567890' };
+  if (args[0] === 'network') return { status: 1, stdout: JSON.stringify(networks), stderr: 'Error: No such network: x' };
+  return { status: 1, stdout: '', stderr: 'unexpected' };
+};
+check('R2-4: docker inspect exits 1 for a container gone since ps: the rest is still read, LOCKED', (await sidecarLock({ run: flaky, project: 'leeway-sidecar' })).locked);
+let tries = 0;
+const once = (cmd, args) => { if (args[0] === 'inspect' && tries++ === 0) return { status: 1, stdout: '', stderr: 'daemon busy' }; return fake(cmd, args); };
+check('R2-4: an inspect that printed nothing is asked once more', (await sidecarLock({ run: once, project: 'leeway-sidecar' })).locked && tries === 2);
 const otherProject = await sidecarLock({ run: fake, project: 'someone-else' });
 check('… the project picks the sidecar by its compose label', !otherProject.locked && /no running container labelled/.test(otherProject.rows[0][2]));
 const noDocker = await sidecarLock({ run: () => ({ status: null, stdout: '', stderr: '', error: new Error('ENOENT') }) });
@@ -210,6 +259,10 @@ const scratch = fs.mkdtempSync(path.join(process.env.TMPDIR || process.env.TEMP 
 const cliEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))), HOME: scratch, USERPROFILE: scratch, LEEWAY_CONFIG: 'none', PATH: path.dirname(process.execPath) };
 const d1 = await runCli(['doctor', '--sidecar'], cliEnv);
 check('`doctor --sidecar` without docker: exit 1, says so, NOT LOCKED', d1.status === 1 && /docker is not on the PATH/.test(d1.out) && /NOT LOCKED/.test(d1.out), d1.out + d1.err);
+const d2a = await runCli(['doctor', '--accept', 'node-exporter'], cliEnv);
+check('`doctor --accept` without --sidecar: a usage error (exit 2)', d2a.status === 2 && /--accept goes with --sidecar/.test(d2a.err));
+const d2b = await runCli(['doctor', '--sidecar', '--accept', 'bad/name'], cliEnv);
+check('`doctor --sidecar --accept` with a bad name: exit 2', d2b.status === 2 && /--accept takes a container name/.test(d2b.err));
 const d2 = await runCli(['doctor', '--project', 'leeway-sidecar'], cliEnv);
 check('`doctor --project` without --sidecar: a usage error (exit 2)', d2.status === 2 && /--project goes with --sidecar/.test(d2.err));
 const d3 = await runCli(['doctor', '--sidecar', '--project', 'Bad Name'], cliEnv);
@@ -328,8 +381,13 @@ const [sgS, fwS, botS, cliS, ownerS] = ['signer', 'firewall', 'bot', 'leeway', '
 check('compose: the five services are there', [sgS, fwS, botS, cliS, ownerS].every(Boolean));
 check('compose: only the signer mounts the key volume', /leeway-key:\/data/.test(sgS) && ![fwS, botS, cliS, ownerS].some((s) => /leeway-key/.test(s)));
 check('compose: the bot is on bot-net only, with no volume and no socket', /networks: \[bot-net\]/.test(botS) && !/volumes:/.test(botS) && !/docker\.sock/.test(compose.replace(/^\s*#.*$/gm, '')));
-check('compose: bot-net and signer-net are internal; the signer is not on bot-net', /bot-net:\n\s+internal: true/.test(compose) && /signer-net:\n\s+internal: true/.test(compose) && /networks:\n\s+signer-net:\n\s+ipv4_address: 172\.30\.254\.2\n\s+signer-egress:/.test(sgS) && !/bot-net/.test(sgS) && /networks: \[bot-net, signer-net, egress\]/.test(fwS));
-check('compose (M2): the signer has its own egress network, which nothing else joins, and listens on its fixed signer-net address', /^  signer-egress: \{\}/m.test(compose) && ![fwS, botS, cliS, ownerS].some((x) => /signer-egress/.test(x)) && /LEEWAY_SIGNER_RPC_HOST: 172\.30\.254\.2/.test(sgS) && /subnet: 172\.30\.254\.0\/29/.test(compose) && !/LEEWAY_SIGNER_RPC_HOST: 0\.0\.0\.0/.test(sgS));
+check('compose: bot-net and signer-net are internal; the signer is not on bot-net', /bot-net:\n\s+internal: true/.test(compose) && /signer-net:\n\s+internal: true/.test(compose) && /networks:\n\s+signer-net:\n\s+ipv4_address: 10\.254\.254\.2\n\s+signer-egress:/.test(sgS) && !/bot-net/.test(sgS) && /networks: \[bot-net, signer-net, egress\]/.test(fwS));
+check('compose (R2-5): signer-net\'s subnet is outside Docker\'s default pools (172.17-31.x, 192.168.x)', /subnet: 10\.254\.254\.0\/29/.test(compose) && !/subnet: (172\.(1[6-9]|2\d|3[01])|192\.168)\./.test(compose));
+const exPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'examples/trading-bot-sidecar/package.json'), 'utf8'));
+const exLock = JSON.parse(fs.readFileSync(path.join(ROOT, 'examples/trading-bot-sidecar/package-lock.json'), 'utf8'));
+const srvPkg = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'package.json'), 'utf8'));
+check('example bot: the server\'s ws override, in package.json and the lockfile; every entry has an integrity hash', exPkg.overrides?.ws === srvPkg.overrides?.ws && exLock.packages['node_modules/ws']?.version === srvPkg.overrides.ws && Object.entries(exLock.packages).every(([k, v]) => !k || v.integrity));
+check('compose (M2): the signer has its own egress network, which nothing else joins, and listens on its fixed signer-net address', /^  signer-egress: \{\}/m.test(compose) && ![fwS, botS, cliS, ownerS].some((x) => /signer-egress/.test(x)) && /LEEWAY_SIGNER_RPC_HOST: 10\.254\.254\.2/.test(sgS) && /subnet: 10\.254\.254\.0\/29/.test(compose) && !/LEEWAY_SIGNER_RPC_HOST: 0\.0\.0\.0/.test(sgS));
 check('compose: the role labels doctor --sidecar reads', [['signer', sgS], ['firewall', fwS], ['bot', botS]].every(([r, s]) => s.includes(`${ROLE_LABEL}: ${r}`)));
 check('compose: healthchecks for the signer and the firewall', /signer-rpc", "--health"/.test(sgS) && /"doctor", "--health", "--probe", "http:\/\/127.0.0.1:8545\/health"/.test(fwS) && /condition: service_healthy/.test(fwS) && /condition: service_healthy/.test(botS));
 check('compose: firewall and signer hardened (the shared anchors)', /<<: \[\*hardening, \*limits\]/.test(sgS) && /<<: \[\*hardening, \*limits\]/.test(fwS) && /read_only: true/.test(compose) && /cap_drop: \[ALL\]/.test(compose));
@@ -384,6 +442,7 @@ console.log('— proxy -> signer-rpc (processes)');
     await stopKid(signer);
     signer = await serve(['signer-rpc'], sEnv({ LEEWAY_SIGNER_RPC_UPSTREAM: c2.url, LEEWAY_SIGNER_RPC_CHAIN: 'base', LEEWAY_EXECUTION_CHAINS: 'base-sepolia,base' }));
     check('e2e (M1): after the signer moved to chain 8453 the firewall still answers eth_chainId with the chain it guards', (await fwCall('eth_chainId', [])).result === '0x14a34');
+    check('e2e: … and net_version too, answered by the firewall', (await fwCall('net_version', [])).result === '84532');
     const sw1 = await fwCall('eth_sendTransaction', [{ from: A, to: C, value: '0x1c6bf52634000' }]);
     check('e2e (M1): a send checked for base-sepolia, no chain id given: refused by the signer on base, nothing broadcast there', sw1.result === undefined && /chain id 84532/.test(JSON.stringify(sw1.error ?? {})) && c2.sent.length === 0, JSON.stringify(sw1));
     const sw2 = await fwCall('eth_sendTransaction', [{ from: A, to: C, value: '0x1c6bf52634000', chainId: '0x14a34' }]);

@@ -9,7 +9,7 @@
 #
 # Who holds what:
 #   signer    holds the wallet key (volume leeway-key, mounted by nothing else). Signs what the firewall forwards.
-#             Networks: signer-net (internal: the firewall only), where it listens on its fixed address 172.30.254.2,
+#             Networks: signer-net (internal: the firewall only), where it listens on its fixed address 10.254.254.2,
 #             and signer-egress (its own way to the real RPC: no other container is on it).
 #   firewall  Leeway Firewall: simulation, limits, the owner's approvals in Telegram, the stop, the ledger
 #             (volume leeway-state). Holds no key. Networks: bot-net, signer-net, egress (simulation RPC, prices,
@@ -17,8 +17,10 @@
 #   bot       your trading bot. Only on bot-net (internal: no route out), where the only other container is the
 #             firewall. No key, no volume, no Docker socket. Its RPC URL is http://firewall:8545 with its token.
 #
-# Compose 2.24 or later (env_file with path/required). If 172.30.254.0/29 is taken on this host, pick another small
-# private subnet and change it in three places: signer-net's subnet, the signer's ipv4_address and LEEWAY_SIGNER_RPC_HOST.
+# Compose 2.24 or later (env_file with path/required). signer-net is 10.254.254.0/29, outside Docker's default address
+# pools (172.17.0.0/16 to 172.31.0.0/16, 192.168.0.0/16), so no other network takes it first. If it is taken on this
+# host, pick another small private subnet and change it in three places: signer-net's subnet, the signer's
+# ipv4_address and LEEWAY_SIGNER_RPC_HOST.
 #
 # The lock holds while the bot cannot reach the Docker daemon: never mount /var/run/docker.sock into the bot, and do
 # not run the bot's tools as a user in the docker group on this host (docs/SIDECAR.md, "What it does not protect").
@@ -65,13 +67,13 @@ services:
       - path: ./signer.env        # the signer token and the real RPC; chmod 600
         required: true
     environment:
-      LEEWAY_SIGNER_RPC_HOST: 172.30.254.2   # its address on signer-net (below): not 0.0.0.0
+      LEEWAY_SIGNER_RPC_HOST: 10.254.254.2   # its address on signer-net (below): not 0.0.0.0
       LEEWAY_SIGNER_RPC_PORT: "8546"
     volumes:
       - leeway-key:/data          # the wallet key (agent-key.json). Mounted by the signer only
     networks:
       signer-net:
-        ipv4_address: 172.30.254.2
+        ipv4_address: 10.254.254.2
       signer-egress: {}           # the real RPC; the signer's alone
     labels:
       io.leeway.sidecar.role: signer
@@ -188,6 +190,6 @@ networks:
     internal: true                # the firewall and the signer only
     ipam:
       config:
-        - subnet: 172.30.254.0/29
+        - subnet: 10.254.254.0/29
   signer-egress: {}               # the signer's way to the real RPC: no other container joins it
   egress: {}                      # the firewall's (and the CLI's) outbound access: the RPC, prices, reputation, Telegram

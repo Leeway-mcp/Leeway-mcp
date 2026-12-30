@@ -103,6 +103,7 @@ that uses the key volume:
 ```text
 Leeway doctor --sidecar
   ✓ lock: key            the wallet key lives in volume leeway-sidecar_leeway-key, mounted by the signer only: no bot can read it
+  ✓ lock: state          the firewall's approvals, stop and ledger live in volume leeway-sidecar_leeway-state, mounted by the firewall (and the Leeway CLI services) only: no bot can write them
   ✓ lock: network        the bot is on leeway-sidecar_bot-net (internal, no route out) with the firewall only: its one way to the chain is the firewall
   ✓ lock: signer         the signer runs signer-rpc, publishes no port, and shares its networks (leeway-sidecar_signer-net, leeway-sidecar_signer-egress) with the firewall only
   ✓ lock: isolation      the firewall and the signer: non-root, read-only root filesystem, every capability dropped, no Docker socket; no bot reaches the Docker daemon, the host or the signer's namespaces
@@ -115,12 +116,19 @@ LOCKED
 | Row | ✓ when | ✗ (NOT LOCKED) when |
 |---|---|---|
 | `lock: key` | The signer's `/data` volume is mounted by the signer only | Any other container, labelled or not, mounts it, a host folder that holds it (`/`, `/var/lib/docker`, ...), or uses `volumes_from` the signer; a container shares the signer's pid, ipc or network namespace; a bot holds the signer's token. A bot environment with a private key of its own (a `*PRIVATE_KEY*` / `MNEMONIC` name, or a 64-hex value) is named too. A stopped container on the key volume is a warning |
+| `lock: state` | The firewall's `/data` volume (approvals, the stop, the ledger) is mounted by the firewall and the `leeway` / `owner` CLI services only | A bot or any other container mounts it, a host folder that holds it, or uses `volumes_from` the firewall: it could approve its own trades or lift the stop |
 | `lock: network` | Every network a bot is on is `internal`, and the firewall is the only other container there | A network with a route out, the signer or any other container on the bot's network, the host network, another container's namespace |
 | `lock: signer` | It runs `signer-rpc`, publishes no port, and every network it is on holds the firewall or nobody else | Another command or entrypoint, a published port, another container (an alias `signer` included) on `signer-net` or `signer-egress`, its token reused as a firewall client token. Listening on `0.0.0.0` or an address it does not have is a warning |
-| `lock: isolation` | The firewall and the signer: non-root, read-only root filesystem, every capability dropped, `no-new-privileges`, not privileged, no Docker socket. No bot reaches the Docker daemon, the host or the signer | Any of these is missing, or a bot has a Docker, Podman or containerd socket (rootless ones too), `DOCKER_HOST`, a host folder with Docker's data or sockets or `/proc`, a host or another container's pid / ipc namespace, root or the signer's user (65532), added capabilities or host devices. A published firewall port is a warning |
+| `lock: isolation` | The firewall and the signer: non-root, read-only root filesystem, every capability dropped, `no-new-privileges`, not privileged, no Docker socket. No bot reaches the Docker daemon, the host or the signer | Any of these is missing, or a bot has a Docker, Podman or containerd socket (rootless ones too), `DOCKER_HOST`, a host folder with Docker's data or sockets or `/proc`, a host or another container's pid / ipc namespace, root or the signer's user or group (65532), a user or group given as a name (`user: leeway` is uid 65532 in the Leeway image: give the bot a numeric `user: "10000:10000"`), added capabilities or host devices. A published firewall port is a warning |
 | `lock: firewall` | It runs `proxy`, is running and healthy, and its upstream (the `--upstream` flag, else `LEEWAY_PROXY_UPSTREAM`) names the signer service | Another command, unhealthy, or it forwards to a node that does not hold the key |
 
 Exit code: 0 when locked, 1 otherwise. Without `docker` on the PATH it says it cannot read the lock, and exits 1.
+
+A host-level monitoring agent such as node-exporter (`/:/host`) or cadvisor (`/var/lib/docker`) can read every file
+on the host, the key volume included, so doctor reports it as ✗. That is true, not a false alarm. If you audited the
+agent and keep its image pinned, accept it by name: `leeway-mcp doctor --sidecar --accept node-exporter` (repeat
+`--accept` for each). Its row stays on the report as a warning, and the verdict reads `LOCKED with accepted exceptions:
+node-exporter`. A container of the sidecar itself (firewall, signer, bot) is never accepted.
 Before 1.14 is on npm, run it from this checkout: `(cd server && npm ci) && node server/src/index.js doctor --sidecar`.
 
 Inside the containers, the image's own checks still run: `docker compose exec firewall node /app/src/index.js doctor`.
@@ -151,7 +159,7 @@ thing it cannot show: on loopback, every process reaches every port.
   group. `doctor --sidecar` checks the socket, not your host users ([ISOLATE.md](ISOLATE.md#what-isolate-does-not-do-and-what-stays-your-job)).
 - **The signer trusts its token.** Anything holding `LEEWAY_SIGNER_RPC_TOKEN` and reaching the signer can have it
   sign anything. The token is in `firewall.env`, so the on-demand `leeway` and `owner` CLI services hold it too. They
-  do not reach the signer: it listens only on its fixed `signer-net` address (172.30.254.2), and `signer-net` holds the
+  do not reach the signer: it listens only on its fixed `signer-net` address (10.254.254.2), and `signer-net` holds the
   firewall and the signer alone. Its RPC access goes over `signer-egress`, which no other container joins. Keep
   `signer.env` and `firewall.env` out of the bot's reach, and never attach another container to `signer-net` or
   `signer-egress` (`doctor --sidecar` reports one that is attached).
@@ -162,6 +170,13 @@ thing it cannot show: on loopback, every process reaches every port.
   batch array of up to 50 requests is served one request at a time. Send the calls one by one.
 - **Approval latency.** An approval waits for you, so it is a brake for trades above your limit. It is not meant
   for every trade. Set the per-transaction limit where a trade worth stopping starts.
+- **Neighbours on a signer network.** The signer listens on its `signer-net` address only, but Linux accepts a packet
+  for any of its local addresses on any interface. A container that joined `signer-egress` could reach 10.254.254.2 by
+  routing through the signer's egress address (it needs `NET_ADMIN`, or raw frames). What holds is that nobody else is
+  on `signer-egress` (doctor checks it), and the token is the last line.
+- **A compromised signer.** `signer-egress` is a full route out: code running inside the signer (a hole in one of its
+  dependencies) can send the key anywhere. An egress proxy that lets the signer reach only its RPC host would bound
+  that; the recipe does not ship one.
 - **The host itself.** Root on the host, a compromised image, or a backup of the `leeway-key` volume in the wrong
   place gives the key away. Back the volume up offline, and fund the wallet with what the bot needs, not your treasury.
 

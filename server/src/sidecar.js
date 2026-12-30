@@ -45,7 +45,10 @@ const networksOf = (c) => Object.keys(c.NetworkSettings?.Networks ?? {});
 const mountsOf = (c) => (Array.isArray(c.Mounts) ? c.Mounts : []);
 const hasSocket = (c) => mountsOf(c).some((m) => SOCKET.test(String(m.Source ?? '')) || SOCKET.test(String(m.Destination ?? '')));
 const uidOf = (c) => String(c.Config?.User ?? '').split(':')[0].trim();
+const gidOf = (c) => { const p = String(c.Config?.User ?? '').split(':'); return p.length > 1 ? p[1].trim() : null; };
 const rootUser = (c) => { const u = uidOf(c); return u === '' || u === '0' || u === 'root'; };
+// a user Docker can only resolve inside the image (`leeway`) says nothing about the uid it runs as (sidecar review R2-1)
+const namedUser = (c) => { const u = String(c.Config?.User ?? '').trim(); return u !== '' && !rootUser(c) && !/^\d+(:\d+)?$/.test(u); };
 const capsDropped = (c) => (c.HostConfig?.CapDrop ?? []).some((x) => /^(CAP_)?ALL$/i.test(String(x))) && !(c.HostConfig?.CapAdd ?? []).length;
 const noNewPrivs = (c) => (c.HostConfig?.SecurityOpt ?? []).some((x) => /^no-new-privileges(:true|=true)?$/i.test(String(x)));
 const envOf = (c) => (Array.isArray(c.Config?.Env) ? c.Config.Env : []).map((e) => { const i = String(e).indexOf('='); return i > 0 ? [e.slice(0, i), e.slice(i + 1)] : [String(e), '']; });
@@ -112,7 +115,14 @@ function botGaps(b, sg) {
     if (joins(mode)) g.push(`it shares ${mode === 'host' ? 'the host\'s' : joinsContainer(mode, sg) ? 'the signer\'s' : `another container's (${printable(mode)})`} ${what} namespace`);
   }
   if (rootUser(b)) g.push('it runs as root');
+  else if (namedUser(b)) g.push(`its user is a name (${printable(String(b.Config?.User ?? '').trim())}), so this check cannot tell its uid: a name such as leeway is uid 65532 in the Leeway image, the owner of the key and the state files`);
   else if (uidOf(b) === SIGNER_UID || (sg && uidOf(b) === uidOf(sg))) g.push(`it runs as the signer's user (${printable(uidOf(b))})`);
+  const sgGid = sg ? gidOf(sg) : null;
+  const groups = [gidOf(b), ...(b.HostConfig?.GroupAdd ?? []).map((x) => String(x).trim())].filter((x) => x != null && x !== '');
+  const signerGroups = groups.filter((x) => x === SIGNER_UID || (sgGid && x === sgGid));
+  const namedGroups = groups.filter((x) => !/^\d+$/.test(x));
+  if (signerGroups.length) g.push(`its group is the signer's (${printable(signerGroups[0])})`);
+  if (namedGroups.length) g.push(`its group ${printable(namedGroups.join(', '))} is a name, so this check cannot tell its gid`);
   const add = (b.HostConfig?.CapAdd ?? []).map(printable);
   if (add.length) g.push(`it adds capabilities (${add.join(', ')})`);
   const dev = (b.HostConfig?.Devices ?? []).map((d) => printable(d?.PathOnHost ?? d));
@@ -126,7 +136,7 @@ function botGaps(b, sg) {
  * key volume (docker ps -a --filter volume=). Returns { rows: [[mark, label, detail, fix?]], locked, reasons }. Pure:
  * test/sidecar.js calls it with fixtures.
  */
-export function evaluateLock(containers, networks, { project = null, keyVolumeUsers = null } = {}) {
+export function evaluateLock(containers, networks, { project = null, keyVolumeUsers = null, accept = [] } = {}) {
   const rows = [];
   const ok = (l, d) => rows.push(['✓', l, d]);
   const warn = (l, d, f) => rows.push(['!', l, d, f]);
@@ -150,6 +160,33 @@ export function evaluateLock(containers, networks, { project = null, keyVolumeUs
   const fw = firewalls[0], sg = signers[0];
   const netByName = new Map((networks ?? []).map((n) => [n.Name, n]));
   const membersOf = (info) => Object.entries(info?.Containers ?? {}).map(([id, v]) => all.find((c) => c.Id === id) ?? { Id: id, Name: v?.Name ?? id, Config: { Labels: {} } });
+  // --accept <container> (sidecar review R2-3): a host-level agent the owner audited (node-exporter, cadvisor) that can
+  // read every file. Its finding stays on the report, as a warning, and the verdict says the lock holds with it. Never
+  // a container of the sidecar itself (firewall, signer, bot)
+  const acceptList = (accept ?? []).map(String).filter(Boolean);
+  const acceptedUsed = new Set();
+  const acceptOf = (c) => (running.includes(c) && ['firewall', 'signer', 'bot'].includes(roleOf(c)) ? null
+    : acceptList.find((a) => a === nameOf(c) || a === String(c.Name ?? '').replace(/^\//, '') || (a.length >= 12 && String(c.Id ?? '').startsWith(a))) ?? null);
+  // a bind of the host's / or of the container daemon's data: an agent that reads every file on the host
+  const hostWide = (m) => isBind(m) && (norm(m.Source) === '/' || HOST_SENSITIVE.some((p) => p.startsWith('/var/lib/') && covers(m.Source, p)));
+  /** Who else reaches a volume that belongs to one container (the signer's key, the firewall's state). */
+  function volumeRule({ owner, mount, label, what, botHarm, otherHarm, fixBot, fixOther, allow = () => false, why }) {
+    const name = printable(mount.Name || mount.Source);
+    const reaches = (m) => (mount.Name && m.Name === mount.Name) || (mount.Source && m.Source && (m.Source === mount.Source || (isBind(m) && covers(m.Source, mount.Source))));
+    const fromOwner = (c) => (c.HostConfig?.VolumesFrom ?? []).some((v) => joinsContainer(`container:${String(v).split(':')[0]}`, owner));
+    const sharers = all.filter((c) => c !== owner && !allow(c) && (mountsOf(c).some(reaches) || fromOwner(c)));
+    const botSharers = sharers.filter((c) => bots.includes(c));
+    if (botSharers.length) fail(label, `the ${what} ${name} is mounted by ${botSharers.map((c) => `the ${who(c)}`).join(', ')} (the volume, a host folder that holds it, or volumes_from): ${botHarm}`, fixBot, why.bot);
+    for (const c of sharers.filter((x) => !bots.includes(x))) {
+      const wide = !fromOwner(c) && mountsOf(c).some((m) => reaches(m) && hostWide(m));
+      const desc = wide ? `the ${who(c)} is a host-level agent that can read every file on this host (node-exporter and cadvisor mount the host this way), the ${what} ${name} included`
+        : `the ${what} ${name} is also mounted by the ${who(c)} (the volume, a host folder that holds it, or volumes_from): ${otherHarm}`;
+      const a = acceptOf(c);
+      if (a) { acceptedUsed.add(a); warn(label, `${desc}. Accepted with --accept ${printable(a)}`, 'keep that agent audited, its image pinned, and the bot unable to reach it'); }
+      else fail(label, desc, wide ? `if it is a monitoring agent you audited: leeway-mcp doctor --sidecar --accept ${nameOf(c)}; otherwise remove that mount` : fixOther, why.other);
+    }
+    return { name, clean: !sharers.length };
+  }
 
   // ---- key: the signer's /data volume is the key's home; nobody else may mount it, a host folder over it, or join the
   // signer's namespaces (labelled or not: a backup job on the key volume reads the key as well as a bot does)
@@ -157,21 +194,39 @@ export function evaluateLock(containers, networks, { project = null, keyVolumeUs
     const keyMount = mountsOf(sg).find((m) => m.Destination === '/data') ?? null;
     if (!keyMount) fail('lock: key', `the ${who(sg)} has no volume on /data: its key would be lost with the container, or it lives somewhere this check cannot see`, 'mount a named volume on /data in the signer service (deploy/sidecar)', 'key volume');
     else {
-      const keyName = printable(keyMount.Name || keyMount.Source);
-      const reaches = (m) => (keyMount.Name && m.Name === keyMount.Name) || (keyMount.Source && m.Source && (m.Source === keyMount.Source || (isBind(m) && covers(m.Source, keyMount.Source))));
-      const fromSigner = (c) => (c.HostConfig?.VolumesFrom ?? []).some((v) => joinsContainer(`container:${String(v).split(':')[0]}`, sg));
-      const sharers = all.filter((c) => c !== sg && (mountsOf(c).some(reaches) || fromSigner(c)));
-      const botSharers = sharers.filter((c) => bots.includes(c));
-      const rest = sharers.filter((c) => !bots.includes(c));
-      if (botSharers.length) fail('lock: key', `the key volume ${keyName} is mounted by ${botSharers.map((c) => `the ${who(c)}`).join(', ')} (the volume, or a host folder that holds it): the bot can read the wallet key`, 'remove that volume or host folder from the bot service: only the signer mounts it', 'bot mounts the key');
-      if (rest.length) fail('lock: key', `the key volume ${keyName} is also mounted by ${rest.map(who).join(', ')} (the volume, or a host folder that holds it): it can read the wallet key`, 'only the signer mounts the key volume (the owner CLI never needs it); remove it from that container', 'key volume shared');
+      const r = volumeRule({ owner: sg, mount: keyMount, label: 'lock: key', what: 'key volume',
+        botHarm: 'the bot can read the wallet key', otherHarm: 'it can read the wallet key',
+        fixBot: 'remove that volume or host folder from the bot service: only the signer mounts it',
+        fixOther: 'only the signer mounts the key volume (the owner CLI never needs it); remove it from that container',
+        why: { bot: 'bot mounts the key', other: 'key volume shared' } });
       const stopped = (keyVolumeUsers ?? []).filter((id) => id !== sg.Id && !all.some((c) => c.Id === id));
-      if (stopped.length) warn('lock: key', `${stopped.length} stopped container${stopped.length > 1 ? 's' : ''} (${stopped.map((id) => printable(id).slice(0, 12)).join(', ')}) also use${stopped.length > 1 ? '' : 's'} the key volume ${keyName}: started again, ${stopped.length > 1 ? 'they' : 'it'} can read the key`, 'docker rm it, unless it is the signer of an earlier run');
-      if (!sharers.length) ok('lock: key', `the wallet key lives in volume ${keyName}, mounted by the ${who(sg)} only: no bot can read it${keyMount.Type === 'bind' ? ' (a host folder: keep it out of reach of the bot\'s host user too)' : ''}`);
+      if (stopped.length) warn('lock: key', `${stopped.length} stopped container${stopped.length > 1 ? 's' : ''} (${stopped.map((id) => printable(id).slice(0, 12)).join(', ')}) also use${stopped.length > 1 ? '' : 's'} the key volume ${r.name}: started again, ${stopped.length > 1 ? 'they' : 'it'} can read the key`, 'docker rm it, unless it is the signer of an earlier run');
+      if (r.clean) ok('lock: key', `the wallet key lives in volume ${r.name}, mounted by the ${who(sg)} only: no bot can read it${keyMount.Type === 'bind' ? ' (a host folder: keep it out of reach of the bot\'s host user too)' : ''}`);
     }
     for (const c of all.filter((x) => x !== sg)) {
       const modes = [['NetworkMode', 'network'], ['PidMode', 'pid'], ['IpcMode', 'ipc']].filter(([k]) => joinsContainer(c.HostConfig?.[k], sg)).map(([, w]) => w);
-      if (modes.length) fail('lock: key', `the ${who(c)} shares the signer's ${modes.join(', ')} namespace: it can reach the key holder${modes.some((m) => m !== 'network') ? ' and read its memory' : ' without the firewall'}`, 'give that container its own namespaces (remove pid/ipc/network_mode: container:<signer>)', 'signer namespace shared');
+      if (!modes.length) continue;
+      const desc = `the ${who(c)} shares the signer's ${modes.join(', ')} namespace: it can reach the key holder${modes.some((m) => m !== 'network') ? ' and read its memory' : ' without the firewall'}`;
+      const a = acceptOf(c);
+      if (a) { acceptedUsed.add(a); warn('lock: key', `${desc}. Accepted with --accept ${printable(a)}`, 'keep that container audited'); }
+      else fail('lock: key', desc, 'give that container its own namespaces (remove pid/ipc/network_mode: container:<signer>)', 'signer namespace shared');
+    }
+  }
+
+  // ---- state: the firewall's /data volume holds the approvals, the stop, the grants and the ledger. A container that
+  // can write it can approve its own trades or lift the stop (sidecar review R2-2). The Leeway CLI services may mount it
+  if (fw) {
+    const stateMount = mountsOf(fw).find((m) => m.Destination === '/data') ?? null;
+    if (!stateMount) warn('lock: state', `the ${who(fw)} has no volume on /data: its approvals, stop and ledger are lost with the container`, 'mount a named volume on /data in the firewall service (deploy/sidecar: leeway-state)');
+    else {
+      const r = volumeRule({ owner: fw, mount: stateMount, label: 'lock: state', what: 'firewall state volume',
+        botHarm: 'the bot can write the approvals, the stop and the ledger, and so approve its own trades',
+        otherHarm: 'it can write the firewall\'s approvals, stop and ledger',
+        fixBot: 'remove that volume, host folder or volumes_from from the bot service: only the firewall and the Leeway CLI services mount it',
+        fixOther: 'only the firewall and the leeway / owner CLI services mount the state volume; remove it from that container',
+        allow: (c) => running.includes(c) && ['cli', 'owner'].includes(roleOf(c)),
+        why: { bot: 'bot mounts the firewall state', other: 'firewall state shared' } });
+      if (r.clean) ok('lock: state', `the firewall's approvals, stop and ledger live in volume ${r.name}, mounted by the ${who(fw)} (and the Leeway CLI services) only: no bot can write them`);
     }
   }
   const sgToken = sg ? envGet(sg, 'LEEWAY_SIGNER_RPC_TOKEN') ?? '' : '';
@@ -222,8 +277,8 @@ export function evaluateLock(containers, networks, { project = null, keyVolumeUs
     }
     const host = String(flagOf(sg, 'host') ?? envGet(sg, 'LEEWAY_SIGNER_RPC_HOST') ?? '127.0.0.1').trim();
     const shared = Object.entries(sg.NetworkSettings?.Networks ?? {}).filter(([n]) => fwNets.has(n)).map(([, v]) => String(v?.IPAddress ?? '')).filter(Boolean);
-    if (/^(0\.0\.0\.0|::|\[::\]|)$/.test(host) && sgNets.size > 1) warn('lock: signer', `the ${who(sg)} listens on every network it is on (${[...sgNets].map(printable).join(', ')}): a container that joins one of them later reaches it`, 'set LEEWAY_SIGNER_RPC_HOST to its address on signer-net (deploy/sidecar: 172.30.254.2)');
-    else if (/^(127\.|localhost$|::1$)/.test(host)) warn('lock: signer', `the ${who(sg)} listens on ${printable(host)} only: the firewall cannot reach it`, 'set LEEWAY_SIGNER_RPC_HOST to its address on signer-net (deploy/sidecar: 172.30.254.2)');
+    if (/^(0\.0\.0\.0|::|\[::\]|)$/.test(host) && sgNets.size > 1) warn('lock: signer', `the ${who(sg)} listens on every network it is on (${[...sgNets].map(printable).join(', ')}): a container that joins one of them later reaches it`, 'set LEEWAY_SIGNER_RPC_HOST to its address on signer-net (deploy/sidecar: 10.254.254.2)');
+    else if (/^(127\.|localhost$|::1$)/.test(host)) warn('lock: signer', `the ${who(sg)} listens on ${printable(host)} only: the firewall cannot reach it`, 'set LEEWAY_SIGNER_RPC_HOST to its address on signer-net (deploy/sidecar: 10.254.254.2)');
     else if (shared.length && !/^(0\.0\.0\.0|::|\[::\]|)$/.test(host) && !shared.includes(host)) warn('lock: signer', `the ${who(sg)} listens on ${printable(host)}, which is not its address on the network it shares with the firewall (${shared.map(printable).join(', ')})`, 'set LEEWAY_SIGNER_RPC_HOST to its address on signer-net');
     if (fw && sgToken.length >= 8) {
       const clientTokens = String(envGet(fw, 'LEEWAY_PROXY_CLIENT_TOKENS') ?? '').split(',').map((x) => x.slice(x.indexOf('=') + 1).trim()).filter(Boolean);
@@ -241,6 +296,10 @@ export function evaluateLock(containers, networks, { project = null, keyVolumeUs
   for (const b of bots) {
     const g = botGaps(b, sg);
     if (g.length) { isolated = false; fail('lock: isolation', `the ${who(b)}: ${g.join('; ')}`, 'remove these from the bot service: the lock holds only while the bot cannot reach the Docker daemon, the host or the signer (deploy/sidecar: user 10000, no volumes, no socket)', 'bot isolation'); }
+  }
+  for (const b of bots) {
+    const unconfined = (b.HostConfig?.SecurityOpt ?? []).map(String).filter((x) => /^(seccomp|apparmor)[:=]unconfined$/i.test(x));
+    if (unconfined.length) warn('lock: isolation', `the ${who(b)} runs with ${unconfined.map(printable).join(', ')}: no kernel filter between it and the host`, 'drop that security_opt from the bot service');
   }
   if (fw) { const ports = published(fw); if (ports.length) warn('lock: isolation', `the ${who(fw)} publishes ${ports.join(', ')} on the host: whatever reaches this host can send to it (it still needs a client token, and every request is checked)`, 'drop ports: unless a bot outside Docker needs it; then bind it to 127.0.0.1'); }
   if (isolated && (fw || sg)) ok('lock: isolation', `the ${[fw, sg].filter(Boolean).map(who).join(' and the ')}: non-root, read-only root filesystem, every capability dropped, no Docker socket${bots.length ? '; no bot reaches the Docker daemon, the host or the signer\'s namespaces' : ''}`);
@@ -263,10 +322,25 @@ export function evaluateLock(containers, networks, { project = null, keyVolumeUs
     else ok('lock: firewall', `the ${who(fw)} runs proxy, is ${health ? 'healthy' : 'running (no healthcheck)'} and forwards to the ${who(sg)} (the token in its URL is not shown)`);
   }
 
+  for (const a of acceptList.filter((x) => !acceptedUsed.has(x))) warn('sidecar', `--accept ${printable(a)} matches no container with a finding (a container of the sidecar itself is never accepted)`, 'check the name: docker ps --format {{.Names}}');
   const locked = !reasons.length && bots.length > 0;
-  if (locked) ok('sidecar lock', `LOCKED${where}: the key is behind Leeway (signer only), the bot's only route is the firewall, isolation on. Docker's view, not proof: it holds while the bot cannot reach the Docker daemon (docs/SIDECAR.md)`);
+  const acceptedText = acceptedUsed.size ? ` with accepted exceptions: ${[...acceptedUsed].map(printable).join(', ')} (they can read the key; you audited them)` : '';
+  if (locked) ok('sidecar lock', `LOCKED${acceptedText}${where}: the key is behind Leeway (signer only), the bot's only route is the firewall, isolation on. Docker's view, not proof: it holds while the bot cannot reach the Docker daemon (docs/SIDECAR.md)`);
   else bad('sidecar lock', `NOT LOCKED${where}: ${reasons.length ? [...new Set(reasons)].join(', ') : 'no bot to check'}`, 'fix the rows above; docs/SIDECAR.md');
-  return { rows, locked, reasons };
+  return { rows, locked, reasons, accepted: [...acceptedUsed] };
+}
+
+// `docker inspect` and `docker network inspect` print every object they found and exit 1 when one of them vanished
+// since `docker ps` (sidecar review R2-4): the output is read whatever the exit code, and asked once more when it is not
+// a list at all
+function inspectList(run, args) {
+  let r = null;
+  for (let i = 0; i < 2; i++) {
+    r = run('docker', args);
+    const list = json(r);
+    if (Array.isArray(list)) return { list, error: null };
+  }
+  return { list: null, error: printable(String(r?.stderr ?? '').split('\n')[0]) };
 }
 
 /**
@@ -274,18 +348,19 @@ export function evaluateLock(containers, networks, { project = null, keyVolumeUs
  * signer's network counts too), their networks, and every container that uses the key volume. Resolves to
  * { rows, locked, reasons }.
  */
-export async function sidecarLock({ run = defaultRun, project = null } = {}) {
+export async function sidecarLock({ run = defaultRun, project = null, accept = [] } = {}) {
   const ps = run('docker', ['ps', '-q', '--no-trunc']);
   if (ps.error || ps.status == null) return { rows: [['!', 'sidecar', 'docker is not on the PATH or does not answer: the lock cannot be read from here', 'run `leeway-mcp doctor --sidecar` on the Docker host, as a user that may use Docker (never the bot)']], locked: false, reasons: ['no docker'] };
   if (ps.status !== 0) return { rows: [['✗', 'sidecar', `docker ps failed: ${printable(ps.stderr.split('\n')[0])}`, 'is the Docker daemon running, and may this user use it?']], locked: false, reasons: ['docker ps failed'] };
   const ids = ps.stdout.split(/\s+/).filter(Boolean);
-  if (!ids.length) return evaluateLock([], [], { project });
-  const ins = run('docker', ['inspect', ...ids]);
-  const containers = ins.status === 0 ? json(ins) : null;
-  if (!Array.isArray(containers)) return { rows: [['✗', 'sidecar', `docker inspect failed: ${printable(ins.stderr.split('\n')[0])}`, 'run it again; a container may have stopped']], locked: false, reasons: ['docker inspect failed'] };
-  const netNames = [...new Set(containers.flatMap(networksOf))];
-  const nets = netNames.length ? run('docker', ['network', 'inspect', ...netNames]) : { status: 0, stdout: '[]' };
-  const networks = nets.status === 0 ? json(nets) : null;
+  if (!ids.length) return evaluateLock([], [], { project, accept });
+  const ins = inspectList(run, ['inspect', ...ids]);
+  const containers = ins.list;
+  if (!containers) return { rows: [['✗', 'sidecar', `docker inspect failed: ${ins.error}`, 'run it again; a container may have stopped']], locked: false, reasons: ['docker inspect failed'] };
+  // the networks of the sidecar's own containers: the ones the network and signer checks read
+  const mine = containers.filter((c) => roleOf(c) && (!project || c.Config?.Labels?.[PROJECT_LABEL] === project));
+  const netNames = [...new Set(mine.flatMap(networksOf))].filter((n) => !['host', 'none'].includes(n));
+  const networks = netNames.length ? inspectList(run, ['network', 'inspect', ...netNames]).list : [];
   // every container that uses the key volume, stopped ones too
   const sg = containers.find((c) => roleOf(c) === 'signer' && (!project || c.Config?.Labels?.[PROJECT_LABEL] === project));
   const keyName = sg ? mountsOf(sg).find((m) => m.Destination === '/data')?.Name : null;
@@ -294,17 +369,17 @@ export async function sidecarLock({ run = defaultRun, project = null } = {}) {
     const u = run('docker', ['ps', '-a', '-q', '--no-trunc', '--filter', `volume=${keyName}`]);
     if (u.status === 0) keyVolumeUsers = u.stdout.split(/\s+/).filter(Boolean);
   }
-  return evaluateLock(containers, Array.isArray(networks) ? networks : [], { project, keyVolumeUsers });
+  return evaluateLock(containers, Array.isArray(networks) ? networks : [], { project, keyVolumeUsers, accept });
 }
 
 /** Prints the rows the way doctor does and resolves to the exit code: 0 when locked, 1 otherwise. */
-export async function sidecarDoctor({ run, project = null, out = console.log, version = '' } = {}) {
-  const r = await sidecarLock({ run, project });
+export async function sidecarDoctor({ run, project = null, accept = [], out = console.log, version = '' } = {}) {
+  const r = await sidecarLock({ run, project, accept });
   out(`Leeway doctor --sidecar${version ? ` · v${version}` : ''}`);
   for (const [mark, label, detail, fix] of r.rows) {
     out(`  ${mark} ${label.padEnd(20)} ${detail}`);
     if (fix) out(`      fix: ${fix}`);
   }
-  out(`\n${r.locked ? 'LOCKED' : 'NOT LOCKED'}`);
+  out(`\n${r.locked ? (r.accepted?.length ? `LOCKED with accepted exceptions: ${r.accepted.map(printable).join(', ')}` : 'LOCKED') : 'NOT LOCKED'}`);
   return r.locked ? 0 : 1;
 }

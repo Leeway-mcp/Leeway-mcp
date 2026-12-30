@@ -730,6 +730,8 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       // eth_chainId is the chain this firewall guards and checks requests against (1.14, sidecar review M1), answered here:
       // a client never learns another chain from an upstream that moved since the start
       else if (method === 'eth_chainId') r = { jsonrpc: '2.0', id: rid, result: `0x${chainId.toString(16)}` };
+      // net_version too (sidecar round-2 note): the decimal chain id, never another chain's from a moved upstream
+      else if (method === 'net_version') r = { jsonrpc: '2.0', id: rid, result: String(chainId) };
       else {
         const p = passThrough(method);
         r = p.ok ? (await forward(build(el.params))).resp : rpcErr(rid, PROXY_CODES.METHOD_REFUSED, `Leeway Firewall: ${method} is not allowed through the firewall: ${p.why}`, { leeway: 'method_refused', reason: p.why });

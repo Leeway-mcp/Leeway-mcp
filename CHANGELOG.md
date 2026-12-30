@@ -25,16 +25,17 @@ Not on npm yet. Built on the 1.12 integration line.
   - No image is published: the recipe builds `leeway-mcp:local` from `server/Dockerfile`.
 - **`leeway-mcp doctor --sidecar [--project <name>]`** runs on the Docker host and reads every running container (`docker inspect`, `docker network inspect`; the sidecar is the containers labelled `io.leeway.sidecar.role`). It reports the lock:
   - **key:** the key volume is mounted by the signer only: no other container, labelled or not, mounts it or a host folder that holds it, or shares the signer's namespaces; a key or the signer token in a bot's environment is named, never shown;
+  - **state:** the firewall's state volume (approvals, the stop, the ledger) is mounted by the firewall and the Leeway CLI services only;
   - **network:** every network a bot is on is internal, with the firewall the only other container;
   - **signer:** it runs `signer-rpc`, publishes no port, and its networks hold the firewall only;
-  - **isolation:** the firewall and the signer are hardened, and no bot reaches the Docker daemon (sockets, rootless ones included, `DOCKER_HOST`, host folders with Docker's data or sockets), the host's or the signer's namespaces, runs as root or as the signer's user, or adds capabilities or devices;
+  - **isolation:** the firewall and the signer are hardened, and no bot reaches the Docker daemon (sockets, rootless ones included, `DOCKER_HOST`, host folders with Docker's data or sockets), the host's or the signer's namespaces, runs as root, as the signer's user or group, or as a user given by name (its uid cannot be told), or adds capabilities or devices;
   - **firewall:** it runs `proxy`, is healthy and forwards to the signer (its `--upstream` flag, else its environment).
 
-  The verdict is `LOCKED` (exit 0) or `NOT LOCKED` with the reasons (exit 1).
+  The verdict is `LOCKED` (exit 0) or `NOT LOCKED` with the reasons (exit 1). `--accept <container>` (repeatable) keeps an audited host-level agent such as node-exporter or cadvisor on the report as a warning: `LOCKED with accepted exceptions: …`.
 - **`examples/trading-bot-sidecar`**, a viem bot with no key. It runs a capped trade, an over-limit trade that waits for the owner's tap and is resent, then small trades until the owner stops Leeway. `demo-offline.mjs` runs the whole story with no Docker, no network and no funds: a mock chain, real `signer-rpc` and `proxy` processes and the repository's chain stub.
 
 **Changed**
-- **Leeway Firewall answers `eth_chainId` itself** with the chain it guards, and names that chain id in every `eth_sendTransaction` / `eth_signTransaction` it forwards when the client left it out. An upstream that moved to another chain after the start can no longer sign there what was checked for the guarded chain ([FIREWALL.md](docs/FIREWALL.md)).
+- **Leeway Firewall answers `eth_chainId` and `net_version` itself** with the chain it guards, and names that chain id in every `eth_sendTransaction` / `eth_signTransaction` it forwards when the client left it out. An upstream that moved to another chain after the start can no longer sign there what was checked for the guarded chain ([FIREWALL.md](docs/FIREWALL.md)).
 
 **Not covered:** the Docker path itself (build, healthchecks and internal networks on a real daemon, `doctor --sidecar` against live containers) and a live Base Sepolia run with Telegram have not been run yet (docs/SIDECAR.md, "Status").
 
