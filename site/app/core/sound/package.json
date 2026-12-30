@@ -1,0 +1,1 @@
+{ "private": true, "type": "module", "description": "Leeway Mini App sound: ES modules, so node tests can import them directly (site/ has no package.json)" }

@@ -62,7 +62,7 @@ export function makeNotifier({
     if ((blocked.get(chatId) ?? 0) > now()) return { ok: false, error: 'telegram 403: the chat blocked the bot', blocked: true };
     const body = {
       chat_id: chatId, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true },
-      ...(buttons?.length && { reply_markup: { inline_keyboard: buttons.map((row) => row.map((b) => ({ text: String(b.text).slice(0, 60), url: b.url }))) } }),
+      ...(buttons?.length && { reply_markup: { inline_keyboard: buttons.map((row) => row.map((b) => (b.web_app ? { text: String(b.text).slice(0, 60), web_app: { url: String(b.web_app.url) } } : { text: String(b.text).slice(0, 60), url: b.url }))) } }),
     };
     for (let attempt = 0; ; attempt++) {
       await turn(chatId);

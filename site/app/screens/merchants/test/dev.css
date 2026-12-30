@@ -1,0 +1,10 @@
+/* Dev page only: the screen in a phone-width column, as the app shell shows it, with the app's fonts. */
+@font-face { font-family: "Instrument Sans"; font-style: normal; font-weight: 400 700; font-display: swap; src: url("../../../../assets/fonts/instrument-sans-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "Instrument Serif"; font-style: italic; font-weight: 400; font-display: swap; src: url("../../../../assets/fonts/instrument-serif-latin-italic.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 100 800; font-display: swap; src: url("../../../../assets/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2"); }
+html, body { margin: 0; height: 100%; background: #07070b; color-scheme: dark; }
+.xp-dev .ambient { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(520px 420px at 78% -6%, rgba(231, 185, 79, .14), transparent 70%), radial-gradient(560px 520px at -10% 40%, rgba(40, 46, 110, .32), transparent 70%), radial-gradient(600px 400px at 50% 112%, rgba(231, 185, 79, .07), transparent 70%); }
+.xp-dev__frame { position: relative; max-width: 460px; height: 100%; margin: 0 auto; overflow: hidden; }
+.xp-dev__screen { position: absolute; inset: 0; overflow-y: auto; padding: calc(env(safe-area-inset-top, 0px) + 18px) 20px 40px; scrollbar-width: none; }
+.xp-dev__screen::-webkit-scrollbar { display: none; }
+.xp-dev__tag { position: fixed; z-index: 50; left: 50%; bottom: 10px; transform: translateX(-50%); margin: 0; padding: 5px 10px; border-radius: 99px; font: 600 10px/1 ui-monospace, Menlo, monospace; letter-spacing: .12em; text-transform: uppercase; color: #1a1205; background: #e7b94f; opacity: .9; pointer-events: none; white-space: nowrap; }

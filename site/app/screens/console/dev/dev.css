@@ -1,0 +1,2 @@
+/* dev.html only: the screen fills the app column the way the shell's stage does */
+.dev-root { position: absolute; inset: 0; display: block !important; opacity: 1 !important; }

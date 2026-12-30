@@ -362,7 +362,7 @@ Only after `npm view leeway-mcp@1.9.0 version` prints `1.9.0` and the tag is pus
   - `node server/scripts/check-site-claims.mjs --base github/main` still passes.
 - [ ] **Mini App:** `export const VERSION = '1.9.0';` in `site/app/core/game.js` once 1.9.0 is on npm and on the
   homepage, then `node site/app/core/test/game.test.mjs`, `data.test.mjs`, `tg.test.mjs` and
-  `node server/scripts/miniapp-claims.mjs` (it fails if `VERSION` is newer than the homepage's latest release). Record the
+  `node scripts/miniapp-claims.mjs` (it fails if `VERSION` is newer than the homepage's latest release). Record the
   1.9.0 change table under "Version" in `docs/MINIAPP.md`, as for 1.5.3.
 - [ ] `docs/distribution/LISTINGS.md`, `docs/distribution/README.md` and `docs/REGISTRY.md` name `1.9.0` as npm `latest`.
 - [ ] **`leeway-guard` (Python):** `LEEWAY_MCP_VERSION` in `python/leeway-guard/src/leeway_guard/client.py` waits for its

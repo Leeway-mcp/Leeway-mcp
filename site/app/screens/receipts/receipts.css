@@ -1,0 +1,4 @@
+/* Receipts placeholder */
+.scr-receipts .scr-receipts__paper { font-family: var(--lw-mono); }
+.scr-receipts .scr-receipts__head { display: flex; justify-content: space-between; align-items: center; color: var(--lw-mute); margin-bottom: 14px; }
+.scr-receipts .scr-receipts__head .lw-stamp { position: static; }

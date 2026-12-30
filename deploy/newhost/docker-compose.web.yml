@@ -20,7 +20,7 @@ services:
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./caddy.d:/etc/caddy/caddy.d:ro # optional routes: stats, Leeway Ops
-      - ./repo/site:/srv:ro
+      - ./site-dist:/srv:ro # site/ without the Mini App's tests and dev pages: built by bootstrap.sh, rebuilt by pull-if-green.py
       - caddy-data:/data # certificates and ACME account: keep this volume
       - caddy-config:/config
       - caddy-logs:/var/log/caddy # access log (masked IPs, 30 days)

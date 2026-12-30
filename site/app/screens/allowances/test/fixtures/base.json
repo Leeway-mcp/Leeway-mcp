@@ -1,0 +1,94 @@
+{
+ "ok": true,
+ "v": 1,
+ "chain": "base",
+ "chainId": 8453,
+ "name": "Base",
+ "explorer": "https://basescan.org",
+ "owner": "0x5eed00000000000000000000000000000000b0b0",
+ "at": "2026-12-25T00:00:00.000Z",
+ "days": 90,
+ "coverage": {
+  "state": "partial",
+  "reasons": [
+   "This chain's public node answers history queries only for named contracts: approvals of the tokens Leeway lists and of Permit2 were searched, others and NFT approvals were not."
+  ],
+  "window": {
+   "days": 90,
+   "fromBlock": 36112000,
+   "toBlock": 40000000,
+   "fromDate": "2026-09-26"
+  },
+  "logFilter": "listed",
+  "nft": "not_scanned",
+  "alwaysRead": 18,
+  "logRequests": 79,
+  "pairsRead": 17
+ },
+ "summary": {
+  "open": 1,
+  "revokeNow": 0,
+  "revoke": 1,
+  "review": 0,
+  "ok": 0,
+  "unlimited": 1,
+  "nft": 0,
+  "usdAtRisk": 50,
+  "revokedSeen": 1,
+  "permit2Expired": 0
+ },
+ "rows": [
+  {
+   "id": "erc20:0x833589fcd6edb6e08f4c7c32d4f71b54bda02913:0x5555555555555555555555555555555555555555",
+   "kind": "erc20",
+   "severity": "high",
+   "verdict": "revoke",
+   "token": {
+    "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    "symbol": "USDC",
+    "decimals": 6,
+    "known": true
+   },
+   "spender": {
+    "address": "0x5555555555555555555555555555555555555555",
+    "label": null,
+    "type": "contract",
+    "reputation": {
+     "status": "clean",
+     "flags": []
+    }
+   },
+   "amount": {
+    "raw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+    "unlimited": true,
+    "human": "unlimited"
+   },
+   "lastApproval": {
+    "block": 39900000,
+    "date": "2026-12-22",
+    "estimated": true
+   },
+   "ageDays": 3,
+   "atRisk": {
+    "priced": true,
+    "usd": 50,
+    "amount": "50",
+    "balance": "50"
+   },
+   "reasons": [
+    {
+     "code": "unlimited_unknown_spender",
+     "severity": "high",
+     "text": "Unlimited: this contract can move all your USDC at any time, and Leeway does not know it."
+    }
+   ],
+   "revoke": {
+    "chainId": 8453,
+    "to": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    "data": "0x095ea7b300000000000000000000000055555555555555555555555555555555555555550000000000000000000000000000000000000000000000000000000000000000",
+    "value": "0x0",
+    "call": "approve(spender, 0)"
+   }
+  }
+ ]
+}

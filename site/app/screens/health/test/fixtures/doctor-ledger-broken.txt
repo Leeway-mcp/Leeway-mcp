@@ -1,0 +1,46 @@
+Leeway doctor · v1.9.0
+  ✓ node                 v24.16.0
+  ✓ config file          none at D:\leeway-tmp\miniapp-setup\doc\ledger-broken\home\.leeway-mcp\config.env · environment only (run `leeway-mcp init` to create one)
+  ✓ tool profile         readonly (LEEWAY_PROFILE) · 26 tools · read-only: no tool can sign
+  ✓ idempotency store    D:\leeway-tmp\miniapp-setup\doc\ledger-broken\home\.leeway-mcp\idempotency · 0 record(s)
+  ✓ policy limits        daily $50.00 · per-tx $25.00 · hard cap $500.00 · micro $1.00
+  ✓ velocity limits      20 spends/h · 10 micro-payments/h
+  ✓ counterparty budgets none (LEEWAY_COUNTERPARTY_LIMITS)
+  ✓ allow / deny lists   0 allowed · 0 denied
+  ✓ recipient screening  on · OFAC SDN list dated 2026-12-18 (127 addresses, 6 days old) · a listed counterparty or recipient is a hard deny
+  ✓ malicious-address list on · 703 addresses, snapshot 2026-12-16 (FBI IC3 PSA I-022625-PSA 2025-02-26, MyEtherWallet darklist 2020-11-17) · a flagged counterparty or recipient is a deny
+  ✓ contract calls       strict: calldata to a contract not on the allowlist asks you first · allowlist: empty (LEEWAY_CONTRACT_ALLOWLIST)
+  ✓ approval rule        every non-micro spend asks you first
+  ✓ policy file          none (LEEWAY_POLICY_FILE): environment limits only
+  ✓ x402 index           off (LEEWAY_X402_INDEX): x402_quote and x402_pay show no index facts; a policy-file rule on x402_index treats every fact as unknown (fail closed)
+  ✓ execution            off (LEEWAY_EXECUTION=off): no tool can sign
+  ✓ wallet               none: read-only mode
+  ! approval channel     CLI only: `leeway-mcp approve <id>` on this machine
+      fix: set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID to approve from your phone, or Slack / Discord / email with decision links
+  ✗ ledger               D:\leeway-tmp\miniapp-setup\doc\ledger-broken\home\.leeway-mcp\ledger.jsonl · broken at seq 4: hash does not match the entry
+      fix: entry 4 was edited, removed or reordered; restore the file from a backup and never edit it by hand
+  ✓ ledger head          entry 4 · matches the ledger
+  ✓ pending spends       none (every spend is in the ledger)
+  ! spend radar          on, but no channel: alerts are only visible in `leeway-mcp radar`, radar_alerts and /dashboard/radar
+      fix: set LEEWAY_TELEGRAM_BOT_TOKEN + LEEWAY_TELEGRAM_CHAT_ID, Slack, Discord, email or an https LEEWAY_APPROVAL_WEBHOOK to be pinged
+  ✗ stop switch          spending STOPPED since 2026-12-24 22:46 UTC by cli; lifts itself at 2026-12-24 23:16 UTC: every spend is refused; reason given by cli (their words, not Leeway's): "edited"
+      fix: when it is safe: lift it with `leeway-mcp resume` (owner key; the Telegram chat can stop, not resume, while an owner key is set). It lifts itself at 2026-12-24 23:16 UTC.
+  ✓ circuit breaker      off (LEEWAY_BREAKER=off, the default): spending stops only when you stop it
+  ✓ today                $0.00 of $50.00 spent · $50.00 left · 0 spends in the last hour
+  ✓ approvals store      D:\leeway-tmp\miniapp-setup\doc\ledger-broken\home\.leeway-mcp\approvals.json (created on the first request)
+  ✓ owner key            approvals, grants and sessions must be signed (pinned by LEEWAY_OWNER_PUBKEY · C6:C2:8E:9B:77:A5:55:05:25:8F:DB:20:F3:5A:CD:DB:F4:A2:D8:7B:E9:F0:8E:57:36:5E:D1:CA:84:E7:F6:4F); the admin endpoint can only deny
+  ✓ owner state          anchored 2026-12-24 22:46 UTC · matches the ledger · in force: owner key C6:C2:8E:9B:77:A5:55:05 · Telegram owner chat none · $25/tx, $50/day, micro $1 (≤ $50/day), approval required · execution off
+  ✓ owner trust          confirmed (first start): owner key C6:C2:8E:9B:77:A5:55:05 existed before Leeway first ran on this state folder. Leeway cannot tell who created it before that
+  ✓ ledger head copy     entry 4 · kept outside the state folder in D:\leeway-tmp\miniapp-setup\doc\ledger-broken\home\AppData\Local\leeway-mcp\anchor-8693f7ff73769605.json and D:\leeway-tmp\miniapp-setup\doc\ledger-broken\home\AppData\Roaming\leeway-mcp\anchor-8693f7ff73769605.json (defense in depth: the same OS user can rewrite them)
+  ! isolation            no container or separate-user signal: doctor cannot tell whether the agent runs as this user
+      fix: if an agent with a shell runs as this user, run the server in Docker or as its own OS user (`leeway-mcp isolate` does it in one command); see docs/ISOLATION.md
+  ! state files          writable by the user running doctor: D:\leeway-tmp\miniapp-setup\doc\ledger-broken\home\.leeway-mcp\approvals.json, D:\leeway-tmp\miniapp-setup\doc\ledger-broken\home\.leeway-mcp\grants.json, D:\leeway-tmp\miniapp-setup\doc\ledger-broken\home\.leeway-mcp\sessions.json, D:\leeway-tmp\miniapp-setup\doc\ledger-broken\home\.leeway-mcp\intents.json, D:\leeway-tmp\miniapp-setup\doc\ledger-broken\home\.leeway-mcp\ledger.jsonl, D:\leeway-tmp\miniapp-setup\doc\ledger-broken\home\.leeway-mcp\ledger.pending.jsonl, D:\leeway-tmp\miniapp-setup\doc\ledger-broken\home\.leeway-mcp\idempotency, D:\leeway-tmp\miniapp-setup\doc\ledger-broken\home\.leeway-mcp\agent-key.json
+      fix: run the server as a separate OS user or in a container, so the agent cannot edit the ledger, its pending-spend journal (ledger.pending.jsonl), approvals, grants, sessions, intent mandates, idempotency records, key or config file
+  ✓ http transport       not configured (stdio only); set LEEWAY_HTTP_TOKEN to serve remote agents
+  ! owner console        dashboard disabled: no owner token
+      fix: set LEEWAY_ADMIN_TOKEN=$(openssl rand -hex 24) and run `leeway-mcp http`
+  ✓ firewall proxy       not configured · `leeway-mcp proxy --upstream <rpc-url>` puts this policy in front of any wallet or agent framework
+  ✓ mcp spend firewall   not configured · `leeway-mcp upstream add` puts this policy in front of other MCP servers (preview)
+  ✓ otel export          off (LEEWAY_OTEL_ENDPOINT unset): no telemetry leaves this machine
+
+2 problems · 5 warnings

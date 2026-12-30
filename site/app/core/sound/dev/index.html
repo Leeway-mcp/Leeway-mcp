@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="color-scheme" content="dark">
+<title>Leeway sound board</title>
+<link rel="icon" href="../../../../assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../../app.css">
+<link rel="stylesheet" href="dev.css">
+</head>
+<body class="sb">
+<main class="sb-main">
+  <header class="sb-head">
+    <div>
+      <p class="mono sb-kick">Mini App · core/sound</p>
+      <h1 class="sb-title">Sound <em class="serif">board.</em></h1>
+    </div>
+    <div id="mute"></div>
+  </header>
+  <p class="sb-lead">Every sound here is synthesized live with the Web Audio API. Tap anything once to wake the audio (webviews only allow sound after a gesture).</p>
+  <section class="sb-sec"><h2 class="mono sb-h">Effects</h2><div id="sfx" class="sb-grid"></div></section>
+  <section class="sb-sec"><h2 class="mono sb-h">Hold to approve</h2><button id="hold" class="sb-hold" type="button"><span>Hold to approve</span><i></i></button></section>
+  <section class="sb-sec"><h2 class="mono sb-h">Settings</h2><div id="panel"></div></section>
+  <section class="sb-sec"><h2 class="mono sb-h">Record a preview (WAV)</h2><div id="render" class="sb-grid"></div><p id="rstat" class="sb-stat mono"></p></section>
+  <section class="sb-sec"><h2 class="mono sb-h">State</h2><pre id="state" class="sb-state"></pre></section>
+</main>
+<script type="module" src="dev.js"></script>
+</body>
+</html>

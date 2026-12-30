@@ -105,6 +105,8 @@ export const PRIVACY_LINES = Object.freeze([
   'To read balances and watch wallets, our server queries the Robinhood Chain and Base RPCs with the wallet addresses, asks GoPlus about new approval spenders and transfer counterparties, and prices tokens with DefiLlama and CoinGecko. None of them gets your Telegram id.',
   `Agent alerts: a random feed id and salt (the webhook secret is never stored), and the alert text your own server sends, deleted as soon as it reaches you and kept at most ${RETENTION.alertDays} days; hashes of received bodies (no text) for ${RETENTION.alertDays} days, to refuse replays. Never your server address, keys or ledger. Without Crew Pass, a burn payment record (transaction, amount, payer address, your Telegram id, period) is kept as the record of the payment.`,
   'Agent profiles are public by design: the name, the display name and the statement you submit (only the fields you chose to disclose when you issued it). Your Telegram id is never on the page. Submission times are kept 24 hours against a one-way hash of your Telegram id, to limit spam. Deleted profiles go offline within minutes.',
+  'x402 Market (in the Leeway app): when you watch a merchant, your Telegram id and the hosts you watch are kept in their own file (x402-radar-watches.json), only while you watch something. "Stop watching everything" in the app, or /delete, removes them.',
+  'Weekly summary in the bot (in the Leeway app, off until you turn it on): while it is on, a row with your member id, when you turned it on and the last week sent. Turning it off deletes the row, and so does /delete.',
   '/delete removes your member record, linked wallets, watches with their alerts, what Wallet Watch kept about them, your alert feed with any queued alert text, your agent profiles, your join links and the audit entries about you, immediately. The burn payment record, if any, stays as the record of the payment.',
 ]);
 /**
@@ -134,7 +136,12 @@ export function privacyLines(lang = 'en') {
  *                                keyboard, /burns /bounty /release /guard /faq and their buttons; null = /start shows /help.
  *                                With it, groups get the bot-only service's behaviour (probot/bot.mjs: commands and mentions
  *                                only, never personal data), so taking the token over from leeway-probot changes nothing there
+ * @param {Function} [o.forgetElsewhere] (telegramId) -> true when it held data: /delete also clears what other modules keep
+ *                                outside crew.db (the x402 Radar watch list, lib/miniapp/radar.mjs forgetUser)
  * @param {boolean} [o.setMenu] set the command menu at start (crewMenus; default true)
+ * @param {object} [o.miniAppMenu] lib/miniapp/menu.mjs createMiniAppMenu (CREW_MINIAPP_MENU=1): at start the default chat
+ *                                menu button becomes "Open Leeway" (the Mini App), and /start in private chats gets that
+ *                                button too. null or off: neither (the menu button stays the commands list)
  * @param {Function} [o.launched] -> true once Crew Pass is launched (default: front.crewLaunched(), which re-reads
  *                                community/crew/config.json "launched", else cfg.launched). While false, the Crew Pass
  *                                commands answer "coming soon" exactly like the bot-only service, except for the owner
@@ -148,6 +155,7 @@ export function createCrewBot(o) {
   const billing = o.billing || null;
   const profiles = o.profiles || null;
   const front = o.front || null;
+  const appMenu = o.miniAppMenu?.enabled ? o.miniAppMenu : null;
   const launched = typeof o.launched === 'function' ? o.launched : front ? () => front.crewLaunched() === true : () => cfg.launched === true;
   const timing = { ...BOT_TIMING, ...(o.timing || {}) };
   const fetchImpl = o.fetchImpl || globalThis.fetch;
@@ -505,7 +513,9 @@ export function createCrewBot(o) {
         for (const d of gone.moved || []) { await notifyMember(d.to, (lang) => moveMessage('done-to', { address: d.address, lang })); evaluateMember({ store, holding, cfg, exclusions, memberId: d.to, reason: 'link', now, log }).catch(() => {}); }
         if (gone.scrub && gone.scrub.vacuum !== true) { log(`delete: database rewrite ${gone.scrub.vacuum}`); notifyOwner(`Leeway Crew: after a /delete the database could not be rewritten (VACUUM ${gone.scrub.vacuum}). Deleted rows are zeroed (secure_delete), but run the VACUUM by hand: docs/OPS-DEPLOY.md, "Crew alarms".`); }
       }
-      return gone ? t('cw.delete.done') : t('cw.delete.nothing');
+      let elsewhere = false;
+      try { elsewhere = o.forgetElsewhere?.(key) === true; } catch (e) { log(`delete elsewhere failed: ${String(e.message).slice(0, 120)}`); }
+      return gone || elsewhere ? t('cw.delete.done') : t('cw.delete.nothing');
     }
     confirmDelete.set(key, now() + BOT_LIMITS.deleteConfirmMs);
     return [
@@ -846,7 +856,11 @@ export function createCrewBot(o) {
     await ack(r.toast, !!r.alert);
     if (!r.out) return r.toast || null;
     const text = typeof r.out === 'string' ? r.out : r.out.text;
-    await replyRetry(chat.id, text, typeof r.out === 'string' ? null : r.out.buttons).catch((e) => log(`reply failed: ${String(e.message).slice(0, 120)}`));
+    let buttons = typeof r.out === 'string' ? null : r.out.buttons;
+    // the language buttons of /lang show /start again, so it keeps its Mini App button (private chats only, as here)
+    const langStart = /^pb:lang:([a-z]{2})$/.exec(cq.data);
+    if (appMenu && langStart) buttons = appMenu.withStartButton(buttons, langStart[1]);
+    await replyRetry(chat.id, text, buttons).catch((e) => log(`reply failed: ${String(e.message).slice(0, 120)}`));
     return text;
   }
 
@@ -902,7 +916,7 @@ export function createCrewBot(o) {
     // A message from a member whose watches were paused by a 403 means the bot is unblocked: resume them.
     const sender = store.getMemberByTg(uid);
     const resumed = !!sender?.botBlockedAt && store.setBotBlocked(sender.id, false);
-    let out;
+    let out; let failed = false;
     const soon = preview(uid);
     try {
       if (soon && cmd === '/help' && front) { const h = front.help(lang); out = billing?.onSale() && alerts ? { ...h, text: `${h.text}\n\n${radarHelp(t)}` } : h; }
@@ -918,14 +932,16 @@ export function createCrewBot(o) {
       else out = unknown(t);
     } catch (e) {
       log(`command ${cmd} failed: ${String(e.message).slice(0, 160)}`);
-      out = t('pb.failedShort');
+      out = t('pb.failedShort'); failed = true;
     }
     // a member's language follows their Telegram app, so notices and alerts that answer no message arrive in it
     // (members only: the record exists already, or the command just made it; privacy: "Your language")
     const member = store.getMemberByTg(uid);
     if (member) store.setMemberLang(member.id, lang);
     let answer = typeof out === 'string' ? out : out.text;
-    const buttons = typeof out === 'string' ? null : out.buttons;
+    let buttons = typeof out === 'string' ? null : out.buttons;
+    // /start (not a "/start burns" deep link): the Mini App button on top, CREW_MINIAPP_MENU=1 (private chats only, as here)
+    if (appMenu && cmd === '/start' && !failed && !(front && front.startPayload(arg))) buttons = appMenu.withStartButton(buttons, lang);
     if (resumed && member) answer = `${t('cw.resumed')}\n\n${answer}`;
     await replyRetry(msg.chat.id, answer, buttons).catch((e) => log(`reply failed: ${String(e.message).slice(0, 120)}`));
     return answer;
@@ -997,6 +1013,7 @@ export function createCrewBot(o) {
     if (lc(me?.username) !== lc(expected)) throw new Error(`this token belongs to @${me?.username}, not @${expected} (CREW_BOT_USERNAME / config.json): the bot is not started`);
     botName = String(me.username).toLowerCase();
     if (o.setMenu !== false) await setMenus();
+    if (appMenu) await appMenu.ensure(api, log); // the Mini App menu button (CREW_MINIAPP_MENU=1); never throws
     log(`bot @${me.username} polling`);
     frontBot?.startGuard?.({ signal }); // the chat guard's clock (off unless PROBOT_GUARD_CHATS is set)
     let backoff = 1000;

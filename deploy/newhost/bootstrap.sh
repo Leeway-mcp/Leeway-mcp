@@ -186,6 +186,21 @@ else
 fi
 [ -z "$(sudo -u "$DEPLOY_USER" git -C "$REPO_DIR" status --porcelain | head -n 1)" ] || warn "the checkout is not clean: git status --porcelain prints something"
 
+# The served copy of site/ (scripts/site-dist.mjs: without the Mini App's tests, dev pages and build inputs; RUNBOOK.md
+# "Deploying the Mini App"). leeway-web serves $LEEWAY_DIR/site-dist; the 10-minute pull rebuilds it after each deploy
+# (pull-if-green.py, while the .site-dist marker is there). site-dist writes nothing when it finds a problem.
+SITE_DIST=$LEEWAY_DIR/site-dist
+install -d -m 755 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$SITE_DIST"
+if docker run --rm --network none --read-only --user "$DUID:$DGID" -v "$REPO_DIR:/repo:ro" -v "$SITE_DIST:/out" \
+    "$NODE_IMAGE" node /repo/scripts/site-dist.mjs --site /repo/site --out /out >/dev/null; then
+  sudo -u "$DEPLOY_USER" git -C "$REPO_DIR" rev-parse HEAD | sudo -u "$DEPLOY_USER" tee "$REPO_DIR/.git/leeway-site-dist.sha" >/dev/null
+  note "site dist built ($(find "$SITE_DIST" -type f | wc -l) files)"
+elif [ -e "$SITE_DIST/.site-dist" ]; then
+  warn "site-dist found a problem (run it by hand to see it); the previous dist stays served"
+else
+  die "site-dist found a problem and there is no previous dist to serve: node $REPO_DIR/scripts/site-dist.mjs --check"
+fi
+
 # ---------------------------------------------------------------------------------------------------------------------
 log "9/11 config files and secrets (values are generated or kept, never printed)"
 WEB_CHANGED=0
