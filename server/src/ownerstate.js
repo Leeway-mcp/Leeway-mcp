@@ -47,6 +47,13 @@ import { breakerConfigured, breakerStateOf, breakerStateInvalid, breakerLooser, 
 import { tradingStateOf, tradingStateInvalid, tradingLooser, tradingStricter } from './trading-core.js';
 import { tradingConfigured, applyTradingState, TRADE_KEYS } from './trading.js';
 import { reduceStateConfigured, reduceLooserOf, reduceStricterOf, reduceStateInvalid, applyReduceState, REDUCE_KEYS } from './reduceonly.js';
+import { ledgerOwnerSafety } from './policy.js';
+import { configErrors } from './config.js';
+import { parseDelay, formatDelay, delayStateInvalid, delayOf, whenText, DELAY_ENV } from './ownersafety-core.js';
+// LEEWAY_LOOSEN_DELAY (1.15, docs/LOOSEN_DELAY.md), as this process configures it; an invalid value is a configuration
+// error (the server refuses to start) and reads as off here
+const DELAY_CFG = parseDelay(process.env[DELAY_ENV]);
+if (DELAY_CFG.error) configErrors.push(DELAY_CFG.error);
 
 const env = process.env;
 const ledgerLog = stateFiles.ledgerLog;
@@ -105,7 +112,9 @@ export const KNOWS_V3 = Object.keys(HIGHER).map((k) => `limits.${k}`);
 // (inheritMissing) and never loosened by such a confirmation (keepTrading)
 // 1.15: `limits.reduce` (the reduce-only exit list and base assets, docs/STOP.md "Reduce-only"), the same way: held only
 // while one is set, inherited from an older version's record, never loosened by its confirmation (keepReduce)
-export const KNOWS = [...[...Object.keys(HIGHER), ...Object.keys(FLAGS)].map((k) => `limits.${k}`), 'limits.breaker', 'limits.trading', 'limits.reduce'];
+// 1.15: `limits.loosenDelaySeconds` (LEEWAY_LOOSEN_DELAY, docs/LOOSEN_DELAY.md), the same way (keepDelay). Not in HIGHER:
+// KNOWS_V3 must not change
+export const KNOWS = [...[...Object.keys(HIGHER), ...Object.keys(FLAGS)].map((k) => `limits.${k}`), 'limits.breaker', 'limits.trading', 'limits.reduce', 'limits.loosenDelaySeconds'];
 // what 1.6.0 to 1.10 name in `knows` (their KNOWS): a decision they sign binds only these (decisionKnows)
 export const LEGACY_KNOWS = Object.freeze(['limits.reservationTtlSeconds']);
 const knownOf = (r) => (Array.isArray(r?.knows) ? r.knows.filter((x) => KNOWS.includes(x)) : []);
@@ -168,6 +177,8 @@ function stateWithKey(key) {
   // the reduce-only exit list (1.15), as configured here: only while one is set
   const red = reduceStateConfigured();
   if (red) lim.reduce = red;
+  // the loosen delay (1.15), as configured here: only while it is on
+  if (DELAY_CFG.seconds > 0) lim.loosenDelaySeconds = DELAY_CFG.seconds;
   return {
     v: 1,
     owner: key ? { mode: 'key', key } : { mode: unkeyedOptOutConfiguredNow() ? 'opt-out' : 'strict', key: null },
@@ -239,6 +250,8 @@ export function looser(a, b) {
   out.push(...tradingLooser(la.trading, lb.trading));
   // the reduce-only exit list (1.15): an exit added or widened, a base asset added
   out.push(...reduceLooserOf(la.reduce, lb.reduce));
+  // the loosen delay (1.15): shortened or turned off (it then waits the old delay, once confirmed)
+  if (delayOf(lb) < delayOf(la)) out.push(`${DELAY_ENV} ${formatDelay(delayOf(la))} -> ${formatDelay(delayOf(lb))}`);
   for (const [k, { env: name }] of Object.entries(FLAGS)) if (flagOn(la, k) && !flagOn(lb, k)) out.push(`${name} on -> off`);
   const ea = a.execution ?? { enabled: false, chains: [] }, eb = b.execution ?? { enabled: false, chains: [] };
   if (!ea.enabled && eb.enabled) out.push('LEEWAY_EXECUTION off -> on');
@@ -295,6 +308,8 @@ export function stricterOf(a, b) {
   if (trd) lim.trading = trd;
   const red = reduceStricterOf(la.reduce, lb.reduce);
   if (red) lim.reduce = red;
+  const dl = Math.max(delayOf(la), delayOf(lb));
+  if (dl > 0) lim.loosenDelaySeconds = dl;
   for (const k of Object.keys(FLAGS)) if (flagOn(la, k) || flagOn(lb, k)) lim[k] = true;
   const ea = a.execution ?? { enabled: false, chains: [] }, eb = b.execution ?? { enabled: false, chains: [] };
   const ownerLooser = looser({ ...a, telegram: null, limits: {}, execution: { enabled: true, chains: [] } }, { ...b, telegram: null, limits: {}, execution: { enabled: true, chains: [] } }).length > 0;
@@ -336,6 +351,8 @@ export function invalidSetting(s, { breaker = true } = {}) {
   if (breaker && 'trading' in l && tradingStateInvalid(l.trading)) return 'limits.trading';
   // the reduce-only exit list (1.15), the same way
   if (breaker && 'reduce' in l && reduceStateInvalid(l.reduce)) return 'limits.reduce';
+  // the loosen delay (1.15), the same way
+  if (breaker && 'loosenDelaySeconds' in l && delayStateInvalid(l.loosenDelaySeconds)) return 'limits.loosenDelaySeconds';
   if ('counterpartyLimits' in l) {
     const c = l.counterpartyLimits;
     // null (JSON's spelling of a number too large to be one: 1.5.2 read a budget of hundreds of digits as Infinity and
@@ -366,20 +383,22 @@ const invalidWhy = (s, o) => (validShape(s) && invalidSetting(s, o) ? `a setting
  */
 function breakerRead(acc, s) {
   const l = s?.limits;
-  if (!l || typeof l !== 'object') return { state: s, bad: false, tradingBad: false, reduceBad: false };
+  if (!l || typeof l !== 'object') return { state: s, bad: false, tradingBad: false, reduceBad: false, delayBad: false };
   const bad = 'breaker' in l && breakerStateInvalid(l.breaker), tradingBad = 'trading' in l && Boolean(tradingStateInvalid(l.trading));
-  const reduceBad = 'reduce' in l && Boolean(reduceStateInvalid(l.reduce));
-  if (!bad && !tradingBad && !reduceBad) return { state: s, bad: false, tradingBad: false, reduceBad: false };
+  const reduceBad = 'reduce' in l && Boolean(reduceStateInvalid(l.reduce)), delayBad = 'loosenDelaySeconds' in l && Boolean(delayStateInvalid(l.loosenDelaySeconds));
+  if (!bad && !tradingBad && !reduceBad && !delayBad) return { state: s, bad: false, tradingBad: false, reduceBad: false, delayBad: false };
   const lim = { ...l };
   // the trading limits (1.14) and the reduce-only exit list (1.15) the same way: an invalid value reads as the one in
   // force in `acc`
-  for (const [k, b] of [['breaker', bad], ['trading', tradingBad], ['reduce', reduceBad]]) {
+  for (const [k, b] of [['breaker', bad], ['trading', tradingBad], ['reduce', reduceBad], ['loosenDelaySeconds', delayBad]]) {
     if (!b) continue;
     if (acc?.limits && typeof acc.limits === 'object' && k in acc.limits) lim[k] = acc.limits[k];
     else delete lim[k];
   }
-  return { state: { ...s, limits: lim }, bad, tradingBad, reduceBad };
+  return { state: { ...s, limits: lim }, bad, tradingBad, reduceBad, delayBad };
 }
+const DELAY_NOT_READ = ' (a loosen delay Leeway never writes is not read; kept: limits.loosenDelaySeconds)';
+export const DELAY_NOT_READ_ITEM = 'the loosen delay in this change is not a value Leeway writes: it is not read, and the delay in force stays as it is';
 const REDUCE_NOT_READ = ' (a reduce-only exit list Leeway never writes is not read; kept: limits.reduce)';
 export const REDUCE_NOT_READ_ITEM = 'the reduce-only exit list in this change is not a value Leeway writes: it is not read, and the exit list in force stays as it is';
 const TRADING_NOT_READ = ' (a trading limits value Leeway never writes is not read; kept: limits.trading)';
@@ -513,6 +532,14 @@ export function keepReduce(acc, s) {
   const t = reduceStricterOf(la.reduce, ls.reduce);
   if (t) lim.reduce = t; else delete lim.reduce;
   return { state: { ...s, limits: lim }, fields: ['limits.reduce'] };
+}
+// shortening or turning off the loosen delay (1.15) with an owner key anchored: the owner key only, as for the trading limits
+export const delayNeedsKey = (acc, s) => acc?.owner?.mode === 'key' && delayOf(s?.limits) < delayOf(acc?.limits);
+/** The loosen delay of `s` never shorter than in `acc` (1.15), as keepTrading. {state, fields} */
+export function keepDelay(acc, s) {
+  const la = acc?.limits, ls = s?.limits;
+  if (!la || typeof la !== 'object' || !ls || typeof ls !== 'object' || !(delayOf(ls) < delayOf(la))) return { state: s, fields: [] };
+  return { state: { ...s, limits: { ...ls, loosenDelaySeconds: delayOf(la) } }, fields: ['limits.loosenDelaySeconds'] };
 }
 export function keepTrading(acc, s) {
   const la = acc?.limits, ls = s?.limits;
@@ -681,7 +708,7 @@ export function fold(records, { tgNow = telegramIdentity(), onTake = null } = {}
     if (r.kind === 'rejected') { const h = answers(r); if (h && decisionKnows(acc, h, r, 'reject', tgNow)) rejected.add(r.nonce); else ignored.push({ r, why: 'an unproven or replayed rejection' }); continue; }
     if (!validRecord(s) || r.from !== accHash || stateHash(s) !== r.to) { const w = invalidWhy(s, { breaker: false }); ignored.push({ r, why: w ?? 'does not follow the anchored state', ...(w && { invalid: true }) }); continue; }
     // an invalid circuit breaker value is read as the breaker in force (breakerRead, G-1); the record keeps its own hash
-    const br = breakerRead(acc, s), sr = br.state, brNote = `${br.bad ? BREAKER_NOT_READ : ''}${br.tradingBad ? TRADING_NOT_READ : ''}${br.reduceBad ? REDUCE_NOT_READ : ''}`;
+    const br = breakerRead(acc, s), sr = br.state, brNote = `${br.bad ? BREAKER_NOT_READ : ''}${br.tradingBad ? TRADING_NOT_READ : ''}${br.reduceBad ? REDUCE_NOT_READ : ''}${br.delayBad ? DELAY_NOT_READ : ''}`;
     const { state: m, fields } = readState(acc, sr, r);
     const how = (x) => `${fields.length ? `${x} (read as an older version reads it; kept: ${fields.join(', ')})` : x}${brNote}`;
     // limits.breaker (1.11): decided on the part this version knows (breaker.js breakerKnown); unknown fields in it are
@@ -706,7 +733,9 @@ export function fold(records, { tgNow = telegramIdentity(), onTake = null } = {}
       const kt = proven.includes('limits.trading') && !tgKey ? { state: kf.state, fields: [] } : keepTrading(acc, kf.state);
       // the reduce-only exit list (1.15), as the trading limits
       const kr = proven.includes('limits.reduce') && !tgKey ? { state: kt.state, fields: [] } : keepReduce(acc, kt.state);
-      const k = { state: kr.state, fields: [...k0.fields, ...kb.fields, ...kt.fields, ...kr.fields] };
+      // the loosen delay (1.15), as the trading limits: a delay is never shortened by a proof that does not bind it
+      const kd = proven.includes('limits.loosenDelaySeconds') && !tgKey ? { state: kr.state, fields: [] } : keepDelay(acc, kr.state);
+      const k = { state: kd.state, fields: [...k0.fields, ...kb.fields, ...kt.fields, ...kr.fields, ...kd.fields] };
       const kept = `${k.fields.length ? ` (confirmed with an older version that cannot show it${kb.fields.length && tgKey ? ', or in the Telegram owner chat while an owner key is anchored' : ''}; kept: ${k.fields.join(', ')})` : ''}${kf.fields.length ? ` (confirmed in the Telegram owner chat while an owner key is anchored; kept: ${kf.fields.join(', ')})` : ''}`;
       used.add(r.nonce); take(r, k.state, `${howD(`confirmed (${r.proof.via === 'owner' ? 'owner key' : 'Telegram owner chat'})`)}${kept}`, r.to, proven);
     }
@@ -1371,10 +1400,14 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   const probationOf = (items) => (trustNow?.probation && !probationMayConfirm({ items }) ? (trustNow.telegramCounts && trustNow.telegramAnchored ? 'telegram' : 'bound') : null);
   // the loosening items of a held record, read as its version reads it (readState, 1.5.3 parity)
   // (a circuit breaker value Leeway never writes is listed too, as not read: G-1, the owner sees it before confirming)
-  const heldOf = (ff, r) => { const br = breakerRead(ff.accepted, r.state); return [...heldItems(ff.accepted, readState(ff.accepted, br.state, r).state), ...(br.bad ? [BREAKER_NOT_READ_ITEM] : []), ...(br.tradingBad ? [TRADING_NOT_READ_ITEM] : []), ...(br.reduceBad ? [REDUCE_NOT_READ_ITEM] : [])]; };
-  const view = (ff) => (r) => { const items = heldOf(ff, r), pr = probationOf(items); return { change: r.change, nonce: r.nonce, base: r.base, at: r.at, ...itemsOf(items, r, ff), ...(pr && { probation: pr }), from: r.from, to: r.to, state: r.state, ...(knownOf(r).length && { knows: knownOf(r) }), rejected: ff.rejected.has(r.nonce), ...(r.alert === false && { alert: false }), ...(keyDowngrade(ff.accepted, r.state) && { keyDowngrade: true, ownerKey: ff.accepted.owner.key }), ...(breakerNeedsKey(ff.accepted, readState(ff.accepted, r.state, r).state) && { breakerKey: true }), ...(flagNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { flagKey: true }), ...(tradingNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { tradingKey: true }), ...(reduceNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { reduceKey: true }), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) }; };
+  const heldOf = (ff, r) => { const br = breakerRead(ff.accepted, r.state); return [...heldItems(ff.accepted, readState(ff.accepted, br.state, r).state), ...(br.bad ? [BREAKER_NOT_READ_ITEM] : []), ...(br.tradingBad ? [TRADING_NOT_READ_ITEM] : []), ...(br.reduceBad ? [REDUCE_NOT_READ_ITEM] : []), ...(br.delayBad ? [DELAY_NOT_READ_ITEM] : [])]; };
+  const view = (ff) => (r) => { const items = heldOf(ff, r), pr = probationOf(items); return { change: r.change, nonce: r.nonce, base: r.base, at: r.at, ...itemsOf(items, r, ff), ...(pr && { probation: pr }), from: r.from, to: r.to, state: r.state, ...(knownOf(r).length && { knows: knownOf(r) }), rejected: ff.rejected.has(r.nonce), ...(r.alert === false && { alert: false }), ...(keyDowngrade(ff.accepted, r.state) && { keyDowngrade: true, ownerKey: ff.accepted.owner.key }), ...(breakerNeedsKey(ff.accepted, readState(ff.accepted, r.state, r).state) && { breakerKey: true }), ...(flagNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { flagKey: true }), ...(tradingNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { tradingKey: true }), ...(reduceNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { reduceKey: true }), ...(delayNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { delayKey: true }), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) }; };
   const held = [...f.held.values()].filter((r) => r.to === curHash).map(view(f));
-  const effective = held.length ? stricterOf(f.accepted, cur) : cur;
+  let effective = held.length ? stricterOf(f.accepted, cur) : cur;
+  // delayed loosening (1.15, docs/LOOSEN_DELAY.md): a confirmed loosening waits its delay; until then the limits and
+  // execution of the state accepted before it are in force too (the stricter of each part)
+  const delayed = pendingLoosenings(records.filter((r) => !r.computedHere), { now });
+  for (const p of delayed) if (p.status === 'pending' || p.status === 'undated') effective = withFloor(effective, p.floor);
   if (write && HWM_ON) writeOwnerCopy(ledgerLog, records.filter((r) => !r.computedHere));
   // every held change recorded against the anchored state, whatever settings this process has (doctor runs with the
   // terminal's settings, not the MCP client's)
@@ -1399,7 +1432,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
     reset = { seq: L.resetSeq, at: L.resetAt, by: L.resetBy, accepted: seen >= L.resetSeq };
     if (write && !reset.accepted) warnings.push(`the owner state was reset at ${String(L.resetAt ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${L.resetSeq}), and the settings anchored after it are in force: ${describe(fRec.accepted ?? cur)}${resetBreakerNote(fRec.accepted ?? cur)}. If you did not run \`leeway-mcp owner-state reset\`, something running as your OS user (the agent?) replaced what the owner set up: stop the agent and see docs/AGENT_PROOF.md. Once you have checked these settings, run \`leeway-mcp owner-state accept-reset\` in your own terminal (this warning repeats at every start until then)${resetRunsText(older, L.resetSeq)}`);
   }
-  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow, exemptAlert, ...(olderAt && { olderUnenforced: olderAt }), ...((older.pending.length || older.allRuns.length) && { olderRecord: older }) };
+  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, acceptedHash: fRec.acceptedHash, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, delayed, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow, exemptAlert, ...(olderAt && { olderUnenforced: olderAt }), ...((older.pending.length || older.allRuns.length) && { olderRecord: older }) };
 }
 
 // Owner states anchored for other ledgers of this OS user (their copies outside the state folder), looked up in the anchor
@@ -1902,7 +1935,7 @@ export function resetBreakerNote(s) {
 export function describe(s) {
   const o = s.owner.mode === 'key' ? `owner key ${fp(s.owner.key)}` : s.owner.mode === 'opt-out' ? `no owner key, ${UNKEYED_ENV}=${UNKEYED_VALUE}` : 'no owner key';
   const l = s.limits ?? {};
-  return `${o} · Telegram owner chat ${s.telegram ? 'on' : 'none'} · $${l.perTxLimitUsd}/tx, $${l.dailyLimitUsd}/day, micro $${l.microAllowanceUsd}${l.microDailyUsd != null ? ` (≤ $${l.microDailyUsd}/day)` : ''}, approval ${l.requireApproval ? 'required' : 'off'}${flagOn(l, 'allowlistParties') ? ', allowlist parties on' : ''} · execution ${s.execution?.enabled ? (s.execution.chains.join(', ') || 'no chain') : 'off'}${l.breaker ? ' · circuit breaker on' : ''}${l.trading ? ' · trading limits on' : ''}${l.reduce?.exits ? ' · reduce-only exits set' : ''}`;
+  return `${o} · Telegram owner chat ${s.telegram ? 'on' : 'none'} · $${l.perTxLimitUsd}/tx, $${l.dailyLimitUsd}/day, micro $${l.microAllowanceUsd}${l.microDailyUsd != null ? ` (≤ $${l.microDailyUsd}/day)` : ''}, approval ${l.requireApproval ? 'required' : 'off'}${flagOn(l, 'allowlistParties') ? ', allowlist parties on' : ''} · execution ${s.execution?.enabled ? (s.execution.chains.join(', ') || 'no chain') : 'off'}${l.breaker ? ' · circuit breaker on' : ''}${l.trading ? ' · trading limits on' : ''}${l.reduce?.exits ? ' · reduce-only exits set' : ''}${delayOf(l) ? ` · loosen delay ${formatDelay(delayOf(l))}` : ''}`;
 }
 // nothing anchored can confirm a change: no owner key and no Telegram owner chat (a strict install without either)
 const noConfirmer = (acc) => acc.owner.mode !== 'key' && acc.telegram == null;
@@ -1927,6 +1960,8 @@ export const FLAG_TG = (id) => `Turning LEEWAY_ALLOWLIST_PARTIES off is not conf
 const TRADING_KEY = (id) => `if you made this change, confirm it with \`${THIS_CLI} owner-key confirm ${id}\` in your own terminal (your owner passphrase): with an owner key, only the owner key removes or loosens the trading limits (a Telegram button does not), then restart your MCP client; to undo it, set the old value back and restart (a start with the anchored settings withdraws it); if you did not make it, something running as your OS user (the agent?) changed Leeway's settings: see docs/AGENT_PROOF.md and docs/TRADING_LIMITS.md`;
 const REDUCE_KEY = (id) => `if you made this change, confirm it with \`${THIS_CLI} owner-key confirm ${id}\` in your own terminal (your owner passphrase): with an owner key, only the owner key widens the reduce-only exit list (a Telegram button does not), then restart your MCP client; to undo it, set the old value back and restart; if you did not make it, something running as your OS user (the agent?) changed Leeway's settings: see docs/AGENT_PROOF.md and docs/STOP.md`;
 export const REDUCE_TG = (id) => `Widening the reduce-only exit list is not confirmed in Telegram while an owner key is set: run \`leeway-mcp owner-key confirm ${id}\` in your own terminal with the owner key (docs/STOP.md). If you did not change it, keep the current settings and see docs/AGENT_PROOF.md`;
+const DELAY_KEY = (id) => `if you made this change, confirm it with \`${THIS_CLI} owner-key confirm ${id}\` in your own terminal (your owner passphrase): with an owner key, only the owner key shortens or turns off the loosen delay (a Telegram button does not); once confirmed it waits the old delay. To undo it, set the old value back and restart; if you did not make it, something running as your OS user (the agent?) changed Leeway's settings: see docs/AGENT_PROOF.md and docs/LOOSEN_DELAY.md`;
+export const DELAY_TG = (id) => `Shortening or turning off the loosen delay is not confirmed in Telegram while an owner key is set: run \`leeway-mcp owner-key confirm ${id}\` in your own terminal with the owner key (docs/LOOSEN_DELAY.md). If you did not change it, keep the current settings and see docs/AGENT_PROOF.md`;
 export const TRADING_TG = (id) => `Loosening the trading limits is not confirmed in Telegram while an owner key is set: run \`leeway-mcp owner-key confirm ${id}\` in your own terminal with the owner key (docs/TRADING_LIMITS.md). If you did not change them, keep the current settings and see docs/AGENT_PROOF.md`;
 const BREAKER_TG = (id) => `Loosening the circuit breaker is not confirmed in Telegram while an owner key is set: run \`leeway-mcp owner-key confirm ${id}\` in your own terminal with the owner key (docs/BREAKER.md). If you did not change the breaker settings, keep the current settings and see docs/AGENT_PROOF.md`;
 const FOLLOW = 'this firewall runs with the anchored settings and records nothing: give firewall.env the same owner settings as leeway.env (owner key, Telegram owner chat, limits; docs/AGENT_PROOF.md)';
@@ -1934,7 +1969,7 @@ const FOLLOW = 'this firewall runs with the anchored settings and records nothin
 // 1.9.0 probation (hands-on review 1.9.0, P3): `owner-key confirm` refuses a loosening while the owner key is on probation,
 // so the advice names what works: the Telegram owner chat anchored before the key, or withdrawing the change
 const ON_PROBATION = (id, how) => `the owner key is on probation (unconfirmed), so \`leeway-mcp owner-key confirm\` cannot confirm this loosening${how === 'telegram' ? `: if you made this change, confirm it with the button in the Telegram owner chat (anchored before the key appeared), then restart your MCP client` : ''}; to undo it, set the old value back and restart (a start with the anchored settings withdraws it). ${how === 'telegram' ? 'To lift probation, press Confirm on the key message in that chat' : PROBATION_HOW}; if you did not make this change, something running as your OS user (the agent?) changed Leeway's settings (${id}): see docs/AGENT_PROOF.md`;
-export const heldAdvice = (h) => (h.follow ? FOLLOW : h.keyDowngrade || h.items.some((i) => /^the owner key \S+ was removed/.test(i)) ? KEY_REMOVED(h.change, h.ownerKey) : h.probation ? ON_PROBATION(h.change, h.probation) : h.noConfirmer ? NO_CONFIRMER(h.change) : h.breakerKey ? BREAKER_KEY(h.change) : h.flagKey ? FLAG_KEY(h.change) : h.tradingKey ? TRADING_KEY(h.change) : h.reduceKey ? REDUCE_KEY(h.change) : h.kept ? HOW_TO_CONFIRM_KEPT(h.change) : HOW_TO_CONFIRM(h.change));
+export const heldAdvice = (h) => (h.follow ? FOLLOW : h.keyDowngrade || h.items.some((i) => /^the owner key \S+ was removed/.test(i)) ? KEY_REMOVED(h.change, h.ownerKey) : h.probation ? ON_PROBATION(h.change, h.probation) : h.noConfirmer ? NO_CONFIRMER(h.change) : h.breakerKey ? BREAKER_KEY(h.change) : h.flagKey ? FLAG_KEY(h.change) : h.tradingKey ? TRADING_KEY(h.change) : h.reduceKey ? REDUCE_KEY(h.change) : h.delayKey ? DELAY_KEY(h.change) : h.kept ? HOW_TO_CONFIRM_KEPT(h.change) : HOW_TO_CONFIRM(h.change));
 /** The startup and doctor lines for held changes. */
 export const heldLine = (h) => `owner change ${h.change} HELD (not applied${h.rejected ? '; rejected in the Telegram owner chat' : ''}${h.kept ? `; ${h.kept}` : ''}): ${h.items.join('; ')}. Leeway keeps the anchored settings; ${heldAdvice(h)}`;
 
@@ -2021,7 +2056,7 @@ export function heldChange(ev, id) {
 // A held change from == to: the state it asks for is the one accepted, but a setting in it was kept as it was because an
 // older version that cannot show it confirmed (or recorded) that state: the reservation TTL (1.5.x, keepUnknown) or the
 // micro daily cap (1.5.2, keepUnshown). The WARNING says so, so the owner knows why it is held again
-const KEPT_NAMES = [['reservationTtlSeconds', /^LEEWAY_RESERVATION_TTL_SECONDS /, 'the TTL'], ['microDailyUsd', /^LEEWAY_MICRO_DAILY_USD /, 'the micro daily cap'], ['breaker', /^LEEWAY_BREAKER/, 'the circuit breaker'], ['trading', new RegExp(`^(${TRADE_KEYS.join('|')}) `), 'the trading limits'], ['reduce', new RegExp(`^(${REDUCE_KEYS.join('|')}) `), 'the reduce-only exit list'],
+const KEPT_NAMES = [['reservationTtlSeconds', /^LEEWAY_RESERVATION_TTL_SECONDS /, 'the TTL'], ['microDailyUsd', /^LEEWAY_MICRO_DAILY_USD /, 'the micro daily cap'], ['breaker', /^LEEWAY_BREAKER/, 'the circuit breaker'], ['trading', new RegExp(`^(${TRADE_KEYS.join('|')}) `), 'the trading limits'], ['reduce', new RegExp(`^(${REDUCE_KEYS.join('|')}) `), 'the reduce-only exit list'], ['loosenDelaySeconds', new RegExp(`^${DELAY_ENV} `), 'the loosen delay'],
   ...Object.entries(FLAGS).map(([k, { env: name }]) => [k, new RegExp(`^${name} `), name])];
 function itemsOf(items, r, ff) {
   const how = String(ff.history?.at(-1)?.how ?? '');
@@ -2128,6 +2163,7 @@ export function decideChange(id, { signer, by = 'cli', decision = 'confirm', ev 
     if (signer === 'telegram' && decision === 'confirm' && flagNeedsKey(acc, readState(acc, breakerRead(acc, h.state).state, h).state)) throw new Error(FLAG_TG(h.change));
     if (signer === 'telegram' && decision === 'confirm' && tradingNeedsKey(acc, readState(acc, breakerRead(acc, h.state).state, h).state)) throw new Error(TRADING_TG(h.change));
     if (signer === 'telegram' && decision === 'confirm' && reduceNeedsKey(acc, readState(acc, breakerRead(acc, h.state).state, h).state)) throw new Error(REDUCE_TG(h.change));
+    if (signer === 'telegram' && decision === 'confirm' && delayNeedsKey(acc, readState(acc, breakerRead(acc, h.state).state, h).state)) throw new Error(DELAY_TG(h.change));
     // v2 always (the one 1.5.x checks); v3, which binds `knows`, when the held record has it (changePayload: the fields
     // 1.6.0 to 1.10 know, which they check); v4 when it names a 1.11 switch too (decisionKnows)
     // and the v2 payload with SHOWS (what this version shows the owner beyond 1.5.2: keepUnshown), on every decision
@@ -2146,6 +2182,11 @@ export function decideChange(id, { signer, by = 'cli', decision = 'confirm', ev 
     }
     if (!proof) throw new Error(signer === 'telegram' ? 'this Telegram bot or chat is not the anchored owner chat' : 'a confirmation needs the anchored owner key or the anchored Telegram owner chat');
     const r = { v: 1, at: new Date(now).toISOString(), kind: decision === 'confirm' ? 'confirmed' : 'rejected', change: h.change, nonce: h.nonce, from: h.from, to: h.to, ...(decision === 'confirm' && { state: h.state }), ...(h.knows?.length && { knows: h.knows }), shows: SHOWS, via: proof.via, by: String(by).slice(0, 64), proof };
+    // delayed loosening (1.15): with a delay in force, a loosening of the limits or execution is queued. The ledger entry
+    // is written first, so the ledger clock dates it (pendingLoosenings): a confirmation with no entry is not confirmed
+    const delay = decision === 'confirm' ? delayOf(acc.limits) : 0;
+    const delayItems = delay > 0 ? looserLimits(acc, readState(acc, breakerRead(acc, h.state).state, h).state) : [];
+    if (delayItems.length && !recordEvent('owner_loosen_queued', { target: h.nonce, by, expiresAt: new Date(now + delay * 1000).toISOString(), reason: `${h.change}: ${delayItems.join('; ')}`.slice(0, 160) })) throw new Error(`not confirmed: the queued loosening cannot be recorded in the ledger (${ledgerLog}); the change stays held`);
     appendRecord(r, file);
     recordEvent(decision === 'confirm' ? 'owner_change_confirmed' : 'owner_change_rejected', { target: h.change, by, reason: h.items.join('; ').slice(0, 160) });
     if (decision === 'confirm') {
@@ -2153,9 +2194,121 @@ export function decideChange(id, { signer, by = 'cli', decision = 'confirm', ev 
       if (f.head !== cur.head) recordHead('owner_state_changed', f.head, `confirmed ${h.change} (${proof.via === 'owner' ? 'owner key' : 'Telegram owner chat'})`);
       if (HWM_ON) writeOwnerCopy(ledgerLog, [...cur.records.filter((x) => !x.computedHere), r]);
     }
-    return { change: h.change, items: h.items, via: proof.via };
+    const queued = delayItems.length ? pendingLoosenings([...cur.records.filter((x) => !x.computedHere), r], { now }).find((p) => p.id === h.nonce) ?? null : null;
+    if (queued) looseningChanged();
+    return { change: h.change, items: h.items, via: proof.via, ...(queued && { queued }) };
   });
 }
+
+/* ---------------- delayed loosening (1.15, docs/LOOSEN_DELAY.md) ---------------- */
+
+/** The loosening items of `a` -> `b` in the limits and execution only (owner identity is not delayed). */
+export const looserLimits = (a, b) => looser({ ...a, owner: b.owner, telegram: b.telegram ?? null }, b);
+/** `s` with the limits and execution of `floor` in force too (the stricter of each part); the owner and Telegram of `s`. */
+export function withFloor(s, floor) {
+  const t = stricterOf({ ...s, limits: floor.limits ?? {}, execution: floor.execution ?? { enabled: false, chains: [] } }, s);
+  return { ...s, limits: t.limits, execution: t.execution };
+}
+/**
+ * The confirmed loosenings of an owner state history that waited (or wait) a loosen delay, oldest first: [{id (the held
+ * record's nonce), change, at, delay (seconds: the delay of the state accepted before it), items, floor ({limits,
+ * execution} of that state), queuedAt, eta (ms, or null), status, by, via}]. `status`: 'pending' (before its ETA: the floor
+ * is in force), 'undated' (no ledger entry dates it: the floor stays in force until it is cancelled), 'cancelled' (a
+ * cancel record took the state back to at least the floor) or 'in-force' (its ETA passed).
+ * `queuedAt` is the latest of the record's `at` and the ledger clock at the latest `owner_loosen_queued` entry for it and
+ * the latest `owner_change_confirmed` entry for its change (an older version writes only the latter); with no such ledger
+ * entry it is null. An ETA is never earlier than the ETA of an earlier loosening still waiting (its floor holds the
+ * later one back anyway).
+ */
+export function pendingLoosenings(records, { now = Date.now(), ledger = null } = {}) {
+  let L = ledger;
+  if (!L) { try { L = ledgerOwnerSafety(); } catch { L = null; } }
+  const out = [];
+  let prev = null;
+  const notLooser = (s, floor) => !looserLimits({ ...s, limits: floor.limits ?? {}, execution: floor.execution ?? { enabled: false, chains: [] } }, s).length;
+  fold(records, { onTake: (r, s) => {
+    if (r.kind === 'confirmed' && prev) {
+      const delay = delayOf(prev.limits);
+      const items = delay > 0 ? looserLimits(prev, s) : [];
+      if (items.length) {
+        const t = Date.parse(r.at);
+        const q = Math.max(L?.queued?.get(r.nonce) ?? 0, L?.confirmed?.get(r.change) ?? 0);
+        out.push({ id: r.nonce, change: r.change, at: r.at, delay, items, floor: { limits: prev.limits ?? {}, execution: prev.execution ?? { enabled: false, chains: [] } }, queuedAt: q > 0 ? Math.max(Number.isFinite(t) ? t : 0, q) : null, by: typeof r.by === 'string' ? r.by : null, via: r.via ?? null, cancelled: null });
+      }
+    }
+    // a cancel: a tightened record naming the loosening, to a state at least as strict as its floor (a record that names it
+    // but tightens less cancels nothing)
+    if (r.kind === 'tightened' && typeof r.cancels === 'string') { const p = out.find((x) => x.id === r.cancels && !x.cancelled); if (p && notLooser(s, p.floor)) p.cancelled = { at: r.at, by: typeof r.by === 'string' ? r.by : null }; }
+    prev = s;
+  } });
+  // `after`: an earlier undated loosening still waits, so this one waits for it too (its floor holds this one back)
+  let last = 0, blocker = null;
+  for (const p of out) {
+    p.eta = p.queuedAt == null ? null : Math.max(p.queuedAt + p.delay * 1000, last);
+    p.status = p.cancelled ? 'cancelled' : p.eta == null ? 'undated' : p.eta > now ? 'pending' : 'in-force';
+    if (blocker && p.status === 'in-force') p.status = 'pending';
+    if (blocker && p.status !== 'cancelled') p.after = blocker;
+    if (p.status === 'pending' && p.eta > last) last = p.eta;
+    if (p.status === 'undated' && !blocker) blocker = p.change;
+    p.applied = L?.applied?.has(p.id) === true;
+  }
+  return out;
+}
+// a server's re-scheduling at the nearest ETA (index.js): told when this process queues or cancels a loosening
+let looseningListener = null;
+export function setLooseningListener(fn) { looseningListener = typeof fn === 'function' ? fn : null; }
+function looseningChanged() { try { looseningListener?.(); } catch { /* rescheduled at the next ETA or start */ } }
+/** Telegram callback tag binding a Cancel button to one queued loosening (its change and the held record's nonce). */
+export const looseningTag = (p) => sha(`loosen:${p.change}:${p.id}`).slice(0, 12);
+/** The loosenings waiting now (pending or undated) of an evaluation. */
+export const waitingLoosenings = (ev) => (ev?.delayed ?? []).filter((p) => p.status === 'pending' || p.status === 'undated');
+/** One line for a waiting loosening (doctor, `owner-key changes`, the start log). */
+export const pendingLine = (p) => `owner change ${p.change} confirmed${p.by ? ` by ${p.by}` : ''} and QUEUED (loosen delay ${formatDelay(p.delay)}): ${p.items.join('; ')}. ${p.status === 'undated' ? 'No ledger entry dates the confirmation, so it is not in force until it is cancelled and confirmed again' : p.after ? `In force no earlier than ${whenText(p.eta)}, and not while the undated change ${p.after} waits` : `In force at ${whenText(p.eta)} unless cancelled`}; to cancel it: \`${THIS_CLI} owner-state cancel ${p.change}\` (or the Cancel button in the Telegram owner chat)`;
+/**
+ * Cancels a queued loosening (`owner-state cancel <id>`, the Telegram Cancel button): a tightened record (`cancels`: its
+ * id) to the stricter of its floor and the accepted state (limits and execution only; owner and Telegram as accepted), so
+ * every version takes it, then `owner_loosen_cancelled` in the ledger. Needs no proof: it only tightens. The client
+ * config still has the looser settings, so the next start holds them again as a new change.
+ */
+export function cancelLoosening(id, { by = 'cli', now = Date.now(), file = ownerStateFile } = {}) {
+  return withLock(() => {
+    const cur = evaluateUnlocked({ file, now });
+    const want = String(id ?? '').trim();
+    const all = cur.delayed ?? [];
+    const p = all.filter((x) => x.change === want.toUpperCase() || x.id === want.toLowerCase()).at(-1);
+    if (!p) throw new Error(all.some((x) => x.status === 'pending' || x.status === 'undated') ? `no queued loosening ${want}: queued now ${waitingLoosenings(cur).map((x) => x.change).join(', ')}` : `no loosening is queued (${want})`);
+    if (p.status === 'cancelled') return { change: p.change, already: true, item: p };
+    if (p.status === 'in-force') throw new Error(`owner change ${p.change} is already in force (since ${whenText(p.eta)}): to undo it, set the old values back in the MCP client config and restart (a tightening applies at once)`);
+    const acc = cur.recorded.accepted;
+    if (!acc) throw new Error('no owner state is anchored');
+    const s = withFloor(acc, p.floor);
+    const r = { v: 1, at: new Date(now).toISOString(), kind: 'tightened', from: cur.recorded.acceptedHash, to: stateHash(s), state: s, knows: KNOWS, cancels: p.id, by: String(by).slice(0, 64) };
+    if (!validRecord(s)) throw new Error('not cancelled: the state it would record is not one Leeway writes');
+    appendRecord(r, file);
+    const recs = [...cur.records.filter((x) => !x.computedHere), r];
+    const f = fold(recs);
+    if (f.head === cur.head) throw new Error('not cancelled: the owner state did not take the cancel record');
+    recordEvent('owner_loosen_cancelled', { target: p.id, by, reason: `${p.change}: ${p.items.join('; ')}`.slice(0, 160) });
+    recordHead('owner_state_changed', f.head, `cancelled the queued loosening ${p.change}`);
+    if (HWM_ON) writeOwnerCopy(ledgerLog, recs);
+    looseningChanged();
+    return { change: p.change, items: p.items, item: p };
+  });
+}
+/**
+ * The loosenings of `ev` whose ETA passed and that no server recorded as applied yet: each gets one
+ * `owner_loosen_applied` ledger entry (a server at start and at the ETA). Returns them.
+ */
+export function noteLooseningsApplied(ev) {
+  const out = [];
+  for (const p of ev?.delayed ?? []) {
+    if (p.status !== 'in-force' || p.applied) continue;
+    if (recordEvent('owner_loosen_applied', { target: p.id, reason: `${p.change}: ${p.items.join('; ')}`.slice(0, 160) })) { p.applied = true; out.push(p); }
+  }
+  return out;
+}
+/** The nearest ETA (ms) of a loosening still waiting in `ev`, or null. */
+export const nextLooseningEta = (ev, now = Date.now()) => { const t = waitingLoosenings(ev).map((p) => p.eta).filter((x) => Number.isFinite(x) && x > now); return t.length ? Math.min(...t) : null; };
 
 /** Telegram callback tag binding a button to one held record (its target state and nonce). */
 export const changeTag = (h) => sha(`${h.change}:${h.to}:${h.nonce}`).slice(0, 12);

@@ -23,6 +23,23 @@ Not on npm yet. Built on the 1.14.0 candidate (trading limits). Owner safety for
 
 Docs: docs/STOP.md, docs/THREAT_MODEL.md (S79). Tests: `test/reduce-only-stop.js` (settings and config-file merge; the exit verdict with bypass attempts such as an unlisted router or selector, a receiver word that is not the wallet, native value on an exit, mixed kinds, an unmeasured or unpriced simulation, an allowance granted inside the exit, a swap into exposure, a lossy route; the ledger modes and `resume --reduce-only`; the owner-state anchoring; the Firewall end to end with the CLI; Telegram `/reduce`, `/status` and the card).
 
+#### Delayed loosening ([docs/LOOSEN_DELAY.md](docs/LOOSEN_DELAY.md))
+
+**Added**
+- **`LEEWAY_LOOSEN_DELAY`** (`off` by default, or `<N>m`, `<N>h`, `<N>d`, from 1 minute to 30 days): a loosening the owner confirms is **queued** and in force only after the delay; a tightening applies at once. It covers every loosening of the limits and execution (a higher limit, a new router, token, exit, chain or counterparty, the breaker or a switch turned off, a shorter delay). Owner identity changes (another owner key, another Telegram chat) are not delayed.
+- `owner-key confirm` and the Telegram Confirm button say "QUEUED" and when the change applies. The Telegram owner chat gets a card with a **✕ Cancel this change** button (again at server starts, at most once a day, while it waits).
+- **`leeway-mcp owner-state cancel <change id>`** and the Cancel button: no passphrase (a cancel only tightens). The state before the change stays in force; the next start with the looser config holds it again as a new change.
+- `owner-key changes` lists `PENDING` changes with their time; `doctor` has a `loosen delay` row and a `pending loosening` row per queued change, and warns when the delay is on but no server start recorded it in the ledger (a Firewall-only install).
+- A running server applies a queued change at its time, without a restart, records `owner_loosen_applied` once and tells the owner channels.
+- The `trading` agent template sets `LEEWAY_LOOSEN_DELAY=6h`.
+
+**Changed**
+- The delay is anchored in the owner state (`limits.loosenDelaySeconds`). Shortening it or turning it off is a held loosening that, once confirmed, waits the **old** delay; with an owner key, only the owner key confirms it. An untrusted `config.env` may only lengthen it.
+- New ledger entries (`owner_*` kinds, non-spends for every version): `owner_loosen_queued` (written before the confirmation record; a change whose entry cannot be written is not confirmed), `owner_loosen_cancelled`, `owner_loosen_applied`. The time a change applies is the later of its record's time and the ledger clock at its queued entry, plus the delay; the ledger clock never goes back and ignores entries dated more than 5 minutes ahead. A confirmation an older version wrote is dated by its `owner_change_confirmed` entry; with neither, it stays queued until cancelled.
+- The limits bound the server records (`owner_limits_recorded`) carries the delay (`ld`), so a state anchored after an `owner-state reset` keeps the longest delay the ledger recorded.
+
+The owner-state records and heads are unchanged: older versions take the same records, and they do not wait (one version per state folder). Docs: docs/LOOSEN_DELAY.md, docs/THREAT_MODEL.md (S80), docs/TEMPLATES.md, docs/AGENT_PROOF.md. Tests: `test/loosen-delay.js` (the setting and the config-file merge, the template; the owner-state comparison; the floors on hand-built records and ledger views: the ledger clock, a backdated record, an older version's confirmation, an undated one, a shorter delay then a raise, a cancel that tightens less than the floor; in process: the queued entry first, the state in force before and after the time, cancel, `owner_loosen_applied` once; the CLI: `owner-key changes`, `doctor`, `owner-state cancel`, a server start).
+
 ### Unreleased (1.14.0)
 
 Not on npm yet. Built on the 1.12.0 candidate.

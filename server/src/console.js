@@ -59,6 +59,8 @@ import { smtpSecurity } from './smtp.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { ownerConsoleChecks, consoleSecrets } from './ownerconsole/doctor.js';
 import { listIntents } from './intents.js';
+import { waitingLoosenings, pendingLine } from './ownerstate.js';
+import { delayOf, formatDelay } from './ownersafety-core.js';
 import { ADOPTED_WARNING_RE, flagOn, olderAckRow, evaluateOwnerState, breakerProtection, flagProtection, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
 import { ownerTrust, probationEffective, PROBATION_EXECUTION_OFF, trustView } from './ownertrust.js';
 import { setOwnerTrust, onProbation } from './probation.js';
@@ -1070,6 +1072,17 @@ export async function doctor({ env = process.env, out = console.log, host, port,
     // a held change keeps the anchored settings in force: a problem to look at, but not what makes a container unhealthy
     // (--health; hands-on re-review P2). A start with the anchored settings withdraws it
     for (const h of ev.recordedHeld) (health ? warn : bad)('owner change', heldLine(h), heldAdvice(h));
+    // delayed loosening (1.15, docs/LOOSEN_DELAY.md): the delay in force, and each confirmed loosening that still waits
+    {
+      const d = delayOf((ev.recorded?.accepted ?? ev.accepted)?.limits);
+      const inForce = delayOf(ev.effective?.limits);
+      if (d || inForce) ok('loosen delay', `${formatDelay(Math.max(d, inForce))}: a loosening the owner confirms is in force only that long after it; a tightening applies at once (LEEWAY_LOOSEN_DELAY)`);
+      else ok('loosen delay', 'off: a confirmed loosening applies at the next start (LEEWAY_LOOSEN_DELAY=6h, for example, gives you time to cancel one confirmed with a stolen passphrase or Telegram chat)');
+      for (const p of waitingLoosenings(ev)) warn(`pending loosening ${p.change}`, pendingLine(p), `if you did not confirm it, cancel it now: \`leeway-mcp owner-state cancel ${p.change}\`, then change your owner passphrase (docs/LOOSEN_DELAY.md)`);
+      // the Firewall-only gap (DESIGN Q6): a state anchored after an owner-state reset keeps the longest delay the ledger
+      // recorded, and only a server other than the Firewall proxy records it
+      if (d) { let lt = null; try { lt = ledger.ledgerOwnerTrust(); } catch { lt = null; } if (lt && !lt.bounds.some((b) => Number.isInteger(b?.ld) && b.ld > 0)) warn('loosen delay', 'no server start recorded it in the ledger yet (the Firewall proxy never records the limits in force): after an `owner-state reset`, nothing in the ledger would keep it', 'start the MCP server (leeway-mcp stdio, http or gateway) once with these settings; a Firewall-only install: see docs/LOOSEN_DELAY.md'); }
+    }
     // a custom ledger path with an owner key and no LEEWAY_OWNER_PUBKEY pin (1.5.3): only the pin keeps the key there. Not
     // what makes a container unhealthy (--health: `!`), like a held change
     const pin = unpinnedCustomLedger(ev, env);

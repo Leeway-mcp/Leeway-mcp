@@ -228,6 +228,9 @@ ledger (`ledger.owner.jsonl`), with a copy outside the state folder. The copy go
   older version reads as off; an older version that starts on the state folder keeps it as it is (it does not enforce
   it), and a confirmation signed with an older version never turns it off;
 - whether execution is on, and on which chains;
+- since 1.15: the loosen delay, `LEEWAY_LOOSEN_DELAY` (a shorter one is held and, once confirmed, waits the old delay).
+  With it on, a loosening you confirm is queued and in force only after the delay, so a change confirmed with a
+  stolen passphrase or Telegram chat can still be cancelled ([LOOSEN_DELAY.md](LOOSEN_DELAY.md));
 - since 1.9.0 (built as 1.6.0): the reservation TTL, `LEEWAY_RESERVATION_TTL_SECONDS` (a lower value is held). The
   1.6.0 MCP spend firewall (`leeway-mcp gateway`) anchors and checks these like the other servers. Not anchored:
   `LEEWAY_MANDATES` and `upstreams.json` (mandates and upstream mappings count only when signed with the anchored owner

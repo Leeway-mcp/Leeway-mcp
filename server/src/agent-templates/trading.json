@@ -52,6 +52,10 @@
       "value": "30",
       "why": "Counted over 30 minutes (the default is 10)."
     },
+    "LEEWAY_LOOSEN_DELAY": {
+      "value": "6h",
+      "why": "A loosening you confirm (a higher cap, a new router or token, a longer exit list, a shorter delay) is in force only 6 hours later; a tightening applies at once. If someone confirms one with your stolen passphrase or Telegram chat, you have 6 hours to cancel it (leeway-mcp owner-state cancel, or the Cancel button in Telegram)."
+    },
     "LEEWAY_RADAR_PAUSE_ON": {
       "value": "spend_spike,denial_burst,limit_probing",
       "why": "When the spend radar sees a spike, a burst of refusals or the bot probing its limits, every trade that would pass asks you for the pause period instead."

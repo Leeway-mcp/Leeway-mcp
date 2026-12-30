@@ -38,6 +38,7 @@ import crypto from 'node:crypto';
 import { fold, readRecords, stricterOf, telegramIdentity, applyOwnerState, ALERT_EVERY_MS, LOWER, flagOn } from './ownerstate.js';
 import { ownerKeyFingerprint, telegramTrustedNow } from './owner.js';
 import { configErrors } from './config.js';
+import { delayOf } from './ownersafety-core.js';
 import { recordEvent, withLock, stateFiles, ledgerOwnerTrust, probationDailyProblem, probationPerTx } from './policy.js';
 import { setOwnerTrust } from './probation.js';
 import { execution } from './wallet.js';
@@ -161,6 +162,9 @@ export function compactBound(s) {
     // the trading limits (1.14), only when set: a state anchored after an owner-state reset keeps the strictest ones
     // the ledger recorded, as it keeps the breaker. Older versions ignore `tr`
     ...(l.trading && !tradingStateInvalid(l.trading) && { tr: l.trading }),
+    // the loosen delay (1.15, seconds), only when on: a state anchored after an owner-state reset keeps the longest one
+    // the ledger recorded. Older versions ignore `ld`
+    ...(delayOf(l) > 0 && { ld: delayOf(l) }),
   };
 }
 // a recorded bound as an owner state, for stricterOf (null when it is not one Leeway wrote)
@@ -170,7 +174,7 @@ function boundState(b) {
   for (const k of Object.keys(LOWER)) if (typeof b.l[k] === 'number' && Number.isFinite(b.l[k]) && b.l[k] >= 0) lim[k] = b.l[k];
   return {
     v: 1, owner: { mode: 'strict', key: null }, telegram: null,
-    limits: { ...lim, requireApproval: b.ra === true, newRecipient: ['deny', 'approve', 'off'].includes(b.nr) ? b.nr : 'off', allowlist: [], denylist: Array.isArray(b.deny) ? b.deny.filter((x) => typeof x === 'string') : [], counterpartyLimits: b.cp && typeof b.cp === 'object' && !Array.isArray(b.cp) ? Object.fromEntries(Object.entries(b.cp).filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) : {}, ...(breakerKnown(b.br) && { breaker: breakerKnown(b.br) }), ...(b.ap === true && { allowlistParties: true }), ...(b.tr && !tradingStateInvalid(b.tr) && { trading: b.tr }) },
+    limits: { ...lim, requireApproval: b.ra === true, newRecipient: ['deny', 'approve', 'off'].includes(b.nr) ? b.nr : 'off', allowlist: [], denylist: Array.isArray(b.deny) ? b.deny.filter((x) => typeof x === 'string') : [], counterpartyLimits: b.cp && typeof b.cp === 'object' && !Array.isArray(b.cp) ? Object.fromEntries(Object.entries(b.cp).filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) : {}, ...(breakerKnown(b.br) && { breaker: breakerKnown(b.br) }), ...(b.ap === true && { allowlistParties: true }), ...(b.tr && !tradingStateInvalid(b.tr) && { trading: b.tr }), ...(delayOf({ loosenDelaySeconds: b.ld }) > 0 && { loosenDelaySeconds: b.ld }) },
     execution: { enabled: b.ex?.on === true, chains: Array.isArray(b.ex?.chains) ? b.ex.chains.filter((c) => typeof c === 'string') : [] },
   };
 }

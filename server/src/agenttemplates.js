@@ -35,6 +35,7 @@ import { lineDiff, setupTargets, planConfigEdit } from './setup.js';
 import { loadBreakerConfig } from './breaker.js';
 import { parseRouters, parseTokenCaps, formatRouters, formatTokenCaps, routersWithin, tokenCapsWithin } from './trading-core.js';
 import { loadTradingConfig } from './trading.js';
+import { parseDelay, formatDelay } from './ownersafety-core.js';
 
 export const AGENT_TEMPLATES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'agent-templates');
 export const SCHEMA = 'leeway-agent-template/v1';
@@ -64,6 +65,7 @@ const items = (v) => String(v ?? '').split(/[,\s]+/).map((s) => s.trim().toLower
  *   enum       LEEWAY_NEW_RECIPIENT, deny > approve > off
  *   routers    LEEWAY_TRADE_ROUTERS (trading.js, 1.14), a list that narrows (unset = any contract, "none" = no contract)
  *   tokencaps  LEEWAY_TRADE_TOKEN_CAPS, per-token caps per trade: lower for every chain and token is stricter (unset = none)
+ *   delay      LEEWAY_LOOSEN_DELAY (1.15, docs/LOOSEN_DELAY.md), a longer delay is stricter (unset = off)
  * The circuit breaker (1.11, docs/BREAKER.md, docs/TRADING.md): LEEWAY_BREAKER is a protection a file can only turn on
  * (off by default, unlike the other protections), its counts and amounts only lower and its windows only longer
  * (configfile.js NUM, NUM_HIGHER, ON_ONLY); validateTemplate also checks them against the breaker's own ranges.
@@ -89,6 +91,7 @@ export const TEMPLATE_KEYS = Object.freeze({
   LEEWAY_NEW_RECIPIENT: 'enum',
   LEEWAY_TRADE_MAX_LOSS_PCT: 'lower', LEEWAY_TRADE_DAILY_LOSS_USD: 'lower',
   LEEWAY_TRADE_ROUTERS: 'routers', LEEWAY_TRADE_TOKEN_CAPS: 'tokencaps',
+  LEEWAY_LOOSEN_DELAY: 'delay',
 });
 /**
  * The settings Leeway's owner state anchors (ownerstate.js LOWER, HIGHER, FLAGS, the lists, LEEWAY_NEW_RECIPIENT and execution):
@@ -140,6 +143,7 @@ export function readSetting(k, e) {
   if (kind === 'enum') { const v = lc(e[k]); return !v ? 'off' : NEW_RECIPIENT_ORDER.includes(v) ? v : 'deny'; }
   if (kind === 'routers') return parseRouters(e[k]);
   if (kind === 'tokencaps') return parseTokenCaps(e[k]);
+  if (kind === 'delay') return parseDelay(e[k]).seconds;
   throw new Error(`${k} is not a template setting`);
 }
 /** How `b` compares with `a` for setting `k`: 'tighter', 'same' or 'looser'. */
@@ -148,7 +152,7 @@ export function compareSetting(k, a, b) {
   const sub = (x, y) => x.every((v) => y.includes(v)); // x ⊆ y
   const sets = (x, y) => (x.length === y.length && sub(x, y) ? 'same' : sub(y, x) ? 'tighter' : 'looser'); // y ⊆ x is tighter
   if (kind === 'lower') return b === a ? 'same' : b < a ? 'tighter' : 'looser';
-  if (kind === 'higher') return b === a ? 'same' : b > a ? 'tighter' : 'looser';
+  if (kind === 'higher' || kind === 'delay') return b === a ? 'same' : b > a ? 'tighter' : 'looser';
   if (kind === 'on') return a === b ? 'same' : b ? 'tighter' : 'looser';
   if (kind === 'execution') return a === b ? 'same' : !b ? 'tighter' : 'looser';
   if (kind === 'tools') return sets(a.tools, b.tools);
@@ -177,6 +181,7 @@ export function showSetting(k, v) {
   if (kind === 'lower' || kind === 'higher') return !Number.isFinite(v) ? 'off' : /USD/.test(k) ? `$${v}` : k === 'LEEWAY_TRADE_MAX_LOSS_PCT' ? `${v}%` : String(v);
   if (kind === 'routers') return v.all ? 'any contract' : formatRouters(v);
   if (kind === 'tokencaps') return v.all ? 'none' : formatTokenCaps(v);
+  if (kind === 'delay') return formatDelay(v);
   if (kind === 'on') return v ? 'on' : 'off';
   if (kind === 'execution') return v ? 'on' : 'off';
   if (kind === 'tools') return v.errors.length ? `invalid (${v.errors[0]})` : v.source === 'LEEWAY_TOOLS' ? `${v.tools.length} listed tools` : `${v.profile} (${v.tools.length} tools)`;
@@ -245,6 +250,7 @@ export function validateTemplate(doc, { name = null, policyTemplates = null, pre
       for (const x of loadBreakerConfig(e).errors) errs.push(`the circuit breaker would refuse it: ${x}`);
       // the trading limits' own checks (chain names, ranges: trading.js)
       for (const x of loadTradingConfig(e).errors) errs.push(`the trading limits would refuse it: ${x}`);
+      { const d = parseDelay(e.LEEWAY_LOOSEN_DELAY); if (d.error) errs.push(d.error); }
       for (const k of ['LEEWAY_ALLOWLIST', 'LEEWAY_DENYLIST']) for (const x of String(values[k] ?? '').split(',').map((y) => y.trim()).filter(Boolean)) { const why = counterpartyEntryError(x); if (why) errs.push(`${k} entry "${x}": ${why}`); }
     }
   }

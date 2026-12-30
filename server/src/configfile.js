@@ -63,6 +63,7 @@ import { RPC_ENV } from './rpcenv.js';
 import { ECOSYSTEM_NAMES } from './ecosystem-names.js';
 import { parseRouters, intersectRouters, formatRouters, parseTokenCaps, lowerTokenCaps, formatTokenCaps } from './trading-core.js';
 import { parseExits, intersectExits, formatExits } from './reduceonly-core.js';
+import { parseDelay, DELAY_ENV } from './ownersafety-core.js';
 // LEEWAY_QUORUM rule syntax, defined here because this module merges the config file before any other module reads the
 // environment; team.js parses the rules with the same expression: key=N[@role][ via:key]
 export const QUORUM_RULE_RE = /^(default|authority|over:(\d+(?:\.\d+)?)|agent:([a-z0-9][a-z0-9_-]{0,31})|kind:([a-z0-9_-]{1,32}))\s*=\s*(\d{1,2})(?:@([a-z0-9][a-z0-9_-]{0,31}))?(?:\s+via:(key))?$/;
@@ -342,6 +343,8 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_TRADE_ROUTERS', 'LEEWAY_TRADE_TOKEN_CAPS', 'LEEWAY_TRADE_MAX_LOSS_PCT', 'LEEWAY_TRADE_DAILY_LOSS_USD',
   // the reduce-only stop (reduceonly.js, docs/STOP.md, 1.15): the exit list only narrows in a file, the base is env-only
   'LEEWAY_REDUCE_EXITS', 'LEEWAY_REDUCE_BASE',
+  // delayed loosening (ownersafety-core.js, docs/LOOSEN_DELAY.md, 1.15): only lengthened in an untrusted file
+  'LEEWAY_LOOSEN_DELAY',
   // MCP spend firewall (upstreams.js, preview): env-only (ENV_ONLY)
   'LEEWAY_UPSTREAMS_FILE',
   // passkey approvals (passkeys.js, preview): env-only (CHANNEL_ENV_ONLY)
@@ -639,6 +642,15 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
       const e = parseExits(env[k]);
       if (e.errors.length) { st.overridden.push(k); continue; }
       set(k, formatExits(intersectExits(e, f)) || 'none', how);
+    } else if (k === DELAY_ENV) {
+      // the loosen delay (ownersafety-core.js, 1.15): a longer delay only makes a confirmed loosening wait longer, so a
+      // file may lengthen the environment's (or turn it on), never shorten it or turn it off
+      const f = parseDelay(fv);
+      if (f.error) { st.errors.push(`${f.error} (in the config file)`); continue; }
+      const e = parseDelay(env[k]);
+      if (e.error) { st.overridden.push(k); continue; } // an invalid env value stops the server anyway
+      if (f.seconds > e.seconds) set(k, fv.trim(), how);
+      else { if (e.set) st.overridden.push(k); if (f.seconds < e.seconds) ignore(k, 'an untrusted config file cannot shorten the loosen delay or turn it off'); }
     } else if (k === 'LEEWAY_TRADE_TOKEN_CAPS') {
       // per-token caps per trade (trading.js): a file may set them, and lowers the environment's for every chain and
       // token (the lower of the two caps each list gives it; a token one list refuses stays refused)

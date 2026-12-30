@@ -33,6 +33,7 @@ import { ledgerSegments, ROTATED_KIND, segmentName, segmentPath, segmentsDirOf, 
 import { onProbation, probationBinds, probationTeamProblem, PROBATION_RESUME, PROBATION_HOW } from './probation.js';
 import { breakerConfig, newBreakerState, breakerFold, breakerTrip } from './breaker.js';
 import { isSolanaAddress } from './hosts-core.js';
+import { CLOCK_SKEW_MS } from './ownersafety-core.js';
 
 const env = process.env;
 // Canonical counterparty (lower case, IDN in ASCII, no trailing dots, no port, IPv6 in brackets): see config.js.
@@ -529,7 +530,7 @@ export function paidMcpRecord(x) {
   return Object.freeze({ terms: x.terms, server: x.server, price: x.price, pins: Object.freeze({ payTo: pins.payTo ?? null, price: pins.price ?? null }) });
 }
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), paidMcpBy: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, tradeLoss: [], mk: { first: null, since: null, open: false, runs: [], resets: [] } });
+const emptyCache = () => ({ gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), paidMcpBy: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, ownerSafety: { clock: 0, queued: new Map(), confirmed: new Map(), cancelled: new Map(), applied: new Set() }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, tradeLoss: [], mk: { first: null, since: null, open: false, runs: [], resets: [] } });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -1002,6 +1003,23 @@ function noteOwnerTrust(c, e) {
   else if (e.kind === 'owner_state_reset') o.reset = item;
   else if (e.kind === 'owner_limits_recorded' && e.bound && typeof e.bound === 'object') { if (o.bounds.length < OWNER_TRUST_MAX) o.bounds.push(e.bound); o.lastBound = e.bound; }
 }
+// Owner safety facts in the ledger (1.15, ownerstate.js pendingLoosenings, docs/LOOSEN_DELAY.md): the ledger clock (the
+// running maximum of the `at` of the verified entries; an entry dated more than CLOCK_SKEW_MS ahead of this process's
+// clock when read does not move it, so a far-future entry cannot freeze every loosening, and an entry dated in the past
+// cannot move it back), and, per target, the latest clock at an `owner_loosen_queued` entry (the held record's nonce) and
+// at an `owner_change_confirmed` entry (the change id: what an older version that writes no queued entry leaves). A
+// loosening is in force no earlier than that clock plus the delay. Cancelled and applied entries are informational
+const OWNER_SAFETY_KINDS = new Set(['owner_loosen_queued', 'owner_change_confirmed', 'owner_loosen_cancelled', 'owner_loosen_applied']);
+const OWNER_SAFETY_MAX = 2000;
+function noteOwnerSafety(c, e) {
+  const o = c.ownerSafety;
+  const at = Date.parse(e.at);
+  if (Number.isFinite(at) && at <= Date.now() + CLOCK_SKEW_MS && at > o.clock) o.clock = at;
+  if (!OWNER_SAFETY_KINDS.has(e.kind) || typeof e.target !== 'string') return;
+  const map = { owner_loosen_queued: o.queued, owner_change_confirmed: o.confirmed, owner_loosen_cancelled: o.cancelled }[e.kind];
+  if (map) { if (map.has(e.target) || map.size < OWNER_SAFETY_MAX) map.set(e.target, Math.max(map.get(e.target) ?? 0, o.clock)); }
+  else if (e.kind === 'owner_loosen_applied' && o.applied.size < OWNER_SAFETY_MAX) o.applied.add(e.target);
+}
 // a team entry kept for the live roster check; teamTip (the last one's ledger hash) keys team.js's verdict memo
 function teamPush(c, e, kept) { c.teamLog.push(kept); c.teamTip = typeof e.hash === 'string' ? e.hash : `seq:${e.seq}`; }
 // `checked`: the parallel verifier (ledgerverify.js) found this line's hash and canonical form correct (the same checks as
@@ -1030,6 +1048,8 @@ function ingest(c, line, off = 0, end = 0, checked = false) {
       // owner trust facts (1.9.0, ownertrust.js): read from verified lines only, so a line appended by hand without a
       // valid chain hash never counts
       else if (OWNER_TRUST_KINDS.has(e.kind)) noteOwnerTrust(c, e);
+      // the ledger clock and the queued loosenings (1.15): every verified entry moves the clock
+      noteOwnerSafety(c, e);
       // the loss-rate circuit breaker's rolling windows (breaker.js): spends and refusals of the verified chain, every
       // process's, each folded once here; nothing is kept while the breaker is off
       // `brkEv`: the last entry that can change a trip (a spend, a refusal, a resume), for breakerCheckNow
@@ -2592,7 +2612,7 @@ export function pathKeyOf(url) {
 // owner state (ownerstate.js, 1.5.2): a looser owner state held, confirmed or rejected, a first owner key accepted without
 // confirmation, the owner state anchored on a used ledger or restored from its copy, the owner key file changed while a
 // server ran. Not spends; `leeway-mcp ledger export` lists them like other events
-export const OWNER_EVENT_KINDS = ['owner_change_held', 'owner_change_confirmed', 'owner_change_rejected', 'owner_key_anchored', 'owner_state_anchored', 'owner_state_changed', 'owner_state_restored', 'owner_state_reset', 'owner_key_file_changed', 'owner_change_withdrawn', 'owner_state_reset_accepted', 'owner_key_confirmed', 'owner_key_disowned', 'owner_trust_seen', 'owner_alert_sent', 'owner_limits_recorded'];
+export const OWNER_EVENT_KINDS = ['owner_change_held', 'owner_change_confirmed', 'owner_change_rejected', 'owner_key_anchored', 'owner_state_anchored', 'owner_state_changed', 'owner_state_restored', 'owner_state_reset', 'owner_key_file_changed', 'owner_change_withdrawn', 'owner_state_reset_accepted', 'owner_key_confirmed', 'owner_key_disowned', 'owner_trust_seen', 'owner_alert_sent', 'owner_limits_recorded', 'owner_loosen_queued', 'owner_loosen_cancelled', 'owner_loosen_applied'];
 const EVENT_KINDS = new Set(['policy_denied', 'x402_unsupported', 'x402_mcp_refused', 'x402_client_failed', 'outbound_refused', 'approval_requested', 'link_auth_failed', 'vote_refused', 'idempotency_refused', 'idempotency_commit_failed', ...OWNER_EVENT_KINDS]);
 const EVENT_AGG_MS = 60_000;
 // per-kind caps that differ from EVENT_MAX_PER_HOUR: `max` entries per lane and hour, and above it at most one entry per
@@ -5124,6 +5144,16 @@ export function ledgerOwnerTrust() {
   const c = sync();
   const o = c.ownerTrust;
   return { seen: [...o.seen], confirmed: [...o.confirmed], disowned: [...o.disowned], alerted: [...o.alerted], reset: o.reset, bounds: [...o.bounds], lastBound: o.lastBound, chainOk: c.chainOk };
+}
+
+/**
+ * The owner safety facts of the verified ledger (1.15, noteOwnerSafety): {clock, queued, confirmed, cancelled: Map target ->
+ * ledger clock (ms) at its latest entry, applied: Set, chainOk}. Read only, as ledgerOwnerTrust.
+ */
+export function ledgerOwnerSafety() {
+  const c = sync();
+  const o = c.ownerSafety;
+  return { clock: o.clock, queued: new Map(o.queued), confirmed: new Map(o.confirmed), cancelled: new Map(o.cancelled), applied: new Set(o.applied), chainOk: c.chainOk };
 }
 
 /**

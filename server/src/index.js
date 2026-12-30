@@ -132,14 +132,15 @@ import { initWallet, loadAccount, execution, keyFile, keyStore, signerSettings }
 import { decide, listApprovals, olderPendingApprovals, OLDER_PENDING_ORDER, getApproval, approvalArguments } from './approvals.js';
 import { screeningOffWarning } from './sanctions.js';
 import { createGrant, revokeGrant, listGrants, unsignedWithoutKeyCount, createSession, endSession, listSessions, sessionTemplates, policy, ledgerRewind, acknowledgeRewind, verifyLedger, verifyLedgerFull, rewindProtectionOff, bookLapsedReservations } from './policy.js';
-import { startTelegramPolling, notifyOwnerChange, notifyKeyConfirm } from './telegram.js';
+import { startTelegramPolling, notifyOwnerChange, notifyKeyConfirm, notifyLoosening } from './telegram.js';
 // owner trust (1.9.0): confirmed / unconfirmed / self-declared, and probation for an owner key nobody confirmed. Imported
 // here, not lazily: it checks LEEWAY_OWNER when it loads (configErrors)
 import { applyOwnerStateWithTrust, selfDeclared, markSeen, ownerTrust, alertDue, noteAlerted, keyTag, probationMayConfirm, probationEffective, trustView, recordLimitsInForce } from './ownertrust.js';
 import { resumeAdvice } from './stopadvice.js';
 import { onProbation, ownerTrustNow, PROBATION_WHY, PROBATION_HOW, PROBATION_RESUME, probationRosterSignProblem, probationVetoOffProblem, probationGrantProblem } from './probation.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
-import { evaluateOwnerState, configuredStateWithKey, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords, olderAckView, olderAckRefusal, olderAckRecords, olderAckRuns, olderReviewFrom, acknowledgeOlderRecord, olderRunsLine, resetRunsText, fold as foldOwnerState } from './ownerstate.js';
+import { evaluateOwnerState, configuredStateWithKey, heldLine, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords, olderAckView, olderAckRefusal, olderAckRecords, olderAckRuns, olderReviewFrom, acknowledgeOlderRecord, olderRunsLine, resetRunsText, fold as foldOwnerState, cancelLoosening, waitingLoosenings, pendingLine, noteLooseningsApplied, nextLooseningEta, setLooseningListener } from './ownerstate.js';
+import { formatDelay, whenText } from './ownersafety-core.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
@@ -353,6 +354,40 @@ function commitOwnerState(prefix = '[leeway-mcp]', { follow = false } = {}) {
   // write that can carry it (policy.js appendEntry), and is said at start anyway
   try { ensureRosterCutover(); } catch (e) { console.error(`${prefix} warning: the roster cut-over could not be recorded in the ledger now (${printable(e.message)}); the next write records it`); }
 }
+// Delayed loosening (1.15, docs/LOOSEN_DELAY.md): a loosening the owner confirmed waits its delay. A server re-reads the
+// owner state at the nearest ETA and applies it then, without a restart (the floor it ran with is lifted), records it once
+// in the ledger (owner_loosen_applied) and tells the owner channels. A confirmation or a cancel made in this process
+// reschedules it (setLooseningListener); one made by another process is seen at the next ETA or restart
+let looseningTimer = null;
+function scheduleLoosenings(logf) {
+  if (looseningTimer) { clearTimeout(looseningTimer); looseningTimer = null; }
+  let at = null;
+  try { at = nextLooseningEta(evaluateOwnerState({ follow: ownerEval?.follow === true })); } catch { at = null; }
+  if (at == null) return;
+  // setTimeout's limit is about 24.8 days: a later ETA is re-checked then
+  const wait = Math.min(Math.max(at - Date.now() + 1000, 1000), 2 ** 31 - 1);
+  looseningTimer = setTimeout(() => { looseningTimer = null; applyDueLoosenings(logf); }, wait);
+  looseningTimer.unref?.();
+}
+function applyDueLoosenings(logf) {
+  try {
+    const follow = ownerEval?.follow === true;
+    const ev = evaluateOwnerState({ follow });
+    const t = applyOwnerStateWithTrust(ev);
+    ownerEval = { ...ev, warnings: [], muted: [], newlyHeld: [] };
+    if (!follow) {
+      for (const p of noteLooseningsApplied(ev)) looseningInForce(p, logf);
+      try { recordLimitsInForce(probationEffective(t, ev)); } catch { /* recorded at the next start */ }
+    }
+  } catch (e) { logf(`WARNING: the owner state could not be re-read at a queued loosening's time (${e.message}): the settings before it stay in force until the next start`); }
+  scheduleLoosenings(logf);
+}
+function looseningInForce(p, logf) {
+  const text = `owner change ${p.change} is in force now: the loosen delay (${formatDelay(p.delay)}) passed at ${whenText(p.eta)}: ${p.items.join('; ')}`;
+  logf(text);
+  const esc = (x) => String(x).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  return notifyOwner({ html: `<b>Leeway · loosening in force</b>\n${esc(printableText(text))}`, webhook: { type: 'owner_alert', alerts: [printableText(text)] } }).catch(() => {});
+}
 // The roster problems this process has sent to the owner's channels: each one once per process, so the owner is alerted at
 // every start while the problem lasts. Nothing on disk decides it (a file the agent can write must never mute an alert)
 const rosterAlerted = new Set();
@@ -436,6 +471,16 @@ function ownerStateStartup(logRaw) {
     sends.push(notifyOwner({ html: `<b>Leeway · owner settings</b>\n${alerts.map(esc).join('\n\n')}`, webhook: { type: 'owner_alert', alerts } }).catch(() => {}));
   }
   for (const h of ownerEval.follow ? [] : fresh) sends.push(notifyOwnerChange(h, ownerEval.olderRecord).catch(() => {}));
+  // delayed loosening (1.15): what waits is said at every start, and its card (with Cancel) goes out at most once a day
+  for (const p of waitingLoosenings(ownerEval)) {
+    logf(`WARNING: ${pendingLine(p)}`);
+    let due = false;
+    if (!ownerEval.follow) { try { due = alertDue('loosening_queued', p.id); } catch { /* the ledger cannot be read: no card */ } }
+    if (due) sends.push(notifyLoosening(p).then((ok) => { if (ok) noteAlerted('loosening_queued', p.id); }).catch(() => {}));
+  }
+  for (const p of ownerEval.follow ? [] : noteLooseningsApplied(ownerEval)) sends.push(looseningInForce(p, logf));
+  scheduleLoosenings(logf);
+  setLooseningListener(() => setImmediate(() => scheduleLoosenings(logf)));
   watchOwnerKeyFile(ownerKeyFile, (t0) => {
     const t = printableText(t0);
     logf(`WARNING: ${t}`);
@@ -1551,7 +1596,19 @@ switch (cmd) {
         console.log(`Acknowledged: ledger entry ${r.seq} (owner_state_older_acknowledged, signed with owner key ${r.fingerprint}) names ${[r.records.length && `${r.records.length} older-version record(s): ${r.records.map((x) => `${x.head.slice(0, 12)}… ${at(x.at)}`).join('; ')}`, r.runs.length && `${r.runs.length} range(s) of unmarked ledger entries: ${ranges}`].filter(Boolean).join(', and ')}. Starts no longer warn about them${view.runs.length > r.runs.length ? ` (${view.runs.length - r.runs.length} more range(s) wait: run \`leeway-mcp owner-state acknowledge-older\` again)` : ', and \`leeway-mcp doctor\` shows the allowlist parties row for them as ✓'}.`);
         break;
       }
-      if (argv[1] !== 'reset') throw new Error('usage: leeway-mcp owner-state reset | accept-reset [--key-file <file>] | acknowledge-setup [--key-file <file>] | acknowledge-older [--key-file <file>]   (reset: start over, the next server start anchors the settings it starts with; accept-reset: stop the start warning about a reset you made; acknowledge-setup: the last step of a new keyed install, it signs that the setup records before the first start were yours; acknowledge-older: stop the start warning about an older version that ran while LEEWAY_ALLOWLIST_PARTIES was on (an owner state record of 1.10 or earlier, or ledger ranges of decision entries without the ledger marker, 1.11 included), once you reviewed what it decided; `owner-key changes` shows the owner state)');
+      if (argv[1] === 'cancel') {
+        // a queued loosening (1.15, docs/LOOSEN_DELAY.md): anyone may cancel one, no passphrase (it only tightens: the
+        // state accepted before it stays in force)
+        const id = argv[2];
+        if (!id || id.startsWith('--')) throw new Error('usage: leeway-mcp owner-state cancel <change id>   (`leeway-mcp owner-key changes` lists the PENDING ones)');
+        const r = cancelLoosening(id, { by: 'cli' });
+        if (r.already) { console.log(`owner change ${r.change} was cancelled already: it is not in force`); break; }
+        const text = `owner change ${r.change} was cancelled with \`leeway-mcp owner-state cancel\` before its loosen delay passed: ${r.items.join('; ')}. The settings before it stay in force; the client config still has the looser settings, so the next server start holds them again until you put them back`;
+        await Promise.race([notifyOwner({ html: `<b>Leeway · queued loosening cancelled</b>\n${printableText(text).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [printableText(text)] } }).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
+        console.log(`Cancelled: ${text}. Restart your MCP client if a server runs with it.`);
+        break;
+      }
+      if (argv[1] !== 'reset') throw new Error('usage: leeway-mcp owner-state reset | cancel <change id> | accept-reset [--key-file <file>] | acknowledge-setup [--key-file <file>] | acknowledge-older [--key-file <file>]   (reset: start over, the next server start anchors the settings it starts with; accept-reset: stop the start warning about a reset you made; acknowledge-setup: the last step of a new keyed install, it signs that the setup records before the first start were yours; acknowledge-older: stop the start warning about an older version that ran while LEEWAY_ALLOWLIST_PARTIES was on (an owner state record of 1.10 or earlier, or ledger ranges of decision entries without the ledger marker, 1.11 included), once you reviewed what it decided; `owner-key changes` shows the owner state)');
       if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('owner-state reset is read from a terminal only (stdin is not a TTY): run this command yourself in a terminal');
       console.error(`This resets the owner state: ${ownerStateFile} is moved aside, and its copies outside the state folder (with the ledger head they keep) are cleared.`);
       console.error('The next server start anchors the settings it starts with (owner key, Telegram owner chat, limits, chains), with a WARNING. A held owner change is dropped, not applied.');
@@ -1623,7 +1680,11 @@ switch (cmd) {
         const keyFile = opt('key-file') || ownerKeyFile;
         const key = unlockKeyFile(await promptPassphrase(`Passphrase of the anchored owner key (${keyFile}; signs this change): `), keyFile);
         const r = decideChange(h.change, { signer: key, by: 'cli', ev });
-        console.log(`owner change ${r.change} confirmed (signed with the anchored owner key). Restart your MCP client so the server applies it.`);
+        if (r.queued) {
+          // the loosen delay (1.15): queued, and the card with Cancel goes to the Telegram owner chat
+          console.log(`owner change ${r.change} confirmed (signed with the anchored owner key) and QUEUED: the loosen delay (${formatDelay(r.queued.delay)}) applies, so it is in force ${r.queued.eta ? `at ${whenText(r.queued.eta)}` : 'once a ledger entry dates it'}${r.queued.after ? `, and not while ${r.queued.after} waits` : ''}. Until then the settings before it stay in force; restart your MCP client, and a running server applies it at that time. To cancel it: leeway-mcp owner-state cancel ${r.change}`);
+          await Promise.race([notifyLoosening(r.queued).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
+        } else console.log(`owner change ${r.change} confirmed (signed with the anchored owner key). Restart your MCP client so the server applies it.`);
       } else if (argv[1] === 'changes') {
         const ev = evaluateOwnerState();
         let tr = null;
@@ -1634,6 +1695,7 @@ switch (cmd) {
         for (const x of ev.history.slice(1)) console.log(`  ${String(x.at).slice(0, 16).replace('T', ' ')} UTC ${x.how}${x.change ? ` (${x.change})` : ''}`);
         { const ol = olderRunsLine(ev.olderRecord); if (ol) console.log(`  OLDER VERSION: ${printableText(ol)}. ${ev.olderRecord.keyed ? 'Confirming a change does not clear them: `leeway-mcp owner-state acknowledge-older`' : ev.olderRecord.optOut ? 'A later change this version records clears them (nothing is owner-protected)' : 'A change you confirm in the Telegram owner chat clears the ranges that ended before the start that held it: review them first'}.`); }
         for (const h of allHeld(ev)) console.log(`  HELD ${heldLine(h)}`);
+        for (const p of waitingLoosenings(ev)) console.log(`  PENDING ${printableText(pendingLine(p))}`);
         if (!allHeld(ev).length) console.log('  nothing is held: the settings this command sees match the anchored ones (the server compares its own settings at start)');
       } else if (argv[1] === 'show') {
         for (const h of ownerEval ? allHeld(ownerEval) : []) console.log(`HELD: ${heldLine(h)}`);

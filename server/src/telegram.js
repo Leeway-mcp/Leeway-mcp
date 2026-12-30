@@ -20,7 +20,8 @@ import { teamEnabled, approverByTelegram } from './team.js';
 import { agentLine, argumentsLine, chainLine, quorumLine, sessionsLine, recapFor, formats, defang, ownerTrustLine, valueText, shownText, reasonList } from './content.js';
 import { RECAP_LINE_MAX } from './sessiontext.js';
 import { telegramTrustedNow, ownerKeyConfigured, ownerKeyFileWaiting } from './owner.js';
-import { evaluateOwnerState, decideChange, changeTag, describe as describeOwnerState, olderRunsLine, olderRunsConfirmNote } from './ownerstate.js';
+import { evaluateOwnerState, decideChange, changeTag, describe as describeOwnerState, olderRunsLine, olderRunsConfirmNote, cancelLoosening, looseningTag } from './ownerstate.js';
+import { formatDelay, whenText } from './ownersafety-core.js';
 import { applyOwnerStateWithTrust, decideKeyByTelegram, keyConfirmMessage } from './ownertrust.js';
 import { onProbation } from './probation.js';
 
@@ -262,6 +263,12 @@ export function ownerChangeMessage(h, older = null) {
       `With an owner key, only the owner key confirms this: run <code>leeway-mcp owner-key confirm ${esc(h.change)}</code> in your own terminal. There is no Confirm button for it.`, 'To undo it, set the old value back and restart: that withdraws it.', ...olderLines, '', 'If you did not change the exit list, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
     return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [keep] } };
   }
+  // shortening or turning off the loosen delay while an owner key is anchored (1.15): the owner key only, no button
+  if (h.delayKey) {
+    const text = [`<b>Leeway · loosen delay shortened in a client</b>  <code>${esc(h.change)}</code>`, 'A server started with settings that shorten or turn off the delay a confirmed loosening waits. The change is <b>held</b>: the anchored settings stay in force.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '',
+      `With an owner key, only the owner key confirms this: run <code>leeway-mcp owner-key confirm ${esc(h.change)}</code> in your own terminal. There is no Confirm button for it. Once confirmed, it waits the old delay.`, 'To undo it, set the old value back and restart: that withdraws it.', ...olderLines, '', 'If you did not change it, something running as your OS user (the agent?) did: keep the current settings and see docs/AGENT_PROOF.md.'].join('\n');
+    return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [keep] } };
+  }
   // turning LEEWAY_ALLOWLIST_PARTIES off while an owner key is anchored (1.11, G-2): the owner key only, no button
   if (h.flagKey) {
     const text = [`<b>Leeway · allowlist parties turned off in a client</b>  <code>${esc(h.change)}</code>`, 'A server started with settings that turn LEEWAY_ALLOWLIST_PARTIES off. The change is <b>held</b>: the anchored settings stay in force.', '', ...(h.items ?? []).map((i) => `• ${esc(i)}`), '',
@@ -282,11 +289,45 @@ function handleOwnerChangeCallback(op, id, tag, by) {
   if (op === 'oc' && h.breakerKey) return `Loosening the circuit breaker is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
   if (op === 'oc' && h.tradingKey) return `Loosening the trading limits is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
   if (op === 'oc' && h.reduceKey) return `Widening the reduce-only exit list is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
+  if (op === 'oc' && h.delayKey) return `Shortening or turning off the loosen delay is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
   if (op === 'oc' && h.flagKey) return `Turning LEEWAY_ALLOWLIST_PARTIES off is not confirmed in Telegram while an owner key is set: run leeway-mcp owner-key confirm ${h.change} in your own terminal`;
   if (op === 'oc' && h.keyDowngrade) return `Removing the owner key is not confirmed in Telegram. If a client or service started without your owner key settings, give it the same LEEWAY_OWNER_PUBKEY${h.ownerKey ? ` (${h.ownerKey})` : ''} and restart it: that withdraws ${h.change}. To remove the owner key on purpose: leeway-mcp owner-key confirm ${h.change}, in your own terminal`;
   const r = decideChange(id, { signer: 'telegram', by, decision: op === 'oc' ? 'confirm' : 'reject', ev });
-  if (op === 'oc') { try { applyOwnerStateWithTrust(evaluateOwnerState({ write: true })); } catch { /* applied at the next start */ } return `✅ Confirmed owner change ${r.change}: in force now`; }
+  if (op === 'oc') {
+    try { applyOwnerStateWithTrust(evaluateOwnerState({ write: true })); } catch { /* applied at the next start */ }
+    // with a loosen delay (1.15): queued, and a card with the Cancel button follows
+    if (r.queued) { notifyLoosening(r.queued).catch(() => {}); return `✅ Confirmed owner change ${r.change}: QUEUED, in force ${r.queued.eta ? `at ${whenText(r.queued.eta)}` : 'once dated'} (loosen delay ${formatDelay(r.queued.delay)})`; }
+    return `✅ Confirmed owner change ${r.change}: in force now`;
+  }
   return `✕ Kept the current settings (owner change ${r.change} stays held)`;
+}
+
+/**
+ * A confirmed loosening queued by the loosen delay (1.15, docs/LOOSEN_DELAY.md): what it loosens, when it is in force and
+ * a Cancel button bound to it. {text, parse_mode, reply_markup}
+ */
+export function looseningMessage(p) {
+  const eta = p.eta ? whenText(p.eta) : null;
+  const text = [`<b>Leeway · loosening queued</b>  <code>${esc(p.change)}</code>`, `A change that loosens your limits was confirmed${p.by ? ` (${esc(p.by)})` : ''}. With the loosen delay (${esc(formatDelay(p.delay))}) it is <b>not in force yet</b>: ${eta ? `it applies at <b>${esc(eta)}</b>` : 'no ledger entry dates it, so it waits until it is cancelled'}${p.after ? ` (and not while ${esc(p.after)} waits)` : ''}.`, '', ...(p.items ?? []).map((i) => `• ${esc(i)}`), '',
+    `If you did not confirm this, press Cancel now, or run <code>leeway-mcp owner-state cancel ${esc(p.change)}</code>: the settings before it stay in force. Then change your owner passphrase or check who is in this chat (docs/LOOSEN_DELAY.md).`].join('\n');
+  return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '✕ Cancel this change', callback_data: `lx:${p.change}:${looseningTag(p)}` }]] } };
+}
+/** Sends the queued-loosening card to the anchored owner chat. @returns {Promise<boolean>} */
+export async function notifyLoosening(p) {
+  if (!telegramEnabled || !telegramTrustedNow() || !p?.change) return false;
+  try { return Boolean((await api('sendMessage', { chat_id: chatId, ...looseningMessage(p) }))?.ok); } catch { return false; }
+}
+// A press on Cancel: the queued loosening the button names (its tag binds the confirmation record)
+function handleLooseningCancel(id, tag, by) {
+  const ev = evaluateOwnerState();
+  const p = (ev.delayed ?? []).filter((x) => x.change === id).at(-1);
+  if (!p) return 'This change is not queued (see `leeway-mcp owner-key changes`)';
+  if (tag !== looseningTag(p)) return 'This button does not match the queued change: use the latest message';
+  if (p.status === 'cancelled') return `Already cancelled: owner change ${p.change} is not in force`;
+  if (p.status === 'in-force') return `Owner change ${p.change} is already in force: to undo it, set the old values back and restart`;
+  const r = cancelLoosening(p.id, { by });
+  try { applyOwnerStateWithTrust(evaluateOwnerState()); } catch { /* in force at the next start */ }
+  return `✕ Cancelled owner change ${r.change}: the settings before it stay in force`;
 }
 
 /**
@@ -334,7 +375,10 @@ export function handleCallback(q) {
   // the key confirmation buttons carry the message's issue time as a fourth part (they expire, and "Not mine" voids the
   // message's Confirm); every other button has three parts
   const keyButton = op === 'kc' || op === 'kn';
-  if (!['ap', 'gr', 'ss', 'dn', 'ia', 'id', 'oc', 'ox', 'kc', 'kn', 'rv'].includes(op) || !id || rest.length > (keyButton ? 1 : 0)) return 'Nothing to do';
+  if (!['ap', 'gr', 'ss', 'dn', 'ia', 'id', 'oc', 'ox', 'kc', 'kn', 'rv', 'lx'].includes(op) || !id || rest.length > (keyButton ? 1 : 0)) return 'Nothing to do';
+  // Cancel on a queued loosening (1.15, docs/LOOSEN_DELAY.md): anyone in the owner chat, also in team mode (it only
+  // tightens: the state accepted before the change stays in force)
+  if (op === 'lx') { try { return handleLooseningCancel(id, tag, `telegram:${q.from?.username || q.from?.id}`); } catch (e) { return `Not cancelled: ${String(e.message).split('\n')[0].slice(0, 200)}`; } }
   // an unconfirmed owner key (1.9.0): Confirm (kc) or Not mine (kn), owner chat only, also in team mode
   if (keyButton) { try { return decideKeyByTelegram(op, id, tag, { issued: rest[0] ?? '', by: `telegram:${q.from?.username || q.from?.id}`, evaluate: () => evaluateOwnerState() }); } catch (e) { return e.message; } }
   if (op === 'oc' || op === 'ox') { try { return handleOwnerChangeCallback(op, id, tag, `telegram:${q.from?.username || q.from?.id}`); } catch (e) { return e.message; } }
