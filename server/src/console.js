@@ -8,6 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import * as ledger from './policy.js';
 import { policy, report, verifyLedger, activePolicyFile } from './policy.js';
+import { tradingSummary } from './trading.js';
 import { describeRule } from './policyfile.js';
 import { liftsClientHold } from './policy-core.js';
 import { indexSetting, indexPubkey, loadIndex, STALE_MS } from './x402index.js';
@@ -477,6 +478,10 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const ignored = list(env.LEEWAY_COUNTERPARTY_LIMITS).length - budgets.length;
   if (ignored > 0) warn('counterparty budgets', `${ignored} malformed entr${ignored > 1 ? 'ies' : 'y'} ignored`, 'use name=usd pairs: LEEWAY_COUNTERPARTY_LIMITS="api.example.com=5,0xabc…=20"');
   ok('counterparty budgets', budgets.length ? budgets.map(([k, v]) => `${k} ${usd(v)}`).join(' · ') : 'none (LEEWAY_COUNTERPARTY_LIMITS)');
+  // the trading limits (LEEWAY_TRADE_*, docs/TRADING_LIMITS.md) these settings give, when one is set; what the owner
+  // state anchored is on the owner state row
+  { const t = tradingSummary(); const parts = [t.routers != null && `routers ${t.routers}`, t.token_caps != null && `token caps ${t.token_caps}`, t.max_loss_pct != null && `loss per trade ${t.max_loss_pct}%`, t.daily_loss_usd != null && `daily loss ${usd(t.daily_loss_usd)}`].filter(Boolean);
+    if (parts.length) ok('trading limits', `${parts.join(' · ')} (as these settings give them; the owner state row shows what is anchored)`); }
   ok('allow / deny lists', `${p.allowlist.length} allowed · ${p.denylist.length} denied`);
   // what the allowlist checks (LEEWAY_ALLOWLIST_PARTIES, 1.11, opt-in), in force: the anchored owner state (as a server
   // started now applies it), not this shell's environment; shown when an allowlist is set or the switch is on anywhere

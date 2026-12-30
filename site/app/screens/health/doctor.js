@@ -32,7 +32,7 @@ export const LABELS = Object.freeze([
   // leeway-mcp 1.10.0 to 1.14.0 (server/src/console.js: built as 1.10 to 1.14, first on npm in 1.14.0)
   'setting names in lower case', 'ledger verify threads', 'approver signatures', 'unknown settings', 'ledger rotation',
   'agent passport', 'client config', 'weekly digest', 'console link', 'x402 pay-to', 'x402 POST', 'team host',
-  'allowlist parties', 'x402 merchants', 'paid MCP servers', 'local dashboard',
+  'allowlist parties', 'x402 merchants', 'paid MCP servers', 'local dashboard', 'trading limits',
 ]);
 const BY_LENGTH = [...LABELS].sort((a, b) => b.length - a.length);
 const RPC_LABEL = /^rpc [a-z0-9-]{1,40}$/;

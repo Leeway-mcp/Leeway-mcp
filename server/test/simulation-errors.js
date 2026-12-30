@@ -84,6 +84,29 @@ for (const [label, answer] of [['fetch failure', DOWN], ['HTTP 429', R429], ['JS
 rpcAnswer = REVERT;
 const t = await executeTx(ctx, { chain: 'base-sepolia', to: TO, data: '0x', valueWei: 0n }).catch((e) => ({ error: e.message }));
 check('send_transaction, JSON-RPC revert → blocked as WILL_REVERT', t.status === 'blocked' && t.reason === 'WILL_REVERT', t.reason || t.error);
+// a refusal by the simulation's verdict is a denial in the ledger, with the simulation's reason (spend radar's
+// denial_burst and the circuit breaker count it)
+const denials = () => fs.readFileSync(process.env.LEEWAY_LEDGER.replace(/\.json$/, '.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.kind === 'policy_denied');
+check('send_transaction, WILL_REVERT → a policy_denied ledger entry with the revert reason', denials().some((e) => (e.reasons || []).some((r) => /^WILL_REVERT: transaction would revert: nope/.test(r))), JSON.stringify(denials()));
+
+/* ---------- the Firewall: a WILL_REVERT refusal quotes the simulation, not the policy's allow reasons ---------- */
+{
+  const http = await import('node:http');
+  const F = await import('../src/firewall.js');
+  const up = http.createServer((q, s) => { let b = ''; q.on('data', (c) => { b += c; }); q.on('end', () => { const j = JSON.parse(b || '{}'); s.setHeader('content-type', 'application/json'); s.end(JSON.stringify({ jsonrpc: '2.0', id: j.id ?? 1, result: j.method === 'eth_chainId' ? '0x14a34' : j.method === 'eth_accounts' ? [FROM] : '0x' })); }); });
+  await new Promise((r) => up.listen(0, '127.0.0.1', r));
+  const port = 45000 + Math.floor(Math.random() * 10000);
+  const s = F.proxySettings({}, { upstream: `http://127.0.0.1:${up.address().port}/`, port: String(port), host: '127.0.0.1' });
+  const p = await F.startProxy(s, { log: () => {} });
+  const before = denials().length;
+  rpcAnswer = REVERT;
+  const call = (body) => new Promise((ok2, no) => { const r = http.request({ host: '127.0.0.1', port: p.port, method: 'POST', path: '/', headers: { 'content-type': 'application/json' } }, (res) => { let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => ok2(JSON.parse(b))); }); r.on('error', no); r.end(JSON.stringify(body)); });
+  const a = await call({ jsonrpc: '2.0', id: 7, method: 'eth_sendTransaction', params: [{ from: FROM, to: TO, value: '0x1', data: '0x' }] });
+  const msg = String(a.error?.message ?? '');
+  check('firewall eth_sendTransaction, revert → -32041 quoting the simulation\'s reason, not a policy allow reason', a.error?.code === -32041 && /^Leeway Firewall: refused \(WILL_REVERT: transaction would revert: nope/.test(msg) && !/micro-payment allowance|within/.test(msg), msg || JSON.stringify(a));
+  check('firewall eth_sendTransaction, revert → one more policy_denied ledger entry', denials().length === before + 1, `${before} → ${denials().length}`);
+  await p.close?.(); up.close();
+}
 
 check('nothing was ever broadcast', sent.length === 0, sent.join(','));
 console.log(failed ? `\n${failed} check(s) failed` : '\nall simulation-error checks passed');

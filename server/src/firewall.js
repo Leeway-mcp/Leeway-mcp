@@ -385,8 +385,12 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       const reason = out.reasons.join('; ');
       return rpcErr(id, PROXY_CODES.NEEDS_APPROVAL, `Leeway Firewall: needs owner approval (${reason}). approval_id ${out.approval_id}`, { leeway: 'needs_approval', approval_id: out.approval_id, reason, reasons: out.reasons, expires_at: out.expires_at, notified_via: out.notified_via, next: out.next, ...simInfo });
     }
-    // the reason as the gate gave it (send_transaction's reason names the verdict and why), plus any policy reason it lacks
-    const extra = (out.policy?.reasons ?? out.simulation?.policy?.reasons ?? []).filter((r) => !String(out.reason ?? '').includes(r));
+    // the reason as the gate gave it (send_transaction's reason names the verdict and why), plus any policy reason it
+    // lacks. A refusal by the simulation's verdict (WILL_REVERT, DO_NOT_SIGN other than a policy denial) quotes the
+    // simulation's reasons instead: the policy's own reasons there may be the ones that would have allowed it
+    const verdictRefusal = /^(WILL_REVERT|DO_NOT_SIGN)\b/.test(String(out.reason ?? '')) && !/^DO_NOT_SIGN: policy denied/.test(String(out.reason));
+    const why = verdictRefusal ? (out.simulation?.warnings || []).filter((w) => w.severity === 'high').map((w) => w.message) : (out.policy?.reasons ?? out.simulation?.policy?.reasons ?? []);
+    const extra = why.filter((r) => !String(out.reason ?? '').includes(r));
     const reason = [out.reason, ...extra].filter(Boolean).join(': ');
     return rpcErr(id, PROXY_CODES.BLOCKED, `Leeway Firewall: refused (${reason})`, { leeway: 'blocked', reason, ...(out.next && { next: out.next }), ...simInfo });
   };

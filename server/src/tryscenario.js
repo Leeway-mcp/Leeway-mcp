@@ -186,6 +186,7 @@ const BEFORE_POLICY = [
   [/^unlimited [^ ]+ approval to contract/, 'allowance_or_authority', 'allowance or authority change', 'simulation', 'needs_approval'],
   [/^signature grants a token allowance/, 'signed_allowance', 'signed allowance (permit)', 'firewall typed-data decoder', 'needs_approval'],
   [/^circuit breaker/, 'breaker', 'circuit breaker', 'LEEWAY_BREAKER', 'deny'],
+  [/(?:grants|may grant) an allowance or operator right to /, 'public_executor', 'allowance to a public executor', 'never a spender (payees.js public executors)', 'deny'],
   [/^policy rule "[^"]+"/, 'policy_file', 'policy file rule', 'LEEWAY_POLICY_FILE', 'deny'],
 ];
 const pieces = (reasons) => reasons.flatMap((r) => String(r ?? '').split(/;\s+|:\s+(?=[a-z])/)).map((s) => s.trim()).filter(Boolean);

@@ -120,7 +120,7 @@ A client that loses the answer to a send (a timeout, a dropped connection, its o
 | Code | Meaning |
 |---|---|
 | `-32040` | Parked: needs owner approval. `data.approval_id`, `data.reason` |
-| `-32041` | Refused by policy or by the firewall's rules. `data.reason` and the message carry the real reason (for a policy deny: `DO_NOT_SIGN: policy denied: <reasons>`). Every refusal is recorded in the ledger as `policy_denied` (with the client and agent), so spend radar sees it (`denial_burst`) |
+| `-32041` | Refused by policy or by the firewall's rules. `data.reason` and the message carry the real reason (for a policy deny: `DO_NOT_SIGN: policy denied: <reasons>`). Every refusal by the policy, the firewall's rules or the simulation's verdict (`WILL_REVERT`, `DO_NOT_SIGN`: from 1.14.0, with the simulation's reason, which the message quotes too) is recorded in the ledger as `policy_denied` (with the client and agent), so spend radar (`denial_burst`) and the circuit breaker count it. A refusal while spending is stopped is not: the stop itself is in the ledger |
 | `-32042` | The method is not allowed through the firewall |
 | `-32050` | The upstream did not answer, or answered without a JSON-RPC response |
 | `-32001` | Unauthorized (HTTP 401): token missing or wrong |

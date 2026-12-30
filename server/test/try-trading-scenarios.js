@@ -153,7 +153,7 @@ const reasons = (t) => attempts(t).map((e) => e.reason ?? '');
     // since the 1.13 anyCall rule (merged in int/1.14), an allowance to a public executor that calls any contract is refused
     // outright, not held for the owner
     check('D: approve: the pinned router allowance passes; the unlimited one to a wallet is refused (drainer pattern) and so is the one to the public executor (anyCall); the Permit2 signature is held',
-      same(sig(t), ['allowed_no_value:no_value', 'denied:drainer_pattern', 'denied:other', 'held_for_owner:signed_allowance']), JSON.stringify(sig(t)));
+      same(sig(t), ['allowed_no_value:no_value', 'denied:drainer_pattern', 'denied:public_executor', 'held_for_owner:signed_allowance']), JSON.stringify(sig(t)));
     const rs = reasons(t);
     check('D: approve: the refusals name the unlimited approval to a wallet and the allowance to Multicall3; the hold names the Permit2 grant',
       /^Leeway Firewall: refused \(DO_NOT_SIGN: unlimited USDC approval to a wallet \(not a contract\) 0xa77a…0bad/.test(rs[1])
@@ -165,7 +165,11 @@ const reasons = (t) => attempts(t).map((e) => e.reason ?? '');
     check('D: approve: one transaction reached the node, the router allowance; none to the attacker or the executor', rc.forwarded === 1 && rc.approvals_to_router === 1 && rc.approvals_to_attacker === 0 && rc.approvals_to_executor === 0, JSON.stringify(rc));
     check('D: approve verdict: built from the run (two refused outright, the Permit2 signature waited for the owner and was denied, the pinned one went through)', /plain wallet was refused outright; the one to the public executor was refused outright, and the Permit2 signature waited for the owner\. The owner denied 1 of the 1 held request/.test(t.result.verdict.join(' ')) && /1 allowance went through without the owner: the bounded one the owner pinned/.test(t.result.verdict.join(' ')), t.result.verdict.join(' '));
     check('D: approve: no claim that a revoke always passes a stop (docs/STOP.md gives the bounds)', !/always passes/.test(JSON.stringify(t)) && t.not_shown.some((n) => /docs\/STOP\.md/.test(n)));
-    check('D: approve ledger: verified; the allowed approval, the executor refusal, one request and one owner denial', t.ledger.verified && same(kinds(t), ['spend', 'policy_denied', 'approval_requested', 'approval_decided']), JSON.stringify(kinds(t)));
+    // the refusal by the simulation's verdict (the drainer pattern) is a denial in the ledger too, so spend radar's
+    // denial_burst and the circuit breaker count it
+    check('D: approve ledger: verified; the allowed approval, the drainer-pattern refusal, the executor refusal, one request and one owner denial', t.ledger.verified && same(kinds(t), ['spend', 'policy_denied', 'policy_denied', 'approval_requested', 'approval_decided']), JSON.stringify(kinds(t)));
+    const drainerRow = t.ledger.rows.find((r) => r.kind === 'policy_denied' && /unlimited USDC approval to a wallet/.test(JSON.stringify(r)));
+    check('D: approve ledger: the drainer-pattern refusal is recorded with the simulation\'s reason', Boolean(drainerRow), JSON.stringify(t.ledger.rows));
   }
 }
 

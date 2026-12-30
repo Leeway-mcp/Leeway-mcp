@@ -12,6 +12,11 @@ Five parts: the sidecar that keeps the key out of the bot, trading limits, attac
 
 **Fixed**
 - Fixed an issue in how token amounts are valued when token metadata can't be read. Tests: `test/token-meta-values.js`
+- A refusal by the simulation's verdict (a drainer pattern, a call that would revert) is recorded in the ledger as `policy_denied`, in the Firewall, `send_transaction` and the Safe proposal path, so spend radar's `denial_burst` and the circuit breaker count it. The Firewall's `-32041` message for it quotes the simulation's reason instead of the policy's own reasons. Tests: `test/simulation-errors.js`, `test/try-trading-scenarios.js`
+
+**Changed**
+- `doctor` shows a `trading limits` row with the routers, token caps and loss limits the settings give, when one is set.
+- `try --scenario approve` names the rule behind the refused allowance to a public executor (`allowance to a public executor`).
 
 ##### Put your bot's key behind Leeway: the sidecar ([docs/SIDECAR.md](docs/SIDECAR.md))
 

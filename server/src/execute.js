@@ -283,8 +283,13 @@ export function verdictReason(sim, meta, usd) {
   const p = sim?.policy;
   if (sim?.verdict === 'DO_NOT_SIGN' && p?.decision === 'deny') { denied(p, meta, usd); return `DO_NOT_SIGN: policy denied: ${(p.reasons || []).join('; ')}`; }
   const high = (sim?.warnings || []).filter((w) => w.severity === 'high').map((w) => w.message);
-  if (sim?.verdict === 'DO_NOT_SIGN' && high.length) return `DO_NOT_SIGN: ${high.join('; ')}`;
-  return String(sim?.verdict ?? 'blocked');
+  const verdict = String(sim?.verdict ?? 'blocked');
+  // a refusal the simulation's verdict makes (a drainer pattern, a call that would revert) is a denial as well: the
+  // ledger records it as policy_denied with the simulation's reason, so spend radar (denial_burst) and the circuit
+  // breaker count it like a policy refusal
+  if (meta) denied({ counterparty: p?.counterparty, reasons: [high.length ? `${verdict}: ${high.join('; ')}` : verdict] }, meta, usd);
+  if (verdict === 'DO_NOT_SIGN' && high.length) return `DO_NOT_SIGN: ${high.join('; ')}`;
+  return verdict;
 }
 
 /**
