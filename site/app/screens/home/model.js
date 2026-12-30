@@ -160,7 +160,7 @@ export function burnsCard(s, now) {
 
 export function releaseCard(s) {
   if (s.state !== 'ok') return { ...off('release', 'box', 'leeway-mcp', 'Latest release', 'The release badge could not be read just now.'), cta: null };
-  // review 18ba F1: a release older than 1.10 is not presented as enough for the phone Console (pairing comes with 1.10)
+  // review 18ba F1: a release older than 1.14 is not presented as enough for the phone Console (pairing comes with 1.14)
   const sub = meets(s.version, CONSOLE_SINCE) ? 'On npm. Spend limits and owner approvals for AI agents, outside the model.'
     : `On npm: spend limits and owner approvals for AI agents. Pairing with the phone Console arrives with leeway-mcp ${CONSOLE_SINCE}.`;
   return { id: 'release', icon: 'box', kicker: 'leeway-mcp', title: 'latest release', value: `v${s.version}`, sub, tone: 'gold', rows: [], cta: { text: 'On npm', href: s.url } };

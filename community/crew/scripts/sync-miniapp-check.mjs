@@ -39,6 +39,9 @@ import { isAddress } from 'viem';
 import { X402_USDC, pinSymbol, pinSchemes, pinVersions } from '../../../../server/src/data.js';
 import { X402_NETWORKS, x402AssetsText } from '../../../../server/src/x402-networks.js';
 import { isGatewayOption, gatewayOptionProblem } from '../../../../server/src/circle.js';
+// payees.js neverAPayee (built as 1.12, first on npm in 1.14.0): the pay-tos that are never paid (burn addresses, Leeway's pinned
+// contracts, pinned stablecoins, public executors). payees.js imports no package, only server/src and node: modules
+import { neverAPayee } from '../../../../server/src/payees.js';
 import { DEFAULT_LIMITS } from './limits.mjs';
 
 // execute.js reads the hard cap from policy.js (\`policy as limits\`); here: leeway-mcp's default (no LEEWAY_HARD_CAP_USD)

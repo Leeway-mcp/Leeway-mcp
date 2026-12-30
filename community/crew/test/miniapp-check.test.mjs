@@ -51,7 +51,7 @@ const HOST = 'api.example.com';
   const fits = /const fitsBudget = \(spent, add, limit\) => \{\n[^\n]*\n[^\n]*\n\};/.exec(lim)?.[0];
   check('limits.mjs fitsBudget is policy.js\'s', Boolean(fits) && pol.includes(`export ${fits}`));
   // the order of the checks evaluate() makes, as limits.mjs follows it
-  check('policy.js: a look-alike asks for a human unless denied (no micro-allowance covers it)', /const lookalikes = decision === 'deny' \? \[\] : lookalikesOf\(/.test(pol) && /for \(const l of lookalikes\) ask\(lookalikeReason\(l\), 'lookalike'\);/.test(pol));
+  check('policy.js: a look-alike asks for a human unless denied (no micro-allowance covers it)', /const lookalikes(?:All)? = decision === 'deny' \? \[\] : lookalikesOf\(/.test(pol) && /for \(const l of lookalikes\) ask\(lookalikeReason\(l\), 'lookalike'\);/.test(pol));
   check('policy.js: look-alike reason text matches the one limits are given', /const lookalikeReason = \(\{ target, address \}\) => `\$\{LOOKALIKE_TAG\}\$\{showDiff\(target, address\)\} looks like a counterparty known to the owner \(\$\{showDiff\(address, target\)\}; \$\{lookalikeRule\(\)\}, a different address\); possible address poisoning, so the owner must compare the full address \(no micro-allowance, grant, session or mandate covers it\)`;/.test(pol)
     && /const lookalikeRule = \(\) => `same first \$\{policy\.lookalikePrefix\} and last \$\{policy\.lookalikeSuffix\} hex characters`;/.test(pol) && /const LOOKALIKE_TAG = 'look-alike address: ';/.test(pol));
 }

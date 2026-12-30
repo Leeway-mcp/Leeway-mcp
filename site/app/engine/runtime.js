@@ -702,6 +702,9 @@ export function createRuntime({ env = {}, now = Date.UTC(2026, 0, 1), seed = 'le
     'node:crypto': withDefault(crypto),
     'node:url': withDefault({ fileURLToPath, pathToFileURL, domainToASCII, domainToUnicode: (s) => s, URL, URLSearchParams }),
     'node:string_decoder': withDefault({ StringDecoder }),
+    // leeway-mcp 1.10 ledgerverify.js: parallel ledger checks (LEEWAY_LEDGER_VERIFY_THREADS, unset here, so 0 threads).
+    // No worker threads in the page: a Worker cannot start, and createVerifier then falls back to one thread.
+    'node:worker_threads': withDefault({ Worker: class Worker { constructor() { throw new Error('no worker threads in the browser engine'); } }, isMainThread: true, parentPort: null, workerData: null }),
     viem: withDefault({ toFunctionSelector }),
   };
   return { process: proc, Buffer: LwBuffer, Date: LwDate, timers, Atomics: Atomics2, SharedArrayBuffer: SAB, console: console2, modules, clock, fs, logs };

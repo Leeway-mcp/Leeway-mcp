@@ -5,7 +5,7 @@
 //   - a setting edited in Build changes the engine's answer in Simulate; an invalid one shows the engine's own error;
 //   - every card of the deck plays; the answers carry leeway-mcp's lines (paid, pending_approval, blocked, the signing
 //     check), the timeline draws the spend and the caps;
-//   - Export shows the MCP config, the env file, the policy file and the commands (1.10 marked), copy works, the QR
+//   - Export shows the MCP config, the env file, the policy file and the commands (1.14 marked), copy works, the QR
 //     code renders; a shared link opens the same setup;
 //   - unmount empties the root; no uncaught error, no CSP violation, no request off the page's own origin.
 // Run: LEEWAY_CHROME=<chrome or chrome-headless-shell> node site/app/screens/policy/test/browser.smoke.mjs [--shots <dir>]
@@ -105,7 +105,7 @@ try {
   await open('');
   await idle();
   check('the engine loads in the page: the status says leeway-mcp starts with Leeway\'s defaults', /leeway-mcp \d+\.\d+\.\d+ starts with these settings/.test(await text('.pb-status')) && /engine · leeway-mcp \d/.test(await text('.pb-engine')), await text('.pb-status'));
-  check('seven presets render (four, then three from the 1.10 agent templates, marked)', (await ev('document.querySelectorAll(".pb-preset").length')) === 7 && (await ev('[...document.querySelectorAll(".pb-preset .pb-next")].length')) === 5, await ev('document.querySelectorAll(".pb-preset").length'));
+  check('seven presets render (four, then three from the agent templates, marked)', (await ev('document.querySelectorAll(".pb-preset").length')) === 7 && (await ev('[...document.querySelectorAll(".pb-preset .pb-next")].length')) === 5, await ev('document.querySelectorAll(".pb-preset").length'));
   check('the summary shows the defaults: $25 / $50 / $500', /\$25.*\$50.*\$500/.test(await text('.pb-sum')), await text('.pb-sum'));
   await shot('01-build-defaults');
   // 2. a preset
@@ -172,7 +172,7 @@ try {
   check('Export: the policy file has the allowed-chains and allowed-assets rules', pol.version === 2 && pol.rules.map((r) => r.name).join() === 'allowed-chains,allowed-assets', JSON.stringify(pol).slice(0, 200));
   await shot('10-export-policy', 'top');
   await click('[data-export="cmds"]'); await sleep(80);
-  check('Export: the commands, with the template command marked coming in 1.10', /setup/.test(await text('.pb-cmds')) && /coming in 1\.10/.test(await text('[data-cmd="template"]')) && /init --template trading-bot/.test(await text('[data-cmd="template"]')));
+  check('Export: the commands, with the template command marked coming in 1.14', /setup/.test(await text('.pb-cmds')) && /coming in 1\.14/.test(await text('[data-cmd="template"]')) && /init --template trading-bot/.test(await text('[data-cmd="template"]')));
   await shot('11-export-commands', 'top');
   await shot('12-export-qr', '.pb-qr');
   // 9. a shared link

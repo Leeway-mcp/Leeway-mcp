@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { createEngine, ENGINE } from '../../../engine/leeway-engine.js';
 import { FIELDS, FIELD, CHAINS, CHAINS_NEXT, PINNED_ASSET, MONEY_TOOL, PROFILE_NAMES, RADAR_RULES, moneyTools, toolCatalogue, outsideErrors } from '../fields.js';
 import { OWNER_ENV } from '../sim.js';
-import { SIM_START } from '../driver.js';
+import { SIM_START, EXECUTION_OFF_TEXT } from '../driver.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..', '..', '..', '..', '..');
@@ -38,7 +38,7 @@ const engine = (env) => createEngine({ env, now: SIM_START, seed: 'fields' });
   check(`look-alike characters: ${FIELD.LEEWAY_LOOKALIKE_PREFIX.min} to ${FIELD.LEEWAY_LOOKALIKE_PREFIX.max}, as the engine accepts`, !lk(FIELD.LEEWAY_LOOKALIKE_PREFIX.min - 1) && lk(FIELD.LEEWAY_LOOKALIKE_PREFIX.min) && lk(FIELD.LEEWAY_LOOKALIKE_PREFIX.max) && !lk(FIELD.LEEWAY_LOOKALIKE_PREFIX.max + 1));
   const D = e.mod('data.js');
   check(`the chains are data.js's (${CHAINS.length})`, eq(CHAINS.map((c) => c.id).sort(), Object.keys(D.CHAINS).sort()));
-  check('the testnets are marked as such', CHAINS.filter((c) => c.testnet).map((c) => c.id).sort().join() === 'base-sepolia,polygon-amoy,sepolia');
+  check('the testnets are marked as such', CHAINS.filter((c) => c.testnet).map((c) => c.id).sort().join() === 'base-sepolia,elysium-testnet,polygon-amoy,sepolia');
   check(`the pinned assets are data.js X402_USDC (${Object.keys(PINNED_ASSET).length} chains, USDG on Robinhood Chain)`, eq(PINNED_ASSET, Object.fromEntries(Object.entries(D.X402_USDC).map(([k, v]) => [k, String(v.address).toLowerCase()]))) && D.pinSymbol(D.X402_USDC.robinhood).toUpperCase() === 'USDG');
   check(`the bundle is the version the exports pin (${ENGINE.version})`, /^\d+\.\d+\.\d+$/.test(ENGINE.version));
 }
@@ -52,7 +52,7 @@ const engine = (env) => createEngine({ env, now: SIM_START, seed: 'fields' });
   for (const f of FIELDS) check(`${f.key} is read by server/src`, all.includes(`'${f.key}'`) || all.includes(`env.${f.key}`) || all.includes(`"${f.key}"`));
   check('LEEWAY_POLICY_FILE is read by server/src', all.includes('env.LEEWAY_POLICY_FILE'));
   const sig = fs.readFileSync(path.join(SRC, 'signers', 'index.js'), 'utf8'), wal = fs.readFileSync(path.join(SRC, 'wallet.js'), 'utf8');
-  check("the signing check's texts are the server's (signers/index.js, wallet.js)", sig.includes('is not enabled. Enabled: ') && sig.includes('Set LEEWAY_EXECUTION_CHAINS to opt in') && wal.includes("'execution is turned off (LEEWAY_EXECUTION=off)'") && wal.includes("list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia')"));
+  check("the signing check's texts are the server's (signers/index.js, wallet.js)", sig.includes('is not enabled. Enabled: ') && sig.includes('Set LEEWAY_EXECUTION_CHAINS to opt in') && wal.includes(`EXECUTION_OFF_TEXT = '${EXECUTION_OFF_TEXT}'`) && wal.includes("list(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia')"));
   check(`LEEWAY_EXECUTION_CHAINS defaults to ${FIELD.LEEWAY_EXECUTION_CHAINS.def}, as wallet.js`, wal.includes(`env.LEEWAY_EXECUTION_CHAINS ?? '${FIELD.LEEWAY_EXECUTION_CHAINS.def}'`));
 }
 

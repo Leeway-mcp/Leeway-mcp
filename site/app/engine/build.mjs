@@ -29,7 +29,7 @@ const OUT = path.join(HERE, 'leeway-engine.js');
 // the modules the games call; everything they import comes along
 export const ENTRIES = ['policy.js', 'approvals.js', 'owner.js'];
 export const STUBS = { 'otel.js': 'stubs/otel.js', 'passkeys.js': 'stubs/passkeys.js' };
-export const BUILTINS = ['node:fs', 'node:os', 'node:path', 'node:crypto', 'node:url', 'node:string_decoder', 'viem'];
+export const BUILTINS = ['node:fs', 'node:os', 'node:path', 'node:crypto', 'node:url', 'node:string_decoder', 'node:worker_threads', 'viem'];
 const VIRTUAL_ROOT = '/leeway/server/src/'; // where the modules "are" in the in-memory file system
 const lf = (s) => s.replace(/\r\n/g, '\n'); // the same bytes on every checkout (core.autocrlf)
 const sha = (s) => createHash('sha256').update(s).digest('hex');

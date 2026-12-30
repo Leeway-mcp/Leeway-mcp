@@ -13,13 +13,13 @@ import * as M from './model.js';
 import { encodeQr } from './qr.js';
 import { planMatch } from './verify.js';
 import { STEPS, STEP_FIELDS, restore, limitsSay, presetOf, usd } from './flow.js';
-import { scorecard, urgent, DOCS, cmpVersion } from '../health/score.js';
+import { scorecard, urgent, DOCS } from '../health/score.js';
 import { saveDoctor, loadDoctor, loadDrill } from '../health/state.js';
 import { readConsoleState, EVENT } from '../health/bridge.js';
 import { scoreRing, itemCard, cmdLine, statusBadge, svg as svgEl } from '../health/view.js';
 
 import { meta } from './index.js';
-import { CONSOLE_PAIR_NOTE } from '../../core/versions.js';
+import { CONSOLE_PAIR_NOTE, TEMPLATES_SINCE, meets } from '../../core/versions.js';
 
 export { meta };
 
@@ -67,8 +67,8 @@ export function mount(root, ctx) {
   if (step < 0) step = Math.max(0, Math.min(STEPS.length - 1, Number(sget('step', 0)) || 0));
   let reached = Math.max(step, Number(sget('reached', 0)) || 0);
   let latest = null, alive = true, handOpen = false;
-  // the 1.10 agent templates show only once the latest release (the homepage's) is 1.10.0 or later
-  const has110 = () => { const v = cmpVersion(latest, '1.10.0'); return v === 0 || v === 1; };
+  // the agent templates show only once the latest release (the homepage's) has them (core/versions.js TEMPLATES_SINCE)
+  const has110 = () => meets(latest, TEMPLATES_SINCE);
   const save = () => { sset('c', c); sset('step', step); sset('reached', reached); };
 
   const copy = async (t) => {

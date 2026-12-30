@@ -126,11 +126,12 @@ export function outsideErrors(env) {
 export const CHAINS = [
   { id: 'base', label: 'Base' }, { id: 'ethereum', label: 'Ethereum' }, { id: 'arbitrum', label: 'Arbitrum' }, { id: 'optimism', label: 'Optimism' },
   { id: 'polygon', label: 'Polygon' }, { id: 'bsc', label: 'BNB Chain' }, { id: 'avalanche', label: 'Avalanche' }, { id: 'robinhood', label: 'Robinhood Chain' },
-  { id: 'gnosis', label: 'Gnosis' }, { id: 'celo', label: 'Celo' }, { id: 'mode', label: 'Mode' },
+  { id: 'gnosis', label: 'Gnosis' }, { id: 'celo', label: 'Celo' }, { id: 'mode', label: 'Mode' }, { id: 'hyperevm', label: 'HyperEVM' }, { id: 'elysium', label: 'Elysium' },
   { id: 'base-sepolia', label: 'Base Sepolia', testnet: true }, { id: 'sepolia', label: 'Sepolia', testnet: true }, { id: 'polygon-amoy', label: 'Polygon Amoy', testnet: true },
+  { id: 'elysium-testnet', label: 'Elysium testnet', testnet: true },
 ];
-/** Chains on next/1.10 (data.js there, generation 1 LATE_CHAINS): shown as coming in 1.10, not selectable. */
-export const CHAINS_NEXT = [{ id: 'hyperevm', label: 'HyperEVM' }, { id: 'elysium', label: 'Elysium' }, { id: 'elysium-testnet', label: 'Elysium testnet', testnet: true }];
+/** Chains of a coming release, shown as coming, not selectable. Empty since the 1.14.0 server (HyperEVM and Elysium are in CHAINS). */
+export const CHAINS_NEXT = [];
 export const ASSETS = [{ id: 'usdc', label: 'USDC', help: 'Circle USDC, by its pinned address on each chain (USDG on Robinhood Chain for x402)' }, { id: 'native', label: 'Native coin', help: 'ETH, POL, BNB…' }];
 /**
  * The pinned x402 asset per chain (data.js X402_USDC: Circle USDC, USDG on Robinhood Chain), lower case. The policy

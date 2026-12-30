@@ -16,7 +16,7 @@ import { DIGEST_SINCE, NEEDS_DIGEST } from '../../core/versions.js';
 
 export const meta = Object.freeze({ id: 'settings', title: 'Settings', icon: 'gear', order: 70, needs: Object.freeze([]), parent: 'more', kicker: 'Sound, the weekly summaries' });
 
-// the owner digest ships with leeway-mcp 1.10 (CHANGELOG "Weekly owner digest"); the version is core/versions.js's
+// the owner digest ships with leeway-mcp 1.14 (built as 1.10: CHANGELOG "Weekly owner digest"); the version is core/versions.js's
 export const AGENT_DIGEST_LINE = 'LEEWAY_TELEGRAM_DIGEST=weekly';
 export const AGENT_DIGEST_SINCE = DIGEST_SINCE;
 // "Play calm music?": music is off by default; Settings offers it once (one tap on, or "No thanks"), per device

@@ -1,6 +1,7 @@
 // Starting points for the Policy Builder. Each one says where its values come from:
-//   'agent-template'   a template of `leeway-mcp template` / `init --template`, on next/1.10 (server/src/agent-templates
-//                      at 097dcf23); coming in 1.10. Every setting it holds is a LEEWAY_* variable this version reads.
+//   'agent-template'   a template of `leeway-mcp template` / `init --template` (server/src/agent-templates; built as
+//                      1.10, first on npm in 1.14.0: core/versions.js TEMPLATES_SINCE). Every setting it holds is a
+//                      LEEWAY_* variable this version reads.
 //   'policy-template'  a policy template of `leeway-mcp policy init --template` (examples/policies/templates), in this
 //                      version: the builder carries what it can express (chains, budgets) as settings.
 // `from` names, per setting, 'template' (the template's own value), 'answer' (a value the template asks for: a sample
@@ -16,7 +17,7 @@ export const PRESETS = [
     blurb: 'You are building and testing an agent: testnets only, $5 a payment and $20 a day, then you decide.',
     source: { kind: 'policy-template', name: 'testnet-only', path: 'examples/policies/templates/testnet-only/leeway.policy.json' },
     env: { LEEWAY_PER_TX_LIMIT_USD: '5', LEEWAY_DAILY_LIMIT_USD: '20', LEEWAY_REQUIRE_APPROVAL: 'false' },
-    chains: ['base-sepolia', 'sepolia', 'polygon-amoy'], assets: null, ceiling: null,
+    chains: ['base-sepolia', 'sepolia', 'polygon-amoy', 'elysium-testnet'], assets: null, ceiling: null,
     from: {
       LEEWAY_PER_TX_LIMIT_USD: 'template', LEEWAY_DAILY_LIMIT_USD: 'template', chains: 'template',
       LEEWAY_REQUIRE_APPROVAL: { builder: 'the template passes payments inside its budget; with the default every payment above the micro-allowance would ask' },

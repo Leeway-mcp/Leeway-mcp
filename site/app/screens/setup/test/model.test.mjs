@@ -63,21 +63,22 @@ check('never written: the bot token is in setup.js NEVER_WRITTEN', S.NEVER_WRITT
 check('commands: npx -y leeway-mcp setup is what setup.js tells people to run', S.NO_TTY_TEXT.join(' ').includes(M.SETUP_CMD));
 check('owner key why: setup.js says whoever creates the owner key first is the owner', /whoever creates the owner key first is the owner/i.test(fs.readFileSync(path.join(root, 'server', 'src', 'setup.js'), 'utf8')) && /^Whoever creates the owner key first is the owner/.test(M.OWNER_KEY_WHY));
 
-// 1.10 templates: the limits of next/1.10 server/src/agent-templates (skipped where that branch is not in the clone)
+// the agent templates (built as 1.10, first on npm in 1.14.0): the limits of server/src/agent-templates in this tree
 {
   let n = 0;
   for (const t of M.TEMPLATES_110) {
-    let doc = null;
-    try { doc = JSON.parse(execFileSync('git', ['-C', root, 'show', `next/1.10:server/src/agent-templates/${t.id}.json`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })); } catch { /* not here */ }
-    if (!doc) continue;
+    const file = path.join(root, 'server', 'src', 'agent-templates', `${t.id}.json`);
+    check(`agent template ${t.id}: server/src/agent-templates has it`, fs.existsSync(file));
+    if (!fs.existsSync(file)) continue;
+    const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
     n++;
     const s = doc.settings;
-    check(`1.10 template ${t.id}: daily / per-tx / hard cap`, Number(s.LEEWAY_DAILY_LIMIT_USD?.value) === t.daily && Number(s.LEEWAY_PER_TX_LIMIT_USD?.value) === t.perTx && Number(s.LEEWAY_HARD_CAP_USD?.value) === t.hard, JSON.stringify([s.LEEWAY_DAILY_LIMIT_USD?.value, s.LEEWAY_PER_TX_LIMIT_USD?.value, s.LEEWAY_HARD_CAP_USD?.value]));
+    check(`agent template ${t.id}: daily / per-tx / hard cap`, Number(s.LEEWAY_DAILY_LIMIT_USD?.value) === t.daily && Number(s.LEEWAY_PER_TX_LIMIT_USD?.value) === t.perTx && Number(s.LEEWAY_HARD_CAP_USD?.value) === t.hard, JSON.stringify([s.LEEWAY_DAILY_LIMIT_USD?.value, s.LEEWAY_PER_TX_LIMIT_USD?.value, s.LEEWAY_HARD_CAP_USD?.value]));
     const comp = (doc.companions ?? []).find((x) => x.kind === 'policy-template')?.name ?? null;
-    check(`1.10 template ${t.id}: companion policy template`, comp === t.companion, String(comp));
-    if (t.companion) check(`1.10 template ${t.id}: its companion is a policy template on main`, fs.existsSync(path.join(root, 'examples', 'policies', 'templates', t.companion, 'leeway.policy.json')));
+    check(`agent template ${t.id}: companion policy template`, comp === t.companion, String(comp));
+    if (t.companion) check(`agent template ${t.id}: its companion is a policy template in this tree`, fs.existsSync(path.join(root, 'examples', 'policies', 'templates', t.companion, 'leeway.policy.json')));
   }
-  console.log(n ? `  (1.10 templates checked against next/1.10: ${n})` : '  (next/1.10 not in this clone: the 1.10 template limits were not compared)');
+  check(`the agent templates were compared with server/src (${n} of ${M.TEMPLATES_110.length})`, n === M.TEMPLATES_110.length);
 }
 
 // owner keys and hosts

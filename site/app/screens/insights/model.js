@@ -130,8 +130,8 @@ export function detect(text) {
   return 'unknown';
 }
 
-/* ---------------- ledger export v2 ---------------- */
-export const EXPORT_FORMATS = Object.freeze(['leeway-ledger-export/v1', 'leeway-ledger-export/v2']);
+/* ---------------- ledger export v1 to v3 (v3: leeway-mcp 1.10, adds http_method and body_sha256) ---------------- */
+export const EXPORT_FORMATS = Object.freeze(['leeway-ledger-export/v1', 'leeway-ledger-export/v2', 'leeway-ledger-export/v3']);
 export const csvFields = (l) => { const out = []; let cur = '', q = false; for (let i = 0; i < l.length; i++) { const c = l[i]; if (q) { if (c === '"' && l[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') q = false; else cur += c; } else if (c === '"') q = true; else if (c === ',') { out.push(cur); cur = ''; } else cur += c; } out.push(cur); return out; };
 /** CSV records (RFC 4180: a quoted cell may hold a line break). */
 function csvRecords(text) {
@@ -147,7 +147,7 @@ function csvRecords(text) {
 const unguard = (s) => (/^'[\s\u00a0\u3000\ufeff]*[=+\-@\uff1d\uff0b\uff0d\uff20\t\r]/.test(s) ? s.slice(1) : s);
 /**
  * A ledger export as { format, header, rows, totals } (totals: the export's own, when it has them). Throws with a
- * plain message when the text is not a v1/v2 export.
+ * plain message when the text is not a v1, v2 or v3 export.
  */
 export function parseExport(text, kind = detect(text)) {
   const t = String(text ?? '').replace(/^\ufeff/, '');

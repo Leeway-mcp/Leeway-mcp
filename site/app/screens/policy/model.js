@@ -151,7 +151,7 @@ export function parseEnvFile(text) {
 }
 
 const q = (s) => (/^[A-Za-z0-9._:/=-]+$/.test(s) ? s : `"${String(s).replace(/(["\\$\x60])/g, '\\$1')}"`);
-/** The commands that go with the setup: { id, label, cmd, note?, next? } (next: on next/1.10, not on npm yet). */
+/** The commands that go with the setup: { id, label, cmd, note?, next? } (next: the agent template command, built as 1.10, first on npm in 1.14.0: core/versions.js TEMPLATES_SINCE). */
 export function commandsOf(setup, version) {
   const npx = `npx -y leeway-mcp@${version}`;
   const out = [{ id: 'setup', label: 'Your owner key first, in your own terminal', cmd: `${npx} setup`, note: 'It pins your owner key in your MCP client configs. The simulator assumes it.' }];

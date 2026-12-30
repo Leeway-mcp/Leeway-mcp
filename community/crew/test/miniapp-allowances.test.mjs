@@ -71,11 +71,15 @@ const P2ABI = [
   check('below the imports, the copy is byte for byte the source', gen.split('\n').slice(3).filter((l) => !l.startsWith('import ')).join('\n') === src.split('\n').filter((l) => !l.startsWith('import ')).join('\n'));
   const onchain = fs.readFileSync(path.join(ROOT, 'server/src/onchain.js'), 'utf8');
   const tableOf = (name) => { const m = new RegExp(`const ${name} = (\\{[^\\n]*\\});`).exec(onchain); return m ? Function(`return ${m[1]}`)() : null; };
-  check('DefiLlama and CoinGecko ids are server/src/onchain.js LLAMA_CHAIN and CG_PLATFORM', JSON.stringify(tableOf('LLAMA_CHAIN')) === JSON.stringify({ ...A.LLAMA_CHAIN }) && JSON.stringify(tableOf('CG_PLATFORM')) === JSON.stringify({ ...A.CG_PLATFORM }));
+  // onchain.js lists the 1.10 chains too (HyperEVM, Elysium: data.js LATE_CHAINS), which are not Guard chains yet (below)
+  const guardOnly = (t) => t && Object.fromEntries(Object.entries(t).filter(([c]) => !data.LATE_CHAINS?.[c]));
+  check('DefiLlama and CoinGecko ids are server/src/onchain.js LLAMA_CHAIN and CG_PLATFORM (Guard chains)', JSON.stringify(guardOnly(tableOf('LLAMA_CHAIN'))) === JSON.stringify({ ...A.LLAMA_CHAIN }) && JSON.stringify(guardOnly(tableOf('CG_PLATFORM'))) === JSON.stringify({ ...A.CG_PLATFORM }));
   const cli = fs.readFileSync(path.join(ROOT, 'server/src/allowancescli.js'), 'utf8');
   check('the upto proxy is allowancescli.js UPTO_PROXY', cli.includes(`const UPTO_PROXY = '${A.UPTO_PROXY}'`));
   check('ApprovalForAll topic is the keccak of the signature (= Wallet Watch topics.mjs)', A.TOPIC_APPROVAL_FOR_ALL === toEventSelector('ApprovalForAll(address,address,bool)') && A.TOPIC_APPROVAL_FOR_ALL === TOPIC.APPROVAL_FOR_ALL);
-  check('Guard chains: every mainnet in server/src/data.js CHAINS', JSON.stringify(A.GUARD_CHAINS) === JSON.stringify(Object.keys(data.CHAINS).filter((c) => !data.CHAINS[c].testnet && !/^arc/.test(c))));
+  // HyperEVM and Elysium came in leeway-mcp 1.10 (data.js LATE_CHAINS) with no curated tokens and no explorer; the
+  // Guard does not read them yet (a Guard chain also needs its labels, explorer links and the privacy page's RPC list)
+  check('Guard chains: every mainnet in server/src/data.js CHAINS but the 1.10 LATE_CHAINS', JSON.stringify(A.GUARD_CHAINS) === JSON.stringify(Object.keys(data.CHAINS).filter((c) => !data.CHAINS[c].testnet && !/^arc/.test(c) && !data.LATE_CHAINS?.[c])));
   check('browser chain names match the module; the browser bundles no explorer (the API sends data.js explorers)', A.GUARD_CHAINS.every((c) => C.CHAIN_NAMES[data.CHAINS[c].id] === A.CHAIN_LABELS[c]) && Object.keys(C.CHAIN_NAMES).length === A.GUARD_CHAINS.length && !('EXPLORERS' in C) && A.GUARD_CHAINS.every((c) => C.explorerBase(data.CHAINS[c].explorer) === data.CHAINS[c].explorer));
   check('the browser and the module agree on Permit2', C.PERMIT2 === A.PERMIT2);
   // the candidates leeway-mcp's own CLI builds (allowancescli.js chainInputs, with no operator pins in the environment)

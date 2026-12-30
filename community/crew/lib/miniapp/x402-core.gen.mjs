@@ -4,6 +4,9 @@ import { isAddress } from 'viem';
 import { X402_USDC, pinSymbol, pinSchemes, pinVersions } from '../../../../server/src/data.js';
 import { X402_NETWORKS, x402AssetsText } from '../../../../server/src/x402-networks.js';
 import { isGatewayOption, gatewayOptionProblem } from '../../../../server/src/circle.js';
+// payees.js neverAPayee (built as 1.12, first on npm in 1.14.0): the pay-tos that are never paid (burn addresses, Leeway's pinned
+// contracts, pinned stablecoins, public executors). payees.js imports no package, only server/src and node: modules
+import { neverAPayee } from '../../../../server/src/payees.js';
 import { DEFAULT_LIMITS } from './limits.mjs';
 
 // execute.js reads the hard cap from policy.js (`policy as limits`); here: leeway-mcp's default (no LEEWAY_HARD_CAP_USD)
@@ -70,10 +73,16 @@ function optionProblem(o, version) {
   if (version == null) return 'the 402 names an x402Version that is not the number 1 or 2 (a string "2" is not version 2): no option of it is paid, nothing was signed';
   // a pay_to that is not a valid address (wrong length, bad EIP-55 checksum) can never be paid
   if (!isAddress(String(o.payTo ?? ''))) return `the merchant's pay_to address is not a valid address (wrong length or bad checksum): ${merchantText(String(o.payTo), 64)}`;
-  // a pay_to that is never a merchant (on every pinned asset and rail): the zero address, or the token contract itself.
-  // Refused outright, so no micro-allowance, grant, session or mandate can cover it (the payer itself: payX402)
-  if (lc(o.payTo) === ZERO_ADDRESS) return 'the merchant\'s pay_to is the zero address: never paid, nothing was signed';
+  // a pay_to that is never a merchant (on every pinned asset and rail): an address no one can spend from (every low
+  // address 0x0 to 0xffff, the precompiles and chain system addresses included; 0x…dEaD; the exact vanity burns:
+  // x402index.js isBurnPayTo), the token contract itself, and (1.12, payees.js neverAPayee) Leeway's own pinned contracts
+  // (Permit2, the x402 upto proxy, Circle's GatewayWallet), every pinned stablecoin contract and every public executor contract
+  // (Multicall3 and the like: anyone can make it move tokens it holds) on every chain. Refused outright, with or without an x402 index, so no micro-allowance, grant, session or mandate can cover it
+  // (the payer itself: payX402)
+  const never = neverAPayee(x402Chain(o.network), o.payTo);
+  if (never?.kind === 'burn') return `the merchant's pay_to is ${never.what}: never paid, nothing was signed (${never.hint})`;
   if (lc(o.payTo) === pin.address) return `the merchant's pay_to is the ${pinSymbol(pin)} token contract itself: never paid, nothing was signed`;
+  if (never) return `the merchant's pay_to is ${never.what}: never a payee, never paid, nothing was signed (${never.hint})`;
   // an amount with leading zeros ("08623", review P4-3): Leeway would sign 8623 and echo "08623" in `accepted`, which a
   // strict merchant rejects either way (the signed value differs from its string; a rewritten echo differs from what it
   // sent), after the authorization left and counted against the limits. Refused instead, as MPP refuses it

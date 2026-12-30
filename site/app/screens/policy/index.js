@@ -11,6 +11,7 @@ import {
   describeAction, fmt, clock, tally, timelineOf, customAction, WORLD,
 } from './model.js';
 import { encodeQr, qrPath } from './qr.js';
+import { SINCE_ON_NPM, TEMPLATES_SINCE } from '../../core/versions.js';
 
 export const meta = Object.freeze({ id: 'policy', title: 'Policy Builder', icon: 'logo', iconPaths: ICONS.logo, order: 15, needs: Object.freeze([]) });
 
@@ -158,7 +159,7 @@ export function mount(root, ctx = {}) {
       h('p.pb-lede', { text: 'Start from a preset, tune it, then throw sample actions at it. Every answer comes from leeway-mcp\u2019s own policy engine, running on this phone.' }),
       linked ? h('p.pb-linked', {}, [icon('link'), h('span', { text: 'Opened from a shared link.' })]) : null,
     ]));
-    body.append(h('h2.pb-h2', { text: 'Start from' }), presetRail(PRESETS.filter((x) => !x.more)), h('h2.pb-h2.pb-h2--sub', {}, ['More, from the agent templates ', h('span.pb-next', { text: 'coming in 1.10' })]), presetRail(PRESETS.filter((x) => x.more)));
+    body.append(h('h2.pb-h2', { text: 'Start from' }), presetRail(PRESETS.filter((x) => !x.more)), h('h2.pb-h2.pb-h2--sub', {}, ['More, from the agent templates', SINCE_ON_NPM ? null : h('span.pb-next', { text: ` coming in ${TEMPLATES_SINCE}` })]), presetRail(PRESETS.filter((x) => x.more)));
     if (p) body.append(provenance(p));
     body.append(statusCard(), summary());
     for (const g of GROUPS) body.append(groupCard(g));
@@ -174,13 +175,13 @@ export function mount(root, ctx = {}) {
       h('span.pb-preset__tag', { text: p.tag }),
       h('b.pb-preset__title', { text: p.title }),
       h('span.pb-preset__blurb', { text: p.blurb }),
-      h('span.pb-preset__src', {}, [p.source.next ? h('span.pb-next', { text: '1.10 template' }) : h('span.pb-src', { text: 'policy template' }), h('span.pb-mono', { text: p.source.name })]),
+      h('span.pb-preset__src', {}, [p.source.next ? h(SINCE_ON_NPM ? 'span.pb-src' : 'span.pb-next', { text: SINCE_ON_NPM ? 'agent template' : `${TEMPLATES_SINCE} template` }) : h('span.pb-src', { text: 'policy template' }), h('span.pb-mono', { text: p.source.name })]),
     ])));
   }
   function provenance(p) {
     const rows = Object.entries(p.from || {}).filter(([, v]) => v && typeof v === 'object' && v.builder).map(([k, v]) => h('li', {}, [h('b.pb-mono', { text: k === 'chains' || k === 'assets' || k === 'sessions' ? k : k.replace(/^LEEWAY_/, '') }), h('span', { text: ` ${v.builder}` })]));
     const src = p.source.kind === 'agent-template'
-      ? `Mirrors the ${p.source.name} agent template${p.source.companion ? ` (with its ${p.source.companion} companion)` : ''}. The template command is coming in 1.10; every setting below already works in this version\u2019s client config env.`
+      ? `Mirrors the ${p.source.name} agent template${p.source.companion ? ` (with its ${p.source.companion} companion)` : ''}${SINCE_ON_NPM ? '. `leeway-mcp init --template` writes it on a new install; every setting below also works in the client config env.' : `. The template command is coming in ${TEMPLATES_SINCE}; every setting below already works in this version\u2019s client config env.`}`
       : `Mirrors the ${p.source.name} policy template (${p.source.path}), as settings.`;
     return h('div.pb-prov', {}, [h('p', { text: src }), rows.length ? h('p.pb-mute.pb-small', { text: 'The builder\u2019s own choices:' }) : null, rows.length ? h('ul.pb-prov__list', {}, rows) : null]);
   }
@@ -278,7 +279,7 @@ export function mount(root, ctx = {}) {
       const on = selected.includes(c.id);
       return h(`button.pb-pick${on ? '.is-on' : ''}${c.testnet ? '.is-test' : ''}`, { attrs: { type: 'button', 'aria-pressed': on ? 'true' : 'false' }, data: { chain: c.id }, text: c.label, on: { click: () => onChange(on ? selected.filter((x) => x !== c.id) : [...selected, c.id]) } });
     }));
-    if (withNext) for (const c of CHAINS_NEXT) wrap.append(h('span.pb-pick.is-next', { attrs: { title: 'On next/1.10' } }, [h('span', { text: c.label }), h('span.pb-next', { text: '1.10' })]));
+    if (withNext) for (const c of CHAINS_NEXT) wrap.append(h('span.pb-pick.is-next', { attrs: { title: `Coming in ${TEMPLATES_SINCE}` } }, [h('span', { text: c.label }), h('span.pb-next', { text: TEMPLATES_SINCE })]));
     return wrap;
   }
   function chainsEditor() {
@@ -291,7 +292,7 @@ export function mount(root, ctx = {}) {
           h(`button.pb-seg__b${any ? '' : '.is-on'}`, { attrs: { type: 'button' }, data: { value: 'only' }, text: 'Only these', on: { click: () => change(setPart(setup, 'chains', setup.chains || [homeChain(setup)])) } }),
         ]),
         any ? null : chainChips(setup.chains, (xs) => change(setPart(setup, 'chains', xs.length ? xs : setup.chains))),
-        h('p.pb-field__help', { text: 'Any other chain is refused by rule, whoever approves. Chains added in 1.10 stay refused by a file that does not list them.' }),
+        h('p.pb-field__help', { text: 'Any other chain is refused by rule, whoever approves. Chains a later release adds stay refused by a file that does not list them.' }),
       ]),
       h('div.pb-field', { data: { key: 'assets' } }, [
         h('div.pb-field__head', {}, [h('span.pb-field__label', { text: 'Assets' }), h('span.pb-env', { text: 'policy file' })]),
@@ -437,7 +438,7 @@ export function mount(root, ctx = {}) {
     const doc = policyDocOf(setup);
     if (exportTab === 'cmds') {
       body.append(h('ol.pb-cmds', {}, commandsOf(setup, version).map((c) => h(`li.pb-cmd${c.next ? '.is-next' : ''}`, { data: { cmd: c.id } }, [
-        h('div.pb-cmd__head', {}, [h('b', { text: c.label }), c.next ? h('span.pb-next', { text: 'coming in 1.10' }) : null]),
+        h('div.pb-cmd__head', {}, [h('b', { text: c.label }), c.next && !SINCE_ON_NPM ? h('span.pb-next', { text: `coming in ${TEMPLATES_SINCE}` }) : null]),
         codeBlock(c.cmd, `cmd-${c.id}`), c.note ? h('p.pb-small.pb-mute', { text: c.note }) : null,
       ]))));
     } else {

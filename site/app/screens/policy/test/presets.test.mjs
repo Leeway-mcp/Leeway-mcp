@@ -44,16 +44,16 @@ for (const p of PRESETS) {
   for (const k of Object.keys(p.env)) check(`${p.title}: ${k} is a setting the builder knows`, Boolean(FIELD[k]));
   if (p.source.kind === 'agent-template') {
     const t = FIX.templates[p.source.name];
-    check(`${p.title}: marked coming in 1.10 (the template is on next/1.10)`, p.source.next === true);
+    check(`${p.title}: marked as an agent template (built as 1.10, first on npm in 1.14.0)`, p.source.next === true);
     const own = Object.fromEntries(Object.entries(p.env).filter(([k]) => from[k] === undefined || from[k] === 'template'));
     check(`${p.title}: every setting of ${p.source.name} is in the preset with the template's value`, Object.entries(t.settings).every(([k, v]) => p.env[k] === v), JSON.stringify({ preset: p.env, template: t.settings }));
     check(`${p.title}: and no other setting is passed off as the template's`, Object.keys(own).every((k) => Object.prototype.hasOwnProperty.call(t.settings, k)), JSON.stringify(Object.keys(own).filter((k) => !(k in t.settings))));
     for (const q of t.prompts) check(`${p.title}: ${q.key}, which the template asks for (--${q.flag}), is a sample answer`, from[q.key] === 'answer' && Boolean(p.env[q.key]));
     if (t.companions.length && p.source.companion) check(`${p.title}: its companion ${p.source.companion} is one the template names`, t.companions.includes(p.source.companion));
     const cmd = commandsOf(presetSetup(p.id), '1.9.0').find((c) => c.id === 'template');
-    check(`${p.title}: the template command is marked coming in 1.10 and names ${p.source.name}${t.prompts[0] ? ` with --${t.prompts[0].flag}` : ''}`, cmd?.next === true && cmd.cmd.startsWith(`npx -y leeway-mcp init --template ${p.source.name}`) && (!t.prompts[0] || cmd.cmd.includes(` --${t.prompts[0].flag} `)), cmd?.cmd);
+    check(`${p.title}: the template command is marked as the agent template's and names ${p.source.name}${t.prompts[0] ? ` with --${t.prompts[0].flag}` : ''}`, cmd?.next === true && cmd.cmd.startsWith(`npx -y leeway-mcp init --template ${p.source.name}`) && (!t.prompts[0] || cmd.cmd.includes(` --${t.prompts[0].flag} `)), cmd?.cmd);
   } else {
-    check(`${p.title}: a policy template of this version, not marked 1.10`, !p.source.next && fs.existsSync(path.join(ROOT, p.source.path)));
+    check(`${p.title}: a policy template of this version, not marked as an agent template`, !p.source.next && fs.existsSync(path.join(ROOT, p.source.path)));
     check(`${p.title}: no template command (policy templates are applied with policy init)`, !commandsOf(presetSetup(p.id), '1.9.0').some((c) => c.id === 'template'));
   }
 }

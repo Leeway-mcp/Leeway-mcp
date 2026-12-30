@@ -1,12 +1,14 @@
 // Which leeway-mcp the app's features need, in one place. Phone pairing (`leeway-mcp console pair`), the relay protocol
-// the Owner Console speaks, the weekly owner digest and the Agent Passport come with leeway-mcp 1.10. The app goes live
-// on 1.9.1 (npm latest): while 1.10 is not on npm it says "arrives with leeway-mcp 1.10" (never "needs 1.10 or later",
-// which reads as if 1.10 could be installed), and never presents an older release as enough for them. Once 1.10.0 is
+// the Owner Console speaks, the weekly owner digest, the Agent Passport and the agent templates (`leeway-mcp template`,
+// `init --template`) were built as leeway-mcp 1.10, which never reached npm on its own: they ship first in 1.14.0. The
+// app went live on 1.9.1: while 1.14 is not on npm it says "arrives with leeway-mcp 1.14" (never "needs 1.14 or later",
+// which reads as if 1.14 could be installed), and never presents an older release as enough for them. Once 1.14.0 is
 // published, SINCE_ON_NPM turns true together with app/release.json (home/test/model.test.mjs ties the two).
 // Pure: no DOM, tested in node.
-export const CONSOLE_SINCE = '1.10';
-export const DIGEST_SINCE = '1.10';
-export const PASSPORT_SINCE = '1.10';
+export const CONSOLE_SINCE = '1.14';
+export const DIGEST_SINCE = '1.14';
+export const PASSPORT_SINCE = '1.14';
+export const TEMPLATES_SINCE = '1.14';
 /** True once the release that brings CONSOLE_SINCE (and the digest and passport) is on npm. */
 export const SINCE_ON_NPM = false;
 /** One sentence each, for the Console, pairing and Setup's last step, the digest line and the passport. */

@@ -1106,7 +1106,7 @@ export function mount(root, ctx) {
         // one way in to try it (polish wave): the choice between the live demo and the sample opens from "Try it now".
         // Pairing needs the Telegram sign-in: outside Telegram it is not the gold button, and it says where it opens
         // (review 18ba F12); "Try it now" (no install) leads there instead.
-        // before leeway-mcp 1.10 is on npm nobody can pair yet: "Try it now" leads everywhere (core/versions.js)
+        // before leeway-mcp 1.14 is on npm nobody can pair yet: "Try it now" leads everywhere (core/versions.js)
         h('div.cn-cta', null, ...(canPair() && SINCE_ON_NPM ? [pairBtn(), tryBtn(false)] : [tryBtn(true), pairBtn()])),
         S.live?.error ? h('p.cn-mute.cn-try__err', { role: 'status', text: S.live.error }) : null,
         h('p.cn-mute.cn-needs', { text: SINCE_ON_NPM ? `Pairing your own machine: ${NEEDS_CONSOLE.replace(/^N/, 'n')}. Trying it needs nothing.` : `${NEEDS_CONSOLE}: the release on npm today cannot pair yet. Trying it needs nothing.` })),

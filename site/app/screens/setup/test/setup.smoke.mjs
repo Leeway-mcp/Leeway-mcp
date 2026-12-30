@@ -248,9 +248,9 @@ try {
   }
 
   // ====================================================================================================================
-  // 3. once the homepage names 1.10.0 or later as the latest release, step 3 offers the five 1.10 agent templates
+  // 3. once the homepage names 1.14.0 or later as the latest release, step 3 offers the five agent templates
   {
-    const R110 = `try { sessionStorage.setItem('leeway-app:v2:release', JSON.stringify({ at: Date.now(), value: { version: '1.10.0', url: 'https://www.npmjs.com/package/leeway-mcp/v/1.10.0' } })); } catch {}`;
+    const R110 = `try { sessionStorage.setItem('leeway-app:v2:release', JSON.stringify({ at: Date.now(), value: { version: '1.14.0', url: 'https://www.npmjs.com/package/leeway-mcp/v/1.14.0' } })); } catch {}`;
     const p = await openPage(browser, { width: 390, height: 844, mobile: true, scale: 3, reducedMotion: true, extraScript: HOOKS + R110, shots });
     await p.go(`${origin}/app/#/setup/limits`);
     check('1.10: Limits with the defaults and the five 1.10 templates labelled', await p.until(`${STEP} === "limits" && document.querySelectorAll(".su-presets .su-choice").length === 6`, 8000) && (await p.ev('[...document.querySelectorAll(".su-presets .lw-badge")].filter((b) => /1\\.10/.test(b.textContent)).length')) === 5);

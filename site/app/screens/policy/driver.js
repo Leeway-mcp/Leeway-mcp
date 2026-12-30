@@ -81,6 +81,8 @@ const PROFILE_MONEY = { readonly: [], payments: ['x402_pay'], full: ['x402_pay',
 export const MONEY_TOOL = Object.freeze({ x402: 'x402_pay', transfer: 'send_transaction', swap: 'execute_swap' });
 export const toolRefusal = (tool, source) => ({ verdict: 'refused', source: 'tools', reasons: [`the agent has no ${tool} tool (${source})`], line: `${tool} is not one of the agent's tools: it cannot try this` });
 export const executionRefusal = (m) => ({ verdict: 'refused', source: 'execution', reasons: [m], line: m });
+// wallet.js EXECUTION_OFF_TEXT (leeway-mcp 1.10.0): the refusal names what the owner changes to let the agent pay
+export const EXECUTION_OFF_TEXT = 'execution is turned off (LEEWAY_EXECUTION=off): nothing can sign. To let the agent pay, the owner removes LEEWAY_EXECUTION=off from the env block of the Leeway entry in the MCP client config and restarts the client (`leeway-mcp doctor` shows the setting and what else is needed)';
 export function precheck(env, a, known) {
   if (!env) return null;
   const tool = MONEY_TOOL[a.kind];
@@ -89,7 +91,7 @@ export function precheck(env, a, known) {
   const tools = list ? list.split(/[,\s]+/).filter(Boolean) : PROFILE_MONEY[prof] ?? [];
   if (!tools.includes(tool)) return toolRefusal(tool, list ? 'LEEWAY_TOOLS' : `profile ${prof}`);
   const sw = String(env.LEEWAY_EXECUTION ?? '').trim().toLowerCase();
-  if (['off', 'false', '0', 'no'].includes(sw)) return executionRefusal('execution is turned off (LEEWAY_EXECUTION=off)');
+  if (['off', 'false', '0', 'no'].includes(sw)) return executionRefusal(EXECUTION_OFF_TEXT);
   // wallet.js: a name that is not a chain of data.js is dropped without a word
   const chains = String(env.LEEWAY_EXECUTION_CHAINS ?? 'base-sepolia').split(',').map((c) => c.trim().toLowerCase()).filter((c) => c && (!known || Object.prototype.hasOwnProperty.call(known, c)));
   if (!chains.includes(a.chain)) return executionRefusal(`execution on ${a.chain} is not enabled. Enabled: ${chains.join(', ') || 'none'}. Set LEEWAY_EXECUTION_CHAINS to opt in`);

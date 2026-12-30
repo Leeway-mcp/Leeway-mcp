@@ -1,6 +1,6 @@
 // `leeway-mcp doctor` output, read back into rows. Pure; runs in the browser and in node.
 //
-// What doctor prints (server/src/console.js doctor, leeway-mcp 1.9.1, main b9a02046):
+// What doctor prints (server/src/console.js doctor, leeway-mcp 1.14.0; the rows added since 1.9.1 are in LABELS too):
 //   Leeway doctor[ --health] · v<version>
 //     <mark> <label padded to 20> <detail>        mark: ✓ fine · ! a warning · ✗ a problem (doctor exits 1)
 //         fix: <what to do>                       optional, belongs to the row above
@@ -29,8 +29,10 @@ export const LABELS = Object.freeze([
   'avalanche', 'hyperevm', 'agent key', 'owner key', 'isolation', 'http bind', 'webhooks', 'passkeys', 'settings', 'telegram', 'sessions',
   'mandates', 'discord', 'passkey', 'agents', 'roster', 'signer', 'wallet', 'ledger', 'health', 'slack', 'email', 'today', 'node',
   'rules', 'rule',
-  // leeway-mcp 1.9.1 (server/src/console.js: the team server's own host, version 1 approver signatures deprecated)
-  'approver signatures', 'team host',
+  // leeway-mcp 1.10.0 to 1.14.0 (server/src/console.js: built as 1.10 to 1.14, first on npm in 1.14.0)
+  'setting names in lower case', 'ledger verify threads', 'approver signatures', 'unknown settings', 'ledger rotation',
+  'agent passport', 'client config', 'weekly digest', 'console link', 'x402 pay-to', 'x402 POST', 'team host',
+  'allowlist parties', 'x402 merchants', 'paid MCP servers', 'local dashboard',
 ]);
 const BY_LENGTH = [...LABELS].sort((a, b) => b.length - a.length);
 const RPC_LABEL = /^rpc [a-z0-9-]{1,40}$/;

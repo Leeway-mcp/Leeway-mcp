@@ -10,8 +10,11 @@
 //   - configFile() / claudeAdd(): setup.js planConfigEdit (the file setup writes for a new client config) and init.js
 //     clientSnippets (the `claude mcp add` line), byte for byte;
 //   - sessionCommand(): init.js sessionCommand.
-// TEMPLATES_110 are the limits of the agent templates on next/1.10 (server/src/agent-templates/*.json): not on npm yet,
-// so they are labelled "1.10" wherever they show, and only their three limits are used here (1.9.0 setup asks for those).
+// TEMPLATES_110 are the limits of the agent templates (server/src/agent-templates/*.json; built as 1.10, first on npm in
+// 1.14.0), labelled with core/versions.js TEMPLATES_SINCE wherever they show; only their three limits are used here
+// (setup asks for those).
+
+import { TEMPLATES_SINCE } from '../../core/versions.js';
 
 export const NPX = 'npx -y leeway-mcp';
 export const SETUP_CMD = `${NPX} setup`;
@@ -47,12 +50,12 @@ export const PROFILES = Object.freeze([
 ].map(Object.freeze));
 export const profileById = (id) => PROFILES.find((p) => p.id === id) ?? null;
 /** data.js CHAINS that are not testnets, in data.js order (checked by the test). */
-export const MAINNETS = Object.freeze(['ethereum', 'base', 'arbitrum', 'optimism', 'polygon', 'bsc', 'avalanche', 'robinhood', 'gnosis', 'celo', 'mode']);
+export const MAINNETS = Object.freeze(['ethereum', 'base', 'arbitrum', 'optimism', 'polygon', 'bsc', 'avalanche', 'robinhood', 'gnosis', 'celo', 'mode', 'hyperevm', 'elysium']);
 export const TESTNET = 'base-sepolia';
 
 /** The wizard's own defaults (init.js step 3; configfile.js NUM: the defaults Leeway runs with). */
 export const DEFAULT_LIMITS = Object.freeze({ daily: 50, perTx: 25, hard: 500 });
-/** The three limits of each 1.10 agent template (next/1.10 server/src/agent-templates/<name>.json). */
+/** The three limits of each agent template (server/src/agent-templates/<name>.json; checked by the test). */
 export const TEMPLATES_110 = Object.freeze([
   { id: 'read-only', title: 'Read-only agent', daily: 0, perTx: 0, hard: 0, companion: 'read-only-research' },
   { id: 'research-agent', title: 'Research agent', daily: 3, perTx: 0.5, hard: 2, companion: 'x402-api-consumer' },
@@ -62,7 +65,7 @@ export const TEMPLATES_110 = Object.freeze([
 ].map(Object.freeze));
 export const LIMIT_PRESETS = Object.freeze([
   Object.freeze({ id: 'defaults', title: 'Leeway defaults', ...DEFAULT_LIMITS, since: null }),
-  ...TEMPLATES_110.map((t) => Object.freeze({ id: t.id, title: t.title, daily: t.daily, perTx: t.perTx, hard: t.hard, since: '1.10' })),
+  ...TEMPLATES_110.map((t) => Object.freeze({ id: t.id, title: t.title, daily: t.daily, perTx: t.perTx, hard: t.hard, since: TEMPLATES_SINCE })),
 ]);
 
 /** The session defaults of init.js SESSION_DEFAULTS. */

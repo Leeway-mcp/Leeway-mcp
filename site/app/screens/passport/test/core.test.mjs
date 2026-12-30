@@ -36,7 +36,8 @@ const server = path.join(repo, 'server', 'src', 'passport-core.js');
 if (fs.existsSync(server)) check('passport-core.js is server/src/passport-core.js byte for byte', fs.readFileSync(server).equals(copy));
 else check('passport-core.js is the server/src/passport-core.js it was copied from (SHA-256)', sha(copy) === SOURCE_SHA256, sha(copy));
 const site = path.join(repo, 'site', 'js', 'passport-core.js');
-if (fs.existsSync(site)) check('and site/js/passport-core.js (sync-site) is the same file', fs.readFileSync(site).equals(copy));
+// sync-site (1.10) writes the site copy with one GENERATED line on top; below it, the same bytes
+if (fs.existsSync(site)) check('and site/js/passport-core.js (sync-site) is the same file under its GENERATED line', Buffer.from(fs.readFileSync(site, 'utf8').replace(/^\/\/ GENERATED from server\/src\/passport-core\.js[^\n]*\n/, '')).equals(copy));
 
 /* ---------------- vectors ---------------- */
 const V = JSON.parse(fs.readFileSync(path.join(here, 'vectors.json'), 'utf8'));
