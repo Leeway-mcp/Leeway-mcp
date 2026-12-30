@@ -111,6 +111,17 @@ check('applyTradingState: an anchored looser value never loosens this process\'s
 cfg = TR.applyTradingState(null);
 check('applyTradingState: none anchored: this process\'s own settings', cfg.maxLossPct === 10 && cfg.dailyLossUsd == null);
 
+// review 1.14 round 2 R2-1: the ledger bound (owner_limits_recorded) carries the trading limits as `tr`, only when set
+// and well formed, so a state anchored after an owner-state reset keeps them (the e2e is in trading-limits.js)
+{
+  const OT = await import(pathToFileURL(path.resolve('src', 'ownertrust.js')).href);
+  const tr = { routers: `base:${K}`, maxLossPct: 3 };
+  const b = OT.compactBound({ limits: { dailyLimitUsd: 5, trading: tr }, execution: { enabled: false, chains: [] } });
+  check('ledger bound: the trading limits in force are recorded as `tr`', JSON.stringify(b.tr) === JSON.stringify(tr), b);
+  check('ledger bound: none set: no `tr` (the entry reads as before)', !('tr' in OT.compactBound({ limits: { dailyLimitUsd: 5 } })));
+  check('ledger bound: a malformed trading value is not recorded', !('tr' in OT.compactBound({ limits: { trading: { routers: 'not a list' } } })) && !('tr' in OT.compactBound({ limits: { trading: { maxLossPct: -1 } } })));
+}
+
 // 4. parity with 1.12 (LEEWAY_TEST_OLDER_112): every corpus fold takes the same records and ends on the same head
 if (OO) {
   let same = 0;

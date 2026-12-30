@@ -18,13 +18,14 @@ They limit the blast radius of a bad or hijacked bot. They do not protect agains
 |---|---|---|
 | `LEEWAY_TRADE_ROUTERS` | `base:0x6131…37b5,*:0xabc…` | The only contracts that a call with calldata may go to. An entry is `chain:0xaddress`; `*:0xaddress` or a bare address applies to every chain. `none` allows no contract at all. Everything else is refused (details below). |
 | `LEEWAY_TRADE_TOKEN_CAPS` | `base:native=50,base:0x4200…0006=50,base:*=10` | A USD cap for each token in one trade. A token's notional is the larger of the amount that leaves and the amount that arrives. The most specific entry wins: `chain:token`, then `chain:*`, then `*`. A token that no entry matches is refused, and so is a cap of `0`. A listed token without a price waits for you. |
-| `LEEWAY_TRADE_MAX_LOSS_PCT` | `3` | Refuses a trade that loses more than this share of the value it sells. The loss is USD out minus USD in, at the simulation's prices, before signing. The share is of the net value sold: for each token, what leaves minus what comes back of it. A wrap and unwrap round trip, or a token sent and returned in the same batch, does not dilute it. |
+| `LEEWAY_TRADE_MAX_LOSS_PCT` | `3` | Refuses a trade that loses more than this share of the value it sells. The loss is USD out minus USD in, at the simulation's prices, before signing. The share is of the net value sold: for each token, what leaves minus what comes back of it, with the native coin and the wrapped native token counted as one asset. A wrap (one way or a round trip), or a token sent and returned in the same batch, does not dilute it. |
 | `LEEWAY_TRADE_DAILY_LOSS_USD` | `10` | A cap on the total loss of the signed trades of a UTC calendar day (00:00 to 24:00 UTC, not a rolling 24 hours), counted from your last resume of a trading daily loss stop. A trade that would go above it is refused, and Leeway pulls the stop switch by itself (a `breaker` stop with signal `trade_loss`). With an owner key, only you resume it ([BREAKER.md](BREAKER.md)). |
 
 A **trade** is any call with calldata that is neither a plain ERC-20 transfer of a known token nor a revoke on a token
 (below). Plain transfers and native sends are payments, and the payment limits and recipient rules decide them. A batch
-of revokes only is a trade too when value leaves the wallet during it. Token caps and the loss limits apply only to
-trades.
+of revokes only is a trade too when value leaves the wallet during it. So is a batch of payments and revokes in which
+one revoke is on a token Leeway does not know (one only your cap lists): its calldata can mean anything, so the payment
+beside it does not explain what leaves. Token caps and the loss limits apply only to trades.
 
 ### What the router allowlist lets through
 
@@ -116,7 +117,10 @@ raises a cap or a loss limit is held, and the anchored settings stay in force un
 key, only the owner key confirms it, in your own terminal (`leeway-mcp owner-key confirm <id>`): the Telegram owner chat
 cannot. A confirmation written by an older Leeway version, which cannot show these settings, never loosens them. A
 stricter setting applies at once. With `LEEWAY_UNKEYED_OWNER=agent-can-approve` there is no owner proof, so a change is
-taken as it is, as for every other limit.
+taken as it is, as for every other limit. Each server start also records the trading limits in force in the ledger
+(`owner_limits_recorded`, with the spend limits and the breaker), so a state anchored again after an owner-state reset is
+bounded by the strictest trading limits the ledger recorded, as it is for the spend limits and the breaker. The Firewall
+follows the owner state and records nothing: a ledger only the Firewall ever started on has no recorded bound.
 
 ## The `trading` template
 

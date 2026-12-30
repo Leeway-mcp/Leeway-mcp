@@ -166,9 +166,14 @@ export function tradeFacts({ chain, calls = [], sim = null, cfg = tradingConfig 
   // incomplete: no simulation, or one whose balances were not measured: the legs are not the whole trade
   const incomplete = !sim || sim.status === 'unavailable' || sim.balances?.measured === false;
   // a trade: a call with calldata other than a payment or a revoke on a token (revokes stay possible whatever the limits
-  // say); a batch of revokes only is a trade too when value leaves the measured accounts (review 1.14 F1)
+  // say); a batch of revokes only is a trade too when value leaves the measured accounts (review 1.14 F1), and so is a
+  // batch of payments and revokes when one revoke is on a contract Leeway does not know (a token only the owner's cap
+  // lists; Permit2 counts as known): its calldata can mean anything, so a payment beside it does not explain the outflow
+  // (review 1.14 round 2 R2-3). Payments with revokes on known tokens and Permit2 only stay payments
+  const outflow = cs.length > 0 && (legs.some((l) => l.direction === 'out') || incomplete);
+  const revokes = cs.filter((c) => !isPayment(chain, c) && callShape(chain, c, cfg).revoke);
   const trade = cs.some((c) => !isPayment(chain, c) && !callShape(chain, c, cfg).revoke)
-    || (!cs.some((c) => isPayment(chain, c)) && (legs.some((l) => l.direction === 'out') || incomplete) && cs.length > 0);
+    || (outflow && (!cs.some((c) => isPayment(chain, c)) || revokes.some((c) => c.to !== PERMIT2 && !knownToken(chain, c.to))));
   return { chain: lc(chain), calls: cs, legs, granted, incomplete, trade };
 }
 
@@ -240,10 +245,12 @@ export function checkTrade(facts, { cfg = tradingConfig, lossToday = 0 } = {}) {
         const which = [...new Set(unpricedLegs.map((l) => l.symbol))].join(', ');
         hit(cfg.maxLossPct != null ? 'max_loss' : 'daily_loss', cfg.maxLossPct != null ? 'LEEWAY_TRADE_MAX_LOSS_PCT' : 'LEEWAY_TRADE_DAILY_LOSS_USD', 'needs_approval', `trading limit (loss): ${which} could not be priced, so what this trade loses is unknown: a human decides`);
       } else {
-        // the share is of the net value sold (per token, what leaves minus what comes back of it, review 1.14 F5): a wrap and
-        // unwrap round trip, or any token sent and returned in the same batch, does not dilute it
+        // the share is of the net value sold (per token, what leaves minus what comes back of it, review 1.14 F5), with the
+        // native coin and the wrapped native token as one asset (round 2 R2-2: a wrap is not a sale): a wrap, one way or a
+        // round trip, or any token sent and returned in the same batch, does not dilute it
+        const wn = wrappedNative(chain);
         const net = new Map();
-        for (const l of facts.legs) net.set(l.token, (net.get(l.token) ?? 0) + (l.direction === 'out' ? l.usd : -l.usd));
+        for (const l of facts.legs) { const k = l.token === wn ? 'native' : l.token; net.set(k, (net.get(k) ?? 0) + (l.direction === 'out' ? l.usd : -l.usd)); }
         const sold = [...net.values()].reduce((a, v) => a + Math.max(0, v), 0);
         const pct = sold > 0 ? (lossUsd / sold) * 100 : lossUsd > 0 ? 100 : 0;
         if (cfg.maxLossPct != null && lossUsd > 0 && pct > cfg.maxLossPct) hit('max_loss', 'LEEWAY_TRADE_MAX_LOSS_PCT', 'deny', `trading limit (loss per trade): this trade sells ${money(sold)} (net) and gets back ${money(Math.max(0, sold - lossUsd))}, a loss of ${money(lossUsd)} (${pct.toFixed(2)}%), above the ${cfg.maxLossPct}% cap (LEEWAY_TRADE_MAX_LOSS_PCT); value the wallet does not get back counts as lost`);
