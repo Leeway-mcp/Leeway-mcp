@@ -1953,16 +1953,19 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   const warn = (severity, message) => warnings.push({ severity, message });
   // USD value of `v` base units of token `t` from every digit (formatUnits with the token's full decimals), unrounded:
   // what the policy and the limits use. `value_usd` and `amount` in asset_changes are rounded for display only.
-  const exactUsd = (t, v) => {
-    const m = meta[t] ?? { decimals: 18 };
-    return px[t] != null ? Number(formatUnits(v, m.decimals, m.decimals)) * px[t] : null;
-  };
+  // Only decimals read from the token count: a token whose decimals() could not be read (`unread`) has no value, so
+  // what it moves is unpriced and a human decides (a price for the token does not make its amount known).
+  const decimalsKnown = (t) => t === NATIVE || (meta[t] != null && !meta[t].unread);
+  const exactUsd = (t, v) => (decimalsKnown(t) && px[t] != null ? Number(formatUnits(v, meta[t].decimals, meta[t].decimals)) * px[t] : null);
   const change = ([o, t, v], direction) => {
-    const m = meta[t] ?? { symbol: '???', decimals: 18 };
-    const amount = formatUnits(v, m.decimals);
+    const m = meta[t] ?? { symbol: '???', decimals: 18, unread: true };
+    const known = decimalsKnown(t);
+    // unread decimals: the amount is the base units moved, never a guess at the token's decimals
+    const amount = known ? formatUnits(v, m.decimals) : v.toString();
     const usd = round(exactUsd(t, v));
+    if (!known) warn('medium', `could not read the decimals of ${direction === 'out' ? 'outgoing' : 'incoming'} token ${short(t)}: its amount is shown in base units and it has no USD value`);
     if (direction === 'out' && usd == null) warn('medium', `could not price outgoing ${m.symbol}; policy value may be understated`);
-    return { direction, symbol: m.symbol, token: t === NATIVE ? 'native' : t, amount, amount_raw: v.toString(), value_usd: usd, ...(o !== from && { account: o }) };
+    return { direction, symbol: m.symbol, token: t === NATIVE ? 'native' : t, amount, amount_raw: v.toString(), value_usd: usd, ...(!known && { decimals_unread: true }), ...(o !== from && { account: o }) };
   };
   const changes = [...outs.map((x) => change(x, 'out')), ...ins.map((x) => change(x, 'in'))];
   // `fee`: network fee fields the client set (the firewall's eth_sendTransaction / eth_signTransaction, where the upstream
@@ -1997,11 +2000,11 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
       warn(isEoa ? 'high' : 'medium', `${a.operator}: ${short(a.spender)}${isEoa ? ' (a wallet, not a contract)' : ''} on ${short(a.token)}`);
       return { type: 'operator', right: a.operator, token: a.token, spender: a.spender, spender_is_contract: !isEoa };
     }
-    const m = meta[a.token] ?? { symbol: '???', decimals: 18 };
+    const m = meta[a.token] ?? { symbol: '???', decimals: 18, unread: true };
     const unlimited = a.raw >= UNLIMITED;
     if (unlimited) warn(isEoa ? 'high' : 'medium', `unlimited ${m.symbol} approval to ${isEoa ? 'a wallet (not a contract)' : 'contract'} ${short(a.spender)}`);
     else if (isEoa && a.raw > 0n) warn('high', `${m.symbol} approval to a wallet (not a contract) ${short(a.spender)}: a classic drainer pattern`);
-    return { type: a.permit2 ? 'permit2' : 'erc20', symbol: m.symbol, token: a.token, spender: a.spender, amount: unlimited ? 'unlimited' : formatUnits(a.raw, m.decimals), spender_is_contract: !isEoa, ...(a.permit2 && { via: a.permit2 }) };
+    return { type: a.permit2 ? 'permit2' : 'erc20', symbol: m.symbol, token: a.token, spender: a.spender, amount: unlimited ? 'unlimited' : m.unread ? a.raw.toString() : formatUnits(a.raw, m.decimals), ...(m.unread && !unlimited && { decimals_unread: true }), spender_is_contract: !isEoa, ...(a.permit2 && { via: a.permit2 }) };
   });
   for (const n of nfts) warn('medium', n.standard ? `${n.amount} of id ${n.token_id} (${n.standard}) from ${short(n.collection)} leaves ${n.owner ? `account ${short(n.owner)}` : 'the wallet'}` : `NFT #${n.token_id} from ${short(n.collection)} leaves the wallet`);
   for (const [a, f] of Object.entries(flagged)) warn('high', `${short(a)} is flagged: ${f.join(', ')}`);
@@ -2137,7 +2140,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // red team AL N-3: when what comes back to the sender has no price (and is worth less than half of what leaves), the
   // call cannot be read as an exchange: whoever took the sender's outflow is a payee. Not the contract whose own token
   // comes back (a vault's or lending pool's share token: the deposit and its receipt).
-  const unpricedIn = new Set(ins.filter(([, t]) => px[t] == null).map(([, t]) => t));
+  const unpricedIn = new Set(ins.filter(([, t]) => px[t] == null || !decimalsKnown(t)).map(([, t]) => t));
   const noWorthBack = recipientRule && unpricedIn.size > 0 && outs.length > 0 && inUsd * 2 <= outUsd;
   const outflowPayees = noWorthBack ? [...recipients].filter((a) => payable_(a) && !unpricedIn.has(a)) : [];
   const listed = new Set([...traced, ...bridgeTo, ...plainTo, ...outflowPayees]);

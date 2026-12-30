@@ -10,6 +10,9 @@ Not on npm yet. The next release after 1.9.1. It carries the work built as 1.10.
 
 Five parts: the sidecar that keeps the key out of the bot, trading limits, attack demos for a trading bot, the firewall in front of Coinbase AgentKit and viem/ethers bots, and a README for trading bots.
 
+**Fixed**
+- Fixed an issue in how token amounts are valued when token metadata can't be read. Tests: `test/token-meta-values.js`
+
 ##### Put your bot's key behind Leeway: the sidecar ([docs/SIDECAR.md](docs/SIDECAR.md))
 
 **Added**
