@@ -35,7 +35,7 @@ import crypto from 'node:crypto';
 import { parseTransaction, recoverTransactionAddress, keccak256, isAddress, getAddress } from 'viem';
 import { CHAINS } from './data.js';
 import { TOKENS } from './onchain.js';
-import { neverAPayee, anyCallSpender, X402_UPTO_PROXY } from './payees.js';
+import { neverAPayee, anyCallSpender, anyCallGrant, anyCallGrantReason, anyCallTypedParty, anyCallTypedReason, X402_UPTO_PROXY } from './payees.js';
 import { GATEWAY_WALLETS } from './circle.js';
 import { configErrors, numEnv } from './config.js';
 import { screenCallsDetail, screenPayloadDetail } from './sanctions.js';
@@ -226,7 +226,11 @@ export function classifyTypedData(typed, chainId) {
     if ('allowed' in m && typeof m.allowed !== 'boolean') out.invalid = 'DAI-style permit: "allowed" must be a JSON boolean (true or false)';
     const amount = 'value' in m ? big(m.value) : 'allowed' in m ? (m.allowed === true ? 2n ** 256n - 1n : m.allowed === false ? 0n : null) : null;
     // DAI: expiry 0 never expires; EIP-2612: the signature deadline
-    out.grants.push({ standard: 'value' in m ? 'EIP-2612 Permit' : 'DAI Permit', token: vc, spender: addrOf(m.spender), amount, ...('value' in m ? { sigDeadline: big(m.deadline) } : { until: big(m.expiry) }) });
+    // (1.13) the label from the fields the message declares: value (EIP-2612), allowed (DAI-style), or a tokenId with
+    // neither (an ERC-721 permit: ERC-4494, the Uniswap position managers): that one approves one token id, not an amount
+    const nft = !('value' in m) && !('allowed' in m) && ('tokenId' in m);
+    const standard = 'value' in m ? 'EIP-2612 Permit' : 'allowed' in m ? 'DAI Permit' : nft ? 'ERC-721 Permit' : 'Permit (no value or allowed field)';
+    out.grants.push({ standard, token: vc, spender: addrOf(m.spender), amount, ...(nft && { tokenId: big(m.tokenId) }), ...('value' in m || nft ? { sigDeadline: big(m.deadline) } : { until: big(m.expiry) }) });
     return out;
   }
   if ((ORDER_APPS.test(String(domain.name ?? '')) || SEAPORT.has(vc)) && /order/i.test(pt)) {
@@ -406,6 +410,12 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
     if (listed && !listed.deferrable) throw refuseListed(listed);
     if (client) params = { ...params, client };
     for (const c of calls) { const why = await X.foreignAccountRefusal(cx, chain, from, c.to, c.data); if (why) throw refuse(why.replace(/^refused: /, '')); }
+    // (1.13) an allowance or operator right to a public executor that calls any contract for any caller (payees.js
+    // anyCallGrant: approve, increaseAllowance, Permit2 approve, setApprovalForAll(…, true) and the other allowance setters,
+    // in any call of the batch and inside an account's execute / Safe multiSend) is refused outright, as a permit to one is:
+    // anyone could use it. A revocation (approve(spender, 0), setApprovalForAll(…, false)) passes; a router is judged as before
+    const anyGrant = anyCallGrant(chain, calls);
+    if (anyGrant) throw refuse(anyCallGrantReason(anyGrant));
     // idempotency key (X-Leeway-Idempotency-Key, or leeway.idempotency_key): the decision and the forward run once per
     // key, scoped to the agent and the client; the same request again gets the recorded answer (parked: the same
     // approval id), other parameters under the key are refused (idempotency.js). The outcome is committed the moment
@@ -622,14 +632,22 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
       // what the approval shows as the chain: only what the domain names (never the proxied chain in its place)
       const signChain = c.chainId == null ? null : Object.entries(CHAINS).find(([, x]) => BigInt(x.id) === c.chainId)?.[0] ?? `eip155-${c.chainId}`;
       if (c.chainMismatch) forced.push(`the signature names chain id ${c.chainId}, not the proxied chain (${chainId})`);
+      // (1.12) a permit whose spender calls any contract for any caller (payees.js anyCallSpender: the multicalls, Safe's
+      // MultiSendCallOnly, the forwarder) is refused outright, whatever the amount: anyone can make that spender use the
+      // allowance or the signed transfer. A router or a position manager as the spender is held for a human as before
       if (c.kind === 'permit' || c.kind === 'permit2') {
-        // (1.12) a permit whose spender calls any contract for any caller (payees.js anyCallSpender: the multicalls, Safe's
-        // MultiSendCallOnly, the forwarder) is refused outright, whatever the amount: anyone can make that spender use the
-        // allowance or the signed transfer. A router or a position manager as the spender is held for a human as before
         for (const g of c.grants) {
           const any = g.spender ? anyCallSpender(actChain, g.spender) : null;
           if (any) throw refuse(`${g.standard} with the spender ${any.what}: ${any.hint}`);
         }
+      }
+      // (1.13) any other typed data that names such an executor in a party field (spender, operator, or a delegation field:
+      // manager, authorized, delegatee, delegate, masterContract, relayer) of a struct that grants (a permit the classifier
+      // does not decode, such as PermitForAll(owner, operator, …), or a nested struct) is refused the same way, rather than
+      // held as "cannot decode"; a struct whose approved / isAllowed / isAuthorized flags are false is a revocation
+      const anyParty = anyCallTypedParty(actChain, canonTyped);
+      if (anyParty) throw refuse(anyCallTypedReason(anyParty, `typed-data signature ${label}`));
+      if (c.kind === 'permit' || c.kind === 'permit2') {
         for (const g of c.grants) if (g.spender) parties.push(g.spender);
         counterparty = c.grants.find((g) => g.spender)?.spender ?? '';
         // (1.12) an x402 upto payment: a Permit2 witness transfer to the x402 upto proxy, which pays witness.to. A witness.to
@@ -646,7 +664,7 @@ export async function startProxy(s, { version = '', log = (...a) => console.erro
         // the approval message shows the amount ("unlimited" for a maximal one) and how long the right or the signature lasts
         const when = (t) => (t == null ? null : t === 0n ? 'no expiry' : t < 10n ** 11n ? new Date(Number(t) * 1000).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : null);
         const lasts = (g) => { const u = when(g.until), d = when(g.sigDeadline); return u ? ` (allowance until ${u})` : d ? ` (signature valid until ${d})` : ''; };
-        details = { approvals: c.grants.map((g) => `${g.amount == null ? 'unknown amount of' : g.amount >= 2n ** 159n ? 'unlimited' : g.amount.toString()} ${g.token ?? '?'} → ${g.spender ?? '?'}${g.transfer ? ` (one transfer${payee && g.spender === UPTO_PROXY_LC ? ` to ${payee}` : ''})` : ''}${lasts(g)}`), ...(payee && { risk: `x402 upto payment: the x402 upto proxy pays the recipient ${payee} (witness.to)` }) };
+        details = { approvals: c.grants.map((g) => `${g.tokenId != null ? `token id ${g.tokenId.toString().slice(0, 80)} of` : g.amount == null ? 'unknown amount of' : g.amount >= 2n ** 159n ? 'unlimited' : g.amount.toString()} ${g.token ?? '?'} → ${g.spender ?? '?'}${g.transfer ? ` (one transfer${payee && g.spender === UPTO_PROXY_LC ? ` to ${payee}` : ''})` : ''}${lasts(g)}`), ...(payee && { risk: `x402 upto payment: the x402 upto proxy pays the recipient ${payee} (witness.to)` }) };
         summary = `sign ${label}: allowance to ${counterparty ? short(counterparty) : 'an unknown spender'}${payee ? `, paying ${short(payee)} (x402 upto recipient)` : ''}`;
         const tokens = c.grants.map((g) => g.token).filter(Boolean);
         action = { type: 'permit', chain: actChain, assets: [...tokens, ...tokens.map((t) => SYMBOLS.get(`${actChain}:${t}`)).filter(Boolean)], ...(c.verifyingContract && { contract: c.verifyingContract }) };

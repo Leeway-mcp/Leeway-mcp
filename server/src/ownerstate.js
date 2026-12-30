@@ -140,6 +140,27 @@ export function configuredState() {
  * after `owner-key init` made it. Read only (evaluateOwnerState `configuredAs`): never anchored or recorded.
  */
 export const configuredStateWithKey = (keyB64) => stateWithKey(keyB64);
+/**
+ * What the next server start does with an owner key created now (`owner-key init`), from `ev` (an evaluateOwnerState
+ * this process made with its own settings): 'probation' (the owner state was anchored without an owner key, or nothing is
+ * anchored yet but the start would anchor on a used ledger or after an owner-state reset), 'confirmed' (nothing is
+ * anchored yet and the start would confirm the key: a brand-new state folder, or one holding only stops), or null (an
+ * owner key is already anchored, or there is no evaluation). Read only. When nothing is anchored, the next start is
+ * evaluated as doctor does it, with the configured state as it is with that key (`keyB64`, or a throwaway key when none
+ * exists yet: the outcome depends on the ledger and the owner state, not on which new key it is). A check that throws
+ * answers 'probation' (the strict reading). Shared by owner-key init, stop / resume and doctor (hands-on review 1.10.0
+ * L1; wave 6: the stop advice read the in-memory anchor of a brand-new folder as "Leeway already ran").
+ */
+export function newKeyOutlook(ev, keyB64 = null) {
+  const acc = ev?.accepted ?? null;
+  if (!acc || acc.owner?.mode === 'key') return null;
+  if (!ev.anchoredNow) return 'probation';
+  try {
+    const key = keyB64 ?? crypto.generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    const next = evaluateOwnerState({ configuredAs: configuredStateWithKey(key) });
+    return ownerTrust({ records: next.records }).probation === true ? 'probation' : 'confirmed';
+  } catch { return 'probation'; }
+}
 function stateWithKey(key) {
   const lim = {};
   for (const k of Object.keys(LOWER)) if (policy[k] != null) lim[k] = Number(policy[k]);

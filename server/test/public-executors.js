@@ -340,7 +340,7 @@ section('the Firewall: TransferWithAuthorization, ReceiveWithAuthorization and u
     // a permit whose spender calls any contract for any caller: refused, whatever the form; a router or a position
     // manager as the spender: held for the owner (-32040), as before
     const MSCO130 = '0x40a2accbd92bca938b02010e17a5b8929b49130d';
-    const spenderRe = (name, a) => new RegExp(`with the spender ${esc(name)} \\(${a}\\): ${esc(name)}: anyone can make it call any contract .*an allowance to it can be used by anyone .*A permit to it is never signed`);
+    const spenderRe = (name, a) => new RegExp(`with the spender ${esc(name)} \\(${a}\\): ${esc(name)}: anyone can make it call any contract .*an allowance to it can be used by anyone .*A permit, an approval or an operator right to it is never signed`);
     for (const [form, make] of [['EIP-2612 Permit', (s) => permit(s)], ['DAI Permit', (s) => permit(s, { dai: true })], ['Permit2 PermitSingle', (s) => permit2(s, 'PermitSingle')], ['Permit2 PermitBatch', (s) => permit2(s, 'PermitBatch')], ['Permit2 PermitTransferFrom', (s) => permit2(s, 'PermitTransferFrom')], ['Permit2 PermitWitnessTransferFrom', (s) => witness(REAL, { spender: s })]]) {
       const r = await refused(make(MC3), new RegExp(`^Leeway Firewall: refused: ${esc(form)} with the spender Multicall3 \\(0xca11`));
       check(`${form} with the spender Multicall3: refused (-32041), not forwarded`, r.ok, js(r.r.error ?? r.r.result).slice(0, 300));
