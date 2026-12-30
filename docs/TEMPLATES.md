@@ -156,17 +156,20 @@ does not protect against losses from market moves.
 | `LEEWAY_PER_TX_LIMIT_USD`, `LEEWAY_DAILY_LIMIT_USD`, `LEEWAY_HARD_CAP_USD` | `20`, `50`, `100` | Above $20 a trade asks you; $50 a UTC day; above $100 refused |
 | `LEEWAY_MAX_TX_PER_HOUR` | `20` | A runaway loop surfaces to you |
 | `LEEWAY_NEW_RECIPIENT` | `deny` | A first transfer or payment to a new address is refused |
-| `LEEWAY_TRADE_ROUTERS` | `base:0x6131…37b5` (the KyberSwap router on Base) | The only contract a trade may call; replace it with your routers and pools |
+| `LEEWAY_TRADE_ROUTERS` | `base:0x6131…37b5` (the KyberSwap router on Base) | The only contract a trade may call; replace it with your routers and pools. An aggregator can forward funds anywhere: the loss cap is what stops that |
 | `LEEWAY_TRADE_TOKEN_CAPS` | ETH, WETH, USDC $50; cbBTC $25; on Base | A cap per token per trade; any other token is refused; replace it with your list |
 | `LEEWAY_TRADE_MAX_LOSS_PCT` | `3` | A trade that gets back less than 97% of the value it sells is refused |
-| `LEEWAY_TRADE_DAILY_LOSS_USD` | `10` | After $10 of losing trades in a UTC day, Leeway refuses the next one and stops all spending; only you resume |
+| `LEEWAY_TRADE_DAILY_LOSS_USD` | `10` | After $10 of losing trades in a UTC calendar day, Leeway refuses the next one and stops all spending; with an owner key, only you resume |
 | `LEEWAY_BREAKER`, `LEEWAY_BREAKER_DENIALS`, `LEEWAY_BREAKER_DENIALS_MIN` | `on`, `8`, `30` | 8 refused attempts in 30 minutes stop everything; you are told about a stop on your owner channels |
 | `LEEWAY_RADAR_PAUSE_ON` | `spend_spike,denial_burst,limit_probing` | A spike, a burst of refusals or limit probing pauses every trade that would pass |
 
 Companion: the `trading-guard` policy template, for trades through `execute_swap`.
 
-Not covered: profit and loss or drawdown; the slippage tolerance in router calldata; leverage; trades decided at the
-same moment, which are each checked against the day's losses before the other is recorded. The approval rule and strict
+The four trading settings are anchored in the owner state: loosening them is held until the owner key confirms it.
+
+Not covered: profit and loss or drawdown; the slippage tolerance in router calldata; leverage; signed permits and
+off-chain orders, which wait for you rather than being refused; a rolling window (the daily loss cap is per UTC calendar
+day). The approval rule and strict
 contract calls stay on, so a trade above the micro-allowance asks you unless you loosen them in the client or proxy env.
 
 ### exchange-trading-guard
