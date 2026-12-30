@@ -165,7 +165,7 @@ const ALIASES = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', bnb: 'binancec
  *   `log`: where the elicitation answers are logged (never the URL).
  */
 export function createServer({ agent = null, tools = agent?.tools ?? activeTools.tools, elicit = false, log = () => {}, hook = false } = {}) {
-  const server = new McpServerImpl({ name: 'leeway-mcp', version: '1.9.1' });
+  const server = new McpServerImpl({ name: 'leeway-mcp', version: '1.14.0' });
   const visible = new Set(tools);
   const register = server.registerTool.bind(server);
   // the POST arguments an x402 call gave that its schema does not take (Q4 above), read from the raw call before the

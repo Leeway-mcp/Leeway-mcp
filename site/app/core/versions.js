@@ -10,7 +10,7 @@ export const DIGEST_SINCE = '1.14';
 export const PASSPORT_SINCE = '1.14';
 export const TEMPLATES_SINCE = '1.14';
 /** True once the release that brings CONSOLE_SINCE (and the digest and passport) is on npm. */
-export const SINCE_ON_NPM = false;
+export const SINCE_ON_NPM = true;
 /** One sentence each, for the Console, pairing and Setup's last step, the digest line and the passport. */
 export const NEEDS_CONSOLE = SINCE_ON_NPM ? `Needs leeway-mcp ${CONSOLE_SINCE} or later` : `Pairing arrives with leeway-mcp ${CONSOLE_SINCE}`;
 export const CONSOLE_PAIR_NOTE = SINCE_ON_NPM ? `${NEEDS_CONSOLE} on your machine: older releases have no console pair command.`
