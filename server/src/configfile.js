@@ -10,7 +10,9 @@
 //     radar thresholds tighten the same way (lower fires sooner; window, pause, alert rate and look-back only go up, and
 //     LEEWAY_RADAR_PAUSE_ON / LEEWAY_RADAR_QUIET_HOURS_UTC are a union), LEEWAY_RADAR can only be turned on; the circuit
 //     breaker (breaker.js) likewise: LEEWAY_BREAKER only on, its counts and amounts only lower, its windows only longer,
-//     LEEWAY_BREAKER_SIGNALS only adds to a list the environment set (unset is every signal); allowance alerts
+//     LEEWAY_BREAKER_SIGNALS only adds to a list the environment set (unset is every signal); the trading limits
+//     (trading.js, 1.14): LEEWAY_TRADE_ROUTERS is set or intersected (env ∩ file), LEEWAY_TRADE_TOKEN_CAPS takes the lower
+//     cap for every chain and token, the loss caps only go lower; allowance alerts
 //     (LEEWAY_ALLOWANCE_ALERTS) can only be turned on, their interval only lowered, their rate, window and request budget
 //     only raised; the weekly owner digest (LEEWAY_TELEGRAM_DIGEST) can only be turned on, its day and hour fill in, and
 //     the Mini App URL its button opens (LEEWAY_MINIAPP_URL) is env-only; REQUIRE_APPROVAL, STRICT_CONTRACT_CALLS and
@@ -58,6 +60,7 @@ import { normCounterparty, counterpartyEntryError, parseContractAllowlist, forma
 import { SIGNER_ENV_KEYS } from './signers/keys.js';
 import { RPC_ENV } from './rpcenv.js';
 import { ECOSYSTEM_NAMES } from './ecosystem-names.js';
+import { parseRouters, intersectRouters, formatRouters, parseTokenCaps, lowerTokenCaps, formatTokenCaps } from './trading-core.js';
 // LEEWAY_QUORUM rule syntax, defined here because this module merges the config file before any other module reads the
 // environment; team.js parses the rules with the same expression: key=N[@role][ via:key]
 export const QUORUM_RULE_RE = /^(default|authority|over:(\d+(?:\.\d+)?)|agent:([a-z0-9][a-z0-9_-]{0,31})|kind:([a-z0-9_-]{1,32}))\s*=\s*(\d{1,2})(?:@([a-z0-9][a-z0-9_-]{0,31}))?(?:\s+via:(key))?$/;
@@ -208,6 +211,8 @@ export const NUM = {
   LEEWAY_LOOKALIKE_PREFIX: 4, LEEWAY_LOOKALIKE_SUFFIX: 4,
   // Firewall: how long an EIP-3009 transfer authorization may stay valid without a human (a shorter window asks sooner)
   LEEWAY_PROXY_AUTH_MAX_SECONDS: 3600,
+  // trading limits (trading.js, 1.14): a lower loss cap refuses sooner (unset: none; 100% caps nothing)
+  LEEWAY_TRADE_MAX_LOSS_PCT: 100, LEEWAY_TRADE_DAILY_LOSS_USD: Infinity,
 };
 // spend radar settings where a HIGHER value is stricter (a longer denial window, a longer pause, more alerts per hour,
 // a longer look-back): an untrusted file may only raise them
@@ -336,6 +341,8 @@ export const KNOWN_KEYS = new Set([
   'LEEWAY_BREAKER', 'LEEWAY_BREAKER_SIGNALS', 'LEEWAY_BREAKER_OUTFLOW_PCT', 'LEEWAY_BREAKER_OUTFLOW_USD', 'LEEWAY_BREAKER_OUTFLOW_MIN',
   'LEEWAY_BREAKER_DENIALS', 'LEEWAY_BREAKER_DENIALS_MIN', 'LEEWAY_BREAKER_NEW_PAYEES', 'LEEWAY_BREAKER_NEW_PAYEES_MIN',
   'LEEWAY_BREAKER_FAILED_PAYMENTS', 'LEEWAY_BREAKER_FAILED_PAYMENTS_MIN',
+  // trading limits (trading.js, docs/TRADING_LIMITS.md, 1.14): tighten-only in an untrusted file
+  'LEEWAY_TRADE_ROUTERS', 'LEEWAY_TRADE_TOKEN_CAPS', 'LEEWAY_TRADE_MAX_LOSS_PCT', 'LEEWAY_TRADE_DAILY_LOSS_USD',
   // MCP spend firewall (upstreams.js, preview): env-only (ENV_ONLY)
   'LEEWAY_UPSTREAMS_FILE',
   // passkey approvals (passkeys.js, preview): env-only (CHANNEL_ENV_ONLY)
@@ -616,6 +623,22 @@ export function mergeConfig(env, values, { trusted = false } = {}) {
         for (const c of chains) if (want[c] && !empty(want[c])) out.push(formatAllowEntry({ chain: c, address, ...want[c] }));
       }
       set(k, out.join(','), how);
+    } else if (k === 'LEEWAY_TRADE_ROUTERS') {
+      // the only contracts a trade may call (trading.js): a list only refuses more, so a file may set it, and narrows the
+      // environment's (env ∩ file, address by address and chain by chain; nothing in common: "none", no contract at all)
+      const f = parseRouters(fv);
+      if (f.errors.length) { st.errors.push(...f.errors.map((x) => `${x} (in the config file)`)); continue; }
+      const e = parseRouters(env[k]);
+      if (e.errors.length) { st.overridden.push(k); continue; } // an invalid env value stops the server anyway
+      set(k, formatRouters(intersectRouters(e, f)), how);
+    } else if (k === 'LEEWAY_TRADE_TOKEN_CAPS') {
+      // per-token caps per trade (trading.js): a file may set them, and lowers the environment's for every chain and
+      // token (the lower of the two caps each list gives it; a token one list refuses stays refused)
+      const f = parseTokenCaps(fv);
+      if (f.errors.length) { st.errors.push(...f.errors.map((x) => `${x} (in the config file)`)); continue; }
+      const e = parseTokenCaps(env[k]);
+      if (e.errors.length) { st.overridden.push(k); continue; }
+      set(k, formatTokenCaps(lowerTokenCaps(e, f)), how);
     } else if (k === 'LEEWAY_APPROVE_ALLOW') {
       // allowance pins let an approval pass without a human: an untrusted file cannot add one. It may narrow the
       // environment's: env ∩ file, pin by pin (same spender and token; an every-chain pin meets a chain pin on that

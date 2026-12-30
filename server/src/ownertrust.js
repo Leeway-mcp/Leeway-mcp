@@ -42,6 +42,7 @@ import { recordEvent, withLock, stateFiles, ledgerOwnerTrust, probationDailyProb
 import { setOwnerTrust } from './probation.js';
 import { execution } from './wallet.js';
 import { breakerKnown, breakerStricter } from './breaker.js';
+import { tradingStateInvalid } from './trading-core.js';
 
 const env = process.env;
 /** The declaration that the agent may be its own owner: LEEWAY_OWNER=self, environment only (config.env cannot set it). */
@@ -157,6 +158,9 @@ export function compactBound(s) {
     ...(breakerKnown(l.breaker) && { br: breakerKnown(l.breaker) }),
     // LEEWAY_ALLOWLIST_PARTIES (1.11): only when on, so the entry reads as before while it is off
     ...(flagOn(l, 'allowlistParties') && { ap: true }),
+    // the trading limits (1.14), only when set: a state anchored after an owner-state reset keeps the strictest ones
+    // the ledger recorded, as it keeps the breaker. Older versions ignore `tr`
+    ...(l.trading && !tradingStateInvalid(l.trading) && { tr: l.trading }),
   };
 }
 // a recorded bound as an owner state, for stricterOf (null when it is not one Leeway wrote)
@@ -166,7 +170,7 @@ function boundState(b) {
   for (const k of Object.keys(LOWER)) if (typeof b.l[k] === 'number' && Number.isFinite(b.l[k]) && b.l[k] >= 0) lim[k] = b.l[k];
   return {
     v: 1, owner: { mode: 'strict', key: null }, telegram: null,
-    limits: { ...lim, requireApproval: b.ra === true, newRecipient: ['deny', 'approve', 'off'].includes(b.nr) ? b.nr : 'off', allowlist: [], denylist: Array.isArray(b.deny) ? b.deny.filter((x) => typeof x === 'string') : [], counterpartyLimits: b.cp && typeof b.cp === 'object' && !Array.isArray(b.cp) ? Object.fromEntries(Object.entries(b.cp).filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) : {}, ...(breakerKnown(b.br) && { breaker: breakerKnown(b.br) }), ...(b.ap === true && { allowlistParties: true }) },
+    limits: { ...lim, requireApproval: b.ra === true, newRecipient: ['deny', 'approve', 'off'].includes(b.nr) ? b.nr : 'off', allowlist: [], denylist: Array.isArray(b.deny) ? b.deny.filter((x) => typeof x === 'string') : [], counterpartyLimits: b.cp && typeof b.cp === 'object' && !Array.isArray(b.cp) ? Object.fromEntries(Object.entries(b.cp).filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) : {}, ...(breakerKnown(b.br) && { breaker: breakerKnown(b.br) }), ...(b.ap === true && { allowlistParties: true }), ...(b.tr && !tradingStateInvalid(b.tr) && { trading: b.tr }) },
     execution: { enabled: b.ex?.on === true, chains: Array.isArray(b.ex?.chains) ? b.ex.chains.filter((c) => typeof c === 'string') : [] },
   };
 }

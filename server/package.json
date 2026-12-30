@@ -107,6 +107,8 @@
     "test:multi-agent": "node test/multi-agent.js && node test/multi-agent-09.js",
     "test:firewall": "node test/firewall.js",
     "test:sidecar": "node test/sidecar.js",
+    "test:trading-limits": "node test/trading-limits.js",
+    "test:trading-ownerstate": "node test/trading-ownerstate.js",
     "test:redteam-075d": "node test/redteam-075d.js",
     "test:redteam-075e": "node test/redteam-075e.js",
     "test:redteam-075f": "node test/redteam-075f.js",

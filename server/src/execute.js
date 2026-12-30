@@ -4,7 +4,7 @@
 // Step 4 is the pluggable signer (signers/, LEEWAY_SIGNER): the local key, a smart account, a Privy or Turnkey wallet,
 // a Safe through its AllowanceModule, or a Safe proposal the owners sign (safe-propose: step 4 proposes, and the
 // ledger records the spend only once the Safe executed it). Nothing reaches a signer before steps 1 to 3 passed.
-import { simulateTx, swapQuote, resolveToken, parseUnits, NATIVE } from './onchain.js';
+import { simulateTx, swapQuote, resolveToken, parseUnits, NATIVE, pinnedRouter } from './onchain.js';
 import { assertCanExecute, publicClient, agentAddress, sendCalls, accountMode, loadAccount, preflightTransaction } from './wallet.js';
 import { signerFor, assertSignerReady, payerFor } from './signers/index.js';
 import { ownerKeyConfigured, unkeyedOwnerActions, ownerKeyFileWaiting, RESTART_FOR_OWNER_KEY } from './owner.js';
@@ -16,7 +16,8 @@ import { notifyApproval, webhookEnabled, slackEnabled, discordEnabled, emailEnab
 import { decisionLinksEnabled } from './decisions.js';
 import { linkCanApprove } from './team.js';
 import { passRevokeOnce } from './stopguard.js';
-import { record, markSent, recordEvent, paidMcpRecord, spendStop, stopReason, STOP_REVOKE_MAX_USD, takeStopRevoke, GUARD_CLASSES, reserveSpend, reserveAgain, releaseClaim, openReservation, reservationTtlMs, RESERVATION_MIN_MS, ownerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive, UNPRICED_REASON } from './policy.js';
+import { record, markSent, recordEvent, paidMcpRecord, spendStop, stopReason, STOP_REVOKE_MAX_USD, takeStopRevoke, GUARD_CLASSES, reserveSpend, reserveAgain, releaseClaim, openReservation, reservationTtlMs, RESERVATION_MIN_MS, ownerReasons, normCounterparty, sessionHostOf, urlKeyOf, pathKeyOf, policy as limits, recordSafeProposal, recentSafeProposals, reserveSafeProposal, releaseSafeSlot, simulationDigest, ledgerEntries, recipientRuleActive, UNPRICED_REASON, tradeLossToday, tradeLossStop } from './policy.js';
+import { tradingConfig, tradeFacts, checkTrade, applyTrade } from './trading.js';
 import { CHAINS, X402_USDC, pinSymbol, pinSchemes, pinVersions, rpc as chainRpc } from './data.js';
 import { readAllowance } from './allowances.js';
 import { x402IndexFacts, factsLine, unknownFacts, indexSetting } from './x402index.js';
@@ -548,6 +549,24 @@ export async function gate({ kind, params, summary, valueUsd, policy, verdict, a
  * @returns {Promise<{ok: true, sim: object, policy: object, g: object} | {ok: false, out: object}>} `g.claim` / `g.grant`
  *   must be settled by the caller: record() after the spend, releaseClaim() when nothing was spent
  */
+/**
+ * Trading limits (trading.js, docs/TRADING_LIMITS.md, 1.14) on a simulated action: the router allowlist, the per-token
+ * caps and the loss limits, applied to `policy` (never looser). `calls`: the calls as they would be signed ([{ to, data }]),
+ * `sim`: their simulation. `enforce` (the executors; never a preview): a trade over the daily loss limit also pulls the
+ * stop switch. With no trading setting this returns `policy` unchanged.
+ */
+export function tradingGate(policy, { chain, calls, sim, enforce = false, cfg = tradingConfig }) {
+  if (!cfg.active || !policy) return policy;
+  const facts = tradeFacts({ chain, calls, sim, cfg });
+  const today = cfg.dailyLossUsd != null && facts.trade ? tradeLossToday() : null;
+  const check = checkTrade(facts, { cfg, lossToday: cfg.dailyLossUsd != null && facts.trade ? (today ? today.usd : null) : 0 });
+  if (enforce && check.stop) {
+    const why = check.triggered.find((t) => t.limit === 'daily_loss')?.reason.replace(/^trading limit \(daily loss stop\): /, '') ?? 'the daily loss limit was reached';
+    try { tradeLossStop({ reason: why.slice(0, 300), evidence: today?.seqs ?? [] }); } catch { /* the trade is refused all the same; the next one tries again */ }
+  }
+  return applyTrade(policy, check);
+}
+
 export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, params, grantable = false, summaryOf, next, agent = ctx?.agent ?? null, fee = null, client = null }) {
   const main = calls[calls.length - 1], pre = calls.slice(0, -1);
   // balance-diff measurement of every account-like address and known token, as for send_transaction; `fee`: the network
@@ -568,6 +587,8 @@ export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, pa
     const { grant, coveredReasons, ...rest } = policy;
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => !stricts.includes(r)), ...stricts] };
   }
+  // trading limits (trading.js): every call of the request as it is forwarded, and their simulation
+  policy = tradingGate(policy, { chain, calls, sim, enforce: true });
   const meta = { tool: 'tx', chain, ...(lc(main.data || '0x').length >= 10 && { method: lc(main.data).slice(0, 10), to: lc(main.to) }), ...(client && { by: `firewall client ${client}` }) };
   const g = await gate({ kind, params, summary: summaryOf(sim), valueUsd: simUsd(sim), policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable, next, meta, agent, unbounded: simUnbounded(sim) });
   if (!g.ok) return { ok: false, out: { ...g.out, simulation: sim } };
@@ -630,6 +651,8 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
     const { grant, coveredReasons, ...rest } = policy;
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => r !== human), human] };
   }
+  // trading limits (trading.js): the call as the agent asked for it (a Safe module plan: the call the Safe makes)
+  policy = tradingGate(policy, { chain, calls: [plan ? { to: plan.inner.to, data: plan.inner.data, valueWei } : { to, data: params.data, valueWei }], sim, enforce: true });
   const summary = (plan ? plan.summary : `${sim.method} → ${to} on ${chain}`) + (cents(valueUsd) ? `, sends $${cents(valueUsd)}` : valueUsd > 0 ? ', sends less than $0.01' : '') + (funded ? ', from your wallet via the on-chain permission' : '');
   const outChange = (sim.asset_changes || []).find((x) => x.direction === 'out');
   const outAsset = outChange?.symbol;
@@ -710,6 +733,9 @@ async function proposeTx(ctx, signer, { chain, to, data, valueWei, approvalId })
     const { grant, coveredReasons, ...rest } = policy;
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => r !== strict), strict] };
   }
+  // trading limits (review 1.14 F4): a proposal they refuse is not proposed, one they hold says why. They do not pull the
+  // daily loss stop here (nothing moves until the owners execute it); an executed proposal's loss counts from its entry
+  policy = tradingGate(policy, { chain, calls: [{ to, data: d, valueWei }], sim });
   const outChange = (sim.asset_changes || []).find((x) => x.direction === 'out');
   const outAsset = outChange?.symbol;
   const meta = { tool: 'tx', chain, asset: outAsset || (valueWei > 0n ? CHAINS[chain]?.symbol : undefined), ...rawOut(outChange), ...(d.length >= 10 && { method: d.slice(0, 10), to: lc(to) }), ...(ctx.agent?.id && { agentId: ctx.agent.id }) };
@@ -734,7 +760,7 @@ async function proposeTx(ctx, signer, { chain, to, data, valueWei, approvalId })
     return { status: 'failed', reason: broadcastReason(e), note: 'nothing was proposed: the Safe owners see nothing new. Fix the cause, then retry', signer: signer.name };
   }
   let ledgerWarning = null;
-  try { recordSafeProposal({ safeTxHash: p.safeTxHash, safe, chain, nonce: p.nonce, block: p.block, slot, usd: simUsd(sim) ?? 0, counterparty: policy.counterparty || lc(to), decision: policy.decision, reasons, action: policy.action, meta, agent: ctx.agent?.id ?? null }); }
+  try { recordSafeProposal({ safeTxHash: p.safeTxHash, safe, chain, nonce: p.nonce, block: p.block, slot, usd: simUsd(sim) ?? 0, counterparty: policy.counterparty || lc(to), decision: policy.decision, reasons, action: policy.action, meta, agent: ctx.agent?.id ?? null, trade: policy.trade ?? null }); }
   catch (e) { releaseSafeSlot(slot); ledgerWarning = `the proposal was made but could not be recorded in the ledger (${e?.message ?? e}); its spend will not be counted when it executes`; }
   return {
     status: 'proposed', safe, chain, safe_tx_hash: p.safeTxHash, nonce: p.nonce, proposer: p.sender, signer: signer.name,
@@ -795,6 +821,9 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
   }
   let valueUsd = quoteUsd(q);
   if (f?.route === 'approval') ({ policy, valueUsd } = ol.fallbackPolicy(ctx, f, { policy, valueUsd, merchant: 'kyberswap' }));
+  // trading limits (trading.js): Leeway's own route goes to its pinned router; the legs are the route's simulation
+  const swapCalls = [{ to: pinnedRouter(chain), data: '0xe21fd0e9' }];
+  policy = tradingGate(policy, { chain, calls: swapCalls, sim: q.simulation, enforce: true });
   const steps = (funded ? `pull ${amount} ${q.sell.symbol} from your wallet via the on-chain permission, ` : '') + (q.plan?.length > 1 ? `approve exactly ${q.plan[0].amount} ${q.plan[0].symbol}, then swap` : 'swap');
   const swapMeta = { tool: 'swap', chain, asset: q.sell?.symbol, ...(q.sell?.amount != null && { amount: String(q.sell.amount) }) };
   // an intent mandate may cover the swap only on a clean quote: every check but the policy line passes, the route
@@ -847,6 +876,12 @@ export async function executeSwap(ctx, { chain, sell, buy, amount, slippageBps =
     }
   }
   if (freshUsd != null) valueUsd = freshUsd;
+  // the rebuilt route meets the trading limits too (its own legs and loss), and its loss is what the ledger records
+  if (tradingConfig.active) {
+    const ft = tradingGate({ decision: 'allow', reasons: [] }, { chain, calls: swapCalls, sim: fresh.simulation, enforce: true });
+    if (ft.decision === 'deny' || (ft.decision === 'needs_approval' && !human)) { releaseClaim(g.claim); return { status: 'blocked', reason: `the rebuilt route does not pass the trading limits: ${ft.reasons.join('; ')}. Nothing was sent; call again for a fresh quote and decision`, plan: fresh.plan, quote: fresh, ...view }; }
+    policy = { ...policy, ...(ft.trade && { trade: ft.trade }) };
+  }
   const calls = [
     ...pull,
     ...(fresh.approve_tx ? [{ to: fresh.approve_tx.to, data: fresh.approve_tx.data, valueWei: 0n }] : []),

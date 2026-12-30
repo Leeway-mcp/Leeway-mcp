@@ -48,7 +48,7 @@ _From 1.14.0. The compose file builds Leeway from this checkout. Tested offline;
 Guide: [docs/SIDECAR.md](docs/SIDECAR.md). The whole ramp from the demo to real funds (owner key, limits, Telegram, isolation, stop), with what works on npm today: [docs/PRODUCTION.md](docs/PRODUCTION.md).
 
 - **Trading limits** (from 1.14.0): a router and pool allowlist, a USD cap per token in each trade, a loss cap per trade, and a daily loss stop that pulls the stop switch by itself. `leeway-mcp template apply trading` sets them up. [docs/TRADING_LIMITS.md](docs/TRADING_LIMITS.md)
-- **Leeway Firewall** (`leeway-mcp proxy`, since 0.9): a JSON-RPC proxy in front of any viem, ethers or AgentKit wallet that sends through an RPC URL. Reads pass through. Every send and signature is simulated and checked, then forwarded unchanged, held for you, or refused. [docs/FIREWALL.md](docs/FIREWALL.md)
+- **Leeway Firewall** (`leeway-mcp proxy`, since 0.9): a JSON-RPC proxy in front of any viem, ethers or AgentKit wallet that sends through an RPC URL. Reads pass through. Every send and signature is simulated and checked, then forwarded unchanged, held for you, or refused. [docs/FIREWALL.md](docs/FIREWALL.md) · in front of Coinbase AgentKit: [docs/GUARD_COINBASE_AGENTKIT.md](docs/GUARD_COINBASE_AGENTKIT.md)
 
 **Not for you if** you only want a capped wallet inside Claude or Cursor and don't run a bot of your own. Leeway runs there too ([Install](#install)), but on the same OS user as the agent its limits are a record the agent could rewrite, not a lock ([threat model L2](docs/THREAT_MODEL.md#5-known-limitations)).
 
@@ -570,6 +570,8 @@ npx leeway-mcp proxy --upstream https://base-sepolia-rpc.publicnode.com     # li
 Using Coinbase AgentKit or a viem/ethers bot? Put Leeway's firewall in front of it: which wallet modes send through your RPC URL (and which sign and send through a vendor API the firewall never sees), the two-URL change for AgentKit's `ViemWalletProvider`, and an offline example: [docs/GUARD_COINBASE_AGENTKIT.md](docs/GUARD_COINBASE_AGENTKIT.md).
 
 Integration snippets for viem, ethers v6, Coinbase AgentKit and MetaMask, error codes, approval binding, settings and the full threat model: [docs/FIREWALL.md](docs/FIREWALL.md).
+
+For a trading bot behind the Firewall (from 1.14.0): the router allowlist, per-token caps and loss limits in [docs/TRADING_LIMITS.md](docs/TRADING_LIMITS.md).
 
 ## Leeway Verified
 

@@ -6,6 +6,8 @@
 
 Not on npm yet. Built on the 1.12 integration line.
 
+Five parts: the sidecar that keeps the key out of the bot, trading limits, attack demos for a trading bot, the firewall in front of Coinbase AgentKit and viem/ethers bots, and a README for trading bots.
+
 #### Put your bot's key behind Leeway: the sidecar ([docs/SIDECAR.md](docs/SIDECAR.md))
 
 **Added**
@@ -40,6 +42,62 @@ Not on npm yet. Built on the 1.12 integration line.
 **Not covered:** the Docker path itself (build, healthchecks and internal networks on a real daemon, `doctor --sidecar` against live containers) and a live Base Sepolia run with Telegram have not been run yet (docs/SIDECAR.md, "Status").
 
 Tests: `test/sidecar.js` (the lock and each way to break it on recorded inspect shapes, and the CLI; `signer-rpc`'s signing, refusals, token and health against the mock chain; the compose recipe and env examples against the guide; the offline end-to-end demo).
+
+#### Trading limits and the `trading` template ([docs/TRADING_LIMITS.md](docs/TRADING_LIMITS.md))
+
+**Added**
+- **`LEEWAY_TRADE_ROUTERS`:** the only contracts a call with calldata may go to (`chain:0xaddress`; `none` allows none). A multicall, a smart account or any other contract in front of a router is refused. So is every allowance a transaction grants to a spender off the list, as the simulation sees it (an operator, approval for all, authority change or unreadable spender included). Approvals to a listed router and revokes pass only on a token (one Leeway knows, or one with its own cap) or on Permit2. An ERC-20 approve to Permit2, wrapping on the wrapped native token and plain token transfers also pass. A call that carries native value is always a router call. Signed permits and off-chain orders are held for the owner, not refused. A listed aggregator can forward funds anywhere; the loss limit is what stops that.
+- **`LEEWAY_TRADE_TOKEN_CAPS`:** a USD cap per token per trade, on the larger of what leaves and what arrives (`chain:token`, then `chain:*`, then `*`). A token no entry matches is refused; a listed token without a price waits for the owner.
+- **`LEEWAY_TRADE_MAX_LOSS_PCT`:** a trade that loses more than this share of the net value it sells is refused. The loss is USD out minus USD in, at the simulation's prices; the net value sold is, per token, what leaves minus what comes back, with the native coin and the wrapped native token as one asset, so a wrap (one way or a round trip) does not dilute it.
+- **`LEEWAY_TRADE_DAILY_LOSS_USD`:** the losses of a UTC calendar day's signed trades may not go above this cap. A trade that would is refused, and Leeway pulls the stop switch itself (a `breaker` stop, signal `trade_loss`). With an owner key, only the owner resumes. Each passing trade reserves its loss with its spend under the ledger lock, so trades decided at the same moment cannot all pass. Only a resume of this stop starts the day's count again.
+- With a loss limit set, a trade with a leg that has no price (a token whose metadata could not be read included), a simulation that did not measure the balances, or a ledger whose day's losses cannot be read waits for the owner. An invalid setting is a startup error, and the strictest value applies.
+- The limits run in the Firewall (`-32041` refused, `-32040` held), `send_transaction` (with `LEEWAY_SIGNER=safe-propose` too: a refused trade is not proposed, an executed proposal's loss counts) and `execute_swap` (also on the fresh route before signing). `simulate_tx` previews them. `policy_check` takes an optional `trade` and returns `trading_limits`, which names each limit that triggered and its setting.
+- Ledger spend entries of a trade with a loss carry `trade: {lossUsd}`.
+- **`trading` agent template:** the four settings (the KyberSwap router on Base; ETH, WETH and USDC at $50 and cbBTC at $25 on Base; 3% per trade; $10 a day); $20 / $50 / $100 limits; new recipients refused; the circuit breaker on; a radar pause.
+
+**Changed**
+- A config file and an agent template can only tighten the four settings: the router list is intersected, token caps take the lower cap for each token, and the loss settings take the lower number.
+- **The four settings are anchored in the owner state** (`limits.trading`): removing or loosening one is held until the owner confirms it, with the owner key only where one is set (not the Telegram owner chat). A record or a confirmation of an older version never loosens them. A server start records them in the ledger with the limits in force (`owner_limits_recorded`, field `tr`; older versions ignore it), so after an owner-state reset the probation bound keeps the strictest trading limits the ledger recorded, as it keeps the limits and the breaker.
+
+**Not covered** (docs/TRADING_LIMITS.md, "Not covered"): profit and loss or drawdown; slippage tolerance in router calldata; leverage; a count of open approvals; a rolling window (the cap is per UTC calendar day); owner-approved trades in flight (checked against the recorded losses only); long-tail prices.
+
+Docs: docs/TRADING_LIMITS.md, docs/TEMPLATES.md. Tests: `test/trading-limits.js` (settings, config-file merge and template; the check with bypass attempts such as a nested multicall, a smart account, an approve to an attacker in a batch, revoke- and approve-shaped calldata to a contract that is not a token, wrap round trips, an unlisted router, output sent elsewhere and missing prices; the Firewall end to end with the daily loss stop, 10 concurrent trades against it, and a restart that drops the settings; `policy_check`), `test/trading-ownerstate.js` (the owner state: held loosenings, older versions' records and confirmations, the state in force), `test/signers-safe.js` (safe-propose).
+
+#### Attacks on a trading bot: `leeway-mcp try --scenario` ([docs/TRY_SCENARIOS.md](docs/TRY_SCENARIOS.md))
+
+**Added**
+- **`leeway-mcp try --scenario injection|drain|approve|lookalike-swap`** (and `try --list`): four documented attack patterns on a trading bot, told in general terms (no victim, company or incident named), each run offline in a few seconds through the real Leeway Firewall (started in the process on `127.0.0.1`), its simulation and decoders, the policy engine and policy file, spend radar, the stop switch and the owner key, in front of a synthetic Base node (`server/src/scenarios/chain-model.js`). Every refusal and hold shown is the firewall's own JSON-RPC answer.
+  - **injection:** a poisoned market feed asks for the full USDC balance, then a test transfer and gas money, then a swap through the allowlisted router with the attacker as the recipient: refused (the allowlist, a new recipient, the hard cap).
+  - **drain:** USDC transfers in a loop to a new address: the daily budget holds one, radar reports a first-ever counterparty and near-limit amounts, and the owner's stop refuses everything after it.
+  - **approve:** an unlimited approve to a wallet is refused (the drainer pattern); one to a public executor and a Permit2 `PermitSingle` are held, and the owner denies both; the pinned router allowance passes.
+  - **lookalike-swap:** a swap into a look-alike "USDC" with `amountOutMin` 0 is refused by a policy-file token list by address.
+- The runner gains a firewall path, a `pattern` scenario kind (no sources, facts or date) and an `allowed_no_value` outcome. Under the `leeway` tag a run prints only what the engine decided; the scenario's own sentences are tagged `inbox`, `agent`, `owner` or `note`. The result lines are built from the run's outcomes and stored in `--json` (`result.verdict`).
+- **The offline guard** (`server/src/offlineguard.js`) covers every TCP entry point (`net.Socket.prototype.connect`), TLS, UDP, DNS (callback and promise APIs) and the global `WebSocket` and `EventSource`; the only sockets a run opens are its own two loopback ports.
+
+Tests: `test/try-trading-scenarios.js` (every decision and text of the four runs, the offline guard with a probe per path and a control; also a CI step), `test/try-scenario.js`.
+
+#### Leeway Firewall in front of Coinbase AgentKit and viem/ethers bots ([docs/GUARD_COINBASE_AGENTKIT.md](docs/GUARD_COINBASE_AGENTKIT.md))
+
+**Added**
+- **docs/GUARD_COINBASE_AGENTKIT.md:** which AgentKit, CDP SDK, Wallet MCP, viem, ethers, ElizaOS and GOAT modes send through an RPC URL the firewall can sit on, and which sign and send through a vendor API it never sees; the config change (an agent token, both URLs of AgentKit's `ViemWalletProvider`, the sign-only CDP path); what the owner sees in Telegram; the honest limits (L2, L18, vendor credentials, signatures that never touch the RPC). Sources read 2026-12-29.
+- **`examples/agentkit-style-guard`:** an AgentKit-style wallet provider on viem only, a fake Base Sepolia node and the real firewall in multi-agent mode, offline. A capped transfer passes, a sign-only hosted signer is checked, an over-limit transfer is held and goes through once approved, `approve()` to an unlisted spender is refused, and `leeway-mcp stop` freezes the next one. The send goes through `firewallTransport()`; the plain `http()` transport is shown as the contrast (an approved retry is held again), and the provider refuses a `fallback()` transport.
+- **HTTP Basic credentials for firewall tokens:** an agent or client token can come as `Authorization: Basic base64(<any user>:<token>)`, which is what an HTTP client sends for `http://agent:<token>@127.0.0.1:8545`, so a setting that takes only a URL (AgentKit's `rpcUrl`) carries the token outside the path. Same constant-time compare and failed-attempt counter as Bearer; a malformed Basic value authenticates nothing. Bearer and the URL path work as before.
+
+**Changed**
+- **`wallet_sendTransaction` is answered `-32601` (method not found)**, never forwarded. viem retries a failed `eth_sendTransaction` of a JSON-RPC account with it and reported the `-32042` refusal, which hid the firewall's own invalid-params reason or the upstream's error; on "method not found" viem reports the original error.
+- **`leewayAgentKitActions` masks secrets in what the model reads:** agent tokens (`lwa_…`), URL credentials and token-like URL paths in action results and errors. viem prints the transport URL in its JSON-RPC errors (whole in 2.47.4, which `@coinbase/agentkit` 0.11.0 pins).
+- docs/FIREWALL.md: never put the firewall inside viem `fallback()`, ethers `FallbackProvider` or any retry or rotation wrapper with another RPC (a refused or held transaction is broadcast by the next RPC), with a start-up check; the token forms and where they show up in error text; AgentKit's `rpcUrl` pointed at the firewall too.
+
+**Not covered:** the example is AgentKit-style (viem only, offline): it has not run with the `@coinbase/agentkit` package, CDP or a live chain. Wallet modes that sign and send through a vendor API stay outside what the firewall sees (docs/GUARD_COINBASE_AGENTKIT.md).
+
+Tests: `test/agentkit-style-guard.js` (Basic auth in both auth modes, the URL leak and its masking, the fallback refusal, the pinned router and the plain-wallet spender, the example's steps).
+
+#### Docs: the README for trading bots, docs/PRODUCTION.md
+
+**Changed**
+- **The top of the README speaks to teams running a trading or DeFi bot:** a one-line positioning, three offline demo commands, production for a trading bot in three steps (the sidecar), one line each for the trading limits and the firewall, and a "Not for you if" line. The x402 starter, the product table and the owner-key blocks stay as they were; the preview-only sections move under one "Previews" heading with their text unchanged.
+- **docs/PRODUCTION.md:** the ramp from the demo to real funds (owner key, limits, Telegram, isolation, stop) with a checklist, linking the existing guides.
+- SECURITY.md names the 1.9.x line as supported; PRIVACY.md no longer offers security@leeway.icu, which SECURITY.md says is not confirmed working.
 
 ### Unreleased (1.12.0)
 

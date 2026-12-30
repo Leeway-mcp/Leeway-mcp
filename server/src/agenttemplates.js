@@ -33,6 +33,8 @@ import { normCounterparty, counterpartyEntryError } from './config.js';
 import { resolveTools } from './profiles.js';
 import { lineDiff, setupTargets, planConfigEdit } from './setup.js';
 import { loadBreakerConfig } from './breaker.js';
+import { parseRouters, parseTokenCaps, formatRouters, formatTokenCaps, routersWithin, tokenCapsWithin } from './trading-core.js';
+import { loadTradingConfig } from './trading.js';
 
 export const AGENT_TEMPLATES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'agent-templates');
 export const SCHEMA = 'leeway-agent-template/v1';
@@ -60,6 +62,8 @@ const items = (v) => String(v ?? '').split(/[,\s]+/).map((s) => s.trim().toLower
  *   union      a list where more entries are stricter (denylist, radar pause rules)
  *   budgets    LEEWAY_COUNTERPARTY_LIMITS, name=USD, lower or more budgets are stricter
  *   enum       LEEWAY_NEW_RECIPIENT, deny > approve > off
+ *   routers    LEEWAY_TRADE_ROUTERS (trading.js, 1.14), a list that narrows (unset = any contract, "none" = no contract)
+ *   tokencaps  LEEWAY_TRADE_TOKEN_CAPS, per-token caps per trade: lower for every chain and token is stricter (unset = none)
  * The circuit breaker (1.11, docs/BREAKER.md, docs/TRADING.md): LEEWAY_BREAKER is a protection a file can only turn on
  * (off by default, unlike the other protections), its counts and amounts only lower and its windows only longer
  * (configfile.js NUM, NUM_HIGHER, ON_ONLY); validateTemplate also checks them against the breaker's own ranges.
@@ -83,6 +87,8 @@ export const TEMPLATE_KEYS = Object.freeze({
   LEEWAY_DENYLIST: 'union', LEEWAY_RADAR_PAUSE_ON: 'union',
   LEEWAY_COUNTERPARTY_LIMITS: 'budgets',
   LEEWAY_NEW_RECIPIENT: 'enum',
+  LEEWAY_TRADE_MAX_LOSS_PCT: 'lower', LEEWAY_TRADE_DAILY_LOSS_USD: 'lower',
+  LEEWAY_TRADE_ROUTERS: 'routers', LEEWAY_TRADE_TOKEN_CAPS: 'tokencaps',
 });
 /**
  * The settings Leeway's owner state anchors (ownerstate.js LOWER, HIGHER, FLAGS, the lists, LEEWAY_NEW_RECIPIENT and execution):
@@ -132,6 +138,8 @@ export function readSetting(k, e) {
     return out;
   }
   if (kind === 'enum') { const v = lc(e[k]); return !v ? 'off' : NEW_RECIPIENT_ORDER.includes(v) ? v : 'deny'; }
+  if (kind === 'routers') return parseRouters(e[k]);
+  if (kind === 'tokencaps') return parseTokenCaps(e[k]);
   throw new Error(`${k} is not a template setting`);
 }
 /** How `b` compares with `a` for setting `k`: 'tighter', 'same' or 'looser'. */
@@ -156,12 +164,19 @@ export function compareSetting(k, a, b) {
     return tighter || Object.keys(b).some((n) => !(n in a)) ? 'tighter' : 'same';
   }
   if (kind === 'enum') { const i = NEW_RECIPIENT_ORDER.indexOf(a), j = NEW_RECIPIENT_ORDER.indexOf(b); return i === j ? 'same' : j < i ? 'tighter' : 'looser'; }
+  if (kind === 'routers' || kind === 'tokencaps') {
+    const within = kind === 'routers' ? routersWithin : tokenCapsWithin;
+    const bInA = within(a, b), aInB = within(b, a);
+    return bInA && aInB ? 'same' : bInA ? 'tighter' : 'looser';
+  }
   throw new Error(`${k} is not a template setting`);
 }
 /** A setting's value as a row shows it. */
 export function showSetting(k, v) {
   const kind = TEMPLATE_KEYS[k];
-  if (kind === 'lower' || kind === 'higher') return /USD/.test(k) ? `$${v}` : String(v);
+  if (kind === 'lower' || kind === 'higher') return !Number.isFinite(v) ? 'off' : /USD/.test(k) ? `$${v}` : k === 'LEEWAY_TRADE_MAX_LOSS_PCT' ? `${v}%` : String(v);
+  if (kind === 'routers') return v.all ? 'any contract' : formatRouters(v);
+  if (kind === 'tokencaps') return v.all ? 'none' : formatTokenCaps(v);
   if (kind === 'on') return v ? 'on' : 'off';
   if (kind === 'execution') return v ? 'on' : 'off';
   if (kind === 'tools') return v.errors.length ? `invalid (${v.errors[0]})` : v.source === 'LEEWAY_TOOLS' ? `${v.tools.length} listed tools` : `${v.profile} (${v.tools.length} tools)`;
@@ -228,6 +243,8 @@ export function validateTemplate(doc, { name = null, policyTemplates = null, pre
       if (num('LEEWAY_MICRO_ALLOWANCE_USD') > num('LEEWAY_PER_TX_LIMIT_USD')) errs.push('the micro-allowance is above the per-transaction limit');
       // the circuit breaker's own ranges (a value the config file applies but the breaker refuses stops the server)
       for (const x of loadBreakerConfig(e).errors) errs.push(`the circuit breaker would refuse it: ${x}`);
+      // the trading limits' own checks (chain names, ranges: trading.js)
+      for (const x of loadTradingConfig(e).errors) errs.push(`the trading limits would refuse it: ${x}`);
       for (const k of ['LEEWAY_ALLOWLIST', 'LEEWAY_DENYLIST']) for (const x of String(values[k] ?? '').split(',').map((y) => y.trim()).filter(Boolean)) { const why = counterpartyEntryError(x); if (why) errs.push(`${k} entry "${x}": ${why}`); }
     }
   }

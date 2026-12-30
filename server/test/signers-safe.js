@@ -203,6 +203,22 @@ check('an executed proposal is settled before the next one is evaluated: $24 is 
 check('the safe-propose signer never executes anything itself', await sp.sendTransaction('base-sepolia', { to: MERCHANT }).then(() => false, (e) => e.broadcast === 'not_sent') && chain.state.raw.length === raws);
 check('no Safe API key in the ledger or results', !fs.readFileSync(path.join(dir, 'ledger.jsonl'), 'utf8').includes(svc.apiKey) && !JSON.stringify([p1, p2, pDown, sp.describe()]).includes(svc.apiKey));
 
+// trading limits (1.14, review 1.14 F4): a proposal they refuse is never proposed; an executed proposal's loss counts
+{
+  const { applyTradingState } = await import('../src/trading.js');
+  applyTradingState({ routers: `base-sepolia:${MODULE}` });
+  posts = svc.posts();
+  const pt = await executeTx(ctxFor(sp), { chain: 'base-sepolia', to: ATTACKER, data: '0x12345678' });
+  check('trading limits: a call to a contract off LEEWAY_TRADE_ROUTERS is refused and never proposed', pt.status === 'blocked' && /router allowlist/.test(JSON.stringify(pt)) && svc.posts() === posts, `${pt.status} ${pt.reason ?? ''}`.slice(0, 200));
+  const pp = await executeTx(ctxFor(sp), { chain: 'base-sepolia', to: MERCHANT, valueWei: 10n ** 14n });
+  check('trading limits: a plain payment is not a trade: still proposed', pp.status === 'proposed', `${pp.status} ${pp.reason ?? ''}`.slice(0, 200));
+  applyTradingState(null);
+  const h = '0x' + 'f4'.repeat(32);
+  policyMod.recordSafeProposal({ safeTxHash: h, safe: SAFE, chain: 'base-sepolia', nonce: 99, usd: 10, counterparty: MERCHANT, decision: 'allow', reasons: ['test'], meta: { tool: 'tx', chain: 'base-sepolia' }, trade: { lossUsd: 0.4, dailyCapUsd: 10 } });
+  const e = policyMod.settleSafeProposal(h, { outcome: 'executed', now: Date.now() });
+  check('trading limits: an executed proposal\'s spend entry carries the trade\'s loss (the daily loss stop counts it)', e?.trade?.lossUsd === 0.4 && lines().find((x) => x.kind === 'safe_proposed' && x.safeTxHash === h)?.trade?.lossUsd === 0.4 && policyMod.tradeLossToday()?.usd >= 0.4, JSON.stringify(e?.trade));
+}
+
 await svc.close();
 console.log(failed ? `\n${failed} Safe signer check(s) failed (${passed} passed)` : `\nall ${passed} Safe signer checks passed`);
 process.exit(failed ? 1 : 0);
