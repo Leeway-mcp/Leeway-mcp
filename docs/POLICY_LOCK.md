@@ -91,10 +91,15 @@ verifiers ignore the field. See [VERIFIED.md](VERIFIED.md).
 
 ## Limits
 
-- **Off-chain.** A lock lives in your ledger. Anything running as your OS user can run `leeway-mcp owner-state reset`:
-  the owner-state history starts over, and locks signed by its keys no longer verify. A reset is loud (a ledger entry,
-  a warning at every start, `doctor`), and a Verified statement issued after it shows no lock. An on-chain anchor that
-  survives a reset is planned (below).
+- **An `owner-state reset` does not end a lock.** A lock stays in force after a reset, even when the owner state is
+  anchored again with another owner key (or none): a lock signed with an owner key of the owner state before the reset
+  still counts. Leeway reads those keys from the file the reset moved aside (`<owner state file>.reset-<time>`, next to
+  the ledger), and only when that file holds the anchor and every owner-state head the ledger recorded before the reset,
+  so a planted file adds no key.
+- **Off-chain.** A lock lives in your ledger, and the check above needs that moved-aside file. Anything running as your
+  OS user can delete it after a reset: the locks of the owner state before it can then no longer be checked, do not
+  count, and `doctor` lists them as not signed with an owner key of this owner state. A reset is loud (a ledger entry, a
+  warning at every start, `doctor`). An on-chain anchor that needs no file is planned (below).
 - **A lock binds Leeway, not your key.** Someone with your owner key and your machine could run an older Leeway that
   does not read locks (one version per state folder: [AGENT_PROOF.md](AGENT_PROOF.md)).
 - **A lock entry copied to another install** of the same owner counts there too: it is your own signature.

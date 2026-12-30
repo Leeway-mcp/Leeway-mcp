@@ -222,6 +222,35 @@ owner.initOwnerKey(PASS);
   check('doctor: a policy lock row per lock in force, and a ! row for the ignored entry', /policy lock[^\n]*pl_[0-9a-f]{16} until [^\n]*LEEWAY_PER_TX_LIMIT_USD <= 20[^\n]*not loosened before then/.test(out) && /policy lock[^\n]*pl_aaaaaaaaaaaaaaaa[^\n]*not signed with an owner key/.test(out), out.slice(-3500));
 }
 
+// 6. an owner-state reset does not end a lock: after a reset and an anchor with another owner key, the lock signed with
+// the key of the owner state before the reset still holds, read from the file the reset moved aside (matched against the
+// heads the ledger recorded); without that file it cannot be checked and does not count
+{
+  const KEY2 = path.join(ROOT, 'owner-key-2.json');
+  owner.initOwnerKey(PASS, KEY2);
+  const reset = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    const O = await import(${JSON.stringify(new URL('../src/ownerstate.js', import.meta.url).href)});
+    const r = O.resetOwnerState({ by: 'cli' });
+    console.log('RESULT ' + JSON.stringify({ moved: r.moved }));
+  `], { env: { ...process.env, ...BASE_ENV, LEEWAY_OWNER_KEY_FILE: owner.ownerKeyFile }, encoding: 'utf8', timeout: 60000, cwd: path.join(HERE, '..') });
+  let moved = null;
+  try { moved = JSON.parse((reset.stdout.split('\n').find((l) => l.startsWith('RESULT ')) ?? '').slice(7)).moved; } catch { moved = null; }
+  check('reset: the owner state file is moved aside', Boolean(moved && fs.existsSync(moved)), reset.stdout + reset.stderr.slice(-800));
+  const after = () => {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      const O = await import(${JSON.stringify(new URL('../src/ownerstate.js', import.meta.url).href)});
+      const ev = O.evaluateOwnerState({ write: true });
+      console.log('RESULT ' + JSON.stringify({ key: ev.accepted.owner.key, active: ev.locks.locks.filter((l) => l.active).map((l) => l.id), problems: ev.locks.problems.map((p) => p.lock + ': ' + p.why), perTx: ev.effective.limits.perTxLimitUsd }));
+    `], { env: { ...process.env, ...BASE_ENV, LEEWAY_OWNER_KEY_FILE: KEY2 }, encoding: 'utf8', timeout: 60000, cwd: path.join(HERE, '..') });
+    try { return JSON.parse((r.stdout.split('\n').find((l) => l.startsWith('RESULT ')) ?? '').slice(7)); } catch { return { err: r.stdout + r.stderr.slice(-800) }; }
+  };
+  const a = after();
+  check('after the reset, anchored with another owner key: the lock from before the reset still holds (the limit stays clamped)', a.active?.length === 1 && a.perTx === 20 && a.problems.every((w) => w.startsWith('pl_aaaaaaaaaaaaaaaa')), a);
+  if (moved && fs.existsSync(moved)) fs.renameSync(moved, path.join(ROOT, 'moved-away.jsonl'));
+  const b = after();
+  check('without the moved-aside file the lock cannot be checked: it does not count, and is listed as a problem', b.active?.length === 0 && b.problems.some((w) => !w.startsWith('pl_aaaaaaaaaaaaaaaa') && /not signed with an owner key/.test(w)), b);
+}
+
 fs.rmSync(ROOT, { recursive: true, force: true });
 console.log(`\n${failed ? `${failed} FAILED, ` : ''}${passed} passed`);
 process.exit(failed ? 1 : 0);

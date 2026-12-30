@@ -1100,15 +1100,17 @@ const HEAD_RE = /^[0-9a-f]{64}$/;
 // The ledger's lines are read in 1 MiB chunks (ledgerscan.js forEachLedgerLine), not the whole file at once
 export function ledgerOwnerHeads(file = ledgerLog) {
   let anchor = null, heads = [], resetAt = null, resetSeq = null, resetBy = null;
+  // the owner states before each reset (their anchor and heads), for the policy locks a reset does not end (1.15)
+  const eras = [];
   forEachLedgerLine(file, '"owner_state_', (line) => {
     let e; try { e = JSON.parse(line); } catch { return; }
-    if (e?.kind === 'owner_state_reset') { anchor = null; heads = []; resetAt = e.at ?? null; resetSeq = Number.isSafeInteger(e.seq) ? e.seq : null; resetBy = e.by ?? null; return; }
+    if (e?.kind === 'owner_state_reset') { if (anchor) eras.push({ anchor, heads }); anchor = null; heads = []; resetAt = e.at ?? null; resetSeq = Number.isSafeInteger(e.seq) ? e.seq : null; resetBy = e.by ?? null; return; }
     if ((e?.kind === 'owner_state_anchored' || e?.kind === 'owner_state_changed') && HEAD_RE.test(String(e.target ?? ''))) {
       if (e.kind === 'owner_state_anchored' && !anchor) anchor = e.target;
       if (anchor) heads.push(e.target);
     }
   });
-  return { anchor, heads, resetAt, resetSeq, resetBy };
+  return { anchor, heads, resetAt, resetSeq, resetBy, eras };
 }
 // why `records` do not match what the ledger recorded, or null when they do
 function mismatch(records, L) {
@@ -2292,11 +2294,34 @@ export function decideChange(id, { signer, by = 'cli', decision = 'confirm', ev 
 
 /** The owner keys of a fold's history (base64 SPKI): the keys whose locks count. */
 const historyKeys = (f) => new Set([...(f?.history ?? []).map((h) => h.key).filter(Boolean), ...(f?.accepted?.owner?.mode === 'key' && f.accepted.owner.key ? [f.accepted.owner.key] : [])]);
+/**
+ * The owner keys of the owner states before an owner-state reset (1.15): a reset does not end a policy lock. They are
+ * read from the owner state files a reset moved aside (<owner state file>.reset-<time>), each one only when it holds
+ * the anchor and every head the ledger recorded for an owner state before a reset (so a planted file adds no key).
+ */
+function preResetKeys(file = ownerStateFile) {
+  const out = new Set();
+  let eras = [];
+  try { eras = ledgerOwnerHeads().eras ?? []; } catch { eras = []; }
+  if (!eras.length) return out;
+  let names = [];
+  try { names = fs.readdirSync(path.dirname(file)).filter((n) => n.startsWith(`${path.basename(file)}.reset-`)); } catch { return out; }
+  for (const n of names.slice(0, 64)) {
+    let g = null;
+    try { g = fold(readRecords(path.join(path.dirname(file), n)).records); } catch { g = null; }
+    if (!g?.accepted) continue;
+    if (eras.some((e) => g.anchorHead === e.anchor && e.heads.every((h) => g.heads.has(h)))) for (const k of historyKeys(g)) out.add(k);
+  }
+  return out;
+}
 /** The policy locks of the ledger for the owner state folded in `f`: {locks, problems} (policylock.js locksOf). */
 function policyLocksOf(f, now = Date.now()) {
   let entries = [];
   try { entries = ledgerOwnerSafety().locks ?? []; } catch { entries = []; }
-  return locksOf(entries, historyKeys(f), now);
+  const keys = historyKeys(f);
+  // a lock signed with a key of an owner state before a reset still counts (read only when one needs it)
+  if (entries.some((e) => typeof e?.key === 'string' && !keys.has(e.key))) for (const k of preResetKeys()) keys.add(k);
+  return locksOf(entries, keys, now);
 }
 /** The policy locks as the owner state in force reads them (doctor, `lock list`, Leeway Verified). */
 export function policyLocksView({ now = Date.now(), file = ownerStateFile } = {}) {
