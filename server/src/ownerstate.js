@@ -1427,7 +1427,17 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   // the loosening items of a held record, read as its version reads it (readState, 1.5.3 parity)
   // (a circuit breaker value Leeway never writes is listed too, as not read: G-1, the owner sees it before confirming)
   const heldOf = (ff, r) => { const br = breakerRead(ff.accepted, r.state); return [...heldItems(ff.accepted, readState(ff.accepted, br.state, r).state), ...(br.bad ? [BREAKER_NOT_READ_ITEM] : []), ...(br.tradingBad ? [TRADING_NOT_READ_ITEM] : []), ...(br.reduceBad ? [REDUCE_NOT_READ_ITEM] : []), ...(br.delayBad ? [DELAY_NOT_READ_ITEM] : [])]; };
-  const view = (ff) => (r) => { const items = heldOf(ff, r), pr = probationOf(items); return { change: r.change, nonce: r.nonce, base: r.base, at: r.at, ...itemsOf(items, r, ff), ...(pr && { probation: pr }), from: r.from, to: r.to, state: r.state, ...(knownOf(r).length && { knows: knownOf(r) }), rejected: ff.rejected.has(r.nonce), ...(r.alert === false && { alert: false }), ...(keyDowngrade(ff.accepted, r.state) && { keyDowngrade: true, ownerKey: ff.accepted.owner.key }), ...(breakerNeedsKey(ff.accepted, readState(ff.accepted, r.state, r).state) && { breakerKey: true }), ...(flagNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { flagKey: true }), ...(tradingNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { tradingKey: true }), ...(reduceNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { reduceKey: true }), ...(delayNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { delayKey: true }), ...((() => { const lk = lockedOf(ff, r); return lk.length ? { locked: lk } : {}; })()), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) }; };
+  // the wait of a held identity loosening (1.15): started by a first confirmation, the change applies at a confirmation after it
+  let Lw = null;
+  try { Lw = ledgerOwnerSafety(); } catch { Lw = null; }
+  const waitOf = (ff, r) => {
+    const d = ff.accepted ? delayOf(ff.accepted.limits) : 0;
+    if (!(d > 0)) return null;
+    const idi = identityItems(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state);
+    const q = idi.length ? identityWait(Lw, r.nonce) : null;
+    return q == null ? null : { startedAt: q, eta: q + d * 1000, delay: d, items: idi };
+  };
+  const view = (ff) => (r) => { const items = heldOf(ff, r), pr = probationOf(items), wt = waitOf(ff, r); return { change: r.change, nonce: r.nonce, base: r.base, at: r.at, ...itemsOf(items, r, ff), ...(pr && { probation: pr }), ...(wt && { identityWait: wt }), from: r.from, to: r.to, state: r.state, ...(knownOf(r).length && { knows: knownOf(r) }), rejected: ff.rejected.has(r.nonce), ...(r.alert === false && { alert: false }), ...(keyDowngrade(ff.accepted, r.state) && { keyDowngrade: true, ownerKey: ff.accepted.owner.key }), ...(breakerNeedsKey(ff.accepted, readState(ff.accepted, r.state, r).state) && { breakerKey: true }), ...(flagNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { flagKey: true }), ...(tradingNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { tradingKey: true }), ...(reduceNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { reduceKey: true }), ...(delayNeedsKey(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state) && { delayKey: true }), ...((() => { const lk = lockedOf(ff, r); return lk.length ? { locked: lk } : {}; })()), ...(noConfirmer(ff.accepted) && { noConfirmer: true }), ...(follow && { follow: true }) }; };
   const held = [...f.held.values()].filter((r) => r.to === curHash).map(view(f));
   let effective = held.length ? stricterOf(f.accepted, cur) : cur;
   // delayed loosening (1.15, docs/LOOSEN_DELAY.md): a confirmed loosening waits its delay; until then the limits and
@@ -1436,6 +1446,10 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   for (const p of delayed) if (p.status === 'pending' || p.status === 'undated') effective = withFloor(effective, p.floor);
   // and the policy locks in force: nothing they hold goes past its ceiling before its date, whatever the owner state says
   if (activeLocks.length) effective = clampState(effective, activeLocks.map((l) => l.rules));
+  // an owner identity loosening recorded without its wait (1.15, identityInForce): the owner key and Telegram owner chat
+  // before it stay the ones in force
+  const identityHeld = identityInForce(records.filter((r) => !r.computedHere));
+  if (identityHeld) effective = { ...effective, owner: identityHeld.owner, telegram: identityHeld.telegram };
   if (write && HWM_ON) writeOwnerCopy(ledgerLog, records.filter((r) => !r.computedHere));
   // every held change recorded against the anchored state, whatever settings this process has (doctor runs with the
   // terminal's settings, not the MCP client's)
@@ -1460,7 +1474,7 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
     reset = { seq: L.resetSeq, at: L.resetAt, by: L.resetBy, accepted: seen >= L.resetSeq };
     if (write && !reset.accepted) warnings.push(`the owner state was reset at ${String(L.resetAt ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${L.resetSeq}), and the settings anchored after it are in force: ${describe(fRec.accepted ?? cur)}${resetBreakerNote(fRec.accepted ?? cur)}. If you did not run \`leeway-mcp owner-state reset\`, something running as your OS user (the agent?) replaced what the owner set up: stop the agent and see docs/AGENT_PROOF.md. Once you have checked these settings, run \`leeway-mcp owner-state accept-reset\` in your own terminal (this warning repeats at every start until then)${resetRunsText(older, L.resetSeq)}`);
   }
-  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, acceptedHash: fRec.acceptedHash, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, delayed, locks: lockView, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow, exemptAlert, ...(olderAt && { olderUnenforced: olderAt }), ...((older.pending.length || older.allRuns.length) && { olderRecord: older }) };
+  return { accepted: f.accepted, acceptedHash: f.acceptedHash, anchor: f.anchor, head: fRec.head, recorded: { accepted: fRec.accepted, acceptedHash: fRec.acceptedHash, head: fRec.head, heads: [...fRec.heads] }, configured: cur, effective, delayed, identityHeld, locks: lockView, held, recordedHeld, withdrawn: withdrawnNow, reset, notes, warnings, muted, newlyHeld, anchoredNow, ignored: f.ignored, history: f.history, file, records, corroborated: CORROBORATE, follow, exemptAlert, ...(olderAt && { olderUnenforced: olderAt }), ...((older.pending.length || older.allRuns.length) && { olderRecord: older }) };
 }
 
 // Owner states anchored for other ledgers of this OS user (their copies outside the state folder), looked up in the anchor
@@ -2225,29 +2239,50 @@ export function decideChange(id, { signer, by = 'cli', decision = 'confirm', ev 
     const payload4 = extraKnows(knowsOf(h)) ? changePayload(h, decision, 4) : null;
     const payloadBreaker = decision === 'confirm' ? breakerPayload(h, decision) : null;
     let proof = null;
-    if (signer === 'telegram') { const sig = tgAttest(payload), sig3 = payload3 && tgAttest(payload3), sig4 = payload4 && tgAttest(payload4), sigShows = tgAttest(payloadShown), sigBreaker = payloadBreaker && tgAttest(payloadBreaker); proof = sig && sigShows && acc.telegram && acc.telegram === telegramIdentity() ? { via: 'telegram', sig, ...(sig3 && { sig3 }), ...(sig4 && { sig4 }), sigShows, ...(sigBreaker && { sigBreaker }) } : null; }
+    // who decides: the owner identity in force (1.15: the one before an identity loosening recorded without its wait)
+    const auth = cur.identityHeld ? { owner: cur.identityHeld.owner, telegram: cur.identityHeld.telegram } : { owner: acc.owner, telegram: acc.telegram ?? null };
+    if (signer === 'telegram') { const sig = tgAttest(payload), sig3 = payload3 && tgAttest(payload3), sig4 = payload4 && tgAttest(payload4), sigShows = tgAttest(payloadShown), sigBreaker = payloadBreaker && tgAttest(payloadBreaker); proof = sig && sigShows && auth.telegram && auth.telegram === telegramIdentity() ? { via: 'telegram', sig, ...(sig3 && { sig3 }), ...(sig4 && { sig4 }), sigShows, ...(sigBreaker && { sigBreaker }) } : null; }
     else if (signer && typeof signer === 'object') {
-      if (acc.owner.mode !== 'key') throw new Error('no owner key is anchored: this change can only be confirmed in the Telegram owner chat');
+      if (auth.owner.mode !== 'key') throw new Error('no owner key is anchored: this change can only be confirmed in the Telegram owner chat');
       const pub = crypto.createPublicKey(signer).export({ format: 'der', type: 'spki' }).toString('base64');
-      if (pub !== acc.owner.key) throw new Error(`this key (${fp(pub)}) is not the anchored owner key (${fp(acc.owner.key)}): use --key-file with the anchored key's file`);
+      if (pub !== auth.owner.key) throw new Error(`this key (${fp(pub)}) is not the anchored owner key (${fp(auth.owner.key)}): use --key-file with the anchored key's file`);
       const sign = (p) => crypto.sign(null, Buffer.from(canonical(p)), signer).toString('base64');
       proof = { via: 'owner', sig: sign(payload), ...(payload3 && { sig3: sign(payload3) }), ...(payload4 && { sig4: sign(payload4) }), sigShows: sign(payloadShown), ...(payloadBreaker && { sigBreaker: sign(payloadBreaker) }) };
     }
     if (!proof) throw new Error(signer === 'telegram' ? 'this Telegram bot or chat is not the anchored owner chat' : 'a confirmation needs the anchored owner key or the anchored Telegram owner chat');
+    // an owner identity loosening with a loosen delay in force (1.15): the first confirmation starts the wait (a ledger
+    // entry, nothing recorded in the owner state); one after the wait, with no cancel since, records the change
+    const delay = decision === 'confirm' ? delayOf(acc.limits) : 0;
+    const target = decision === 'confirm' ? readState(acc, breakerRead(acc, h.state).state, h).state : null;
+    const idItems = delay > 0 ? identityItems(acc, target) : [];
+    if (idItems.length) {
+      let Lq = null;
+      try { Lq = ledgerOwnerSafety(); } catch { Lq = null; }
+      const q = identityWait(Lq, h.nonce);
+      if (q == null) {
+        if (!recordEvent('owner_loosen_queued', { target: h.nonce, by, identity: true, expiresAt: new Date(now + delay * 1000).toISOString(), reason: `${h.change}: ${idItems.join('; ')}`.slice(0, 160) }, now)) throw new Error(`not confirmed: the wait cannot be recorded in the ledger (${ledgerLog}); the change stays held`);
+        let q1 = now;
+        try { q1 = identityWait(ledgerOwnerSafety(), h.nonce) ?? now; } catch { q1 = now; }
+        looseningChanged();
+        return { change: h.change, items: h.items, via: proof.via, waiting: { change: h.change, id: h.nonce, items: idItems, delay, eta: q1 + delay * 1000, started: true, by, identity: idItems } };
+      }
+      if (now < q + delay * 1000) return { change: h.change, items: h.items, via: proof.via, waiting: { change: h.change, id: h.nonce, items: idItems, delay, eta: q + delay * 1000, started: false, by, identity: idItems } };
+    }
     const r = { v: 1, at: new Date(now).toISOString(), kind: decision === 'confirm' ? 'confirmed' : 'rejected', change: h.change, nonce: h.nonce, from: h.from, to: h.to, ...(decision === 'confirm' && { state: h.state }), ...(h.knows?.length && { knows: h.knows }), shows: SHOWS, via: proof.via, by: String(by).slice(0, 64), proof };
     // delayed loosening (1.15): with a delay in force, a loosening of the limits or execution is queued. The ledger entry
-    // is written first, so the ledger clock dates it (pendingLoosenings): a confirmation with no entry is not confirmed
-    const delay = decision === 'confirm' ? delayOf(acc.limits) : 0;
-    const delayItems = delay > 0 ? looserLimits(acc, readState(acc, breakerRead(acc, h.state).state, h).state) : [];
-    if (delayItems.length && !recordEvent('owner_loosen_queued', { target: h.nonce, by, expiresAt: new Date(now + delay * 1000).toISOString(), reason: `${h.change}: ${delayItems.join('; ')}`.slice(0, 160) })) throw new Error(`not confirmed: the queued loosening cannot be recorded in the ledger (${ledgerLog}); the change stays held`);
+    // is written first, so the ledger clock dates it (pendingLoosenings): a confirmation with no entry is not confirmed.
+    // A change with an identity loosening waited already (above): its wait dates it, nothing more is queued
+    const delayItems = delay > 0 && !idItems.length ? looserLimits(acc, target) : [];
+    if (delayItems.length && !recordEvent('owner_loosen_queued', { target: h.nonce, by, expiresAt: new Date(now + delay * 1000).toISOString(), reason: `${h.change}: ${delayItems.join('; ')}`.slice(0, 160) }, now)) throw new Error(`not confirmed: the queued loosening cannot be recorded in the ledger (${ledgerLog}); the change stays held`);
     appendRecord(r, file);
-    recordEvent(decision === 'confirm' ? 'owner_change_confirmed' : 'owner_change_rejected', { target: h.change, by, reason: h.items.join('; ').slice(0, 160) });
+    recordEvent(decision === 'confirm' ? 'owner_change_confirmed' : 'owner_change_rejected', { target: h.change, by, reason: h.items.join('; ').slice(0, 160) }, now);
     if (decision === 'confirm') {
       const f = fold([...cur.records.filter((x) => !x.computedHere), r]);
       if (f.head !== cur.head) recordHead('owner_state_changed', f.head, `confirmed ${h.change} (${proof.via === 'owner' ? 'owner key' : 'Telegram owner chat'})`);
       if (HWM_ON) writeOwnerCopy(ledgerLog, [...cur.records.filter((x) => !x.computedHere), r]);
     }
-    const queued = delayItems.length ? pendingLoosenings([...cur.records.filter((x) => !x.computedHere), r], { now }).find((p) => p.id === h.nonce) ?? null : null;
+    const queued0 = delayItems.length ? pendingLoosenings([...cur.records.filter((x) => !x.computedHere), r], { now }).find((p) => p.id === h.nonce) ?? null : null;
+    const queued = queued0 && (queued0.status === 'pending' || queued0.status === 'undated') ? queued0 : null;
     if (queued) looseningChanged();
     return { change: h.change, items: h.items, via: proof.via, ...(queued && { queued }) };
   });
@@ -2271,10 +2306,11 @@ export function policyLocksView({ now = Date.now(), file = ownerStateFile } = {}
 // what a lock needs from the owner key: in force, confirmed (a lock cannot be undone, and Leeway cannot tell the owner
 // from the agent while the key is on probation)
 function lockSignerCheck(cur, signer) {
-  const acc = cur.recorded.accepted;
-  if (!acc || acc.owner.mode !== 'key') throw new Error('a policy lock is signed with the owner key, and no owner key is anchored (a Telegram owner chat cannot sign one: anyone who reads the bot token could force a lock on you)');
+  // the owner key in force (1.15: the one before an identity loosening recorded without its wait)
+  const own = cur.identityHeld?.owner ?? cur.recorded.accepted?.owner ?? null;
+  if (!own || own.mode !== 'key') throw new Error('a policy lock is signed with the owner key, and no owner key is anchored (a Telegram owner chat cannot sign one: anyone who reads the bot token could force a lock on you)');
   const pub = crypto.createPublicKey(signer).export({ format: 'der', type: 'spki' }).toString('base64');
-  if (pub !== acc.owner.key) throw new Error(`this key (${fp(pub)}) is not the anchored owner key (${fp(acc.owner.key)}): use --key-file with the anchored key's file`);
+  if (pub !== own.key) throw new Error(`this key (${fp(pub)}) is not the anchored owner key (${fp(own.key)}): use --key-file with the anchored key's file`);
   let tr = null;
   try { tr = ownerTrust({ records: cur.records }); } catch (e) { throw new Error(`the owner trust cannot be read (${e.message})`); }
   if (tr?.probation) throw new Error(`the owner key is on probation (unconfirmed): it cannot create or extend a lock, which nobody can undo. ${PROBATION_HOW}`);
@@ -2315,8 +2351,54 @@ export function extendPolicyLock(id, { signer, until, now = Date.now(), file = o
 
 /* ---------------- delayed loosening (1.15, docs/LOOSEN_DELAY.md) ---------------- */
 
-/** The loosening items of `a` -> `b` in the limits and execution only (owner identity is not delayed). */
+/** The loosening items of `a` -> `b` in the limits and execution only. */
 export const looserLimits = (a, b) => looser({ ...a, owner: b.owner, telegram: b.telegram ?? null }, b);
+/**
+ * The owner-identity loosening items of `a` -> `b` (1.15): an owner key that appears, changes or is removed, the opt-out,
+ * a Telegram owner chat added, changed or removed. With a loosen delay they wait too (identityWait): the first
+ * confirmation starts the wait, a confirmation after it applies the change.
+ */
+export const identityItems = (a, b) => { const lim = new Set(looserLimits(a, b)); return looser(a, b).filter((i) => !lim.has(i)); };
+/**
+ * The ledger clock (ms) at which the wait of held record `nonce` started: the first `owner_loosen_queued` entry with
+ * `identity` for it after its last `owner_loosen_cancelled` entry, both up to `at`. null when none.
+ */
+export function identityWait(L, nonce, at = Infinity) {
+  const cut = Math.max(0, ...(L?.cancels?.get(nonce) ?? []).filter((c) => c <= at));
+  const w = (L?.waits?.get(nonce) ?? []).filter((q) => q > cut && q <= at);
+  return w.length ? Math.min(...w) : null;
+}
+// whether confirmed record `r` (from state `prev`, delay `delay` seconds) ran its identity wait: a wait started before the
+// ledger's owner_change_confirmed entry for its change, at least the delay before it, with no cancel between. A record
+// written without that (another tool, an older version, a copied file) is not in force for its owner identity
+function identityWaited(L, r, delay) {
+  const conf = L?.confirmed?.get(r.change) ?? 0;
+  const q = conf ? identityWait(L, r.nonce, conf) : null;
+  return q != null && conf >= q + delay * 1000 ? q : null;
+}
+const identityOf = (s) => ({ owner: s.owner, telegram: s.telegram ?? null });
+/**
+ * The owner identity in force when it is not the one the owner state records (1.15): {owner, telegram, change, items}
+ * while the last identity loosening confirmed with a loosen delay did not run its wait (identityWaited), or null. An
+ * identity change without a delay in force, or one that only tightens, is taken as recorded.
+ */
+export function identityInForce(records, { ledger = null } = {}) {
+  let L = ledger;
+  if (!L) { try { L = ledgerOwnerSafety(); } catch { L = null; } }
+  let prev = null, eff = null, by = null;
+  fold(records, { onTake: (r, s) => {
+    if (!prev) eff = identityOf(s);
+    else {
+      const delay = r.kind === 'confirmed' ? delayOf(prev.limits) : 0;
+      const idi = delay > 0 ? identityItems(prev, s) : [];
+      if (idi.length) { if (identityWaited(L, r, delay) != null) { eff = identityOf(s); by = null; } else by = { change: r.change, items: idi }; }
+      else if (canonical(identityOf(s)) !== canonical(identityOf(prev))) { eff = identityOf(s); by = null; }
+    }
+    prev = s;
+  } });
+  if (!prev || !eff || canonical(eff) === canonical(identityOf(prev))) return null;
+  return { ...eff, change: by?.change ?? null, items: by?.items ?? [] };
+}
 /** `s` with the limits and execution of `floor` in force too (the stricter of each part); the owner and Telegram of `s`. */
 export function withFloor(s, floor) {
   const t = stricterOf({ ...s, limits: floor.limits ?? {}, execution: floor.execution ?? { enabled: false, chains: [] } }, s);
@@ -2342,11 +2424,16 @@ export function pendingLoosenings(records, { now = Date.now(), ledger = null } =
   fold(records, { onTake: (r, s) => {
     if (r.kind === 'confirmed' && prev) {
       const delay = delayOf(prev.limits);
-      const items = delay > 0 ? looserLimits(prev, s) : [];
+      const lim = delay > 0 ? looserLimits(prev, s) : [];
+      const idi = delay > 0 ? identityItems(prev, s) : [];
+      const items = [...idi, ...lim];
       if (items.length) {
         const t = Date.parse(r.at);
         const q = Math.max(L?.queued?.get(r.nonce) ?? 0, L?.confirmed?.get(r.change) ?? 0);
-        out.push({ id: r.nonce, change: r.change, at: r.at, delay, items, floor: { limits: prev.limits ?? {}, execution: prev.execution ?? { enabled: false, chains: [] } }, queuedAt: q > 0 ? Math.max(Number.isFinite(t) ? t : 0, q) : null, by: typeof r.by === 'string' ? r.by : null, via: r.via ?? null, cancelled: null });
+        // an identity loosening (1.15) waited before it was recorded: its wait dates it (identityWaited); without one, undated
+        const w = idi.length ? identityWaited(L, r, delay) : null;
+        const queuedAt = idi.length ? w : q > 0 ? Math.max(Number.isFinite(t) ? t : 0, q) : null;
+        out.push({ id: r.nonce, change: r.change, at: r.at, delay, items, ...(idi.length && { identity: idi }), floor: { limits: prev.limits ?? {}, execution: prev.execution ?? { enabled: false, chains: [] } }, queuedAt, by: typeof r.by === 'string' ? r.by : null, via: r.via ?? null, cancelled: null });
       }
     }
     // a cancel: a tightened record naming the loosening, to a state at least as strict as its floor (a record that names it
@@ -2376,7 +2463,11 @@ export const looseningTag = (p) => sha(`loosen:${p.change}:${p.id}`).slice(0, 12
 /** The loosenings waiting now (pending or undated) of an evaluation. */
 export const waitingLoosenings = (ev) => (ev?.delayed ?? []).filter((p) => p.status === 'pending' || p.status === 'undated');
 /** One line for a waiting loosening (doctor, `owner-key changes`, the start log). */
-export const pendingLine = (p) => `owner change ${p.change} confirmed${p.by ? ` by ${p.by}` : ''} and QUEUED (loosen delay ${formatDelay(p.delay)}): ${p.items.join('; ')}. ${p.status === 'undated' ? 'No ledger entry dates the confirmation, so it is not in force until it is cancelled and confirmed again' : p.after ? `In force no earlier than ${whenText(p.eta)}, and not while the undated change ${p.after} waits` : `In force at ${whenText(p.eta)} unless cancelled`}; to cancel it: \`${THIS_CLI} owner-state cancel ${p.change}\` (or the Cancel button in the Telegram owner chat)`;
+export const pendingLine = (p) => `owner change ${p.change} confirmed${p.by ? ` by ${p.by}` : ''} and QUEUED (loosen delay ${formatDelay(p.delay)}): ${p.items.join('; ')}. ${p.status === 'undated' ? (p.identity ? 'It was recorded without the wait the loosen delay asks for an owner identity change (no confirmation after a wait in the ledger), so the owner key and Telegram owner chat before it stay in force, and its limits are not in force until it is cancelled and confirmed again' : 'No ledger entry dates the confirmation, so it is not in force until it is cancelled and confirmed again') : p.after ? `In force no earlier than ${whenText(p.eta)}, and not while the undated change ${p.after} waits` : `In force at ${whenText(p.eta)} unless cancelled`}; to cancel it: \`${THIS_CLI} owner-state cancel ${p.change}\` (or the Cancel button in the Telegram owner chat)`;
+/** The held owner identity changes whose wait runs (1.15): [{change, id, items, delay, eta, startedAt}]. */
+export const identityWaits = (ev) => (ev?.recordedHeld ?? []).filter((h) => h.identityWait).map((h) => ({ change: h.change, id: h.nonce, items: h.identityWait.items, delay: h.identityWait.delay, eta: h.identityWait.eta, startedAt: h.identityWait.startedAt, identity: h.identityWait.items }));
+/** One line for a held identity change whose wait runs (doctor, `owner-key changes`, the start log). */
+export const identityWaitLine = (w) => `owner change ${w.change} WAITING (loosen delay ${formatDelay(w.delay)}): ${w.items.join('; ')}. ${w.eta > Date.now() ? `It can be confirmed from ${whenText(w.eta)}` : 'The wait is over: it can be confirmed now'} (\`${THIS_CLI} owner-key confirm ${w.change}\` again); until then the owner key and Telegram owner chat in force stay. To cancel the wait: \`${THIS_CLI} owner-state cancel ${w.change}\` (or the Cancel button in the Telegram owner chat)`;
 /**
  * Cancels a queued loosening (`owner-state cancel <id>`, the Telegram Cancel button): a tightened record (`cancels`: its
  * id) to the stricter of its floor and the accepted state (limits and execution only; owner and Telegram as accepted), so
@@ -2389,6 +2480,13 @@ export function cancelLoosening(id, { by = 'cli', now = Date.now(), file = owner
     const want = String(id ?? '').trim();
     const all = cur.delayed ?? [];
     const p = all.filter((x) => x.change === want.toUpperCase() || x.id === want.toLowerCase()).at(-1);
+    // a held owner identity change whose wait runs (1.15): the cancel is a ledger entry; the change stays held
+    const w = p ? null : identityWaits(cur).find((x) => x.change === want.toUpperCase() || x.id === want.toLowerCase());
+    if (w) {
+      if (!recordEvent('owner_loosen_cancelled', { target: w.id, by, identity: true, reason: `${w.change}: ${w.items.join('; ')}`.slice(0, 160) }, now)) throw new Error(`not cancelled: the ledger cannot be written (${ledgerLog})`);
+      looseningChanged();
+      return { change: w.change, items: w.items, item: w, waitCancelled: true };
+    }
     if (!p) throw new Error(all.some((x) => x.status === 'pending' || x.status === 'undated') ? `no queued loosening ${want}: queued now ${waitingLoosenings(cur).map((x) => x.change).join(', ')}` : `no loosening is queued (${want})`);
     if (p.status === 'cancelled') return { change: p.change, already: true, item: p };
     if (p.status === 'in-force') throw new Error(`owner change ${p.change} is already in force (since ${whenText(p.eta)}): to undo it, set the old values back in the MCP client config and restart (a tightening applies at once)`);

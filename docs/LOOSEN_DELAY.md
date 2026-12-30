@@ -27,15 +27,42 @@ Everything a confirmed change loosens in the **limits** and **execution**:
 - the circuit breaker turned off or loosened, a 1.11 switch turned off;
 - the trading limits loosened (a router or token added, a cap or loss limit raised), a reduce-only exit added;
 - execution turned on or a chain added;
-- a shorter loosen delay, or the delay turned off.
+- a shorter loosen delay, or the delay turned off;
+- **owner identity changes** (below): an owner key that appears or changes, the key removed, the opt-out, a Telegram
+  owner chat added, changed or removed.
 
 **What does not wait:**
 
 - **Tightenings:** they apply at once, as before.
-- **Owner identity changes:** another owner key, the key removed, the opt-out, another Telegram chat. They apply when
-  confirmed. Delaying a key rotation would help whoever holds the old, possibly stolen, key, and a cancel would put that
-  key back. A change that does both applies the identity part at once and the limits part after the delay.
+- **Changes that only take power away:** from the opt-out to an owner key, for example. They apply when confirmed.
 - **Stops and resumes:** they are not owner-state changes.
+
+### Owner identity changes wait too
+
+A change of who decides waits in two steps, because the owner state records a confirmation at once:
+
+1. **The first confirmation starts the wait.** `owner-key confirm <id>` (or the Confirm button) writes an
+   `owner_loosen_queued` entry with `identity: true` to the ledger, and nothing to the owner state: the change stays
+   held, and the owner key and Telegram owner chat in force stay. The Telegram owner chat gets a card with a Cancel
+   button. `owner-key changes`, `doctor` and the start log say `WAITING` and when it can be confirmed.
+2. **A confirmation after the wait applies it.** Run `owner-key confirm <id>` again (or press Confirm again) once the
+   delay has passed since the first one. The change is recorded then, its limits part included: it waited already.
+
+`owner-state cancel <id>` or the Cancel button ends a wait (an `owner_loosen_cancelled` entry); confirming again starts a
+new one. A confirmation before the wait is over applies nothing.
+
+**The ledger decides, not the confirming tool.** A confirmed identity change in the owner state counts only when the
+ledger shows a wait for it that started at least the delay before its `owner_change_confirmed` entry, with no cancel in
+between. A confirmation written another way (by a script that holds your passphrase, by an older version, a copied file)
+is not in force for its owner identity: the owner key and Telegram owner chat before it stay the ones this version
+trusts, and doctor says `owner identity` with the change. Its limits part reads as undated (cancel it to clear it).
+
+**The trade-off.** Rotating away a stolen owner key now waits the delay too, and the old key keeps working until then.
+During an incident, pull the stop switch first (anyone may, at once), then rotate. With the delay off, identity changes
+apply when confirmed, as before.
+
+The team roster (approvers, quorum) is not part of the owner state and does not wait: a roster change needs the current
+roster's key-signed votes or the owner key in force ([TEAM.md](TEAM.md)).
 
 **Shortening the delay waits the old delay.** Going from `6h` to `1h` (or `off`) is a loosening like any other: it is
 held, and once confirmed it waits 6 hours. A limit raised and confirmed right after it waits for the delay change too:

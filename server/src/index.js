@@ -142,7 +142,7 @@ import { resumeAdvice } from './stopadvice.js';
 import { onProbation, ownerTrustNow, PROBATION_WHY, PROBATION_HOW, PROBATION_RESUME, probationRosterSignProblem, probationVetoOffProblem, probationGrantProblem } from './probation.js';
 import { anchorConfigured, checkAnchor, publishAnchor, startAnchor } from './tganchor.js';
 import { startOlderWatch } from './olderwatch.js';
-import { evaluateOwnerState, newKeyOutlook, heldLine, heldAdvice, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords, olderAckView, olderAckRefusal, olderAckRecords, olderAckRuns, olderReviewFrom, olderReviewWhy, acknowledgeOlderRecord, olderRunsLine, resetRunsText, fold as foldOwnerState, cancelLoosening, waitingLoosenings, pendingLine, noteLooseningsApplied, nextLooseningEta, setLooseningListener, addPolicyLock, extendPolicyLock, policyLocksView } from './ownerstate.js';
+import { evaluateOwnerState, newKeyOutlook, heldLine, heldAdvice, watchOwnerKeyFile, decideChange, heldChange, allHeld, describe as describeOwnerState, ownerStateFile, resetOwnerState, refuseOwnerKeyFor, acceptOwnerReset, unpinnedCustomLedger, otherOwnerStatesBefore, historyOwnerKeys, setupAckView, setupRecordsOf, acknowledgeSetupRecords, olderAckView, olderAckRefusal, olderAckRecords, olderAckRuns, olderReviewFrom, olderReviewWhy, acknowledgeOlderRecord, olderRunsLine, resetRunsText, fold as foldOwnerState, cancelLoosening, waitingLoosenings, pendingLine, identityWaits, identityWaitLine, noteLooseningsApplied, nextLooseningEta, setLooseningListener, addPolicyLock, extendPolicyLock, policyLocksView } from './ownerstate.js';
 import { formatDelay, whenText } from './ownersafety-core.js';
 import { notifyOwner } from './notify.js';
 import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './console.js';
@@ -496,6 +496,14 @@ function ownerStateStartup(logRaw) {
     if (!ownerEval.follow) { try { due = alertDue('loosening_queued', p.id); } catch { /* the ledger cannot be read: no card */ } }
     if (due) sends.push(notifyLoosening(p).then((ok) => { if (ok) noteAlerted('loosening_queued', p.id); }).catch(() => {}));
   }
+  // an owner identity change whose wait runs (1.15): said at every start, its card at most once a day
+  for (const w of identityWaits(ownerEval)) {
+    logf(`WARNING: ${identityWaitLine(w)}`);
+    let due = false;
+    if (!ownerEval.follow) { try { due = alertDue('loosening_queued', w.id); } catch { /* the ledger cannot be read: no card */ } }
+    if (due) sends.push(notifyLoosening(w).then((ok) => { if (ok) noteAlerted('loosening_queued', w.id); }).catch(() => {}));
+  }
+  if (ownerEval.identityHeld) logf(`WARNING: owner change ${ownerEval.identityHeld.change ?? '?'} (${ownerEval.identityHeld.items.join('; ')}) is recorded in the owner state without the wait the loosen delay asks for: the owner key and Telegram owner chat before it stay in force (docs/LOOSEN_DELAY.md). If you did not make it, something with your owner passphrase or Telegram owner chat did: change the passphrase`);
   for (const p of ownerEval.follow ? [] : noteLooseningsApplied(ownerEval)) sends.push(looseningInForce(p, logf));
   scheduleLoosenings(logf);
   setLooseningListener(() => setImmediate(() => scheduleLoosenings(logf)));
@@ -1689,6 +1697,13 @@ switch (cmd) {
         if (!id || id.startsWith('--')) throw new Error('usage: leeway-mcp owner-state cancel <change id>   (`leeway-mcp owner-key changes` lists the PENDING ones)');
         const r = cancelLoosening(id, { by: 'cli' });
         if (r.already) { console.log(`owner change ${r.change} was cancelled already: it is not in force`); break; }
+        if (r.waitCancelled) {
+          // an owner identity change whose wait ran (1.15): the wait is cancelled, the change stays held
+          const text = `the wait of owner change ${r.change} was cancelled with \`leeway-mcp owner-state cancel\`: ${r.items.join('; ')}. It stays held and is not in force; confirming it again starts a new wait`;
+          await Promise.race([notifyOwner({ html: `<b>Leeway · owner change wait cancelled</b>\n${printableText(text).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [printableText(text)] } }).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
+          console.log(`Cancelled: ${text}.`);
+          break;
+        }
         const text = `owner change ${r.change} was cancelled with \`leeway-mcp owner-state cancel\` before its loosen delay passed: ${r.items.join('; ')}. The settings before it stay in force; the client config still has the looser settings, so the next server start holds them again until you put them back`;
         await Promise.race([notifyOwner({ html: `<b>Leeway · queued loosening cancelled</b>\n${printableText(text).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [printableText(text)] } }).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
         console.log(`Cancelled: ${text}. Restart your MCP client if a server runs with it.`);
@@ -1764,7 +1779,11 @@ switch (cmd) {
         const keyFile = opt('key-file') || ownerKeyFile;
         const key = unlockKeyFile(await promptPassphrase(`Passphrase of the anchored owner key (${keyFile}; signs this change): `), keyFile);
         const r = decideChange(h.change, { signer: key, by: 'cli', ev });
-        if (r.queued) {
+        if (r.waiting) {
+          // an owner identity change with the loosen delay (1.15): the first confirmation starts the wait, nothing is applied
+          console.log(`owner change ${r.change} ${r.waiting.started ? 'confirmed once: the loosen delay' : 'still waits: the loosen delay'} (${formatDelay(r.waiting.delay)}) applies to owner identity changes (${r.waiting.items.join('; ')}), so it is NOT applied yet. Confirm it again from ${whenText(r.waiting.eta)}: leeway-mcp owner-key confirm ${r.change}${opt('key-file') ? ` --key-file ${opt('key-file')}` : ''}. Until then the owner key and Telegram owner chat in force stay; anyone can cancel the wait: leeway-mcp owner-state cancel ${r.change}`);
+          if (r.waiting.started) await Promise.race([notifyLoosening(r.waiting).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
+        } else if (r.queued) {
           // the loosen delay (1.15): queued, and the card with Cancel goes to the Telegram owner chat
           console.log(`owner change ${r.change} confirmed (signed with the anchored owner key) and QUEUED: the loosen delay (${formatDelay(r.queued.delay)}) applies, so it is in force ${r.queued.eta ? `at ${whenText(r.queued.eta)}` : 'once a ledger entry dates it'}${r.queued.after ? `, and not while ${r.queued.after} waits` : ''}. Until then the settings before it stay in force; restart your MCP client, and a running server applies it at that time. To cancel it: leeway-mcp owner-state cancel ${r.change}`);
           await Promise.race([notifyLoosening(r.queued).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
@@ -1780,6 +1799,8 @@ switch (cmd) {
         { const ol = olderRunsLine(ev.olderRecord); if (ol) console.log(`  OLDER VERSION: ${printableText(ol)}. ${ev.olderRecord.keyed ? 'Confirming a change does not clear them: `leeway-mcp owner-state acknowledge-older`' : ev.olderRecord.optOut ? 'A later change this version records clears them (nothing is owner-protected)' : 'A change you confirm in the Telegram owner chat clears the ranges that ended before the start that held it: review them first'}.`); }
         for (const h of allHeld(ev)) console.log(`  HELD ${heldLine(h)}`);
         for (const p of waitingLoosenings(ev)) console.log(`  PENDING ${printableText(pendingLine(p))}`);
+        for (const w of identityWaits(ev)) console.log(`  WAITING ${printableText(identityWaitLine(w))}`);
+        if (ev.identityHeld) console.log(`  IDENTITY NOT IN FORCE: owner change ${ev.identityHeld.change ?? '?'} (${ev.identityHeld.items.join('; ')}) was recorded without its loosen delay wait: the owner key${ev.identityHeld.owner?.mode === 'key' ? ` ${ownerKeyFingerprint(ev.identityHeld.owner.key).slice(0, 23)}…` : ''} and Telegram owner chat before it stay in force`);
         if (!allHeld(ev).length) console.log('  nothing is held: the settings this command sees match the anchored ones (the server compares its own settings at start)');
       } else if (argv[1] === 'show') {
         for (const h of ownerEval ? allHeld(ownerEval) : []) console.log(`HELD: ${heldLine(h)}`);

@@ -61,7 +61,7 @@ import { smtpSecurity } from './smtp.js';
 import { passkeyRp, listPasskeys, passkeyRevocations } from './passkeys.js';
 import { ownerConsoleChecks, consoleSecrets } from './ownerconsole/doctor.js';
 import { listIntents } from './intents.js';
-import { waitingLoosenings, pendingLine } from './ownerstate.js';
+import { waitingLoosenings, pendingLine, identityWaits, identityWaitLine } from './ownerstate.js';
 import { rulesText } from './policylock.js';
 import { delayOf, formatDelay } from './ownersafety-core.js';
 import { ADOPTED_WARNING_RE, flagOn, olderAckRow, evaluateOwnerState, newKeyOutlook, breakerProtection, flagProtection, heldLine, heldAdvice, describe as describeOwnerState, unpinnedCustomLedger, otherOwnerStatesBefore, pinnedKeyMismatch, setupAckView, setupAckRow, USED_LEDGER_BOUND, USED_LEDGER_WAYS_OUT } from './ownerstate.js';
@@ -1096,6 +1096,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
       if (d || inForce) ok('loosen delay', `${formatDelay(Math.max(d, inForce))}: a loosening the owner confirms is in force only that long after it; a tightening applies at once (LEEWAY_LOOSEN_DELAY)`);
       else ok('loosen delay', 'off: a confirmed loosening applies at the next start (LEEWAY_LOOSEN_DELAY=6h, for example, gives you time to cancel one confirmed with a stolen passphrase or Telegram chat)');
       for (const p of waitingLoosenings(ev)) warn(`pending loosening ${p.change}`, pendingLine(p), `if you did not confirm it, cancel it now: \`leeway-mcp owner-state cancel ${p.change}\`, then change your owner passphrase (docs/LOOSEN_DELAY.md)`);
+      // an owner identity change whose wait runs, or one recorded without its wait (1.15)
+      for (const w of identityWaits(ev)) warn(`waiting owner change ${w.change}`, identityWaitLine(w), `if you did not confirm it, cancel the wait now: \`leeway-mcp owner-state cancel ${w.change}\`, then change your owner passphrase (docs/LOOSEN_DELAY.md)`);
+      if (ev.identityHeld) warn('owner identity', `owner change ${ev.identityHeld.change ?? '?'} (${ev.identityHeld.items.join('; ')}) is recorded without the wait the loosen delay asks for: the owner key and Telegram owner chat before it stay in force`, 'if you did not make it, change your owner passphrase; to apply it, cancel it (`leeway-mcp owner-state cancel`) and confirm it again with the wait (docs/LOOSEN_DELAY.md)');
       // the Firewall-only gap (DESIGN Q6): a state anchored after an owner-state reset keeps the longest delay the ledger
       // recorded, and only a server other than the Firewall proxy records it
       // policy locks (1.15, docs/POLICY_LOCK.md): each one in force, and each lock entry that does not count

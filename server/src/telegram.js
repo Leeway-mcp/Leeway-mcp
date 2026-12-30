@@ -20,7 +20,7 @@ import { teamEnabled, approverByTelegram } from './team.js';
 import { agentLine, argumentsLine, requestLine, chainLine, quorumLine, sessionsLine, recapFor, formats, defang, ownerTrustLine, valueText, shownText, reasonList } from './content.js';
 import { RECAP_LINE_MAX } from './sessiontext.js';
 import { telegramTrustedNow, ownerKeyConfigured, ownerKeyFileWaiting } from './owner.js';
-import { evaluateOwnerState, decideChange, changeTag, describe as describeOwnerState, olderRunsLine, olderRunsConfirmNote, cancelLoosening, looseningTag } from './ownerstate.js';
+import { evaluateOwnerState, decideChange, changeTag, describe as describeOwnerState, olderRunsLine, olderRunsConfirmNote, cancelLoosening, looseningTag, identityWaits } from './ownerstate.js';
 import { formatDelay, whenText } from './ownersafety-core.js';
 import { applyOwnerStateWithTrust, decideKeyByTelegram, keyConfirmMessage } from './ownertrust.js';
 import { onProbation } from './probation.js';
@@ -305,6 +305,8 @@ function handleOwnerChangeCallback(op, id, tag, by) {
   if (op === 'oc') {
     try { applyOwnerStateWithTrust(evaluateOwnerState({ write: true })); } catch { /* applied at the next start */ }
     // with a loosen delay (1.15): queued, and a card with the Cancel button follows
+    // an owner identity change with the loosen delay (1.15): the first press starts the wait, nothing is applied
+    if (r.waiting) { if (r.waiting.started) notifyLoosening(r.waiting).catch(() => {}); return `⏳ Owner change ${r.change} is NOT applied yet: the loosen delay (${formatDelay(r.waiting.delay)}) applies to owner identity changes. Press Confirm again from ${whenText(r.waiting.eta)} to apply it`; }
     if (r.queued) { notifyLoosening(r.queued).catch(() => {}); return `✅ Confirmed owner change ${r.change}: QUEUED, in force ${r.queued.eta ? `at ${whenText(r.queued.eta)}` : 'once dated'} (loosen delay ${formatDelay(r.queued.delay)})`; }
     return `✅ Confirmed owner change ${r.change}: in force now`;
   }
@@ -317,7 +319,10 @@ function handleOwnerChangeCallback(op, id, tag, by) {
  */
 export function looseningMessage(p) {
   const eta = p.eta ? whenText(p.eta) : null;
-  const text = [`<b>Leeway · loosening queued</b>  <code>${esc(p.change)}</code>`, `A change that loosens your limits was confirmed${p.by ? ` (${esc(p.by)})` : ''}. With the loosen delay (${esc(formatDelay(p.delay))}) it is <b>not in force yet</b>: ${eta ? `it applies at <b>${esc(eta)}</b>` : 'no ledger entry dates it, so it waits until it is cancelled'}${p.after ? ` (and not while ${esc(p.after)} waits)` : ''}.`, '', ...(p.items ?? []).map((i) => `• ${esc(i)}`), '',
+  const head = p.identity?.length && p.status == null
+    ? [`<b>Leeway · owner change waiting</b>  <code>${esc(p.change)}</code>`, `A change of who decides (owner key or Telegram owner chat) was confirmed once${p.by ? ` (${esc(p.by)})` : ''}. With the loosen delay (${esc(formatDelay(p.delay))}) it is <b>not applied</b>: it can be confirmed again from <b>${esc(eta ?? '?')}</b>, and only then applies.`]
+    : null;
+  const text = head ? [...head, '', ...(p.items ?? []).map((i) => `• ${esc(i)}`), '', `If you did not confirm this, press Cancel now, or run <code>leeway-mcp owner-state cancel ${esc(p.change)}</code>: the owner key and chat in force stay. Then change your owner passphrase or check who is in this chat (docs/LOOSEN_DELAY.md).`].join('\n') : [`<b>Leeway · loosening queued</b>  <code>${esc(p.change)}</code>`, `A change that loosens your limits was confirmed${p.by ? ` (${esc(p.by)})` : ''}. With the loosen delay (${esc(formatDelay(p.delay))}) it is <b>not in force yet</b>: ${eta ? `it applies at <b>${esc(eta)}</b>` : 'no ledger entry dates it, so it waits until it is cancelled'}${p.after ? ` (and not while ${esc(p.after)} waits)` : ''}.`, '', ...(p.items ?? []).map((i) => `• ${esc(i)}`), '',
     `If you did not confirm this, press Cancel now, or run <code>leeway-mcp owner-state cancel ${esc(p.change)}</code>: the settings before it stay in force. Then change your owner passphrase or check who is in this chat (docs/LOOSEN_DELAY.md).`].join('\n');
   return { text: text.slice(0, 4000), parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '✕ Cancel this change', callback_data: `lx:${p.change}:${looseningTag(p)}` }]] } };
 }
@@ -330,6 +335,13 @@ export async function notifyLoosening(p) {
 function handleLooseningCancel(id, tag, by) {
   const ev = evaluateOwnerState();
   const p = (ev.delayed ?? []).filter((x) => x.change === id).at(-1);
+  // an owner identity change whose wait runs (1.15): Cancel ends the wait, the change stays held
+  const w = p ? null : identityWaits(ev).find((x) => x.change === id);
+  if (w) {
+    if (tag !== looseningTag(w)) return 'This button does not match the waiting change: use the latest message';
+    const r = cancelLoosening(w.id, { by });
+    return `✕ Cancelled the wait of owner change ${r.change}: it stays held, not in force`;
+  }
   if (!p) return 'This change is not queued (see `leeway-mcp owner-key changes`)';
   if (tag !== looseningTag(p)) return 'This button does not match the queued change: use the latest message';
   if (p.status === 'cancelled') return `Already cancelled: owner change ${p.change} is not in force`;

@@ -156,10 +156,12 @@ const chain = (steps) => {
   check('nextLooseningEta skips an ETA in the past (no timer loop)', O.nextLooseningEta({ delayed: undated }, T0 + 30 * H * 1000) === null && O.nextLooseningEta({ delayed: p }, T0 + 2 * H * 1000) === p[0].eta);
 }
 {
-  // an owner-identity change only (a new Telegram chat) is not delayed; a tightening is not delayed
+  // an owner-identity change only (a new Telegram chat) waits too (1.15, test/identity-delay.js): recorded without an
+  // identity wait in the ledger, it reads as undated; a tightening is not delayed
   const TG = { ...S6, telegram: 'tg:abcdef' };
   const { recs } = chain([{ state: TG, at: iso(T0 + 60_000), nonce: 'd'.repeat(16) }]);
-  check('an identity change is not delayed (no floor)', O.pendingLoosenings(recs, { now: T0, ledger: L({ ['d'.repeat(16)]: T0 }) }).length === 0);
+  const idp = O.pendingLoosenings(recs, { now: T0, ledger: L({ ['d'.repeat(16)]: T0 }) });
+  check('an identity change recorded without its wait reads as undated (the identity before it stays)', idp.length === 1 && idp[0].identity?.length === 1 && idp[0].status === 'undated', idp);
   const recs0 = [anchorOf(S0)];
   const f0 = O.fold(recs0);
   const RAISE0 = st({ dailyLimitUsd: 100 });
