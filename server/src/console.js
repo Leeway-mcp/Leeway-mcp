@@ -478,7 +478,7 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const ignored = list(env.LEEWAY_COUNTERPARTY_LIMITS).length - budgets.length;
   if (ignored > 0) warn('counterparty budgets', `${ignored} malformed entr${ignored > 1 ? 'ies' : 'y'} ignored`, 'use name=usd pairs: LEEWAY_COUNTERPARTY_LIMITS="api.example.com=5,0xabc…=20"');
   ok('counterparty budgets', budgets.length ? budgets.map(([k, v]) => `${k} ${usd(v)}`).join(' · ') : 'none (LEEWAY_COUNTERPARTY_LIMITS)');
-  // the trading limits (LEEWAY_TRADE_*, docs/TRADING_LIMITS.md) these settings give, when one is set; what the owner
+  // the trading limits (docs/TRADING_LIMITS.md) these settings give, when one is set; what the owner
   // state anchored is on the owner state row
   { const t = tradingSummary(); const parts = [t.routers != null && `routers ${t.routers}`, t.token_caps != null && `token caps ${t.token_caps}`, t.max_loss_pct != null && `loss per trade ${t.max_loss_pct}%`, t.daily_loss_usd != null && `daily loss ${usd(t.daily_loss_usd)}`].filter(Boolean);
     if (parts.length) ok('trading limits', `${parts.join(' · ')} (as these settings give them; the owner state row shows what is anchored)`); }
