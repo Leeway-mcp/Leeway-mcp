@@ -6,14 +6,15 @@
 // What runs, all on this machine:
 //   - mock-chain.mjs, a fake Base Sepolia node, as the firewall's upstream;
 //   - the real Leeway Firewall (`leeway-mcp proxy` from ../../server), in multi-agent mode: the bot authenticates with
-//     its own agent token in the URL. Its simulation, prices and reputation reads are answered by the repository's
+//     its own agent token (a Bearer header on the send, HTTP Basic in the reads' URL). Its simulation, prices and reputation reads are answered by the repository's
 //     offline chain stub (server/test/fixtures/chain-stub.mjs, the one the firewall tests use), so nothing leaves the
 //     machine;
 //   - the bot: a viem local account (a key generated for this run), signing in this process.
 //
-// It shows: a capped transfer passes; an over-limit transfer is held for the owner (and goes through once the owner
-// approves it); an approve() to a spender that is not on the owner's list is refused; `leeway-mcp stop` freezes
-// everything. State lives in a throwaway folder under the OS temp directory, removed at the end. No real funds.
+// It shows: a capped transfer passes; an over-limit transfer is held for the owner and goes through once the owner
+// approves it (firewallTransport re-sends the approved bytes; over plain http() the re-signed retry is held again,
+// because the node's fees move); an approve() to a spender that is not on the owner's list is refused;
+// `leeway-mcp stop` freezes everything. State lives in a throwaway folder under the OS temp directory, removed at the end. No real funds.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -24,6 +25,8 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startMockChain } from './mock-chain.mjs';
 import { RpcWalletProvider } from './wallet-provider.mjs';
+// in your app: import { firewallTransport } from 'leeway-mcp/adapters/firewall';
+import { firewallTransport } from '../../server/src/adapters/firewall.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_DIR = path.join(HERE, '..', '..', 'server');
@@ -130,15 +133,17 @@ export async function runDemo({ onReady, beforeCleanup, quiet = false } = {}) {
     fw = await startFirewall(env, chain.url, port);
     say(`Leeway Firewall: ${fw.banner.replace(/^\[leeway-firewall\]\s*/, '')}`);
 
-    // ---- the one config change: both URLs AgentKit uses point at the firewall, with the agent token in the path ----
-    // The WalletClient (the send) sends the agent token as a header: viem prints the RPC URL in its error messages, and
-    // AgentKit hands those to the model. AgentKit's rpcUrl option (reads, fees, receipts) takes a URL only, so there the
-    // token rides in the path, which the firewall accepts as well.
+    // ---- the one config change: both URLs AgentKit uses point at the firewall, each with the agent token ----
+    // The send: firewallTransport (checks that the URL is a Leeway Firewall, sends the token as a Bearer header, never
+    // retries by itself, and re-sends the exact bytes the owner approved). The reads, fees and receipts: AgentKit's
+    // rpcUrl takes a URL only, so the token rides as HTTP Basic credentials (http://agent:<token>@host:port), which
+    // viem turns into an Authorization header; a token in the path would be printed in viem's error text.
     const FIREWALL = `http://127.0.0.1:${port}`;
+    const READS_URL = `http://agent:${agentToken}@127.0.0.1:${port}`;
     await onReady?.({ firewall: FIREWALL, agentToken, chain, env });
-    const auth = { fetchOptions: { headers: { Authorization: `Bearer ${agentToken}` } }, retryCount: 0 };
-    const walletClient = createWalletClient({ account: privateKeyToAccount(generatePrivateKey()), chain: baseSepolia, transport: http(FIREWALL, auth) });
-    const wallet = new RpcWalletProvider(walletClient, { rpcUrl: `${FIREWALL}/${agentToken}` });
+    const send = () => firewallTransport({ url: FIREWALL, token: agentToken });
+    const walletClient = createWalletClient({ account: privateKeyToAccount(generatePrivateKey()), chain: baseSepolia, transport: send() });
+    const wallet = new RpcWalletProvider(walletClient, { rpcUrl: READS_URL });
     say(`bot wallet ${wallet.getAddress()} on Base Sepolia, RPC = the firewall (agent "trader"); limits $5 per tx, $50 a day\n`);
 
     const step = async (name, fn) => {
@@ -163,7 +168,7 @@ export async function runDemo({ onReady, beforeCleanup, quiet = false } = {}) {
       signMessage: () => { throw new Error('demo signer: messages are not signed'); },
       signTypedData: () => { throw new Error('demo signer: typed data is not signed'); },
     });
-    const hostedWallet = new RpcWalletProvider(createWalletClient({ account: remoteSigner, chain: baseSepolia, transport: http(FIREWALL, auth) }), { rpcUrl: `${FIREWALL}/${agentToken}` });
+    const hostedWallet = new RpcWalletProvider(createWalletClient({ account: remoteSigner, chain: baseSepolia, transport: send() }), { rpcUrl: READS_URL });
     await step('1b. nativeTransfer $3 of ETH from a sign-only hosted signer (toAccount)', () => hostedWallet.nativeTransfer(PAYEE, usdToEth(3)));
 
     // 2. over the per-transaction limit: parked for the owner, nothing forwarded
@@ -174,8 +179,19 @@ export async function runDemo({ onReady, beforeCleanup, quiet = false } = {}) {
       say(`   the owner's pending list (the same request text the Telegram card shows):\n${card.replace(/^/gm, '     ')}`);
       const ok = await cli(env, ['approve', held.approval_id]);
       say(`   owner: leeway-mcp approve ${held.approval_id} -> ${ok.status === 0 ? 'approved' : `failed: ${ok.out.trim()}`}`);
-      // the bot simply retries: the mock chain's fees are fixed, so the re-signed bytes are the ones the owner approved
-      await step('2b. the bot retries the same $9 transfer after the owner approved it', () => wallet.nativeTransfer(PAYEE, usdToEth(9)));
+      // the bot simply retries. The node's fees moved, so viem signs different bytes; firewallTransport sees the same
+      // transfer (chain, sender, recipient, value, calldata) and sends the bytes the owner approved instead
+      await step('2b. the bot retries the same $9 transfer after the owner approved it (firewallTransport)', () => wallet.nativeTransfer(PAYEE, usdToEth(9)));
+    }
+
+    // 2c. the same flow over plain http(): the approval is bound to the exact signed bytes, the retry is re-signed with
+    // the new fees, so it is a new transaction and is held again (on a live chain fees move with every block)
+    const plain = new RpcWalletProvider(createWalletClient({ account: privateKeyToAccount(generatePrivateKey()), chain: baseSepolia, transport: http(FIREWALL, { retryCount: 0, fetchOptions: { headers: { Authorization: `Bearer ${agentToken}` } } }) }), { rpcUrl: READS_URL });
+    const held2 = await step('2c. plain http(): nativeTransfer $8 of ETH (over the limit)', () => plain.nativeTransfer(PAYEE, usdToEth(8)));
+    if (held2.approval_id) {
+      const ok = await cli(env, ['approve', held2.approval_id]);
+      say(`   owner: leeway-mcp approve ${held2.approval_id} -> ${ok.status === 0 ? 'approved' : `failed: ${ok.out.trim()}`}`);
+      await step('2d. plain http(): the bot retries the $8 transfer after the approval (re-signed, new fees)', () => plain.nativeTransfer(PAYEE, usdToEth(8)));
     }
 
     // 3. approve() to a spender that is not on the owner's list: refused by the policy file rule

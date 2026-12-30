@@ -10,10 +10,10 @@ node ../examples/agentkit-style-guard/run.mjs          # or --json
 | File | What it is |
 |---|---|
 | `wallet-provider.mjs` | `RpcWalletProvider`, built with viem only. It uses the send path of AgentKit's `ViemWalletProvider`: a WalletClient for the send, plus a separate public client (`rpcUrl`) for fees, gas, reads and receipts. It refuses to start without `rpcUrl`. It is not AgentKit and has none of AgentKit's actions |
-| `mock-chain.mjs` | A fake Base Sepolia node, the firewall's upstream. It answers the reads, records every `eth_sendRawTransaction` it receives and returns receipts. It holds no key and broadcasts nothing |
+| `mock-chain.mjs` | A fake Base Sepolia node, the firewall's upstream. It answers the reads, records every `eth_sendRawTransaction` it receives and returns receipts. Its base fee rises with every block read, as on a live chain. It holds no key and broadcasts nothing |
 | `run.mjs` | Starts the node and the real firewall (`leeway-mcp proxy` from `../../server`), then runs the bot |
 
-The firewall runs in multi-agent mode, so the bot needs its agent token: the WalletClient sends it as a Bearer header, and the `rpcUrl` carries it in the path. The firewall's simulation, prices and reputation reads come from the repository's offline chain stub (`server/test/fixtures/chain-stub.mjs`, the one the firewall tests use). State lives in a throwaway folder under the OS temp directory and is removed at the end.
+The firewall runs in multi-agent mode, so the bot needs its agent token. The WalletClient's transport is `firewallTransport()` (from `leeway-mcp/adapters/firewall`), which sends it as a Bearer header and re-sends approved bytes. The `rpcUrl` carries it as HTTP Basic credentials (`http://agent:<token>@127.0.0.1:port`), which viem sends as a header and keeps out of its error text. The provider refuses a viem `fallback()` transport: on a refusal or hold, a fallback would send the transaction through the next RPC. The firewall's simulation, prices and reputation reads come from the repository's offline chain stub (`server/test/fixtures/chain-stub.mjs`, the one the firewall tests use). State lives in a throwaway folder under the OS temp directory and is removed at the end.
 
 Expected output (addresses, hashes and ids differ on each run):
 
@@ -39,9 +39,18 @@ bot wallet 0x… on Base Sepolia, RPC = the firewall (agent "trader"); limits $5
          Risk: NEEDS_APPROVAL
          Why: above per-transaction limit of $5
    owner: leeway-mcp approve AB473660B194A8D7 -> approved
-2b. the bot retries the same $9 transfer after the owner approved it
+2b. the bot retries the same $9 transfer after the owner approved it (firewallTransport)
   -> sent 0x…
      reached the chain: yes
+2c. plain http(): nativeTransfer $8 of ETH (over the limit)
+  -> held (-32040), approval 85D6539FDE747297
+     above per-transaction limit of $5
+     reached the chain: no
+   owner: leeway-mcp approve 85D6539FDE747297 -> approved
+2d. plain http(): the bot retries the $8 transfer after the approval (re-signed, new fees)
+  -> held (-32040), approval 27D7ABFCA4F27E83
+     above per-transaction limit of $5
+     reached the chain: no
 3. approve(0x4444444444444444444444444444444444444444, 1000 USDC) (spender not on the list)
   -> refused (-32041)
      DO_NOT_SIGN: policy denied: policy rule "approve-known-spenders-only": deny (approve() is refused unless the token and the spender are both listed)
@@ -62,7 +71,7 @@ The chain received 3 transaction(s); …
 
 Things to know:
 
-- **Step 2b works here because the fake node's fees never change.** The re-signed transaction is byte for byte the one the owner approved. On a live chain, AgentKit's provider re-signs with fresh fees, which gives different bytes and needs a new approval. Use `firewallTransport()` from `leeway-mcp/adapters/firewall` (it re-sends the approved bytes), or approve with a grant.
+- **Steps 2b and 2d are the approval-retry difference.** An approval of a raw transaction is bound to its exact signed bytes. AgentKit's provider re-signs a retry with fresh fees, and the fees have moved, so the bytes differ. `firewallTransport()` recognises the same transfer and sends the approved bytes (2b). Plain `http()` sends the new bytes, which are a new transaction, held again (2d). The kept bytes carry the fees of the moment they were signed.
 - **Step 3 uses a policy file rule** (written by `run.mjs`). Without it, an `approve()` is held for the owner (step 3b), never sent on its own.
 - **No owner key here:** this throwaway demo sets `LEEWAY_UNKEYED_OWNER=agent-can-approve`, so the unsigned agent registry works and `approve` asks for no passphrase. Never use that with real funds. The real setup is in the guide.
 - **Run as a test:** `node server/test/agentkit-style-guard.js`.

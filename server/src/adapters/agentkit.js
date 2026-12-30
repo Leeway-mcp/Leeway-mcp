@@ -15,7 +15,8 @@
 //   signTypedData, sign of a raw hash, signAuthorization): the firewall never sees them, and an x402 or permit
 //   signature is a spend, an EIP-7702 authorization hands over the account;
 // - leewayAgentKitActions turns a firewall answer inside an action's result or error into the same short outcome the
-//   other adapters give the model (parked with approval id, or refused).
+//   other adapters give the model (parked with approval id, or refused), and masks agent tokens and URL credentials
+//   that viem put into an error text (1.14).
 import { firewallOutcome } from './firewall.js';
 import { outcomeForModel } from './index.js';
 
@@ -64,6 +65,26 @@ const SENDING_ACTION = /(transfer|swap|trade|send|wrap|approve|deploy|mint|bridg
 // AgentKit reports a failed action as text that starts with "Error"
 const AGENTKIT_ERROR = /^Error\b/;
 
+// Secrets an RPC URL can carry into error text: viem prints the transport URL in its JSON-RPC errors (whole in the
+// viem AgentKit 0.11 pins, 2.47.4; 2.57 strips user:pass only), and AgentKit hands the text to the model. Agent tokens
+// (lwa_…), URL credentials and a path that looks like a token are masked in what the model reads.
+const TOKEN_IN_TEXT = /\blwa_[A-Za-z0-9_-]{16,}/g;
+const URL_CREDENTIALS = /(\bhttps?:\/\/)[^\s/@:]*:[^\s/@]*@/gi;
+const TOKENISH_PATH = /(\bhttps?:\/\/[^\s/]+\/)[A-Za-z0-9_-]{32,}(?=[\s"'/?#)]|$)/gi;
+/** `text` with agent tokens, URL credentials and token-like URL paths masked. */
+export function redactSecrets(text) {
+  return String(text).replace(TOKEN_IN_TEXT, 'lwa_[redacted]').replace(URL_CREDENTIALS, '$1[redacted]@').replace(TOKENISH_PATH, '$1[redacted]');
+}
+const redactError = (e) => {
+  if (!(e instanceof Error)) return typeof e === 'string' ? redactSecrets(e) : e;
+  const m = redactSecrets(e.message);
+  if (m === e.message) return e;
+  const out = new Error(m);
+  for (const k of ['code', 'name']) if (e[k] !== undefined) out[k] = e[k];
+  return out; // the cause chain (which holds the raw URL) is dropped on purpose
+};
+const redactOut = (out) => (typeof out === 'string' ? redactSecrets(out) : out);
+
 /**
  * Map firewall answers in AgentKit's sending actions to the adapter's outcomes. A sending action whose result is an
  * AgentKit error text carrying a Leeway Firewall answer (or that throws one) gives the model
@@ -71,17 +92,23 @@ const AGENTKIT_ERROR = /^Error\b/;
  * other results are returned unchanged.
  */
 export function leewayAgentKitActions(actions) {
-  return actions.map((a) => (!SENDING_ACTION.test(a.name) ? a : {
+  return actions.map((a) => (!SENDING_ACTION.test(a.name) ? {
+    ...a,
+    // reads are never rewritten, except that secrets an RPC URL put into an error text are masked (1.14)
+    invoke: async (...args) => {
+      try { return redactOut(await a.invoke(...args)); } catch (e) { throw redactError(e); }
+    },
+  } : {
     ...a,
     invoke: async (...args) => {
       try {
         const out = await a.invoke(...args);
         const o = typeof out === 'string' && AGENTKIT_ERROR.test(out) ? firewallOutcome(out, a.name) : null;
-        return o ? outcomeForModel(o) : out;
+        return o ? outcomeForModel(o) : redactOut(out);
       } catch (e) {
         const o = firewallOutcome(e, a.name);
         if (o) return outcomeForModel(o);
-        throw e;
+        throw redactError(e);
       }
     },
   }));

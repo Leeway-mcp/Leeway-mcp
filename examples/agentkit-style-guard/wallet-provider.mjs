@@ -34,6 +34,9 @@ export class RpcWalletProvider {
    */
   constructor(walletClient, { rpcUrl, fetchOptions, gasLimitMultiplier = 1.2 } = {}) {
     if (!walletClient?.account || !walletClient?.chain) throw new Error('RpcWalletProvider needs a WalletClient with an account and a chain');
+    // viem fallback() moves to the next URL on every error, a Leeway refusal or hold included: the next URL would
+    // broadcast what the firewall refused. The firewall must be the only transport in the send path
+    if (walletClient.transport?.type === 'fallback') throw new Error('RpcWalletProvider: the WalletClient uses a fallback() transport; on a Leeway refusal or hold it would send the transaction through the next RPC. Use the firewall as the only transport');
     if (!rpcUrl) throw new Error('RpcWalletProvider: pass rpcUrl (the Leeway Firewall URL); without it AgentKit falls back to RPC_URL or the chain\'s public RPC');
     this.#walletClient = walletClient;
     this.#publicClient = createPublicClient({ chain: walletClient.chain, transport: http(rpcUrl, { retryCount: 0, ...(fetchOptions && { fetchOptions }) }) });
