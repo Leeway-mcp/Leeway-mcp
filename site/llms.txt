@@ -26,7 +26,8 @@ Facts on these pages come from the repository (README, docs/, CHANGELOG). Previe
 
 - [Leeway homepage in Simplified Chinese (简体中文)](https://leeway.icu/zh/): the homepage translated; docs and other pages are in English
 - [Leeway homepage in Korean (한국어)](https://leeway.icu/ko/): the homepage translated; docs and other pages are in English
-- [Leeway Guard browser extension](https://leeway.icu/index.html#guard)
+- [Leeway Guard browser extension](https://leeway.icu/guard/): what it checks, how a check works, what it sends and what it does not do; Chrome Web Store and Firefox add-on links
+- [Try Leeway Guard live](https://leeway.icu/guard/try/): a fake wallet with no funds and no keys sends six test requests (normal transfer, unlimited approval, Permit2 permit, look-alike address, OFAC-listed address, x402 payment signature); with Guard installed its own card opens, without it the page shows a replay of Guard's code on recorded answers
 - [Sign or Don't? daily quiz](https://leeway.icu/sign-or-dont.html): five wallet requests a day; guess, then see the verdict of Leeway Guard 0.4.2 (live in Chrome and Firefox) from its own code, run in the browser with recorded simulation answers
 - [Public metrics](https://leeway.icu/metrics.html)
 - [On-chain receipts](https://leeway.icu/receipts.html): live x402 payments made through Leeway on Base and Robinhood Chain mainnet, each receipt read from a public RPC and checked in the browser

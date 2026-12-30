@@ -121,6 +121,13 @@ for (const c of CASES) {
   check(`${c.id}: extension says ${a.verdict}${a.verdict === c.expect ? '' : ` (case expects ${c.expect})`}; the site copy agrees field for field`, a.verdict === c.expect && canon(a) === canon(b) && !a.error, a.error || (canon(a) !== canon(b) ? 'site copy differs' : `${a.verdict} · ${a.summary ?? ''}`));
 }
 {
+  // a card is marked simulated: false (and never says "No assets leave or enter your wallet") exactly when it has no
+  // complete, traced simulation; the recorded cases that simulate keep their rows
+  const tx = CASES.filter((c) => fromExt[c.id].kind === 'tx');
+  const off = tx.filter((c) => (fromExt[c.id].simulated === false) !== (fromExt[c.id].traced !== true));
+  check(`transaction cards (${tx.length}): simulated: false exactly where the simulation was not complete and traced; ${tx.filter((c) => fromExt[c.id].traced === true).length} traced`, tx.length > 0 && off.length === 0 && tx.some((c) => fromExt[c.id].traced === true), off.map((c) => c.id).join(', '));
+}
+{
   const answers = CASES.map((c) => S.answerOf(fromExt[c.id].verdict));
   const signs = answers.filter((x) => x === 'sign').length;
   check(`balanced: ${signs} cases where the answer is "Sign", ${CASES.length - signs} "Don't sign" (each at least 6)`, signs >= 6 && CASES.length - signs >= 6);

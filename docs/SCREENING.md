@@ -50,7 +50,7 @@ Screened, each on its own:
 
 ## Malicious-address list
 
-_Since 1.5.3, on by default._ A second source of "malicious" flags, next to GoPlus, that works offline. It ships in the package as `server/src/malicious-addresses.json` (about 38 KB) and is pinned like the OFAC list: its snapshot date, address count, the SHA-256 of its addresses and the SHA-256 of its address-to-source pairs are pinned in `server/src/sanctions.js` (`MALICIOUS_PIN`). An edited, truncated, missing or swapped file is a configuration error (fail closed), whatever `LEEWAY_SANCTIONS_ON_ERROR` says.
+_Since 1.5.3, on by default._ A second source of "malicious" flags, next to GoPlus, that works offline. It ships in the package as `server/src/malicious-addresses.json` (about 38 KB) and is pinned like the OFAC list: its snapshot date, address count, the SHA-256 of its addresses, the SHA-256 of its address-to-source pairs and the SHA-256 of its sources (each source's name, description, dates, years of reports, URL, licence and licence text: `sources_sha256`) are pinned in `server/src/sanctions.js` (`MALICIOUS_PIN`). An edited, truncated, missing or swapped file, or a renamed or re-dated source, is a configuration error (fail closed), whatever `LEEWAY_SANCTIONS_ON_ERROR` says.
 
 | Source | Addresses | Licence | Snapshot |
 |---|---|---|---|

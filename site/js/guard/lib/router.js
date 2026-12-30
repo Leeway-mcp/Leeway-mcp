@@ -402,8 +402,9 @@ const worse = (a, b) => (RANK[b] > RANK[a] ? b : a);
 
 /**
  * The verdict of one step: { verdict, note }. `facts`: { isContract(address) → true | false | null, check(address) →
- * a look-alike check (lib/poison.js) or null, sanctioned(address) → bool, now }. `env` as for describeStep.
- *   sanctioned party / look-alike party / plain-wallet spender / Permit2 pull to a plain wallet → Do not sign
+ * a look-alike check (lib/poison.js) or null, sanctioned(address) → false/null, or true / 'sanctions' / 'malicious' for a
+ * listed address (lib/screen.js listedKind), now }. `env` as for describeStep.
+ *   sanctioned or malicious-listed party / look-alike party / plain-wallet spender / Permit2 pull to a plain wallet → Do not sign
  *   unknown spender, unlimited or long-lived allowance off the router, output or pull to someone else, a fee above 1%,
  *   a command Guard does not decode, an address ending like one you used → Review carefully
  */
@@ -420,7 +421,8 @@ export function judgeStep(s, facts = {}, env = {}) {
       continue;
     }
     if (w.who !== 'other') continue;
-    if (facts.sanctioned?.(w.address)) { raise('DO_NOT_SIGN', 'names a sanctioned address'); continue; }
+    const listed = facts.sanctioned?.(w.address); // true or 'sanctions' for the OFAC list, 'malicious' for the malicious-address list
+    if (listed) { raise('DO_NOT_SIGN', listed === 'malicious' ? 'names an address flagged as malicious' : 'names a sanctioned address'); continue; }
     const check = facts.check?.(w.address);
     if (check?.level === 'lookalike') { raise('DO_NOT_SIGN', 'look-alike of an address you used before'); continue; }
     if (check?.level === 'suffix') raise('REVIEW', 'ends like an address you used before: compare the full address');

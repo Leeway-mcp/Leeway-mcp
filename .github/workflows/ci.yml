@@ -79,8 +79,18 @@ jobs:
           node extension/test/rt154-permit-spender.test.mjs
           node extension/test/rt154-method-wrapper.test.mjs
           node extension/test/rt154-arm-after-close.test.mjs
+      - name: "Extension bundled lists: OFAC and malicious-address list checks, fail closed, privileged-message sender check (offline)"
+        run: node extension/test/lists.test.mjs
+      - name: "Extension payment and agent-permission signatures (offline: EIP-3009, x402 upto, SpendPermission; parity with the firewall through the real proxy)"
+        run: |
+          node extension/test/eip3009.test.mjs
+          node extension/test/agentperms.test.mjs
+      - name: "Extension popup and welcome page (offline: check an address, no request before Check, first run)"
+        run: node extension/test/popup.test.mjs
       - name: "Sign or Don't? quiz shows Guard's own verdicts (offline)"
         run: node server/test/sign-or-dont.js
+      - name: "Guard live demo page: cases, fake wallet, claims (offline)"
+        run: node server/test/guard-demo.js
       - name: Site stats summary test (offline)
         run: node --test deploy/leeway-web/test/stats-summary.test.mjs
       - name: "Radar bot price claims test (offline)"

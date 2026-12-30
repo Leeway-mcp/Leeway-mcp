@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; img-src 'self' data:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Welcome to Leeway Guard</title>
+  <link rel="stylesheet" href="fonts/fonts.css" />
+  <link rel="stylesheet" href="welcome.css" />
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="bar">
+    <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff2c4"/><stop offset=".45" stop-color="#e7b94f"/><stop offset="1" stop-color="#8a5a17"/></linearGradient></defs><g fill="url(#g)" transform="translate(0 -1.2)"><g transform="rotate(8 20 20)"><path d="M10 4V30.5H25Z"/><path d="M14.6 8.4 28.4 30.5H33Z"/></g><path d="M5 34.2h30l-2.6 3H7.6Z"/></g></svg>
+    <b class="bar__name">Leeway Guard</b>
+    <span class="bar__ver" id="version">installed</span>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="heroTitle">
+      <div class="hero__copy">
+        <p class="eyebrow"><i aria-hidden="true"></i>Installed · on for every site</p>
+        <h1 id="heroTitle">See what you sign, <em>before</em> your wallet opens.</h1>
+        <p class="lead">When a site asks your wallet to sign or send something, Guard reads the request first, checks it on this device and shows you what it would do, in plain words. Then you decide: Reject, or continue to your wallet.</p>
+        <div class="cta">
+          <a class="btn btn--gold" id="tryLive" href="https://leeway.icu/guard/try/" target="_blank" rel="noopener noreferrer">Try it live · no wallet needed</a>
+          <a class="btn btn--ghost" href="#pin">Pin Guard to your toolbar</a>
+        </div>
+        <p class="fine">The live demo uses a built-in demo wallet with no funds and no keys. Nothing it does reaches a real wallet.</p>
+      </div>
+
+      <div class="cards" aria-label="Three example cards, as Guard shows them" aria-describedby="cardsNote">
+        <figure class="card t-bad" aria-label="Example: Do not sign">
+          <figcaption class="card__tag">Example</figcaption>
+          <header class="card__top"><span class="card__brand">Leeway Guard</span><span class="card__site">app.swapzone.example</span></header>
+          <div class="verdict"><i class="dot" aria-hidden="true"></i><div><b>Do not sign</b><span>Unlimited USDC to a plain wallet: it could take all of it, now or later.</span></div></div>
+          <div class="row appr"><i aria-hidden="true">!</i><b>Unlimited USDC</b><span>approve → <code>0x2222…2222</code> <em>wallet</em></span></div>
+          <div class="btns"><span class="b b-primary">Reject</span><span class="b b-ghost b-small">Sign anyway</span></div>
+        </figure>
+        <figure class="card t-warn" aria-label="Example: Review carefully">
+          <figcaption class="card__tag">Example</figcaption>
+          <header class="card__top"><span class="card__brand">Leeway Guard</span><span class="card__site">mint.example</span></header>
+          <div class="verdict"><i class="dot" aria-hidden="true"></i><div><b>Review carefully</b><span>Permit2: 500 USDC to a contract Guard does not know, until 30 Jan.</span></div></div>
+          <div class="row appr"><i aria-hidden="true">✎</i><b>500 USDC</b><span>Permit2 → <code>0x7a7a…7a7a</code> · until 2027-01-30</span></div>
+        </figure>
+        <figure class="card t-good" aria-label="Example: Looks safe">
+          <figcaption class="card__tag">Example</figcaption>
+          <header class="card__top"><span class="card__brand">Leeway Guard</span><span class="card__site">pay.example</span></header>
+          <div class="verdict"><i class="dot" aria-hidden="true"></i><div><b>Looks safe</b><span>Sends 0.05 ETH to an address you have used 3 times before.</span></div></div>
+          <div class="row out"><i aria-hidden="true">−</i><b>0.05 ETH</b><span>to <code>0x1a2b…9f0e</code> · used 3 times</span></div>
+        </figure>
+        <p class="cards__note" id="cardsNote">Examples drawn in Guard's real card style. "Looks safe" is the label Guard shows when none of its checks found a problem: it is not a guarantee, and you still decide.</p>
+      </div>
+    </section>
+
+    <section class="grid3" aria-labelledby="doesTitle">
+      <h2 id="doesTitle" class="sec">What Guard does</h2>
+      <article class="feat">
+        <span class="feat__n">01</span>
+        <h3>Simulates transactions</h3>
+        <p>Runs the transaction against the chain before you sign: what leaves your wallet, what arrives, which approvals change, and whether it would fail. Batches, Multicall3, Safe and Uniswap router steps are read one by one.</p>
+      </article>
+      <article class="feat">
+        <span class="feat__n">02</span>
+        <h3>Reads signatures in plain words</h3>
+        <p>Permits and all Permit2 types say who may move which token, how much and until when. Sign-in requests are compared with the site you are on. <code>eth_sign</code> and EIP-7702 delegations are named for what they are.</p>
+      </article>
+      <article class="feat">
+        <span class="feat__n">03</span>
+        <h3>Checks addresses on this device</h3>
+        <p>Every recipient and spender is screened against the bundled OFAC sanctions list and compared with the addresses you used before, to catch look-alike addresses from address poisoning. Paste any address into the popup to check it.</p>
+      </article>
+    </section>
+
+    <section class="never" aria-labelledby="neverTitle">
+      <div class="never__head">
+        <h2 id="neverTitle" class="sec">What Guard never does</h2>
+        <p>Guard only reads and shows. Your wallet still asks you, and you make the final call.</p>
+      </div>
+      <ul class="never__list">
+        <li><b>No account</b><span>Nothing to sign up for, no login, no email.</span></li>
+        <li><b>Never signs or sends</b><span>It holds no keys. <i>Reject</i> returns the standard "user rejected" error to the site; <i>Continue</i> passes the request to your wallet unchanged.</span></li>
+        <li><b>No tracking</b><span>No analytics, no IDs. Counters, the last checks and the addresses you used stay in this browser's storage. <i>Clear</i> in the popup deletes them.</span></li>
+        <li><b>Checks run here</b><span>Guard has no account server. To check a request, only what is needed goes to public, keyless services: the transaction to a public RPC node (PublicNode; Hyperliquid's and Kinetiq's for HyperEVM and Elysium), addresses and tokens to GoPlus (risk), tokens to DefiLlama and CoinGecko (prices). When a page links a Leeway agent profile, Guard fetches that profile's public file from leeway.icu to verify its badge. Nothing about you is sent.</span></li>
+      </ul>
+    </section>
+
+    <section class="try" aria-labelledby="tryTitle">
+      <h2 id="tryTitle" class="sec">Try it safely</h2>
+      <ol class="steps">
+        <li><b>Open the live demo.</b><span>It runs a demo wallet with no funds and no keys, so you never need your real wallet to see Guard work.</span></li>
+        <li><b>Press a button.</b><span>An unlimited approve, a look-alike transfer, a sign-in for another site… Guard's real card appears for each one.</span></li>
+        <li><b>Reject, or continue.</b><span>Continue only returns a fake result inside the demo. Nothing is signed.</span></li>
+      </ol>
+      <div class="cta">
+        <a class="btn btn--gold" href="https://leeway.icu/guard/try/" target="_blank" rel="noopener noreferrer">Open the live demo</a>
+        <a class="btn btn--ghost" href="https://leeway.icu/sign-or-dont.html" target="_blank" rel="noopener noreferrer">Play "Sign or Don't?"</a>
+      </div>
+      <p class="fine">Never connect a real wallet to a page just to test Guard, and never sign something only to see what happens.</p>
+    </section>
+
+    <section class="pin" id="pin" aria-labelledby="pinTitle">
+      <h2 id="pinTitle" class="sec">Pin Guard to your toolbar</h2>
+      <p id="pinHow">Click the puzzle-piece Extensions button next to the address bar, then the pin next to Leeway Guard.</p>
+      <p class="fine">The popup turns Guard on or off, pauses it on a site, checks any address you paste and lists your last checks.</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <nav aria-label="Leeway">
+      <a href="https://leeway.icu/docs.html#guard" target="_blank" rel="noopener noreferrer">Docs</a>
+      <a href="https://leeway.icu/privacy.html" target="_blank" rel="noopener noreferrer">Privacy</a>
+      <a href="https://github.com/Leeway-mcp/Leeway-mcp/tree/main/extension" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
+      <a href="https://t.me/LeewayProBot" target="_blank" rel="noopener noreferrer">Telegram bot</a>
+      <a href="https://t.me/LeewayProBot/app?startapp=check" target="_blank" rel="noopener noreferrer">Mini App</a>
+    </nav>
+    <p>Guard shows what a request would do; it cannot guarantee that anything is safe. Open source, MIT licensed. Not financial advice.</p>
+  </footer>
+  <script type="module" src="welcome.js"></script>
+</body>
+</html>

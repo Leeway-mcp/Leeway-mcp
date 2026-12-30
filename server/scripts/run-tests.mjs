@@ -28,6 +28,7 @@ export const STEPS = [
   "node ../extension/test/rt154-arm-after-close.test.mjs",
   "node ../extension/test/permit2.test.mjs",
   "node ../extension/test/r1-guard-verdict.test.mjs",
+  "node ../extension/test/lists.test.mjs",
   "node test/sign-or-dont.js",
   "node test/r1-permit-page.js",
   "node test/r1-site-scripts.js",

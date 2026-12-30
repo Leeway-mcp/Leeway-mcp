@@ -116,7 +116,7 @@ async function launch(dir) {
   page = await context.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(dapp);
-  await page.waitForFunction(() => window.__leewayGuard && window.run);
+  await page.waitForFunction(() => window.ethereum?.[Symbol.for('leeway.guard.wrapped')] && window.run); // Guard wrapped the page's wallet (0.4.x had a window.__leewayGuard global)
 }
 await launch(testCopy('leeway-guard-ext-'));
 

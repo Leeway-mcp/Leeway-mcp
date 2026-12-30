@@ -167,7 +167,8 @@ function guardCard(r, origin) {
   }
   if (r.message) rows.push(h('div', { class: 'gc__row gc__msg' }, h('pre', { text: r.message })));
   for (const d of r.details || []) rows.push(h('div', { class: 'gc__row gc__det' }, h('code', { text: d })));
-  if (!rows.length && r.kind === 'tx' && r.verdict !== 'ERROR') rows.push(h('div', { class: 'gc__row gc__det' }, h('span', { text: 'No assets leave or enter your wallet' })));
+  // as in the extension's card: "no assets move" only after a complete, traced simulation
+  if (!rows.length && r.kind === 'tx' && r.verdict !== 'ERROR') rows.push(h('div', { class: 'gc__row gc__det' }, h('span', { text: r.simulated === false || r.traced === false ? 'Asset changes unknown: Guard could not fully simulate this request' : 'No assets leave or enter your wallet' })));
   const warns = r.warnings || [];
   const card = $('guardCard');
   card.className = `gc t-${tone}`;
