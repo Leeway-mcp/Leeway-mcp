@@ -440,6 +440,13 @@ for (const v of ['A', 'B']) {
   const r5 = O.olderAckStatus(pending, [e], { key: key2, earlierKeys: [key] });
   const w5 = O.olderUnenforcedWarning({ pending, recs: pending.map((r) => ({ ...r, shownAt: r.at, ledger: null })), status: r5, counts: false });
   check('R5: an entry signed with an earlier owner key is reported as `earlier`, not as a forgery', r5.earlier[0]?.seq === 8 && r5.bad.length === 0 && !covers(r5) && /signed with an earlier owner key of this owner state/.test(w5) && !/something running as your OS user did/.test(w5.slice(w5.indexOf('review from'))), w5.slice(-400));
+  // hands-on review 1.11, N4 and N5: a full stop before "Older-version record", a review that starts before the older
+  // start says why (the text only: reviewSeq is unchanged), and the doctor row's "(1 record)"
+  const n5 = (reviewSeq) => O.olderUnenforcedWarning({ pending, recs: pending.map((r) => ({ ...r, shownAt: r.at, ledger: { seq: 21 } })), status: r5, counts: false, reviewSeq });
+  check('N5: the start warning has a full stop before "Older-version record"', /AGENT_PROOF\.md\. Older-version record/.test(n5(1)), n5(1).slice(0, 1200));
+  check('N5: review from an entry before the older start says why; from the older start itself, no note', /review from ledger entry 1\b[^]*\. Ledger entry 1 is the last owner state only the owner could have written \(such as the anchor/.test(n5(1)) && /review from ledger entry 21\b/.test(n5(21)) && !/is the last owner state only the owner/.test(n5(21)) && O.olderReviewWhy({ reviewSeq: 1, recs: [{ ledger: null }] }) === '', n5(1).slice(n5(1).indexOf('review from'), n5(1).indexOf('review from') + 400));
+  const n4 = O.olderAckRow({ counts: true, pending: pending.slice(0, 1), recs: [], status: { acks: [{ at: '2026-12-26T11:00:00.000Z', seq: 9 }] } });
+  check('N4: the doctor row says "(1 record)", not "(1 record(s))"', n4.ok === true && /\(1 record\)/.test(n4.text) && !/record\(s\)/.test(n4.text), n4.text);
   // the time a record shows (R2, R6)
   const now = Date.parse('2026-12-26T12:00:00Z');
   check('shown time: a valid ISO time shows; a future one, one before the entry ahead of it, a non-ISO or overlong one shows as unknown', O.olderShownAt({ at: '2026-12-26T11:00:00.000Z' }, now) === '2026-12-26T11:00:00.000Z' && O.olderShownAt({ at: '2026-12-27T11:00:00.000Z' }, now) === null && O.olderShownAt({ at: '2026-12-26T10:00:00.000Z', prevAt: '2026-12-26T11:00:00.000Z' }, now) === null && O.olderShownAt({ at: '2026-12-26 11:00' }, now) === null && O.olderShownAt({ at: 'x'.repeat(80) }, now) === null);

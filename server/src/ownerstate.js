@@ -1726,6 +1726,12 @@ const recListText = (recs) => {
 };
 /** Where the owner's review starts, for `view` (olderAckView): a ledger entry (reviewSeqOf), else the start of the ledger. */
 export const olderReviewFrom = (view) => (Number.isSafeInteger(view?.reviewSeq) ? `ledger entry ${view.reviewSeq}` : 'the start of the ledger (no ledger entry places these records)');
+// Why the review starts before the older start's own ledger entries, as a sentence, or '' (hands-on review 1.11, N5:
+// "review from ledger entry 1" read as "review everything"). The text only: reviewSeqOf decides where it starts.
+export const olderReviewWhy = (view) => {
+  const own = (view?.recs ?? []).map((r) => r?.ledger?.seq).filter(Number.isSafeInteger);
+  return Number.isSafeInteger(view?.reviewSeq) && own.length && view.reviewSeq < Math.min(...own) ? ` Ledger entry ${view.reviewSeq} is the last owner state only the owner could have written (such as the anchor or a confirmed change): what came after it could be the agent's.` : '';
+};
 // what the start warning adds about acknowledgement entries that do not count
 const olderAckNote = (st) => {
   if (!st) return '';
@@ -1743,7 +1749,7 @@ const olderAckNote = (st) => {
   return parts.length ? ` (${parts.join('; ')})` : '';
 };
 /** The start warning for the records waiting in `view` (olderAckView). */
-export const olderUnenforcedWarning = (view) => `${olderUnenforcedText(view.recs[0]?.shownAt ?? null)} Older-version record${view.recs.length > 1 ? `s (${view.recs.length})` : ''} not acknowledged: ${recListText(view.recs)}; review from ${olderReviewFrom(view)}${olderAckNote(view.status)}`;
+export const olderUnenforcedWarning = (view) => `${olderUnenforcedText(view.recs[0]?.shownAt ?? null)}. Older-version record${view.recs.length > 1 ? `s (${view.recs.length})` : ''} not acknowledged: ${recListText(view.recs)}; review from ${olderReviewFrom(view)}${olderAckNote(view.status)}.${olderReviewWhy(view)}`;
 // a range of unmarked decision entries, for a person (times only when they are valid ISO times: isoOrNull in policy.js)
 const usdText = (n) => { const r = Number(Number(n).toFixed(6)); return `$${Math.abs(r * 100 - Math.round(r * 100)) < 1e-6 ? r.toFixed(2) : String(r)}`; };
 const runText = (r) => `ledger entr${r.from === r.to ? `y ${r.from}` : `ies ${r.from}–${r.to}`} (${r.n} decision${r.n > 1 ? 's' : ''}${r.spends ? `, ${r.spends} spend${r.spends > 1 ? 's' : ''} for ${usdText(r.usd)}` : ''}${r.firstAt ? `, from ${atText(r.firstAt)}` : ''})`;
@@ -1781,7 +1787,7 @@ export function olderAckRow(view) {
     const last = st?.acks?.at(-1);
     const first = view.pending[0];
     const what = [
-      ...(view.pending.length ? [`an older Leeway version (1.10 or earlier) started on this state folder at ${atText(olderShownAt(first))} while LEEWAY_ALLOWLIST_PARTIES was on (${view.pending.length} record(s))`] : []),
+      ...(view.pending.length ? [`an older Leeway version (1.10 or earlier) started on this state folder at ${atText(olderShownAt(first))} while LEEWAY_ALLOWLIST_PARTIES was on (${view.pending.length} record${view.pending.length === 1 ? '' : 's'})`] : []),
       ...(view.allRuns?.length ? [`${view.allRuns.length} range(s) of decision entries without the ledger marker (an older Leeway version decided while LEEWAY_ALLOWLIST_PARTIES was on; the first: ${runText(view.allRuns[0])})`] : []),
     ].join(', and ');
     return { ok: true, text: `${what}: acknowledged by the owner on ${String(last?.at ?? '').slice(0, 16).replace('T', ' ')} UTC (ledger entry ${last?.seq ?? '?'}, owner key ${last?.fingerprint ?? '?'}). ${OLDER_ACK_LATER}` };
