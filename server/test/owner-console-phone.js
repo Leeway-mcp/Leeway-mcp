@@ -3,12 +3,13 @@
 // PROTOCOL v1, pairing string v2, exchange v3: commit, reveal, a code each way, then confirm): the Mini App can port it
 // line by line. No node:crypto, no Buffer.
 // Node 18 has no global crypto (a browser, a Mini App and Node 19+ do): the same WebCrypto object from node:crypto
-const subtle = (globalThis.crypto ?? (await import('node:crypto')).webcrypto).subtle;
+const webcrypto = globalThis.crypto ?? (await import('node:crypto')).webcrypto;
+const subtle = webcrypto.subtle;
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 export const b64u = (bytes) => { let s = ''; const b = new Uint8Array(bytes); for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
 export const unb64u = (s) => { const t = String(s).replace(/-/g, '+').replace(/_/g, '/'); const bin = atob(t + '='.repeat((4 - (t.length % 4)) % 4)); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; };
-export const rand = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n));
+export const rand = (n) => webcrypto.getRandomValues(new Uint8Array(n));
 export function canon(v) {
   if (v === null) return 'null';
   if (typeof v === 'string' || typeof v === 'boolean' || typeof v === 'number') return JSON.stringify(v);
