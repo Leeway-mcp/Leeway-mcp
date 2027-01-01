@@ -24,7 +24,7 @@ Guard section) until the stores serve 0.4.6.
   (SHIP-AFTER-FIXES; F2 to F10 are on `rc/1.14.0`, F1 is the release commit).
 - [ ] **The release commit** "Release 1.14.0": the version fields (PUBLISH-KIT B1), the plugin 1.1.7 (`plugin.json`,
   its README pin and changelog, the root README pin), the Leeway scan action default, the CHANGELOG heading
-  `### 1.14.0 · … (<DATE>)`, `docs/releases/v1.14.0.md` (with the GHSA ids in place of `GHSA-D…`), ROADMAP ("Last
+  `### 1.14.0 · … (<DATE>)`, `docs/releases/v1.14.0.md` (no advisory ids: the advisories are published on GitHub afterwards), ROADMAP ("Last
   updated", "Where we are", the 1.14.0 section), the homepages' latest-release badge, "MCP tools in v1.14.0" and the
   Leeway MCP JSON-LD `softwareVersion` (EN, ZH, KO), the Mini App `site/app/release.json` and `SINCE_ON_NPM`, and
   `SECURITY.md`. On it, these print nothing:

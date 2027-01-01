@@ -2,7 +2,7 @@
 
 ## Server
 
-### 1.14.0 · Trading bots: limits, a sidecar for the key, attack demos (2026-12-XX)
+### 1.14.0 · Trading bots: limits, a sidecar for the key, attack demos (2027-01-01)
 
 1.14.0 carries the work built as 1.10.0, 1.11.0, 1.12.0 and 1.13.0, none of which was published on npm separately; the sections below are newest first. Upgrading from 1.9.1: read the notes at the top of "Built as 1.10.0" (every command rejects an unknown option with exit 2, team servers refuse version 1 approver signatures, a rotated ledger needs `ledger join` before going back to 1.9.x, the Owner Console needs the matching Mini App and relay) and of "Built as 1.11.0" (`/mcp` refuses a request whose `Origin` is not allowed, and on a loopback bind a `Host` that does not name this machine).
 
