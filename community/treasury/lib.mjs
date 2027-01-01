@@ -52,16 +52,22 @@ export function parseJsonl(text) {
 
 // Fields leeway-mcp writes today, per entry kind. Anything else redacts the entry (a newer leeway-mcp may
 // add fields: review them, then add them here).
-const BASE = ['seq', 'prev', 'hash', 'at', 'day'];
+// `lw`: the ledger marker every entry leeway-mcp 1.12 or later writes (a small version number, server/src/policy.js
+// LEDGER_MARK). A ledger_marked entry is not a spend: it is redacted to a stub like any other unknown kind.
+const BASE = ['seq', 'lw', 'prev', 'hash', 'at', 'day'];
 const KINDS = {
-  spend: new Set([...BASE, 'valueUsd', 'counterparty', 'memo', 'grant', 'approvedBy', 'amount', 'approval', 'sim', 'envDigest', 'rules']),
+  spend: new Set([...BASE, 'valueUsd', 'counterparty', 'memo', 'grant', 'approvedBy', 'amount', 'approval', 'sim', 'envDigest', 'rules', 'screened', 'rosterCutover']),
   approval_used: new Set([...BASE, 'kind', 'approval', 'paramsHash']),
 };
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const isListName = (v) => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9 ._()+,-]{0,79}$/.test(v) && !looksSecret(v);
+const isListTag = (v) => isObj(v) && Object.keys(v).every((k) => k === 'list' || k === 'date' || k === 'digest') && isListName(v.list) && typeof v.date === 'string' && DAY.test(v.date) && typeof v.digest === 'string' && /^[0-9a-f]{0,16}$/.test(v.digest);
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const FORMAT = {
   at: (v) => typeof v === 'string' && ISO.test(v),
   day: (v) => typeof v === 'string' && DAY.test(v),
+  lw: (v) => Number.isInteger(v) && v >= 1 && v <= 99,
   valueUsd: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0,
   counterparty: (v) => typeof v === 'string' && /^(|0x[0-9a-f]{40}|[a-z0-9][a-z0-9.-]{0,252}|kyberswap:[a-z0-9:]{1,120})$/.test(v),
   grant: (v) => typeof v === 'string' && /^G[0-9A-F]{4,16}$/.test(v),
@@ -76,6 +82,13 @@ const FORMAT = {
   // verdict, the digest of the limits in force, and the policy-file rules that matched (hash and rule ids)
   sim: (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every((k) => k === 'sha256' || k === 'verdict') && HEX64.test(String(v.sha256)) && typeof v.verdict === 'string' && v.verdict.length <= 32 && !looksSecret(v.verdict),
   envDigest: (v) => typeof v === 'string' && HEX64.test(v),
+  // what recipient screening checked the spend against (server/src/sanctions.js screeningTag): list names, dates and
+  // the first 16 hex of each addresses digest. A list name is free text (LEEWAY_SANCTIONS_FILE): short and plain only
+  screened: (v) => isObj(v) && (v.on === false ? Object.keys(v).length === 1 : v.on === true && Object.keys(v).every((k) => ['on', 'lists', 'malicious', 'skipped', 'broken'].includes(k))
+    && Array.isArray(v.lists) && v.lists.length <= 8 && v.lists.every(isListTag) && (!('malicious' in v) || isListTag(v.malicious))
+    && (!('skipped' in v) || (Array.isArray(v.skipped) && v.skipped.length <= 8 && v.skipped.every(isListName))) && (!('broken' in v) || v.broken === true)),
+  // the roster cut-over mark (1.5.3): on the first entry a version writes to a ledger
+  rosterCutover: (v) => v === true,
   rules: (v) => !!v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).every((k) => k === 'sha256' || k === 'matched') && /^[0-9a-f]{16,64}$/.test(String(v.sha256)) && Array.isArray(v.matched) && v.matched.length <= 64 && v.matched.every((m) => typeof m === 'string' && /^[A-Za-z0-9_.:-]{1,64}$/.test(m)),
 };
 
