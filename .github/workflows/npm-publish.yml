@@ -58,7 +58,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # the main check below needs the history of main
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # exact, so the manual run (whose integrity gets pinned) and the tag run pack with the same npm (10.9.9)
           node-version: 22.24.0
@@ -197,7 +197,7 @@ jobs:
       - name: Node.js 24 with npm 11.21 (staged trusted publishing needs npm 11.15.0 or later)
         # An exact Node.js version, so the bundled npm is known without `npm install -g npm`; registry-url as in npm's
         # trusted-publishing example. No cache in this job.
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.24.0
           registry-url: https://registry.npmjs.org
@@ -268,7 +268,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.24.0
       - name: Install the production tree (no install scripts)
