@@ -96,7 +96,7 @@ The agent, `policy_check`, every tool result and Firewall clients see only that 
 
 ### On-chain counterparties (`LEEWAY_CHAIN_COUNTERPARTIES`)
 
-_New in 1.10, off by default._ With `LEEWAY_CHAIN_COUNTERPARTIES=on`, before a transaction is signed Leeway also reads
+_New in 1.14.0, off by default._ With `LEEWAY_CHAIN_COUNTERPARTIES=on`, before a transaction is signed Leeway also reads
 the agent wallet's recent ERC-20 `Transfer` history on that chain and compares every recipient the simulation names
 with it. This covers what the ledger cannot see: addresses the wallet paid or was paid by outside Leeway, and the
 poisoner's own move, the dust it sends.
@@ -130,7 +130,7 @@ on-chain look-alike: 0x1a2b…cccccc…9f0e sent this wallet only dust or unveri
 
 ### x402 pay-to (`LEEWAY_X402_PAYTO_CHECK`)
 
-_New in 1.10, on by default (`approve`)._ An x402 (or MPP) merchant names the pay-to in its 402 answer, so whoever
+_New in 1.14.0, on by default (`approve`)._ An x402 (or MPP) merchant names the pay-to in its 402 answer, so whoever
 controls that answer (a hacked seller, a proxy on the path, a look-alike host) decides where the money goes. Before
 such a payment is signed, its pay-to is compared with every address this ledger paid (an x402 / MPP pay-to or an
 on-chain counterparty), the pay-tos the same host was paid at, the addresses known to you (above) and your allowlist

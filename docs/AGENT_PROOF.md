@@ -435,15 +435,15 @@ same rules as `acknowledge-setup`:
   decision, whatever that version recorded in the owner state. Every start then warns, naming the ledger entries (`an
   older Leeway version decided on this state folder while LEEWAY_ALLOWLIST_PARTIES was on: decision entries without the
   ledger marker …: ledger entries 12–14 (3 decisions, 2 spends for $1.20, from …)`), and `doctor` shows the `!` row.
-  The era begins at the first 1.12 start that records anything: it notes the last entry before it as `lwSince` in
+  The era begins at the first start of 1.14.0 or later that records anything: it notes the last entry before it as `lwSince` in
   `ledger.head.json`, in the head copies outside the state folder, and once in files of its own that no older version
   writes, rewrites or deletes (`ledger.era.json` in the state folder, `era-<id>.json` next to each head copy). The
   lowest value of all of them counts, so cutting a line off the ledger cannot move it, and neither can an older
   version's `owner-state reset`, which rewrites `ledger.head.json` and the head copies without `lwSince`. The start
   also appends a `ledger_marked` entry if it writes nothing else. A last line left unended at that start (a
-  crash, another process mid-line, or something else) is left as 1.11 leaves it: that start writes no marker entry
+  crash, another process mid-line, or something else) is left as it is: that start writes no marker entry
   (the next start or the next entry does), but records `lwSince` anyway, so whatever an older version decides after
-  it counts, whether the line stays (an older version's append then ends it, and the chain fails there, as in 1.11) or
+  it counts, whether the line stays (an older version's append then ends it, and the chain fails there, as before the marker) or
   is cut off again. Unmarked decision entries after a line that breaks the chain count too: they only add warnings.
   An `owner_state_reset` entry without the marker after the era began (an older version's `owner-state reset`) is
   counted in the range like a decision: it does not end the era and clears no range (the reset warning shows too).

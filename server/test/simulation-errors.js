@@ -84,10 +84,10 @@ for (const [label, answer] of [['fetch failure', DOWN], ['HTTP 429', R429], ['JS
 rpcAnswer = REVERT;
 const t = await executeTx(ctx, { chain: 'base-sepolia', to: TO, data: '0x', valueWei: 0n }).catch((e) => ({ error: e.message }));
 check('send_transaction, JSON-RPC revert → blocked as WILL_REVERT', t.status === 'blocked' && t.reason === 'WILL_REVERT', t.reason || t.error);
-// a refusal by the simulation's verdict is a denial in the ledger, with the simulation's reason (spend radar's
-// denial_burst and the circuit breaker count it)
+// a refusal by the simulation's verdict is a denial in the ledger, with the simulation's reason; a revert carries
+// verdict "WILL_REVERT", which the circuit breaker and spend radar's denial_burst skip (test/breaker-sim-verdicts.js)
 const denials = () => fs.readFileSync(process.env.LEEWAY_LEDGER.replace(/\.json$/, '.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.kind === 'policy_denied');
-check('send_transaction, WILL_REVERT → a policy_denied ledger entry with the revert reason', denials().some((e) => (e.reasons || []).some((r) => /^WILL_REVERT: transaction would revert: nope/.test(r))), JSON.stringify(denials()));
+check('send_transaction, WILL_REVERT → a policy_denied ledger entry with the revert reason', denials().some((e) => e.verdict === 'WILL_REVERT' && (e.reasons || []).some((r) => /^WILL_REVERT: transaction would revert: nope/.test(r))), JSON.stringify(denials()));
 
 /* ---------- the Firewall: a WILL_REVERT refusal quotes the simulation, not the policy's allow reasons ---------- */
 {

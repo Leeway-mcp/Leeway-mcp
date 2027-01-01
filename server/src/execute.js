@@ -256,7 +256,7 @@ const simDetails = (sim, risk) => ({
 // Spend radar (radar.js): a refused action and a parked one are recorded in the ledger (no value, never counted
 // against a limit), with the same metadata as the spend would carry. Best effort: recording never changes a decision.
 { const u = unattendedSetting(); if (u.error) configErrors.push(u.error); }
-const denied = (policy, meta, usd) => recordEvent('policy_denied', { ...meta, usd: Number(usd) || 0, counterparty: policy?.counterparty || '', reasons: policy?.reasons || [], ...(Array.isArray(policy?.sanctioned) && policy.sanctioned.length && { sanctioned: policy.sanctioned }), ...(policy?.action?.x402Index && { x402Index: policy.action.x402Index }), ...(policy?.payToCheck?.code && { payToCheck: policy.payToCheck.code }) });
+const denied = (policy, meta, usd) => recordEvent('policy_denied', { ...meta, usd: Number(usd) || 0, counterparty: policy?.counterparty || '', reasons: policy?.reasons || [], ...(Array.isArray(policy?.sanctioned) && policy.sanctioned.length && { sanctioned: policy.sanctioned }), ...(policy?.action?.x402Index && { x402Index: policy.action.x402Index }), ...(policy?.payToCheck?.code && { payToCheck: policy.payToCheck.code }), ...(policy?.verdict === 'WILL_REVERT' && { verdict: 'WILL_REVERT' }) });
 /**
  * Recipient screening of the calls themselves (sanctions.js), after the simulation and before the owner is asked: a
  * listed target or a listed address in any calldata can never be signed (every signer refuses it), so the owner is
@@ -285,9 +285,11 @@ export function verdictReason(sim, meta, usd) {
   const high = (sim?.warnings || []).filter((w) => w.severity === 'high').map((w) => w.message);
   const verdict = String(sim?.verdict ?? 'blocked');
   // a refusal the simulation's verdict makes (a drainer pattern, a call that would revert) is a denial as well: the
-  // ledger records it as policy_denied with the simulation's reason, so spend radar (denial_burst) and the circuit
-  // breaker count it like a policy refusal
-  if (meta) denied({ counterparty: p?.counterparty, reasons: [high.length ? `${verdict}: ${high.join('; ')}` : verdict] }, meta, usd);
+  // ledger records it as policy_denied with the simulation's reason. A drainer pattern (DO_NOT_SIGN) counts for spend
+  // radar (denial_burst) and the circuit breaker like a policy refusal. A call that would revert is recorded with
+  // verdict "WILL_REVERT" and counts for neither: an empty wallet or a stale quote is not an attack, and a bot whose
+  // calls revert must not be stopped for it (docs/BREAKER.md)
+  if (meta) denied({ counterparty: p?.counterparty, reasons: [high.length ? `${verdict}: ${high.join('; ')}` : verdict], ...(verdict === 'WILL_REVERT' && { verdict }) }, meta, usd);
   if (verdict === 'DO_NOT_SIGN' && high.length) return `DO_NOT_SIGN: ${high.join('; ')}`;
   return verdict;
 }

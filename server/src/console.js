@@ -944,7 +944,9 @@ export async function doctor({ env = process.env, out = console.log, host, port,
   const pz = typeof ledger.radarPause === 'function' ? ledger.radarPause() : null;
   if (pz) warn('radar pause', `every action needs your approval until ${pz.until.slice(0, 16).replace('T', ' ')} UTC (rule ${pz.rules.join(', ')}, evidence seq ${pz.seqs.join(', ')})`, 'run `leeway-mcp radar` to see why; it ends on its own');
   const r = report();
-  if (r.spentUsd >= p.dailyLimitUsd) warn('today', `${usd(r.spentUsd)} of ${usd(p.dailyLimitUsd)} spent: daily limit reached`, 'every further spend needs your approval until 00:00 UTC');
+  const unread = typeof ledger.ledgerOpenProblem === 'function' ? ledger.ledgerOpenProblem() : null;
+  if (unread) bad('today', `${unread}: what was spent today is unknown, and every spend is refused until it can be read again`, 'check what holds ledger.jsonl open (another process, a backup or antivirus scan) or its permissions');
+  else if (r.spentUsd >= p.dailyLimitUsd) warn('today', `${usd(r.spentUsd)} of ${usd(p.dailyLimitUsd)} spent: daily limit reached`, 'every further spend needs your approval until 00:00 UTC');
   else ok('today', `${usd(r.spentUsd)} of ${usd(p.dailyLimitUsd)} spent · ${usd(r.remainingUsd)} left · ${r.lastHour.transactions} spends in the last hour`);
   if (!fs.existsSync(approvalsFile)) ok('approvals store', `${approvalsFile} (created on the first request)`);
   else {

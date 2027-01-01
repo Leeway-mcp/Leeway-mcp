@@ -293,6 +293,8 @@ export function breakerFold(st, e) {
     addTo(st.failed, `${ep}|${agentOf(e)}|${payee}|${m}`, { ep, agent: agentOf(e), payee, m }, 1, e.seq);
   } else if (e.kind === 'policy_denied') {
     if (Array.isArray(e.reasons) && e.reasons.some((r) => typeof r === 'string' && r.startsWith(STOP_DENIAL))) return;
+    // a call the simulation says would revert (execute.js verdictReason): refused and recorded, never a breaker signal
+    if (e.verdict === 'WILL_REVERT') return;
     // an aggregate entry stands for the refusals the per-hour cap counted but did not write (policy.js recordEvent)
     const n = (e.aggregate ? 0 : 1) + (Number.isInteger(e.dropped) && e.dropped > 0 ? e.dropped : 0);
     if (n > 0) addTo(st.denials, `${ep}|${agentOf(e)}|${m}`, { ep, agent: agentOf(e), m }, n, e.seq);

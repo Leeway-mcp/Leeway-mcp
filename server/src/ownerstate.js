@@ -1184,7 +1184,14 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   // hold or tighten the owner state for every client: hands-on re-review P2)
   const record = write && !follow;
   if (record) sweepTmp(file);
-  const L = CORROBORATE ? ledgerOwnerHeads() : null;
+  // a ledger that exists but cannot be opened is never read as one without owner-state entries: the start refuses before
+  // anything is moved aside or anchored, and the next start once it can be read finds the owner state as it was
+  let L = null;
+  if (CORROBORATE) {
+    try { L = ledgerOwnerHeads(); } catch (e) {
+      throw new Error(`the spend ledger ${ledgerLog} cannot be read (${e?.code ?? e?.message ?? e}), so the owner state cannot be checked against it: nothing was moved or anchored. Start again once the ledger can be read (another process may hold it open, or its permissions changed)`);
+    }
+  }
   let reset = null;
   if (CORROBORATE) {
     if (L.anchor) {

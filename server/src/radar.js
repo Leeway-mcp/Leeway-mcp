@@ -426,7 +426,8 @@ export function detect({ now = Date.now(), hours, cfg = radarConfig, snapshot = 
   if (g) out.push(A.linkGuessing(g.n, guesses.slice(g.start, g.end + 1)));
 
   // 3. burst of denials: policy denials and owner denials, LEEWAY_RADAR_DENIAL_BURST within LEEWAY_RADAR_DENIAL_WINDOW_MIN
-  const denials = all.filter((e) => e.kind === 'policy_denied' || (e.kind === 'approval_decided' && e.decision === 'deny'));
+  // a call the simulation says would revert (verdict WILL_REVERT) is recorded as policy_denied but is not a denial here
+  const denials = all.filter((e) => (e.kind === 'policy_denied' && e.verdict !== 'WILL_REVERT') || (e.kind === 'approval_decided' && e.decision === 'deny'));
   const burst = burstIn(denials, recent, cfg.denialWindowMin * 60_000, cfg.denialBurst);
   if (burst) out.push(A.denialBurst(burst.n, denials.slice(burst.start, burst.end + 1), cfg));
 
@@ -544,7 +545,7 @@ function indexAdd(ix, e) {
     if (hit) listPush(ix.nonces, e, x, hit);
   }
   if (e.kind === 'link_auth_failed') listPush(ix.guesses, e, x);
-  if (e.kind === 'policy_denied' || (e.kind === 'approval_decided' && e.decision === 'deny')) listPush(ix.denials, e, x);
+  if ((e.kind === 'policy_denied' && e.verdict !== 'WILL_REVERT') || (e.kind === 'approval_decided' && e.decision === 'deny')) listPush(ix.denials, e, x);
   if (e.kind === 'policy_denied' && Array.isArray(e.sanctioned)) listPush(ix.sanctioned, e, x);
   if (isAction(e)) {
     // the learned unusual-hours state (detect, rule 6) advanced by this action: the full pass never looks past the

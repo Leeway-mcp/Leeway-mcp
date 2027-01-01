@@ -1427,8 +1427,23 @@ function bulkIngest(c, L, size) {
     if (carry) buf.copyWithin(0, end, avail);
   }
 }
+// The ledger file exists but cannot be opened (EACCES, EBUSY: another process holds it, or its permissions changed): {code,
+// at}, or null. It is never read as an empty ledger: sync() returns a cache that fails verification (so every check that
+// needs a verified ledger refuses), ledgerDistrust says why, and the next sync() that opens it reads it again from the
+// start (the cache is marked invalid). A missing file (ENOENT) is still an empty ledger: a first start.
+let openFailed = null;
+const OPEN_FAILED_STOP = 'spending stops until it can be read again (another process may hold it open, or its permissions changed); nothing is counted as $0 spent';
+export const ledgerOpenProblem = () => (openFailed ? `the spend ledger cannot be read (${openFailed.code} since ${openFailed.at})` : null);
 function sync() {
-  const L = openLedger(cache);
+  let L;
+  try { L = openLedger(cache, { strict: true }); } catch (e) {
+    openFailed = { code: String(e?.code ?? e?.message ?? e).slice(0, 80), at: openFailed?.at ?? new Date().toISOString() };
+    const c = emptyCache();
+    c.invalid = true;
+    brokenAt(c, 0, `ledger.jsonl cannot be read (${openFailed.code})`);
+    return (cache = c);
+  }
+  openFailed = null;
   if (!L) return (cache = emptyCache());
   try {
     // the breaker turned on after this cache was read (the owner state in force keeps it on: breaker.js applyBreakerState):
@@ -1850,6 +1865,8 @@ function appendEntry(body) {
     else appendEntry(cutoverBody(sync(), typeof body?.at === 'string' ? body.at : new Date().toISOString()));
   }
   const c = sync();
+  // a ledger that cannot be read is never written to: an entry appended without its head would start a second chain
+  if (openFailed) throw Object.assign(new Error(`${ledgerOpenProblem()}: nothing is recorded until it can be read again`), { code: 'ELEDGERUNREADABLE' });
   const last = c.lines ? c.tip : null; // the last line's seq and hash (a bad last line: see tipAfter)
   // while the ledger has gone backwards the head marker stays where it is: entries written meanwhile (denials, for one)
   // must not carry it past the lost head, or a restart would no longer see the rewind (1.0.3 recheck). The owner's
@@ -2650,12 +2667,16 @@ const eventState = new Map();
 // outbound_refused is counted per guard class (a flood of one class cannot hide another, every entry names its class),
 // and every refusal of a host name in one lane ("name"): the cap then treats a name that resolves to a private address
 // exactly like one that does not resolve (red team N6)
+// policy_denied: a refusal because the simulation says the call would revert (execute.js verdictReason) has its own lane,
+// whose entries (aggregates included) carry verdict "WILL_REVERT": the circuit breaker and spend radar's denial_burst skip
+// them, so a flood of reverts can neither count as refusals nor use up the room real denials need
 const laneOf = (kind, body) => (kind === 'link_auth_failed' ? (body?.by === CHAT_LINK ? 'chat' : 'owner')
-  : kind === 'outbound_refused' ? (body?.stage === 'name' ? 'name' : body?.guard) : null);
+  : kind === 'outbound_refused' ? (body?.stage === 'name' ? 'name' : body?.guard)
+  : kind === 'policy_denied' && body?.verdict === 'WILL_REVERT' ? 'WILL_REVERT' : null);
 const evState = (kind, lane = null) => {
   const k = lane ? `${kind}:${lane}` : kind;
   const lim = EVENT_LIMITS[kind];
-  if (!eventState.has(k)) eventState.set(k, { kind, extra: !lane ? {} : kind !== 'outbound_refused' ? { budget: lane } : lane === 'name' ? { stage: 'name' } : { guard: lane }, times: [], dropped: 0, lastAgg: -Infinity, timer: null, max: lim?.max ?? EVENT_MAX_PER_HOUR, aggMs: lim?.aggMs ?? EVENT_AGG_MS });
+  if (!eventState.has(k)) eventState.set(k, { kind, extra: !lane ? {} : kind === 'policy_denied' ? { verdict: lane } : kind !== 'outbound_refused' ? { budget: lane } : lane === 'name' ? { stage: 'name' } : { guard: lane }, times: [], dropped: 0, lastAgg: -Infinity, timer: null, max: lim?.max ?? EVENT_MAX_PER_HOUR, aggMs: lim?.aggMs ?? EVENT_AGG_MS });
   return eventState.get(k);
 };
 function appendEvent(e, st) {
@@ -2837,6 +2858,7 @@ export function ledgerAudit() {
  */
 export function ledgerLive() {
   const c = readLog();
+  if (openFailed) return { ok: false, unreadable: true, gen: c.gen, entries: [], count: 0, firstBadSeq: 0, error: ledgerOpenProblem(), head: c.prevHash, file: logFile, rewind: { rewound: false } };
   if (rv.failed) return { ok: false, unreadable: true, gen: c.gen, entries: [], count: c.lines, firstBadSeq: 0, error: `the ledger could not be read in full to re-verify it (${rv.failed.error} since ${rv.failed.at}); another process may hold a lock on it`, head: c.prevHash, file: logFile, rewind: { rewound: false } };
   if (!c.chainOk) return { ok: false, gen: c.gen, entries: [], count: c.lines, firstBadSeq: c.bad?.seq ?? c.lines, error: c.bad?.error ?? 'line is not valid JSON', head: c.prevHash, file: logFile, rewind: { rewound: false } };
   let rewind = { rewound: false };
@@ -4050,6 +4072,7 @@ function legacyEntries() {
   } catch { return []; }
 }
 function importLegacy() {
+  if (openFailed) return; // an unreadable ledger is not an empty one
   for (const e of legacyEntries()) append({ at: e.at, valueUsd: Number(e.valueUsd) || 0, counterparty: e.counterparty, memo: e.memo });
 }
 
@@ -4057,7 +4080,8 @@ function importLegacy() {
 // second back-to-back call doubled that cost for nothing (docs/BENCHMARKS.md).
 function readLog() {
   const c = sync();
-  if (c.lines || !legacyEntries().length) return c;
+  // an unreadable ledger is never "empty": no pre-0.6 import into it
+  if (c.lines || openFailed || !legacyEntries().length) return c;
   withLock(() => { if (!sync().lines) importLegacy(); });
   return sync();
 }
@@ -4308,6 +4332,7 @@ function ledgerDistrust(c, locked = false) {
   if (jp) return jp;
   const cp = claimsProblem();
   if (cp) return cp;
+  if (openFailed) return `${ledgerOpenProblem()}: ${OPEN_FAILED_STOP}`;
   if (!c.chainOk) {
     const at = c.bad ? `at entry ${c.bad.seq} (${c.bad.error})` : '(an entry was edited, removed, reordered or inserted)';
     return `the spend ledger fails verification ${at}: spending stops until the owner checks the ledger. Run verify_ledger (\`leeway-mcp ledger verify\`) to see the entry; restore ledger.jsonl from a backup, or cut it back to the entries before that one, run \`leeway-mcp ledger acknowledge-rewind\` in a terminal and restart the server`;
@@ -5198,6 +5223,8 @@ export function probationClaim(usd, { agentId = null, counterparty = '', now = D
  */
 export function agentBudget(agent = null, now = Date.now()) {
   const c = readLog(), claims = readClaims();
+  // never "$0 spent" from a ledger that cannot be read
+  if (openFailed) throw new Error(`${ledgerOpenProblem()}: what was spent today is unknown, and ${OPEN_FAILED_STOP}`);
   const g = stateSeen(c, now, claims);
   const ag = agent == null ? null : resolveAgent(agent);
   if (agent != null && !ag) throw new Error(`agent ${agent} is not an active registered agent`);
