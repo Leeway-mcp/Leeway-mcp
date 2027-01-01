@@ -121,6 +121,7 @@ export const STEPS = [
   "node test/identity-delay.js",
   "node test/owner-safety-review.js",
   "node test/owner-safety-review-2.js",
+  "node test/owner-safety-review-3.js",
   "node test/wait-card-poll.js",
   "node test/loosen-delay.js",
   "node test/policy-lock.js",

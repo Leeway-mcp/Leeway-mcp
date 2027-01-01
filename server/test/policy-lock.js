@@ -226,7 +226,8 @@ owner.initOwnerKey(PASS);
 // the key of the owner state before the reset still holds, read from the file the reset moved aside (matched against the
 // heads the ledger recorded). Without that file its key cannot be checked (review 2, R2-M2): the lock entries from before
 // the reset count by their own signature (none can be added there later, and a lock only holds limits down), the owner's
-// lock and a self-signed one from before the reset alike, and the locks read as unknown while they are in force
+// lock and a self-signed one from before the reset alike, as ceilings only (review 3, R3-M1: they refuse no confirmation
+// and the locks are not unknown), and doctor's problem says the file is missing
 {
   const KEY2 = path.join(ROOT, 'owner-key-2.json');
   owner.initOwnerKey(PASS, KEY2);
@@ -250,7 +251,7 @@ owner.initOwnerKey(PASS);
   check('after the reset, anchored with another owner key: the lock from before the reset still holds (the limit stays clamped)', a.active?.length === 1 && a.perTx === 20 && a.problems.every((w) => w.startsWith('pl_aaaaaaaaaaaaaaaa')), a);
   if (moved && fs.existsSync(moved)) fs.renameSync(moved, path.join(ROOT, 'moved-away.jsonl'));
   const b = after();
-  check('without the moved-aside file: the lock still holds (the limit stays clamped, a lock from before the reset signed with another key as well), and the locks read as unknown', b.active?.includes(a.active?.[0]) && b.active?.includes('pl_aaaaaaaaaaaaaaaa') && b.perTx === 0 && b.problems.some((w) => /moved aside is missing or cannot be read/.test(w)), b);
+  check('without the moved-aside file: the lock still holds (the limit stays clamped, a lock from before the reset signed with another key as well), and a problem says the file is missing', b.active?.includes(a.active?.[0]) && b.active?.includes('pl_aaaaaaaaaaaaaaaa') && b.perTx === 0 && b.problems.some((w) => /moved aside is missing or cannot be read/.test(w)), b);
 }
 
 fs.rmSync(ROOT, { recursive: true, force: true });

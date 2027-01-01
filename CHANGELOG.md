@@ -79,6 +79,16 @@ Docs: docs/LOOSEN_DELAY.md, docs/POLICY_LOCK.md, docs/STOP.md, docs/THREAT_MODEL
 
 Docs: docs/LOOSEN_DELAY.md, docs/POLICY_LOCK.md, docs/STOP.md, docs/THREAT_MODEL.md (S80 to S82). Tests: `test/owner-safety-review-2.js` (new), `test/wait-card-poll.js`.
 
+#### Hardening after the third owner safety review
+
+- **Locks whose key cannot be checked are ceilings only.** A lock entry from before an owner-state reset whose moved-aside file is gone or cannot be read still counts by its own signature, but it only holds limits down: it refuses no confirmation and the locks do not read as unknown (so an agent that makes such a reset itself can hold its own limits down, never stop the owner's confirmations or a key rotation). `owner-state accept-reset` with the owner key records a signature over the reset; the locks of the owner states up to it whose keys cannot be checked then count only when that key signed them. The moved-aside file is also looked for under `.unrecorded-*`. A moved-aside file that cannot be read is a `doctor` problem, not a read error.
+- **Lock dates are bounded by the ledger.** A lock entry signed after the ledger clock at its entry counts for nothing, and its date is at most 366 days after that clock.
+- **A flood of cancels for one change** no longer stops the server from starting: no argument spread over ledger entries, and the last cancel before a wait is found by a binary search.
+- **Exit lists:** the stricter of two lists keeps `@none` with its address check (written `@2.none` when it also names a wallet word), and `@none` changed to `@w` is a loosening. `@none!w` says a word is not a receiver (an asset, a market, a price limit). A word reads as an address from 2^100. STOP.md says what `@none` cannot see.
+- **Cost of a flood of wait proofs:** only a proof of the exact shape Leeway writes is kept; the server's minute poll compares a running tag instead of serialising every entry; each proof is checked once per process and change.
+
+Docs: docs/POLICY_LOCK.md, docs/STOP.md, docs/THREAT_MODEL.md (S80, S82). Tests: `test/owner-safety-review-3.js` (new), `test/owner-safety-review-2.js`.
+
 ### Unreleased (next)
 
 Not on npm yet. The next release after 1.9.1. It carries the work built as 1.10.0, 1.11.0, 1.12.0, 1.13.0 and 1.14.0, none of which was published on its own, newest first. Upgrading from 1.9.1: read the notes at the top of "Built as 1.10.0" (every command rejects an unknown option with exit 2, team servers refuse version 1 approver signatures, a rotated ledger needs `ledger join` before going back to 1.9.x, the Owner Console needs the matching Mini App and relay) and of "Built as 1.11.0" (`/mcp` refuses a request whose `Origin` is not allowed, and on a loopback bind a `Host` that does not name this machine).

@@ -530,7 +530,7 @@ export function paidMcpRecord(x) {
   return Object.freeze({ terms: x.terms, server: x.server, price: x.price, pins: Object.freeze({ payTo: pins.payTo ?? null, price: pins.price ?? null }) });
 }
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ ownerSafety: { clock: 0, queued: new Map(), confirmed: new Map(), cancelled: new Map(), applied: new Set(), locks: [], waits: new Map(), cancels: new Map() }, gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), paidMcpBy: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, tradeLoss: [], mk: { first: null, since: null, open: false, runs: [], resets: [], live: new Map() } });
+const emptyCache = () => ({ ownerSafety: { clock: 0, queued: new Map(), confirmed: new Map(), cancelled: new Map(), applied: new Set(), locks: [], waits: new Map(), cancels: new Map(), tag: '' }, gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), paidMcpBy: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, tradeLoss: [], mk: { first: null, since: null, open: false, runs: [], resets: [], live: new Map() } });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -1011,13 +1011,20 @@ function noteOwnerTrust(c, e) {
 // loosening is in force no earlier than that clock plus the delay. Cancelled and applied entries are informational
 const OWNER_SAFETY_KINDS = new Set(['owner_loosen_queued', 'owner_change_confirmed', 'owner_loosen_cancelled', 'owner_loosen_applied']);
 const OWNER_SAFETY_MAX = 2000;
+// the exact shape of a wait proof's signature (review 3, R3-L3): an Ed25519 signature (64 bytes) or a Telegram HMAC-SHA256
+// attestation (32 bytes), in padded base64 as Leeway writes them. Anything else never verifies and is not kept
+export const WAIT_SIG_RE = { owner: /^[A-Za-z0-9+/]{86}==$/, telegram: /^[A-Za-z0-9+/]{43}=$/ };
+// the running tag of the owner safety entries kept (review 3, R3-L3): it changes whenever one is, so the server's minute poll
+// compares one string instead of serialising every entry
+const safetyTag = (o, ...parts) => { o.tag = createHash('sha256').update(`${o.tag}|${parts.join('|')}`).digest('hex'); };
 function noteOwnerSafety(c, e) {
   const o = c.ownerSafety;
   const at = Date.parse(e.at);
   if (Number.isFinite(at) && at <= Date.now() + CLOCK_SKEW_MS && at > o.clock) o.clock = at;
-  // a policy lock (1.15, policylock.js): kept as written, verified by the reader against the owner keys of the owner state.
+  // a policy lock (1.15, policylock.js): kept as written, with the ledger clock at its entry (`ledgerAt`: its signed
+  // dates are bounded by it, review 3, R3-M1), verified by the reader against the owner keys of the owner state.
   // Never capped (review 2, R2-M1): a flood of made-up locks before it must not leave the owner's lock out
-  if (e.kind === 'owner_policy_lock') { if (e.policyLock && typeof e.policyLock === 'object' && typeof e.policyLock.sig === 'string' && typeof e.policyLock.key === 'string') o.locks.push(Object.freeze({ ...e.policyLock, seq: e.seq })); return; }
+  if (e.kind === 'owner_policy_lock') { if (e.policyLock && typeof e.policyLock === 'object' && typeof e.policyLock.sig === 'string' && typeof e.policyLock.key === 'string') { o.locks.push(Object.freeze({ ...e.policyLock, seq: e.seq, ledgerAt: o.clock })); safetyTag(o, 'lock', e.seq, e.hash); } return; }
   if (!OWNER_SAFETY_KINDS.has(e.kind) || typeof e.target !== 'string') return;
   // the latest ledger clock per target, for every target (review 2, R2-M1: a capped map let made-up targets keep the
   // owner's out): one number each
@@ -1030,8 +1037,8 @@ function noteOwnerSafety(c, e) {
   // pushed out (review 2, R2-M1: made-up entries, for other targets or for this one, never hide the owner's wait)
   if (e.kind === 'owner_loosen_queued' && e.identity === true) {
     const via = e.waitProof?.via, sig = e.waitProof?.sig;
-    if ((via === 'owner' || via === 'telegram') && typeof sig === 'string' && sig.length <= 512) { const a = o.waits.get(e.target) ?? []; a.push(Object.freeze({ at: o.clock, seq: e.seq, via, sig })); o.waits.set(e.target, a); }
-  } else if (e.kind === 'owner_loosen_cancelled') { const a = o.cancels.get(e.target) ?? []; a.push(Object.freeze({ at: o.clock, seq: e.seq })); o.cancels.set(e.target, a); }
+    if ((via === 'owner' || via === 'telegram') && typeof sig === 'string' && WAIT_SIG_RE[via].test(sig)) { const a = o.waits.get(e.target) ?? []; a.push(Object.freeze({ at: o.clock, seq: e.seq, via, sig })); o.waits.set(e.target, a); safetyTag(o, 'wait', e.seq, e.hash); }
+  } else if (e.kind === 'owner_loosen_cancelled') { const a = o.cancels.get(e.target) ?? []; a.push(Object.freeze({ at: o.clock, seq: e.seq })); o.cancels.set(e.target, a); safetyTag(o, 'cancel', e.seq, e.hash); }
   else if (e.kind === 'owner_loosen_applied' && o.applied.size < OWNER_SAFETY_MAX) o.applied.add(e.target);
 }
 // a team entry kept for the live roster check; teamTip (the last one's ledger hash) keys team.js's verdict memo
@@ -2767,7 +2774,10 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     if ((kind === 'owner_loosen_queued' || kind === 'owner_loosen_cancelled') && body.identity === true) e.identity = true;
     // the wait's proof (ownerstate.js identityWaitPayload): signed by the owner identity that may confirm the change, so a
     // wait counts only when that identity started it (the reader verifies it)
-    if (kind === 'owner_loosen_queued' && body.identity === true && body.waitProof && typeof body.waitProof === 'object' && (body.waitProof.via === 'owner' || body.waitProof.via === 'telegram') && typeof body.waitProof.sig === 'string' && body.waitProof.sig.length <= 512) e.waitProof = { via: body.waitProof.via, sig: body.waitProof.sig };
+    // an owner-state reset accepted with the owner key (review 3, R3-M1, ownerstate.js acceptOwnerReset): the key and its
+    // signature over the reset accepted, which the reader verifies
+    if (kind === 'owner_state_reset_accepted' && body.acceptProof && typeof body.acceptProof === 'object' && typeof body.acceptProof.key === 'string' && /^[A-Za-z0-9+/]{1,200}={0,2}$/.test(body.acceptProof.key) && WAIT_SIG_RE.owner.test(String(body.acceptProof.sig ?? ''))) e.acceptProof = { key: body.acceptProof.key, sig: body.acceptProof.sig };
+    if (kind === 'owner_loosen_queued' && body.identity === true && body.waitProof && typeof body.waitProof === 'object' && (body.waitProof.via === 'owner' || body.waitProof.via === 'telegram') && typeof body.waitProof.sig === 'string' && WAIT_SIG_RE[body.waitProof.via].test(body.waitProof.sig)) e.waitProof = { via: body.waitProof.via, sig: body.waitProof.sig };
     // a paid MCP request (approval_requested, 1.11): the hash of its terms without the pins, the agent included (execute.js
     // gate). approvals.js voidApproval settles an approval only for these recorded terms; older versions ignore the field
     if (kind === 'approval_requested' && typeof body.termsHash === 'string' && /^[0-9a-f]{64}$/.test(body.termsHash)) e.termsHash = body.termsHash;
@@ -5242,6 +5252,10 @@ export function ledgerOwnerTrust() {
  * The owner safety facts of the verified ledger (1.15, noteOwnerSafety): {clock, queued, confirmed, cancelled: Map target ->
  * ledger clock (ms) at its latest entry, applied: Set, chainOk}. Read only, as ledgerOwnerTrust.
  */
+/** The running tag of the ledger's owner safety entries (noteOwnerSafety): it changes whenever a lock, wait or cancel is added. */
+export function ledgerOwnerSafetyTag() {
+  return ownerReadable(sync()).ownerSafety.tag;
+}
 export function ledgerOwnerSafety() {
   const c = ownerReadable(sync());
   const o = c.ownerSafety;

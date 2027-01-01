@@ -115,6 +115,7 @@
     "test:identity-delay": "node test/identity-delay.js",
     "test:owner-safety-review": "node test/owner-safety-review.js",
     "test:owner-safety-review-2": "node test/owner-safety-review-2.js",
+    "test:owner-safety-review-3": "node test/owner-safety-review-3.js",
     "test:wait-card-poll": "node test/wait-card-poll.js",
     "test:loosen-delay": "node test/loosen-delay.js",
     "test:policy-lock": "node test/policy-lock.js",

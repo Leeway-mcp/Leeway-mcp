@@ -1102,15 +1102,18 @@ export function ledgerOwnerHeads(file = ledgerLog) {
   let anchor = null, heads = [], resetAt = null, resetSeq = null, resetBy = null;
   // the owner states before each reset (their anchor and heads), for the policy locks a reset does not end (1.15)
   const eras = [];
+  // the owner-state resets accepted with an owner key signature (review 3, R3-M1): {seq, resetSeq, key, sig}
+  const accepts = [];
   forEachLedgerLine(file, '"owner_state_', (line) => {
     let e; try { e = JSON.parse(line); } catch { return; }
+    if (e?.kind === 'owner_state_reset_accepted') { const m = /^entry-(\d{1,15})$/.exec(String(e.target ?? '')); if (m && e.acceptProof && typeof e.acceptProof.key === 'string' && typeof e.acceptProof.sig === 'string' && Number.isSafeInteger(e.seq) && Number(m[1]) < e.seq && accepts.length < 10_000) accepts.push({ seq: e.seq, resetSeq: Number(m[1]), key: e.acceptProof.key, sig: e.acceptProof.sig }); return; }
     if (e?.kind === 'owner_state_reset') { if (anchor) eras.push({ anchor, heads, resetAt: e.at ?? null, resetSeq: Number.isSafeInteger(e.seq) ? e.seq : null, prevResetSeq: resetSeq }); anchor = null; heads = []; resetAt = e.at ?? null; resetSeq = Number.isSafeInteger(e.seq) ? e.seq : null; resetBy = e.by ?? null; return; }
     if ((e?.kind === 'owner_state_anchored' || e?.kind === 'owner_state_changed') && HEAD_RE.test(String(e.target ?? ''))) {
       if (e.kind === 'owner_state_anchored' && !anchor) anchor = e.target;
       if (anchor) heads.push(e.target);
     }
   });
-  return { anchor, heads, resetAt, resetSeq, resetBy, eras };
+  return { anchor, heads, resetAt, resetSeq, resetBy, eras, accepts };
 }
 // why `records` do not match what the ledger recorded, or null when they do
 function mismatch(records, L) {
@@ -1428,7 +1431,9 @@ function evaluateUnlocked({ write = false, follow = false, now = Date.now(), fil
   // policy locks (1.15, policylock.js): the ledger's lock entries signed with an owner key of the recorded history
   const lockView = policyLocksOf(records.filter((r) => !r.computedHere), now, file);
   const activeLocks = lockView.locks.filter((l) => l.active);
-  const lockedOf = (ff, r) => (activeLocks.length && ff.accepted ? lockedItems(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state, activeLocks, looser) : []);
+  // (a lock whose key cannot be checked, policyLocksOf, is a ceiling only: it never refuses a confirmation, review 3, R3-M1)
+  const refusing = activeLocks.filter((l) => !l.unverifiedKey);
+  const lockedOf = (ff, r) => (refusing.length && ff.accepted ? lockedItems(ff.accepted, readState(ff.accepted, breakerRead(ff.accepted, r.state).state, r).state, refusing, looser) : []);
   const probationOf = (items) => (trustNow?.probation && !probationMayConfirm({ items }) ? (trustNow.telegramCounts && trustNow.telegramAnchored ? 'telegram' : 'bound') : null);
   // the loosening items of a held record, read as its version reads it (readState, 1.5.3 parity)
   // (a circuit breaker value Leeway never writes is listed too, as not read: G-1, the owner sees it before confirming)
@@ -2347,48 +2352,64 @@ const RESET_FILE_MAX = 16 * 1024 * 1024;
 /**
  * The lock keys of the owner states before an owner-state reset (1.15): a reset does not end a policy lock. Read from the
  * owner state files a reset moved aside: first the one each reset names (resetOwnerState: <owner state file>.reset-<the
- * reset entry's time>), then any other <file>.reset-* for an era still unmatched (every name, never a capped listing). A
- * file counts for an era only as eraLockKeys reads it. {keys, unknown}: `unknown` says why they could not be read (a
- * ledger, folder or file read error): the locks then fail closed (policyLocksOf).
+ * reset entry's time>), then any other <file>.reset-* or <file>.unrecorded-* (a start moves the file aside under that name
+ * when the ledger records a reset it did not make: review 3, R3-M1) for an era still unmatched (every name, never a capped
+ * listing). A file counts for an era only as eraLockKeys reads it. {keys, unknown, unmatched, notes, accepts}: `unknown`
+ * says why the ledger could not be read (the locks then fail closed: policyLocksOf); `unmatched`, the eras whose file was
+ * not found or could not be read (`notes` says which could not), read by policyLocksOf's fallback.
  */
 function preResetKeys(file = ownerStateFile) {
   // unmatched: the eras (their ledger seq range) whose moved-aside file was not found, or could not be read
-  const out = { keys: new Set(), unknown: null, unmatched: [] };
+  const out = { keys: new Set(), unknown: null, unmatched: [], notes: [], accepts: [] };
   let H = null;
   try { H = ledgerOwnerHeads(); } catch (e) { out.unknown = `the ledger's owner state heads cannot be read (${e.message})`; return out; }
+  out.accepts = H?.accepts ?? [];
   const eras = H?.eras ?? [];
   if (!eras.length) return out;
   let Lt = null;
   try { Lt = ledgerOwnerTrust(); } catch (e) { out.unknown = `the ledger's owner trust facts cannot be read (${e.message})`; return out; }
   const dir = path.dirname(file), base = path.basename(file);
   const left = new Set(eras.keys());
+  const note = (t) => { if (out.notes.length < 5 && !out.notes.includes(t)) out.notes.push(t); };
   const tryFile = (p) => {
     let st = null;
-    try { st = fs.statSync(p); } catch (e) { if (e.code !== 'ENOENT') out.unknown ??= `${path.basename(p)} cannot be read (${e.code ?? e.message})`; return; }
+    try { st = fs.statSync(p); } catch (e) { if (e.code !== 'ENOENT') note(`${path.basename(p)} cannot be read (${e.code ?? e.message})`); return; }
     if (!st.isFile() || st.size > RESET_FILE_MAX) return;
     const rr = readRecords(p);
     // a read error (not content that does not parse: a decoy of garbage is only a file that matches no era)
-    if (rr.bad && !rr.lines.length && !rr.missing) { out.unknown ??= `${path.basename(p)} cannot be read`; return; }
+    if (rr.bad && !rr.lines.length && !rr.missing) { note(`${path.basename(p)} cannot be read`); return; }
     for (const i of [...left]) { let ks = null; try { ks = eraLockKeys(rr.records, eras[i], Lt); } catch { ks = null; } if (ks) { left.delete(i); for (const k of ks) out.keys.add(k); } }
   };
   for (const i of eras.keys()) { const t = Date.parse(eras[i].resetAt ?? ''); if (left.has(i) && Number.isFinite(t)) tryFile(path.join(dir, `${base}.reset-${t}`)); }
   if (left.size) {
     let names = [];
-    try { names = fs.readdirSync(dir).filter((n) => n.startsWith(`${base}.reset-`)); } catch (e) { out.unknown ??= `the owner state folder cannot be listed (${e.code ?? e.message})`; return out; }
+    try { names = fs.readdirSync(dir).filter((n) => n.startsWith(`${base}.reset-`) || n.startsWith(`${base}.unrecorded-`)); } catch (e) { note(`the owner state folder cannot be listed (${e.code ?? e.message})`); }
     for (const n of names) { if (!left.size) break; tryFile(path.join(dir, n)); }
   }
   for (const i of left) out.unmatched.push({ from: Number.isSafeInteger(eras[i].prevResetSeq) ? eras[i].prevResetSeq : 0, to: Number.isSafeInteger(eras[i].resetSeq) ? eras[i].resetSeq : 0, resetAt: eras[i].resetAt ?? null });
   return out;
 }
+/** The payload the owner key signs to accept the owner-state reset at ledger entry `resetSeq` (acceptOwnerReset). */
+export const acceptPayload = (resetSeq) => ({ t: 'leeway-accept-reset', v: 1, resetSeq });
+const acceptOk = (a) => { try { return WAIT_SIG_LEN(a.sig) && crypto.verify(null, Buffer.from(canonical(acceptPayload(a.resetSeq))), crypto.createPublicKey({ key: Buffer.from(a.key, 'base64'), format: 'der', type: 'spki' }), Buffer.from(a.sig, 'base64')); } catch { return false; } };
+const WAIT_SIG_LEN = (sig) => typeof sig === 'string' && /^[A-Za-z0-9+/]{86}==$/.test(sig);
 // the active policy locks of the last read that succeeded, per owner state file: kept in force when a later read fails
 const lastLocks = new Map();
 /**
  * The policy locks of the ledger for the owner state `records` (policylock.js locksOf): {locks, problems, unknown}. Fails
- * closed: when the lock entries or the keys they need cannot be read, `unknown` says why, the locks of the last read that
- * succeeded in this process stay in force (`kept`), confirmations are refused (decideChange) and doctor warns.
+ * closed: when the lock entries or the ledger facts they need cannot be read, `unknown` says why, the locks of the last
+ * read that succeeded in this process stay in force (`kept`), confirmations are refused (decideChange) and doctor warns.
+ *
+ * A lock entry of an era whose moved-aside owner state file is gone or cannot be read (review 2, R2-M2) counts by its own
+ * signature (`unverifiedKey`): nothing can tell the owner's key from another then. Such a lock (review 3, R3-M1) is a
+ * ceiling only: it clamps the state in force, it never refuses a confirmation and never makes the locks unknown, and its
+ * dates are bounded by the ledger clock at its entry (locksOf). The owner ends it for keys other than the owner key in
+ * force: `owner-state accept-reset` signs the reset with that key, and the locks of every era up to that reset signed with
+ * another key stop counting (those the owner key in force signed keep their ceiling until they end).
  */
 function policyLocksOf(records, now = Date.now(), file = ownerStateFile) {
   let entries = [], unknown = null;
+  const problems = [];
   try { entries = ledgerOwnerSafety().locks ?? []; } catch (e) { unknown = `the ledger's lock entries cannot be read (${e.message})`; }
   const keys = lockKeysOf(records);
   // a lock signed with a key of an owner state before a reset still counts (read only when one needs it)
@@ -2397,21 +2418,27 @@ function policyLocksOf(records, now = Date.now(), file = ownerStateFile) {
     const pr = preResetKeys(file);
     for (const k of pr.keys) keys.add(k);
     unknown ??= pr.unknown;
-    // an era whose moved-aside file is gone or cannot be read (review 2, R2-M2): its lock entries count by their own
-    // signature, as the keys that signed them cannot be checked. Nothing can add a lock entry before a reset that is
-    // already in the ledger, and a lock only holds limits down, so this can only keep a ceiling, never lift one
     if (pr.unmatched.length) {
-      const inEra = (e) => Number.isSafeInteger(e?.seq) && pr.unmatched.some((u) => e.seq > u.from && e.seq < u.to);
-      fallback = new Set(entries.filter((e) => inEra(e) && typeof e?.key === 'string' && !keys.has(e.key)).map((e) => e.key));
+      // the owner key in force now, and the resets it accepted with its signature
+      let ownerKey = null;
+      try { const a = fold(records).accepted; ownerKey = a?.owner?.mode === 'key' && typeof a.owner.key === 'string' ? a.owner.key : null; } catch { ownerKey = null; }
+      let upTo = 0;
+      if (ownerKey) for (const a of pr.accepts) if (a.key === ownerKey && a.resetSeq > upTo && acceptOk(a)) upTo = a.resetSeq;
+      const eraOf = (e) => (Number.isSafeInteger(e?.seq) ? pr.unmatched.find((u) => e.seq > u.from && e.seq < u.to) : undefined);
+      // an entry of such an era, signed with a key that does not count otherwise: by its own signature, unless the owner key
+      // in force accepted a reset at or after that era and did not sign it
+      const counts = (e) => { const u = eraOf(e); return Boolean(u) && typeof e?.key === 'string' && !keys.has(e.key) && (e.key === ownerKey || u.to > upTo); };
+      fallback = new Set();
+      for (const e of entries) if (counts(e)) fallback.add(e.key);
       // such a key counts only for the entries of those eras
-      if (fallback.size) entries = entries.filter((e) => !(fallback.has(e?.key) && !keys.has(e.key) && !inEra(e)));
+      if (fallback.size) entries = entries.filter((e) => !(fallback.has(e?.key) && !counts(e)));
+      if (fallback.size) problems.push({ lock: null, seq: null, why: `the owner state file an owner-state reset moved aside is missing or cannot be read${pr.notes.length ? ` (${pr.notes.join('; ')})` : ''}, so the keys of ${fallback.size} lock key(s) of that owner state cannot be checked: their locks count by their own signature, as ceilings only (they never refuse a confirmation), until they end. Restore the file (<owner state file>.reset-<time>), or run \`leeway-mcp owner-state accept-reset\` with the owner key: the locks of those owner states that another key signed then stop counting (docs/POLICY_LOCK.md)` });
     }
+    if (!fallback?.size && pr.notes.length) problems.push({ lock: null, seq: null, why: `${pr.notes.join('; ')} (an owner state file an owner-state reset moved aside)` });
   }
   const v = locksOf(entries, fallback?.size ? new Set([...keys, ...fallback]) : keys, now);
-  // a lock of such an era still in force: the locks read as unknown while it is (confirmations are refused and doctor
-  // says which file is missing), never longer than the lock
-  if (fallback?.size && !unknown && v.locks.some((l) => l.active && fallback.has(l.key))) unknown = 'the owner state file an owner-state reset moved aside is missing or cannot be read, so the keys of its policy locks cannot be checked: they count by their own signature until they end';
-  if (fallback?.size) { const fb = fallback; v.locks = v.locks.map((l) => (fb.has(l.key) ? { ...l, unverifiedKey: true } : l)); }
+  if (fallback?.size) { const fb = fallback; v.locks = v.locks.map((l) => (fb.has(l.key) && !keys.has(l.key) ? { ...l, unverifiedKey: true } : l)); }
+  v.problems = [...problems, ...v.problems];
   if (!unknown) { lastLocks.set(file, v.locks.filter((l) => l.active)); return { ...v, unknown: null }; }
   const kept = (lastLocks.get(file) ?? []).filter((l) => !v.locks.some((x) => x.id === l.id)).map((l) => ({ ...l, active: Date.parse(l.until) > now, kept: true }));
   return { locks: [...v.locks, ...kept], problems: [...v.problems, { lock: null, seq: null, why: `${unknown}: the locks read before stay in force and confirmations are refused until it can be read` }], unknown };
@@ -2485,20 +2512,37 @@ export const identityItems = (a, b) => { const lim = new Set(looserLimits(a, b))
 // one wait: after a cancel, a copy of the proof that started the cancelled wait verifies for nothing (review 2, R2-H1)
 export const identityWaitPayload = (h, after = 0) => ({ t: 'leeway-identity-wait', v: 2, change: h.change, nonce: h.nonce, from: h.from, to: h.to, after: Number.isSafeInteger(after) && after > 0 ? after : 0 });
 // the seq of the last cancel of nonce `nonce`'s wait before ledger entry `seq` (Infinity: any), 0 when none
-export const lastCancelSeq = (L, nonce, seq = Infinity) => Math.max(0, ...(L?.cancels?.get(nonce) ?? []).map((c) => (Number.isSafeInteger(c?.seq) && c.seq < seq ? c.seq : 0)));
+// (review 3, R3-M2: no argument spread over ledger data, which a flood of cancels overflows. The cancels of a nonce are
+// kept in ledger order, so by seq: a binary search, with a loop for a list that is not in order)
+export function lastCancelSeq(L, nonce, seq = Infinity) {
+  const a = L?.cancels?.get(nonce) ?? [];
+  const sq = (c) => (Number.isSafeInteger(c?.seq) ? c.seq : -1);
+  let sorted = true;
+  for (let i = 1; i < a.length && sorted; i++) if (sq(a[i]) < sq(a[i - 1])) sorted = false;
+  if (!sorted) { let m = 0; for (const c of a) { const x = sq(c); if (x > m && x < seq) m = x; } return m; }
+  let lo = 0, hi = a.length; // the first index whose seq is >= seq
+  while (lo < hi) { const mid = (lo + hi) >>> 1; if (sq(a[mid]) < seq) lo = mid + 1; else hi = mid; }
+  for (let i = lo - 1; i >= 0; i--) { const x = sq(a[i]); if (x > 0) return x; }
+  return 0;
+}
 // whether wait entry `w` ({via, sig}) of held change `h` was started by owner identity `auth` ({owner, telegram}): one
 // that may confirm it (a removal of the owner key: the owner key only, as decideChange)
-// (checked once per process for each proof, identity and wait: a flood of made-up proofs costs one check each)
-const waitProofMemo = new Map();
+// (checked once per process for each wait entry of each held change and identity: a flood of made-up proofs costs one
+// check each. Review 3, R3-L3: kept per change and identity, for every wait entry the ledger holds, so a flood larger than
+// a capped memo is not checked again at every evaluation; at most WAIT_MEMO_CTX of those, least recently used out first)
+const waitProofMemo = new Map(), WAIT_MEMO_CTX = 64;
 function waitProofOk(auth, h, w, after = 0, tgNow = telegramIdentity()) {
   if (!auth?.owner || !w || typeof w.sig !== 'string' || (w.via !== 'owner' && w.via !== 'telegram')) return false;
   if (w.via === 'telegram' && keyDowngrade(auth, h?.state)) return false;
   const payload = identityWaitPayload(h, after);
-  const k = `${w.via}:${w.sig}:${canonical(payload)}:${canonical({ owner: auth.owner, telegram: auth.telegram ?? null })}:${w.via === 'telegram' ? canonical(tgNow ?? null) : ''}`;
-  if (waitProofMemo.has(k)) return waitProofMemo.get(k);
+  const ctx = `${canonical({ ...payload, after: 0 })}:${canonical({ owner: auth.owner, telegram: auth.telegram ?? null })}:${canonical(tgNow ?? null)}`;
+  let m = waitProofMemo.get(ctx);
+  if (m) { waitProofMemo.delete(ctx); waitProofMemo.set(ctx, m); }
+  else { m = new Map(); waitProofMemo.set(ctx, m); if (waitProofMemo.size > WAIT_MEMO_CTX) waitProofMemo.delete(waitProofMemo.keys().next().value); }
+  const k = `${w.via}:${payload.after}:${w.sig}`;
+  if (m.has(k)) return m.get(k);
   const ok = proofOk({ owner: auth.owner, telegram: auth.telegram ?? null }, payload, { via: w.via, sig: w.sig }, tgNow);
-  if (waitProofMemo.size > 50_000) waitProofMemo.clear();
-  waitProofMemo.set(k, ok);
+  m.set(k, ok);
   return ok;
 }
 /**
@@ -2509,8 +2553,10 @@ function waitProofOk(auth, h, w, after = 0, tgNow = telegramIdentity()) {
  */
 export function identityWait(L, h, auth, at = Infinity) {
   const nonce = h?.nonce;
-  const cut = Math.max(0, ...(L?.cancels?.get(nonce) ?? []).map((c) => (typeof c === 'object' ? c?.at : c)).filter((c) => Number.isFinite(c) && c <= at));
-  // oldest first; the first whose proof verifies for the wait it claims to be (the last cancel before it) is the wait
+  let cut = 0;
+  for (const c of L?.cancels?.get(nonce) ?? []) { const t = typeof c === 'object' ? c?.at : c; if (Number.isFinite(t) && t <= at && t > cut) cut = t; }
+  // oldest first; the first whose proof verifies for the wait it claims to be (the last cancel before it) is the wait.
+  // A wait entry without a proof of the exact shape is not read (noteOwnerSafety keeps none)
   const w = (L?.waits?.get(nonce) ?? []).filter((x) => x && typeof x === 'object' && x.at > cut && x.at <= at).sort((a, b) => a.at - b.at || a.seq - b.seq);
   for (const x of w) if (waitProofOk(auth, h, x, lastCancelSeq(L, nonce, x.seq))) return x.at;
   return null;
@@ -2711,7 +2757,8 @@ export function noteLooseningsApplied(ev) {
   return out;
 }
 /** The nearest ETA (ms) of a loosening still waiting in `ev`, or null. */
-export const nextLooseningEta = (ev, now = Date.now()) => { const t = waitingLoosenings(ev).map((p) => p.eta).filter((x) => Number.isFinite(x) && x > now); return t.length ? Math.min(...t) : null; };
+// (a loop, not an argument spread: review 3, R3-M2)
+export const nextLooseningEta = (ev, now = Date.now()) => { let m = null; for (const p of waitingLoosenings(ev)) if (Number.isFinite(p.eta) && p.eta > now && (m == null || p.eta < m)) m = p.eta; return m; };
 
 /** Telegram callback tag binding a button to one held record (its target state and nonce). */
 export const changeTag = (h) => sha(`${h.change}:${h.to}:${h.nonce}`).slice(0, 12);
@@ -2744,22 +2791,29 @@ export function acceptOwnerReset({ by = 'cli', signer = null } = {}) {
     if (!CORROBORATE) throw new Error('with LEEWAY_LEDGER or LEEWAY_LEDGER_LOG set there are no copies outside the state folder: nothing to accept');
     const L = ledgerOwnerHeads();
     if (!L.resetSeq) throw new Error('the ledger records no owner-state reset: nothing to accept');
-    if (readAnchors(ledgerLog).resetSeen >= L.resetSeq) throw new Error(`the owner-state reset at ledger entry ${L.resetSeq} was accepted already`);
     // the owner signature, checked here and not only in the CLI (hands-on review 1.9.0, P1-3): with an owner key anchored,
-    // its private key must sign. Accepting stops the start warning only: a key anchored after a reset stays unconfirmed and
-    // on probation whoever accepts the reset (ownertrust.js)
+    // its private key must sign. Accepting stops the start warning: a key anchored after a reset stays unconfirmed and on
+    // probation whoever accepts the reset (ownertrust.js). The ledger entry carries the signature over the reset
+    // (acceptPayload, review 3, R3-M1): the policy locks of the owner states up to it whose keys cannot be checked, and
+    // that another key signed, then stop counting (policyLocksOf). A reset accepted already without that signature, by
+    // this key, can be accepted again
     const acc = evaluateUnlocked().recorded.accepted;
-    if (acc?.owner?.mode === 'key') {
+    const keyed = acc?.owner?.mode === 'key';
+    const signedBefore = keyed && (L.accepts ?? []).some((a) => a.resetSeq === L.resetSeq && a.key === acc.owner.key && acceptOk(a));
+    if (readAnchors(ledgerLog).resetSeen >= L.resetSeq && (!keyed || signedBefore)) throw new Error(`the owner-state reset at ledger entry ${L.resetSeq} was accepted already`);
+    let acceptProof = null;
+    if (keyed) {
       if (!signer || typeof signer !== 'object') throw new Error('accepting the reset needs the anchored owner key (its passphrase): run `leeway-mcp owner-state accept-reset` in your own terminal');
       let pub = null;
       try { pub = crypto.createPublicKey(signer).export({ format: 'der', type: 'spki' }).toString('base64'); } catch { pub = null; }
       if (pub !== acc.owner.key) throw new Error(`this key (${pub ? fp(pub) : 'not a key'}) is not the anchored owner key (${fp(acc.owner.key)})`);
       const msg = Buffer.from(`leeway-accept-reset:${L.resetSeq}:${crypto.randomBytes(16).toString('hex')}`);
       if (!crypto.verify(null, msg, crypto.createPublicKey({ key: Buffer.from(acc.owner.key, 'base64'), format: 'der', type: 'spki' }), crypto.sign(null, msg, signer))) throw new Error('the owner key signature does not verify');
+      acceptProof = { key: acc.owner.key, sig: crypto.sign(null, Buffer.from(canonical(acceptPayload(L.resetSeq))), signer).toString('base64') };
     }
     const copies = acceptResetCopies(ledgerLog, L.resetSeq);
     if (!copies.length) throw new Error(`the copies outside the state folder (${anchorFiles(ledgerLog).join(', ')}) cannot be written`);
-    recordEvent('owner_state_reset_accepted', { target: `entry-${L.resetSeq}`, by, reason: `owner-state reset at ledger entry ${L.resetSeq} accepted` });
+    recordEvent('owner_state_reset_accepted', { target: `entry-${L.resetSeq}`, by, reason: `owner-state reset at ledger entry ${L.resetSeq} accepted`, ...(acceptProof && { acceptProof }) });
     return { seq: L.resetSeq, at: L.resetAt, copies };
   });
 }

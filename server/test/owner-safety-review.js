@@ -8,9 +8,9 @@
 //      settings brings the owner state back; the same on a Telegram-only install (the agent holds the bot token);
 //   3. policy locks the agent signs do not count: one signed with a key on probation, and one signed with a key it
 //      appends to an owner state file a reset moved aside;
-//   4. lock reads fail closed: decoy <file>.reset-* names do not hide the moved-aside file, and a read error (the folder
-//      cannot be listed, the ledger cannot be opened) keeps the locks read before in force and refuses confirmations; a
-//      missing or empty ledger is still an empty one; a start while the ledger cannot be opened refuses and moves or
+//   4. lock reads fail closed: decoy <file>.reset-* names do not hide the moved-aside file, a folder that cannot be listed
+//      keeps the lock as a ceiling, and a ledger that cannot be opened keeps the locks read before in force and refuses
+//      confirmations; a missing or empty ledger is still an empty one; a start while the ledger cannot be opened refuses and moves or
 //      anchors nothing.
 // Offline. A scratch HOME, USERPROFILE, APPDATA, LOCALAPPDATA and TEMP per section; LEEWAY_* is cleared first.
 import fs from 'node:fs';
@@ -252,7 +252,8 @@ console.log('-- 4. lock reads');
   fs.renameSync(path.join(dir, genuine), path.join(dir, `${base}.reset-zz-moved`));
   v = child({ LEEWAY_OWNER_KEY_FILE: K2 }, LOCK_VIEW);
   check('the moved-aside file under another name is still found: the lock holds', v.active === 1 && v.perTx === 2, v);
-  // a read error: the folder cannot be listed. The locks read before stay in force; confirmations are refused
+  // a read error: the folder cannot be listed. The lock holds, as a ceiling whose key cannot be checked (review 3, R3-M1:
+  // a moved-aside file or folder that cannot be read refuses no confirmation), and doctor names the error
   v = child({ LEEWAY_OWNER_KEY_FILE: K2, LEEWAY_PER_TX_LIMIT_USD: '9' }, `
     O.evaluateOwnerState({ write: true });
     const ev0 = O.evaluateOwnerState();
@@ -260,13 +261,11 @@ console.log('-- 4. lock reads');
     const real = fs.readdirSync;
     fs.readdirSync = (p, ...a) => { if (String(p).includes('.leeway-mcp')) { const e = new Error('EACCES: permission denied'); e.code = 'EACCES'; throw e; } return real(p, ...a); };
     const ev = O.evaluateOwnerState();
-    out.unknown = Boolean(ev.locks?.unknown); out.active = (ev.locks?.locks ?? []).filter((l) => l.active).length; out.perTx = ev.effective.limits.perTxLimitUsd;
-    const h = ev.recordedHeld[0];
-    try { O.decideChange(h.change, { signer: owner.unlockOwnerKey('owner pass 2', ${JSON.stringify(K2)}), by: 'cli' }); out.confirm = 'confirmed'; } catch (e) { out.confirm = e.message.slice(0, 160); }
+    out.unknown = Boolean(ev.locks?.unknown); out.active = (ev.locks?.locks ?? []).filter((l) => l.active).length; out.unverified = (ev.locks?.locks ?? []).filter((l) => l.active && l.unverifiedKey).length; out.perTx = ev.effective.limits.perTxLimitUsd;
+    out.problem = (ev.locks?.problems ?? []).some((p) => /cannot be listed \\(EACCES\\)/.test(p.why));
     fs.readdirSync = real;
   `);
-  check('a read error keeps the locks read before in force (perTx $2), and says so', v.before === 1 && v.unknown === true && v.active === 1 && v.perTx === 2, v);
-  check('and refuses confirmations while the locks cannot be read', /policy locks cannot be read/.test(String(v.confirm)), v);
+  check('a folder that cannot be listed: the lock holds (perTx $2) as a ceiling, the locks are not unknown, and a problem names the error', v.before === 1 && v.unknown === false && v.active === 1 && v.unverified === 1 && v.perTx === 2 && v.problem === true, v);
   // the ledger itself cannot be opened (a permission error; on Windows also a file another program holds open): a read
   // error, never an empty ledger. The owner readers throw, the owner state is not evaluated (a running server keeps what
   // it applied, a start refuses), a confirmation is refused, and nothing is written to the owner state

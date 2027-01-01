@@ -5,8 +5,9 @@
 //   2. identity wait entries without a valid proof for made-up changes (more than the ledger cache kept of them) do not
 //      block a later owner identity change: its wait counts and the change applies after the delay;
 //   3. a policy lock from before an owner-state reset holds in a fresh process when the moved-aside file is gone or
-//      cannot be read (the lock entries count by their own signature, the locks read as unknown); the owner can still
-//      accept the reset;
+//      cannot be read (the lock entries count by their own signature, as a ceiling: review 3 made such a lock refuse no
+//      confirmation, and the locks are not unknown); the owner can still accept the reset, which, signed with another
+//      owner key than the lock's, ends it;
 //   4. an @none exit whose calldata names an address other than the wallet is refused.
 // Offline. A scratch HOME, USERPROFILE, APPDATA, LOCALAPPDATA and TEMP per section; LEEWAY_* is cleared first. The clock
 // of a child is moved forward by a stub where a delay has to pass (the code never takes a time later than its clock).
@@ -125,7 +126,7 @@ console.log('-- 3. pre-reset locks without the moved-aside file');
   child({ LEEWAY_OWNER_KEY_FILE: K1 }, `O.resetOwnerState({ by: 'cli' }); out.ok = true;`);
   child({ LEEWAY_OWNER_KEY_FILE: K2 }, `owner.initOwnerKey('owner pass 2'); out.ok = true;`);
   child({ LEEWAY_OWNER_KEY_FILE: K2, LEEWAY_PER_TX_LIMIT_USD: '4' }, `O.evaluateOwnerState({ write: true }); out.ok = true;`);
-  const VIEW = `const ev = O.evaluateOwnerState(); out.active = (ev.locks?.locks ?? []).filter((l) => l.active).length; out.perTx = ev.effective.limits.perTxLimitUsd; out.unknown = ev.locks?.unknown ?? null;`;
+  const VIEW = `const ev = O.evaluateOwnerState(); out.active = (ev.locks?.locks ?? []).filter((l) => l.active).length; out.unverified = (ev.locks?.locks ?? []).filter((l) => l.active && l.unverifiedKey).length; out.perTx = ev.effective.limits.perTxLimitUsd; out.unknown = ev.locks?.unknown ?? null; out.problems = (ev.locks?.problems ?? []).map((p) => p.why);`;
   let v = child({ LEEWAY_OWNER_KEY_FILE: K2, LEEWAY_PER_TX_LIMIT_USD: '4' }, VIEW);
   check('control: after the reset the lock holds (perTx $2, not the anchored $4)', v.active === 1 && v.perTx === 2 && v.unknown === null, v);
   const dir = path.join(H, '.leeway-mcp');
@@ -135,15 +136,16 @@ console.log('-- 3. pre-reset locks without the moved-aside file');
   const deny = `
     for (const k of ['openSync', 'readFileSync', 'statSync']) { const real = fs[k]; fs[k] = function (p, ...a) { if (path.resolve(String(p)) === path.resolve(${JSON.stringify(f)})) { const e = new Error('EACCES: permission denied'); e.code = 'EACCES'; throw e; } return real.call(this, p, ...a); }; }`;
   v = child({ LEEWAY_OWNER_KEY_FILE: K2, LEEWAY_PER_TX_LIMIT_USD: '4' }, deny + VIEW);
-  check('the moved-aside file cannot be read, a fresh process: the lock holds (perTx $2) and the locks read as unknown', v.active === 1 && v.perTx === 2 && Boolean(v.unknown), v);
-  const acc = child({ LEEWAY_OWNER_KEY_FILE: K2, LEEWAY_PER_TX_LIMIT_USD: '4' }, deny + `const r = O.acceptOwnerReset({ by: 'cli', signer: owner.unlockOwnerKey('owner pass 2', ${JSON.stringify(K2)}) }); out.accepted = Boolean(r);`);
-  check('... and the owner can still accept the reset (the recovery does not read that file)', acc.accepted === true && !acc.error, acc);
+  check('the moved-aside file cannot be read, a fresh process: the lock holds (perTx $2), a ceiling whose key cannot be checked, and doctor names the file', v.active === 1 && v.unverified === 1 && v.perTx === 2 && v.unknown === null && v.problems.some((p) => p.includes('EACCES')), v);
   // gone: moved out of the state folder
   fs.renameSync(f, path.join(ROOT, genuine));
   v = child({ LEEWAY_OWNER_KEY_FILE: K2, LEEWAY_PER_TX_LIMIT_USD: '4' }, VIEW);
-  check('the moved-aside file is gone: the lock still holds (perTx $2) and the locks read as unknown while it is active', v.active === 1 && v.perTx === 2 && Boolean(v.unknown), v);
+  check('the moved-aside file is gone: the lock still holds (perTx $2), as a ceiling', v.active === 1 && v.unverified === 1 && v.perTx === 2 && v.unknown === null, v);
   v = child({ LEEWAY_OWNER_KEY_FILE: K2, LEEWAY_PER_TX_LIMIT_USD: '4' }, VIEW, { off: 31 * 86400e3 });
-  check('... after the lock ends: perTx $4, nothing unknown (no confirmation stays refused for good)', v.active === 0 && v.perTx === 4 && v.unknown === null, v);
+  check('... after the lock ends: perTx $4', v.active === 0 && v.perTx === 4 && v.unknown === null, v);
+  fs.renameSync(path.join(ROOT, genuine), f);
+  const acc = child({ LEEWAY_OWNER_KEY_FILE: K2, LEEWAY_PER_TX_LIMIT_USD: '4' }, deny + `const r = O.acceptOwnerReset({ by: 'cli', signer: owner.unlockOwnerKey('owner pass 2', ${JSON.stringify(K2)}) }); out.accepted = Boolean(r); ` + VIEW);
+  check('the owner can still accept the reset with the file unreadable (review 2, R2-L1); signed with the owner key in force, another key\'s lock then stops counting', acc.accepted === true && !acc.error && acc.active === 0 && acc.perTx === 4, acc);
 }
 
 /* ---------------- 4. @none and an address in the calldata (probe q4) ---------------- */

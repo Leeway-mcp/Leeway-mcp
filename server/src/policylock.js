@@ -15,7 +15,7 @@
 import crypto from 'node:crypto';
 import { tradingStricter, tradingStateInvalid, lossStopOf, parseRouters, parseTokenCaps, formatRouters, formatTokenCaps } from './trading-core.js';
 import { parseExits, formatExits, intersectExits, reduceStateOf, exitsOf, baseOf } from './reduceonly-core.js';
-import { parseDelay, delayOf, formatDelay, DELAY_MIN_SECONDS, DELAY_MAX_SECONDS } from './ownersafety-core.js';
+import { parseDelay, delayOf, formatDelay, DELAY_MIN_SECONDS, DELAY_MAX_SECONDS, CLOCK_SKEW_MS } from './ownersafety-core.js';
 
 export const LOCK_KIND = 'owner_policy_lock';
 export const LOCK_ID_RE = /^pl_[0-9a-f]{16}$/;
@@ -181,7 +181,9 @@ function verifies(e) {
 /**
  * The locks of the ledger's lock entries (oldest first) whose signatures verify under an owner key of `keys` (a Set of
  * base64 SPKI keys: the owner-state history). {locks: [{id, rules, until, at, key, extended, active}], problems: [{lock,
- * seq, why}]}. `active`: its date is after `now`.
+ * seq, why}]}. `active`: its date is after `now`. An entry's `ledgerAt` (policy.js noteOwnerSafety: the ledger clock at
+ * its entry) bounds its signed dates, which the signer chooses (review 3, R3-M1): signed no later than that clock (with the
+ * skew), and its date at most LOCK_MAX_DAYS after it, so no lock reaches more than a year past the ledger it is in.
  */
 export function locksOf(entries, keys, now = Date.now()) {
   const byId = new Map(), problems = [];
@@ -191,6 +193,9 @@ export function locksOf(entries, keys, now = Date.now()) {
     const rw = rulesInvalid(e.rules);
     if (rw) { bad(`rules Leeway never writes (${rw})`); continue; }
     if (Date.parse(e.until) > Date.parse(e.at) + LOCK_MAX_DAYS * DAY_MS + 60_000) { bad(`a date more than ${LOCK_MAX_DAYS} days after it was signed`); continue; }
+    const la = e.ledgerAt;
+    if (Number.isFinite(la) && Date.parse(e.at) > la + CLOCK_SKEW_MS) { bad('signed at a time after the ledger clock at its entry (ignored)'); continue; }
+    if (Number.isFinite(la) && Date.parse(e.until) > la + LOCK_MAX_DAYS * DAY_MS + 60_000) { bad(`a date more than ${LOCK_MAX_DAYS} days after the ledger clock at its entry (ignored)`); continue; }
     if (!keys.has(e.key)) { bad('not signed with an owner key of this owner state (ignored)'); continue; }
     if (!verifies(e)) { bad('the signature does not verify (ignored)'); continue; }
     const l = byId.get(e.lock);

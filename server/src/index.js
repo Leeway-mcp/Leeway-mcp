@@ -149,7 +149,7 @@ import { doctor, serveDashboard, ownerAuthGate, notIsolatedLines } from './conso
 import { ownerKeySource, ownerKeyConfigured, ownerKeyFile, ownerPublicKeyB64, initOwnerKeyInteractive, ownerKeyFingerprint, unlockOwnerKey, unlockKeyFile, initOwnerKey, promptPassphrase, requireOwnerKey, unkeyedOwnerActions, unkeyedActionWarning, ownerProofRequired, unkeyedOptOutSet, NO_OWNER_KEY_WARNING, OWNER_KEY_HINT, UNKEYED_ENV, UNKEYED_VALUE } from './owner.js';
 import { linkCanApprove } from './team.js';
 import { teamEnabled, teamErrors, listApprovers, addApprover, disableApprover, approverKeyFile, quorumRules, formatQuorum, registrySource as approverSource, DEFAULT_APPROVERS_FILE, fingerprint as approverFingerprint, APPROVER_ID_RE, rosterState, initRoster, rosterToSign, signRoster, nothingApprovedText, rosterStartWarning, teamNeedsOwnerKey, TEAM_NO_KEY_HINT, vetoText, vetoStartWarning, recordDenyVeto, rosterLegacyNote, rosterToRebind, walkDenyVeto } from './team.js';
-import { recordApproverEvent, ledgerSnapshot, ensureRosterCutover, rotateLedger, joinLedger, ledgerOwnerSafety } from './policy.js';
+import { recordApproverEvent, ledgerSnapshot, ensureRosterCutover, rotateLedger, joinLedger, ledgerOwnerSafetyTag } from './policy.js';
 import { rulesText, LOCKABLE, parseUntil } from './policylock.js';
 import { handleTeamHttp, proposeRoster, defaultTeamServer, saveTeamServer, fetchServerKey, teamServerKey, remotePending, remoteVote, remoteRoster, remotePropose } from './teamhttp.js';
 import { readTeamLog, formatTeamLog, parseLedger, exitCodeOf, printable, printableText, terminalJson } from './teamlog.js';
@@ -371,7 +371,8 @@ function commitOwnerState(prefix = '[leeway-mcp]', { follow = false } = {}) {
 // ends; while it lasts the locks, waits and cancels read before stay in force (policy.js ownerReadable)
 let looseningTimer = null, lockPoll = null, safetySeen = null, safetyReadError = null;
 const waitsCarded = new Set();
-const safetyDigest = () => { const L = ledgerOwnerSafety(); return crypto.createHash('sha256').update(JSON.stringify({ locks: L.locks, waits: [...L.waits], cancels: [...L.cancels] })).digest('hex'); };
+// (the cache's running tag of the lock, wait and cancel entries: review 3, R3-L3, no serialisation of every entry)
+const safetyDigest = () => ledgerOwnerSafetyTag();
 function scheduleLoosenings(logf) {
   if (looseningTimer) { clearTimeout(looseningTimer); looseningTimer = null; }
   if (!lockPoll) {
@@ -1569,8 +1570,8 @@ switch (cmd) {
         const v = policyLocksView();
         if (argv.includes('--json')) { console.log(JSON.stringify({ locks: v.locks.map((l) => ({ id: l.id, active: l.active, until: l.until, created: l.at, extended: l.extended, rules: l.rules, text: rulesText(l.rules) })), problems: v.problems }, null, 2)); break; }
         if (!v.locks.length) console.log('No policy lock. `leeway-mcp lock add <SETTING>[=<value>] --until <date>` creates one (owner key, docs/POLICY_LOCK.md).');
-        for (const l of v.locks) console.log(`${l.active ? 'IN FORCE' : 'expired '} ${l.id} until ${whenText(Date.parse(l.until))}${l.extended ? ` (extended ${l.extended}x)` : ''}: ${rulesText(l.rules)}`);
-        for (const p of v.problems) console.log(printableText(`IGNORED ${p.lock ?? '(no id)'} (ledger entry ${p.seq}): ${p.why}`));
+        for (const l of v.locks) console.log(`${l.active ? 'IN FORCE' : 'expired '} ${l.id} until ${whenText(Date.parse(l.until))}${l.extended ? ` (extended ${l.extended}x)` : ''}: ${rulesText(l.rules)}${l.unverifiedKey ? ' (its key cannot be checked: a ceiling only)' : ''}`);
+        for (const p of v.problems) console.log(printableText(p.lock == null && p.seq == null ? `NOTE: ${p.why}` : `IGNORED ${p.lock ?? '(no id)'} (ledger entry ${p.seq}): ${p.why}`));
         break;
       }
       if (sub !== 'add' && sub !== 'extend') throw new Error(`usage: leeway-mcp lock add <SETTING>[=<value>]...|all --until <YYYY-MM-DD|ISO time|Nd> [--key-file <file>] | extend <id> --until <later date> [--key-file <file>] | list [--json]   (lockable: ${LOCKABLE.join(', ')})`);

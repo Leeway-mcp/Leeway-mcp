@@ -12,6 +12,10 @@
 //         an onBehalfOf argument), separated by dots. An exit entry names them, or says @none: the method takes no
 //         receiver (what it pays goes to the caller). A position held inside a protocol leaves no wallet leg when it is
 //         closed, so its receiver is what binds where its value goes
+//   @none also refuses a call whose calldata has a word that reads as an address other than the wallet (best effort, see
+//         addressWord). @none!i.j: words i and j are not receivers (an asset or market address, a price limit) and are not
+//         read so. The stricter of two lists can carry both: @2.none (word 2 is the wallet, and no other word names an
+//         address), written that way
 // Unset or `none`: no exit, so a reduce-only stop lets only revokes through (as a full stop does).
 // LEEWAY_REDUCE_BASE: the assets an exit moves toward, `chain:0xtoken` or `chain:native`, comma separated. Unset: the
 // chain's known stablecoins (reduceonly.js defaultBase).
@@ -41,24 +45,40 @@ export function parseExits(v, { chains = null } = {}) {
     if (bits.length === 3) { kind = bits.shift(); if (!KINDS.includes(kind)) { bad(`unknown kind "${kind}" (exit, swap or repay)`); continue; } }
     if (bits.length !== 2) { bad('expected [exit|swap|repay:]chain:0xcontract#0xselector[@word.word]'); continue; }
     const [chain, rest] = bits;
-    const m = /^(0x[0-9a-f]{40})#(0x[0-9a-f]{8})(?:@(none|[0-9]{1,2}(?:\.[0-9]{1,2})*))?$/.exec(rest);
+    const m = /^(0x[0-9a-f]{40})#(0x[0-9a-f]{8})(?:@((?:none|[0-9]{1,2})(?:\.(?:none|[0-9]{1,2}))*)(?:!([0-9]{1,2}(?:\.[0-9]{1,2})*))?)?$/.exec(rest);
     if (!CHAIN.test(chain) || !m) { bad('expected [exit|swap|repay:]chain:0xcontract#0xselector[@word.word] (a chain name, a contract address, a 4-byte selector, word indexes after @)'); continue; }
     if (chains && !chains.includes(chain)) { bad(`unknown chain "${chain}"`); continue; }
-    const none = m[3] === 'none';
-    const words = m[3] && !none ? [...new Set(m[3].split('.').map(Number))].sort((a, b) => a - b) : [];
-    if (words.some((w) => w > MAX_WORD)) { bad(`a word index is above ${MAX_WORD}`); continue; }
+    const toks = m[3] ? m[3].split('.') : [];
+    const none = toks.includes('none');
+    const words = [...new Set(toks.filter((t) => t !== 'none').map(Number))].sort(numSort);
+    const skip = m[4] ? [...new Set(m[4].split('.').map(Number))].sort(numSort) : [];
+    if (words.some((w) => w > MAX_WORD) || skip.some((w) => w > MAX_WORD)) { bad(`a word index is above ${MAX_WORD}`); continue; }
+    if (skip.length && !none) { bad('!words go with @none only: they are the words the @none address check does not read'); continue; }
+    if (skip.some((w) => words.includes(w))) { bad('a word is both the wallet (@w) and not a receiver (!w)'); continue; }
+    if (none && kind !== 'exit') { bad('@none is for an exit entry'); continue; }
     if (kind === 'repay' && !words.length) { bad('a repay entry must name the word that is the wallet (@w: onBehalfOf or owner), or anyone\'s debt could be repaid'); continue; }
     if (kind === 'exit' && !words.length && !none) { bad('an exit entry must name the word that is the wallet (@w: the receiver, owner or onBehalfOf argument), or say @none when the method takes no receiver: a position closed inside a protocol leaves the wallet nothing to measure, so without it what it pays could go to anyone'); continue; }
     if (kind === 'swap' && none) { bad('@none is for an exit entry (a swap is bounded by what leaves the wallet; name @w words or nothing)'); continue; }
     const key = `${kind}|${chain}|${m[1]}|${m[2]}`;
     const prev = entries.get(key);
-    // the same entry twice: the stricter (every self word of both)
-    const ws = prev ? [...new Set([...prev.words, ...words])].sort((a, b) => a - b) : words;
-    entries.set(key, { kind, chain, to: m[1], sel: m[2], words: ws, ...(kind === 'exit' && !ws.length && { none: true }) });
+    // the same entry twice: the stricter (every self word of both, the @none check of either)
+    const ent = { kind, chain, to: m[1], sel: m[2], words, ...(none && { none: true }), ...(none && skip.length && { skip }) };
+    entries.set(key, prev ? stricterEntry(prev, ent) : ent);
   }
   return { set: true, entries, errors };
 }
-const entryText = (e) => `${e.kind === 'exit' ? '' : `${e.kind}:`}${e.chain}:${e.to}#${e.sel}${e.words.length ? `@${e.words.join('.')}` : e.kind === 'exit' ? '@none' : ''}`;
+const specText = (e) => { const t = [...e.words.map(String), ...(e.none ? ['none'] : [])]; return t.length ? `@${t.join('.')}${e.none && e.skip?.length ? `!${e.skip.join('.')}` : ''}` : ''; };
+const entryText = (e) => `${e.kind === 'exit' ? '' : `${e.kind}:`}${e.chain}:${e.to}#${e.sel}${specText(e)}`;
+const numSort = (a, b) => a - b;
+// the stricter of two entries for the same call (review 3, R3-L1): every self word of both; @none when either has it (the
+// address check stays), with only the words both exempt from it
+function stricterEntry(x, y) {
+  const words = [...new Set([...x.words, ...y.words])].sort(numSort);
+  const none = Boolean(x.none || y.none);
+  const skip = !none ? [] : x.none && y.none ? (x.skip ?? []).filter((w) => (y.skip ?? []).includes(w)) : [...((x.none ? x.skip : y.skip) ?? [])];
+  const { none: _n, skip: _s, ...rest } = x;
+  return { ...rest, words, ...(none && { none: true }), ...(none && skip.length && { skip: [...new Set(skip)].sort(numSort) }) };
+}
 /** The canonical text of an exit list (sorted, lower case); '' for unset, 'none' for an empty one. */
 export function formatExits(x) {
   if (!x?.set) return '';
@@ -74,17 +94,21 @@ export function intersectExits(a, b) {
   const entries = new Map();
   for (const [k, x] of a.entries) {
     const y = b.entries.get(k);
-    if (y) { const words = [...new Set([...x.words, ...y.words])].sort((p, q) => p - q); const { none: _n, ...rest } = x; entries.set(k, { ...rest, words, ...(x.kind === 'exit' && !words.length && { none: true }) }); }
+    if (y) entries.set(k, stricterEntry(x, y));
   }
   return { set: true, entries, errors: [] };
 }
-/** Whether exit list `b` lets nothing through that `a` does not: each of its entries is one of `a`'s with at least its self words. */
+/**
+ * Whether exit list `b` lets nothing through that `a` does not: each of its entries is one of `a`'s with at least its self
+ * words, and with its @none check when `a`'s has one (exempting no word `a`'s does not).
+ */
 export function exitsWithin(a, b) {
   if (!b?.set || !b.entries.size) return true;
   if (!a?.set) return false;
   for (const [k, y] of b.entries) {
     const x = a.entries.get(k);
     if (!x || !x.words.every((w) => y.words.includes(w))) return false;
+    if (x.none && !(y.none && (y.skip ?? []).every((w) => (x.skip ?? []).includes(w)))) return false;
   }
   return true;
 }
@@ -162,11 +186,16 @@ export function reduceStricter(a, b, { defaults = () => new Set(), chains = [] }
 
 /* ---------------- the exit verdict ---------------- */
 const word = (d, i) => d.slice(10 + i * 64, 10 + i * 64 + 64);
-// the first word of calldata `d` (after the selector) that reads as an address other than `self`: 12 zero bytes, then 20
-// bytes of at least 2^128 (an amount, an id or a flag is below that; a random address is not, but for one in 2^32), or null
-const ADDR_MIN = 1n << 128n;
-function addressWord(d, self) {
+// the first word of calldata `d` (after the selector) that reads as an address other than `self`, or null: 12 zero bytes,
+// then 20 bytes of at least 2^100 (review 3, R3-L2: an amount, an id or a flag is below that, and an address that low takes
+// some 2^60 tries to find; a word of `skip`, which the owner's entry says is not a receiver, is not read).
+// Best effort, not a parser: calldata carries no types, so an address packed with other data in one word or inside a
+// `bytes` argument is not seen, and a large number that is not an address (a price limit) reads as one; the owner lists
+// such a word with !w. What binds where an exit pays is the traced transfers (named receivers) and the @w words
+const ADDR_MIN = 1n << 100n;
+function addressWord(d, self, skip = []) {
   for (let i = 0; 10 + i * 64 + 64 <= d.length; i++) {
+    if (skip.includes(i)) continue;
     const x = word(d, i);
     if (!/^0{24}[0-9a-f]{40}$/.test(x)) continue;
     const a = `0x${x.slice(24)}`;
@@ -204,7 +233,7 @@ export function exitVerdict(facts, { exits, isBase, from, maxLossPct = null, isR
     for (const w of e.words) if (!isSelfWord(word(d, w), self)) return no(`word ${w} of the call to ${c.to}#${sel} is not the wallet ${self}: an exit pays only the wallet`);
     // @none (review 2, R2-L2): the method takes no receiver, so a word that reads as an address other than the wallet is a
     // receiver the owner's entry did not expect (a protocol can credit it inside, with no transfer to trace): refused
-    if (e.none) { const a = addressWord(d, self); if (a) return no(`the call to ${c.to}#${sel} is listed @none (no receiver), but its calldata names ${a}, an address that is not the wallet ${self}: list the receiver word as @w, or the exit pays someone else`); }
+    if (e.none) { const a = addressWord(d, self, e.skip ?? []); if (a) return no(`the call to ${c.to}#${sel} is listed @none (no receiver), but its calldata names ${a}, an address that is not the wallet ${self}: list the receiver word as @w (or, when that word is an asset or market and not a receiver, as !w after @none), or the exit pays someone else`); }
     if (c.valued && e.kind !== 'swap') return no(`the call to ${c.to}#${sel} carries native value: only a swap exit may sell native`);
     kinds.add(e.kind); hit.push(entryText(e));
   }

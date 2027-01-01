@@ -100,8 +100,18 @@ measure when it is closed, so the receiver word is what keeps its value from goi
 therefore names its `@w` words, or says `@none`: the method takes no receiver and pays the caller (a `claim()`, a
 `close(id)` that pays `msg.sender`). An `exit` entry with neither is a configuration error. Under `@none`, a call whose
 calldata names an address other than the wallet is refused: a word with twelve zero bytes and then a value of at least
-2^128 reads as an address (an amount, an id or a flag is below that), and a protocol can credit such a receiver inside,
-with no transfer to trace. List that word as `@w` instead. A DEX router is a `swap`
+2^100 reads as an address (an amount, an id or a flag is below that, and an address that low takes about 2^60 tries to
+find), and a protocol can credit such a receiver inside, with no transfer to trace. List that word as `@w` instead.
+When a word is an address that is not a receiver (the asset of a Compound v3 `withdraw(asset, amount)`, a market), or a
+large number that reads as one (a Uniswap price limit near its maximum), say so with `!`: `@none!0` does not read
+word 0 as an address, `@none!0.3` neither word 0 nor 3. A list that is the stricter of two (an environment list and
+a config file, or a policy lock's list) can carry both kinds: `@2.none` means word 2 is the wallet and no other word
+names an address; a `!` word counts only where both lists exempt it, and `@none` changed to `@w` is a loosening.
+
+**`@none` is a best effort, not a parser.** Calldata carries no types: an address packed into one word with other data
+(a `uint96` and an address), or inside a `bytes` argument, is not seen. What binds where an exit pays is the traced
+transfers (value to an address the transaction names is refused) and the `@w` words. So list `@none` only for a
+method whose arguments name no address you do not control, and `@w` for any argument that is a receiver. A DEX router is a `swap`
 entry, never an `exit`. Example, for an Aave pool withdraw and a router on Base:
 
 ```
