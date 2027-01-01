@@ -35,7 +35,9 @@ const S_UNL = A('a'), S_DENY = A('d'), S_REV = A('e'), S_EOA = A('5'), S_BAD = A
 const MAX = 2n ** 256n - 1n, MAX160 = 2n ** 160n - 1n;
 const NOW = Date.UTC(2026, 11, 22, 12); // 2026-12-22 12:00 UTC
 const LATEST = 3_000_000, SPB = 2; // 2 s blocks: 90 days = 3,888,000 blocks, so the scan reaches block 0
-const tsOf = (n) => Math.floor(NOW / 1000) - (LATEST - n) * SPB;
+// block times and Permit2 expirations are relative to `now`: the in-process checks pass the fixed NOW; the CLI (its own
+// process, the real clock) gets a fixture built at the time it runs, so the test holds on any date
+const tsOf = (n, now = NOW) => Math.floor(now / 1000) - (LATEST - n) * SPB;
 const pad = (a) => `0x${'0'.repeat(24)}${a.slice(2)}`;
 const word = (v) => BigInt(v).toString(16).padStart(64, '0');
 const ERC20_ABI = [
@@ -45,13 +47,13 @@ const ERC20_ABI = [
 ];
 const P2_ABI = [{ type: 'function', name: 'allowance', inputs: [{ type: 'address' }, { type: 'address' }, { type: 'address' }], outputs: [{ type: 'uint160' }, { type: 'uint48' }, { type: 'uint48' }] }];
 
-function chain({ maxRange = 20_000, needAddress = true, archiveBelow = null, failCall = new Set(), rateLimitFirst = 0, erc20 = {}, p2 = {}, logs = [], codes = {} } = {}) {
+function chain({ now = NOW, maxRange = 20_000, needAddress = true, archiveBelow = null, failCall = new Set(), rateLimitFirst = 0, erc20 = {}, p2 = {}, logs = [], codes = {} } = {}) {
   const st = { calls: [], rateLimited: rateLimitFirst };
   const fail = (message, extra = {}) => { throw Object.assign(new Error(`RPC error: ${message}`), extra); };
   const rpc = async (_chain, method, params = []) => {
     st.calls.push(method);
     if (method === 'eth_blockNumber') return `0x${LATEST.toString(16)}`;
-    if (method === 'eth_getBlockByNumber') { const n = Number(BigInt(params[0])); return { number: params[0], timestamp: `0x${tsOf(n).toString(16)}` }; }
+    if (method === 'eth_getBlockByNumber') { const n = Number(BigInt(params[0])); return { number: params[0], timestamp: `0x${tsOf(n, now).toString(16)}` }; }
     if (method === 'eth_getCode') return codes[params[0].toLowerCase()] ?? '0x6080604052';
     if (method === 'eth_getLogs') {
       const f = params[0], from = Number(BigInt(f.fromBlock)), to = Number(BigInt(f.toBlock));
@@ -91,6 +93,10 @@ const evNft = (token, spender, block) => ({ address: token, blockNumber: `0x${bl
 const KNOWN_TOKENS = [{ address: USDC, symbol: 'USDC', decimals: 6, source: 'x402' }];
 const KNOWN_SPENDERS = [{ address: PERMIT2, label: 'Permit2', kinds: ['erc20'] }, { address: '0x4020a4f3b7b90cca423b9fabcc0ce57c6c240002', label: 'x402 upto proxy (pinned)', kinds: ['permit2'] }, { address: S_LIM, label: 'LEEWAY_CONTRACT_ALLOWLIST', kinds: ['erc20', 'permit2'] }];
 const nowS = Math.floor(NOW / 1000);
+const p2At = (s) => ({
+  [`${USDC}:${S_P2}`]: { amount: MAX160, expiration: s + 10 * 86_400 }, // live, unlimited, 10 days left
+  [`${USDC}:${S_P2X}`]: { amount: 1_000_000n, expiration: s - 3600 }, // expired an hour ago
+});
 const FIXTURE = {
   erc20: {
     [`${USDC}:${S_UNL}`]: MAX, // unlimited to an unknown contract
@@ -102,10 +108,7 @@ const FIXTURE = {
     [`${USDC}:${PERMIT2}`]: MAX, // the usual Permit2 setup (found without any event: a known spender)
     [`${USDC}:${S_LIM}`]: 3_000_000n, // limited, to an allowlisted contract: OK
   },
-  p2: {
-    [`${USDC}:${S_P2}`]: { amount: MAX160, expiration: nowS + 10 * 86_400 }, // live, unlimited, 10 days left
-    [`${USDC}:${S_P2X}`]: { amount: 1_000_000n, expiration: nowS - 3600 }, // expired an hour ago
-  },
+  p2: p2At(nowS),
   logs: [
     ev20(USDC, S_UNL, LATEST - 100), ev20(USDC, S_DENY, LATEST - 200), ev20(USDC, S_REV, LATEST - 300), ev20(JUNK, S_EOA, LATEST - 50_000),
     ev20(USDC, S_BAD, LATEST - 400), ev20(USDC, S_LIM, LATEST - 900), ev20(USDC, S_OLD, LATEST - 3_000_000 + 10), evP2(USDC, S_P2, LATEST - 500), evP2(USDC, S_P2X, LATEST - 600, TOPICS.p2Permit),
@@ -226,7 +229,8 @@ try { await watchAllowances({ ...base, owner: 'nope', rpc: dead }); } catch (e) 
 check('a bad owner address throws', /not an address/.test(threw ?? ''));
 
 /* ---------- 5. the CLI over a loopback JSON-RPC server ---------- */
-const cli = chain({ ...FIXTURE });
+const CLI_NOW = Date.now(); // the CLI reads the real clock
+const cli = chain({ ...FIXTURE, p2: p2At(Math.floor(CLI_NOW / 1000)), now: CLI_NOW });
 const server = http.createServer((req, res) => {
   let body = '';
   req.on('data', (d) => { body += d; });
@@ -251,6 +255,7 @@ try { parsed = JSON.parse(j.stdout); } catch { /* checked below */ }
 const rep = parsed?.reports?.[0];
 check('CLI --json (chain by id 84532): exit 3 when a row says REVOKE, one report for base-sepolia', j.code === 3 && parsed?.exit_code === 3 && rep?.chain === 'base-sepolia' && rep.chain_id === 84532, `exit ${j.code} ${j.stderr.slice(0, 160)}`);
 check('CLI: LEEWAY_DENYLIST spender CRITICAL, unknown unlimited HIGH, Permit2 row, revoked not shown', rep && row(rep, S_DENY)?.severity === 'critical' && row(rep, S_UNL)?.severity === 'high' && row(rep, S_P2, 'permit2') && !row(rep, S_REV) && rep.agent_wallet === false);
+check('CLI: the Permit2 row expires 10 days from now, the one that expired an hour ago is not shown', row(rep, S_P2, 'permit2')?.expiration === new Date((Math.floor(CLI_NOW / 1000) + 10 * 86_400) * 1000).toISOString() && !row(rep, S_P2X, 'permit2') && rep?.summary?.permit2_expired === 1, rep && JSON.stringify(row(rep, S_P2, 'permit2')?.expiration));
 const t = await run(['--chain', 'base-sepolia', '--address', OWNER]);
 check('CLI text: CRITICAL row, revoke lines, read-only footer', t.code === 3 && /^CRITICAL/m.test(t.stdout) && /revoke: revoke_allowance/.test(t.stdout) && /Read-only: nothing was signed/.test(t.stdout) && /not the agent wallet/.test(t.stdout));
 const u = await run(['--chain', 'base-sepolia', '--address', 'nope']);

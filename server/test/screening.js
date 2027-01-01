@@ -81,6 +81,9 @@ const isSanctionDeny = (r, addr) => new RegExp(`sanctioned address \\(OFAC SDN, 
 const st = S.sanctionsStatus();
 const bundled = st.lists.find((l) => l.label === 'the bundled sanctions list');
 const bundledDoc = JSON.parse(fs.readFileSync(S.BUNDLED_FILE, 'utf8'));
+// the bundled list's own date ages with the calendar (30 days after it, the doctor warns until `sanctions update`):
+// the checks of a fresh list use a copy of it dated 3 days ago, so they hold on any date
+const FRESH_BUNDLED = write('fresh-bundled.json', { ...bundledDoc, list_date: LIST_DATE });
 check('bundled list: OFAC SDN, the official SDN.XML URL, its SHA-256 and publish date, at least 50 0x addresses', bundled && bundled.list === 'OFAC SDN' && bundled.url === U.OFAC_SDN_URL && /^[0-9a-f]{64}$/.test(bundled.sha256) && /^\d{4}-\d{2}-\d{2}$/.test(bundled.list_date) && bundled.count >= 50, JSON.stringify(bundled));
 check('bundled list: count and addresses_sha256 match its addresses (pinned, not hand-edited)', bundledDoc.count === bundledDoc.addresses.length && bundledDoc.addresses_sha256 === S.addressesDigest(bundledDoc.addresses.map((a) => a.address)) && bundledDoc.record_count > 0);
 check('screening is on by default with the bundled list, and LEEWAY_SANCTIONS_FILE adds its addresses', st.enabled && !st.broken && st.lists.length === 2 && S.sanctionedEntry(LISTED_A)?.list_date === LIST_DATE && S.sanctionedEntry(bundledDoc.addresses[0].address)?.list === 'OFAC SDN', JSON.stringify(st.lists.map((l) => l.label)));
@@ -343,7 +346,8 @@ check('`leeway-mcp sanctions check <address>`: listed exits 3, clean exits 0', c
 /* ================= stale list: doctor warns ================= */
 const ss = S.sanctionsStatus(Date.now(), S.loadSanctions({}, { bundledFile: STALE }));
 check('a list dated 45 days ago is stale (more than 30 days)', ss.stale && ss.ageDays >= 45 && ss.staleDays === 30 && ss.lists[0].stale && ss.lists[0].ageDays >= 45, JSON.stringify(ss));
-check('a list dated 3 days ago is not stale', !S.sanctionsStatus().stale && S.sanctionsStatus().newest === [bundledDoc.list_date, LIST_DATE].sort().at(-1));
+const fresh = S.sanctionsStatus(Date.now(), S.loadSanctions({ LEEWAY_SANCTIONS_FILE: CUSTOM }, { bundledFile: FRESH_BUNDLED }));
+check('a list dated 3 days ago is not stale', !fresh.stale && fresh.newest === LIST_DATE && fresh.lists.length === 2 && fresh.lists.every((l) => !l.stale), JSON.stringify(fresh));
 const masked = S.sanctionsStatus(Date.now(), S.loadSanctions({ LEEWAY_SANCTIONS_FILE: CUSTOM }, { bundledFile: STALE }));
 check('L4: staleness is per list: a fresh custom list does not hide a stale OFAC list', masked.stale && masked.staleLists.join() === 'OFAC SDN' && masked.lists.find((l) => l.label === 'LEEWAY_SANCTIONS_FILE')?.stale === false, JSON.stringify(masked.lists.map((l) => [l.label, l.stale])));
 const { doctor } = await import('../src/console.js');
@@ -356,9 +360,9 @@ check('doctor: a stale list is a warning with the list date and how to refresh',
 S._reloadSanctions({ ...BASE_ENV, LEEWAY_SANCTIONS_FILE: CUSTOM }, { bundledFile: STALE });
 const dMasked = await doctorOut();
 check('doctor: a stale OFAC list is still a warning when a fresh custom list is loaded too', /! recipient screening +on · .*stale: OFAC SDN/.test(dMasked) && /older than 30 days/.test(dMasked), dMasked.split('\n').filter((l) => /screening/.test(l)).join(' | '));
-on();
+S._reloadSanctions(BASE_ENV, { bundledFile: FRESH_BUNDLED });
 const dFresh = await doctorOut();
-check('doctor: a fresh list shows its date and the hard-deny rule', new RegExp(`✓ recipient screening +on · OFAC SDN list dated ${bundledDoc.list_date}`).test(dFresh) && /hard deny/.test(dFresh), dFresh.split('\n').filter((l) => /screening/.test(l)).join(' | '));
+check('doctor: a fresh list shows its date and the hard-deny rule', new RegExp(`✓ recipient screening +on · OFAC SDN list dated ${LIST_DATE}`).test(dFresh) && /hard deny/.test(dFresh), dFresh.split('\n').filter((l) => /screening/.test(l)).join(' | '));
 S._reloadSanctions({ ...BASE_ENV, LEEWAY_SANCTIONS_FILE: BROKEN });
 const dBroken = await doctorOut();
 check('doctor: a broken list is ✗ (every spend refused)', /✗ recipient screening +on, but the list cannot be used/.test(dBroken), dBroken.split('\n').filter((l) => /screening/.test(l)).join(' | '));

@@ -98,6 +98,11 @@ check('--strict refuses instead of redacting', throws(() => buildExport(withSecr
 check('auto memos with transaction hashes are not treated as secrets', unsafeReason(entries[0]) === null && unsafeReason(entries[1]) === null);
 check('looksSecret flags a raw key but not plain text', looksSecret(KEY) && !looksSecret('Bounty payout, issue 12'));
 check('an unknown field redacts the entry', /unknown field "note"/.test(unsafeReason({ ...entries[0], note: 'x' })));
+check('the spends leeway-mcp writes today (lw, screened, rosterCutover) are published in full', entries.every((e) => unsafeReason(e) === null) && entries[0].lw >= 1 && entries[0].screened?.on === true && entries.some((e) => e.rosterCutover === true), JSON.stringify(entries.map(unsafeReason)));
+const SCR = { on: true, lists: [{ list: 'OFAC SDN', date: '2026-12-18', digest: '6ec2fbc563843e93' }] };
+check('screened: a plain list tag or {on: false} is published; a list name with a path, a secret or an extra field redacts the entry', unsafeReason({ ...entries[0], screened: SCR }) === null && unsafeReason({ ...entries[0], screened: { on: false } }) === null
+  && [{ ...SCR, lists: [{ ...SCR.lists[0], list: 'C:\\Users\\me\\list.json' }] }, { ...SCR, lists: [{ ...SCR.lists[0], list: `k ${KEY}` }] }, { ...SCR, note: 'x' }, { on: false, lists: [] }, { ...SCR, skipped: ['/home/me/list.json'] }, { ...SCR, lists: [{ ...SCR.lists[0], digest: 'Z' }] }].every((screened) => /field "screened" is not in the expected format/.test(unsafeReason({ ...entries[0], screened }) ?? '')));
+check('the ledger marker lw (1.12+, a small version number) is published; any other value redacts the entry', unsafeReason({ ...entries[0], lw: 1 }) === null && unsafeReason({ ...entries[0], lw: 2 }) === null && ['1', 0, 1.5, 100, null].every((lw) => /field "lw" is not in the expected format/.test(unsafeReason({ ...entries[0], lw }) ?? '')));
 check('an unknown entry kind redacts the entry', /unknown entry kind/.test(unsafeReason({ ...entries[0], kind: 'secret_dump' })));
 check('a counterparty with a path or query is not published as is', /counterparty/.test(unsafeReason({ ...entries[0], counterparty: 'api.shop/pay?key=abc' })));
 
