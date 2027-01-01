@@ -46,9 +46,12 @@ A change of who decides waits in two steps, because the owner state records a co
    held, and the owner key and Telegram owner chat in force stay. The entry carries a proof by the identity that starts
    it: the owner key's signature, or the Telegram owner chat's attestation where the chat may confirm the change (never
    for a removal of the owner key). A wait entry without a valid proof, which anything running as your OS user can
-   append, is not a wait. The Telegram owner chat gets a card with a Cancel button, and a running server sends that
-   card too when a wait appears in the ledger, whoever started it (checked every minute). `owner-key changes`, `doctor`
-   and the start log say `WAITING` and when it can be confirmed.
+   append, is not a wait. The proof names the last cancel of the change's wait before it, so it starts that one wait
+   only: after a cancel, a copy of the proof that started the cancelled wait is not a wait either. The Telegram owner
+   chat gets a card with a Cancel button. A running server sends that card too when a wait appears in the ledger,
+   whoever started it (checked every minute), and every server start sends it again while the wait runs (nothing in
+   the ledger can mute it). `owner-key changes`, `doctor` and the start log say `WAITING` and when it can be
+   confirmed.
 2. **A confirmation after the wait applies it.** Run `owner-key confirm <id>` again (or press Confirm again) once the
    delay has passed since the first one. The change is recorded then, its limits part included: it waited already.
 
@@ -103,7 +106,8 @@ To cancel it: leeway-mcp owner-state cancel C3AAB9BC1082437F2
 ```
 
 - **Telegram:** the owner chat gets a card with the items, the time it applies and a **✕ Cancel this change** button.
-  Server starts send the card again, at most once a day, while the change waits. A Confirm press in the chat answers
+  Server starts send the card again while the change waits (every start while its time has not come; at most once a
+  day for an undated one). A Confirm press in the chat answers
   "QUEUED, in force at ...".
 - **`leeway-mcp owner-key changes`:** a `PENDING` line per queued change, with its time.
 - **`leeway-mcp doctor`:** a `loosen delay` row (the delay in force, or off) and a `! pending loosening C…` row per
@@ -160,6 +164,13 @@ versions land on the same head. Only this version (and later ones) hold the stat
   nothing). On a ledger only the Firewall writes, a reset is bounded by the built-in defaults, without the delay.
   `doctor` warns when the delay is on and no server start recorded it: start the MCP server (`stdio`, `http` or
   `gateway`) once with your settings.
+- **A Telegram-only install: whoever holds the bot token owns the delay.** Without an owner key, the Telegram owner
+  chat is the identity that confirms, and its proof is an attestation made with the bot token. Anything that can read
+  the token (the agent, when the token is in its environment or files) can start a wait and confirm after it, as the
+  owner would. The Cancel card goes through that same bot, so it can also delete the card or take the Cancel press by
+  polling the bot. The delay then protects you only if the bot token is out of the agent's reach. Use an owner key
+  (`leeway-mcp setup`, [AGENT_PROOF.md](AGENT_PROOF.md#who-goes-first)) for a delay that holds against an agent with a
+  shell.
 - **Anyone may cancel.** An agent that can run `leeway-mcp` can keep cancelling your confirmed loosenings, as it can keep
   pulling the stop switch. That is a nuisance, never a loss: a cancel only tightens. The ledger records who cancelled.
 - **Leeway trusts the OS clock.** A process clock faked in the client env (a time library preloaded into Node) is out of

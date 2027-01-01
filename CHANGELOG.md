@@ -69,6 +69,16 @@ The owner-state records and heads are unchanged: older versions take the same re
 
 Docs: docs/LOOSEN_DELAY.md, docs/POLICY_LOCK.md, docs/STOP.md, docs/THREAT_MODEL.md (S80 to S82). Tests: `test/owner-safety-review.js` (new), `test/wait-card-poll.js` (new), `test/identity-delay.js`, `test/reduce-only-stop.js`.
 
+#### Hardening after the second owner safety review
+
+- **A wait proof starts one wait.** It names the last cancel of the change's wait before it, so after a cancel a copy of the proof that started the cancelled wait is not a wait. Every server start sends the Cancel card of each running identity wait, and of each queued loosening whose time has not come; nothing in the ledger mutes it.
+- **Made-up waits hide nothing.** The ledger cache keeps every identity wait that carries a proof and every cancel, for every change, and every policy lock entry: a flood of entries for made-up changes (or for the real one) no longer keeps the owner's wait, cancel or lock out. A wait without a proof is not kept. Each proof is checked once per process.
+- **Locks from before a reset hold without the moved-aside file.** When that file is gone or cannot be read, the lock entries from before the reset count by their own signature, and the locks read as unknown (confirmations refused, `doctor` says why) while such a lock is in force. Accepting a reset still works.
+- **`@none` exits:** a call whose calldata names an address other than the wallet is refused.
+- LOOSEN_DELAY.md says plainly that on a Telegram-only install the bot token holder owns the delay.
+
+Docs: docs/LOOSEN_DELAY.md, docs/POLICY_LOCK.md, docs/STOP.md, docs/THREAT_MODEL.md (S80 to S82). Tests: `test/owner-safety-review-2.js` (new), `test/wait-card-poll.js`.
+
 ### Unreleased (next)
 
 Not on npm yet. The next release after 1.9.1. It carries the work built as 1.10.0, 1.11.0, 1.12.0, 1.13.0 and 1.14.0, none of which was published on its own, newest first. Upgrading from 1.9.1: read the notes at the top of "Built as 1.10.0" (every command rejects an unknown option with exit 2, team servers refuse version 1 approver signatures, a rotated ledger needs `ledger join` before going back to 1.9.x, the Owner Console needs the matching Mini App and relay) and of "Built as 1.11.0" (`/mcp` refuses a request whose `Origin` is not allowed, and on a loopback bind a `Host` that does not name this machine).

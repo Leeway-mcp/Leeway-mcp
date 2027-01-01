@@ -517,19 +517,20 @@ function ownerStateStartup(logRaw) {
     sends.push(notifyOwner({ html: `<b>Leeway · owner settings</b>\n${alerts.map(esc).join('\n\n')}`, webhook: { type: 'owner_alert', alerts } }).catch(() => {}));
   }
   for (const h of ownerEval.follow ? [] : fresh) sends.push(notifyOwnerChange(h, ownerEval.olderRecord).catch(() => {}));
-  // delayed loosening (1.15): what waits is said at every start, and its card (with Cancel) goes out at most once a day
+  // delayed loosening (1.15): what waits is said at every start, and its card (with Cancel) goes out at every start while
+  // its delay runs (review 2, R2-H1: a dedupe through the ledger can be forged: an owner_alert_sent entry is anything's to
+  // append). One that no ledger entry dates (it waits until it is cancelled) keeps the once-a-day card
   for (const p of waitingLoosenings(ownerEval)) {
     logf(`WARNING: ${pendingLine(p)}`);
     let due = false;
-    if (!ownerEval.follow) { try { due = alertDue('loosening_queued', p.id); } catch { /* the ledger cannot be read: no card */ } }
-    if (due) sends.push(notifyLoosening(p).then((ok) => { if (ok) noteAlerted('loosening_queued', p.id); }).catch(() => {}));
+    if (!ownerEval.follow) { try { due = p.status === 'pending' || alertDue('loosening_queued', p.id); } catch { due = p.status === 'pending'; } }
+    if (due) sends.push(notifyLoosening(p).then((ok) => { if (ok) { try { noteAlerted('loosening_queued', p.id); } catch { /* sent all the same */ } } }).catch(() => {}));
   }
-  // an owner identity change whose wait runs (1.15): said at every start, its card at most once a day
+  // an owner identity change whose wait runs (1.15): said, and its card sent, at every start (no dedupe through the
+  // ledger: review 2, R2-H1); the poll below then cards each new wait once (by change and start time)
   for (const w of identityWaits(ownerEval)) {
     logf(`WARNING: ${identityWaitLine(w)}`);
-    let due = false;
-    if (!ownerEval.follow) { try { due = alertDue('loosening_queued', w.id); } catch { /* the ledger cannot be read: no card */ } }
-    if (due) sends.push(notifyLoosening(w).then((ok) => { if (ok) noteAlerted('loosening_queued', w.id); }).catch(() => {}));
+    if (!ownerEval.follow) sends.push(notifyLoosening(w).then((ok) => { if (ok) { try { noteAlerted('loosening_queued', w.id); } catch { /* sent all the same */ } } }).catch(() => {}));
   }
   if (ownerEval.locks?.unknown) logf(`WARNING: the policy locks cannot be read now (${ownerEval.locks.unknown}): owner confirmations are refused until they can be read, and this server reads them again every minute (docs/POLICY_LOCK.md)`);
   if (ownerEval.identityFloor) logf(`WARNING: the owner state records limits the owner identity in force did not decide (${ownerEval.identityFloor.items.slice(0, 4).join('; ')}): they are not in force, the limits before them are (docs/LOOSEN_DELAY.md)`);

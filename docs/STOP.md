@@ -98,7 +98,10 @@ owner, an onBehalfOf. **Any method that takes a receiver, owner or onBehalfOf ar
 position held inside a protocol (a perp, a short, collateral that is not a wallet token) leaves no wallet balance to
 measure when it is closed, so the receiver word is what keeps its value from going to someone else. An `exit` entry
 therefore names its `@w` words, or says `@none`: the method takes no receiver and pays the caller (a `claim()`, a
-`close(id)` that pays `msg.sender`). An `exit` entry with neither is a configuration error. A DEX router is a `swap`
+`close(id)` that pays `msg.sender`). An `exit` entry with neither is a configuration error. Under `@none`, a call whose
+calldata names an address other than the wallet is refused: a word with twelve zero bytes and then a value of at least
+2^128 reads as an address (an amount, an id or a flag is below that), and a protocol can credit such a receiver inside,
+with no transfer to trace. List that word as `@w` instead. A DEX router is a `swap`
 entry, never an `exit`. Example, for an Aave pool withdraw and a router on Base:
 
 ```

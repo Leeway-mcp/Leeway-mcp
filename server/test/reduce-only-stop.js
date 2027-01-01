@@ -170,7 +170,8 @@ console.log('-- 2. exit verdict');
   v = vx(closeTo(SENDER), simOf([leg(USDC_BASE, 'in', 10, 'USDC')]), `base:${PERP}#${CLOSE}@1`);
   check('M1: with @1 on close, close(pos, wallet) passes', v.ok && v.kind === 'exit', v.why);
   v = vx([...closeTo(ATTACKER), { to: PERP, data: CLAIM }], simOf([leg(USDC_BASE, 'in', 0.01, 'USDC')], [], { named_receivers: [ATTACKER] }), `base:${PERP}#${CLOSE}@none,base:${PERP}#${CLAIM}@none`);
-  check('M1: close marked @none by mistake: value the simulation traces to an address the calls name is refused', !v.ok && /an address the transaction names that is not the wallet/.test(v.why), v.why);
+  // (refused by the address in its calldata first, review 2 R2-L2; the traced receiver refuses it as well)
+  check('M1: close marked @none by mistake: value the simulation traces to an address the calls name is refused', !v.ok && (/an address the transaction names that is not the wallet/.test(v.why) || new RegExp(`calldata names ${ATTACKER.toLowerCase()}`).test(v.why)), v.why);
   v = vx([{ to: PERP, data: CLAIM }], { ...simOf([leg(USDC_BASE, 'in', 3, 'USDC')]), traced: false }, `base:${PERP}#${CLAIM}@none`);
   check('M1: nothing leaves the wallet and the transfers were not traced: refused', !v.ok && /did not trace every transfer/.test(v.why), v.why);
   v = vx([{ to: PERP, data: CLAIM }], simOf([leg(USDC_BASE, 'in', 3, 'USDC')]), `base:${PERP}#${CLAIM}@none`);

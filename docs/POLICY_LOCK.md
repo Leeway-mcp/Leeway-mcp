@@ -107,10 +107,19 @@ verifiers ignore the field. See [VERIFIED.md](VERIFIED.md).
   every minute until it can, and says once when the read error starts and once when it ends. A server does not start
   while the ledger cannot be opened: the owner state is checked against the ledger, and a ledger it cannot read is
   never taken for one that never recorded it (nothing is moved aside or anchored).
-- **Off-chain.** A lock lives in your ledger, and the check above needs that moved-aside file. Anything running as your
-  OS user can delete it after a reset: the locks of the owner state before it can then no longer be checked, do not
-  count, and `doctor` lists them as not signed with an owner key of this owner state. A reset is loud (a ledger entry, a
-  warning at every start, `doctor`). An on-chain anchor that needs no file is planned (below).
+- **The moved-aside file gone or unreadable.** Anything running as your OS user can delete that file after a reset,
+  or take away its own read access to it. The keys of the locks from before that reset can then no longer be checked,
+  so those lock entries count by their own signature instead: nothing can add a lock entry before a reset the ledger
+  already holds, and a lock only holds limits down, so this keeps every ceiling and lifts none. While such a lock is in
+  force the locks read as unknown: owner confirmations are refused and `doctor` says the file is missing or cannot be
+  read. That ends when the lock does, or when the file is back. (Lock entries an agent wrote before that reset with a
+  key of its own then count too, until they end: at most a year, and they only tighten.)
+- **The agent can refuse your confirmations for a while.** Whatever makes the locks unknown (an unreadable moved-aside
+  file or ledger) refuses every owner confirmation until it is fixed, which an agent with a shell can cause. `doctor`
+  names the file. Rejecting a change, `owner-state cancel`, `owner-state reset` and accepting a reset still work, so you
+  are never locked out of recovery: restore the file's access (or the file) and confirm again.
+- **Off-chain.** A lock lives in your ledger and depends on the owner's state files next to it. A reset is loud (a
+  ledger entry, a warning at every start, `doctor`). An on-chain anchor that needs no file is planned (below).
 - **A lock binds Leeway, not your key.** Someone with your owner key and your machine could run an older Leeway that
   does not read locks (one version per state folder: [AGENT_PROOF.md](AGENT_PROOF.md)).
 - **A lock entry copied to another install** of the same owner counts there too: it is your own signature.

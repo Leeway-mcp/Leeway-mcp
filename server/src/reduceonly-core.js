@@ -162,6 +162,19 @@ export function reduceStricter(a, b, { defaults = () => new Set(), chains = [] }
 
 /* ---------------- the exit verdict ---------------- */
 const word = (d, i) => d.slice(10 + i * 64, 10 + i * 64 + 64);
+// the first word of calldata `d` (after the selector) that reads as an address other than `self`: 12 zero bytes, then 20
+// bytes of at least 2^128 (an amount, an id or a flag is below that; a random address is not, but for one in 2^32), or null
+const ADDR_MIN = 1n << 128n;
+function addressWord(d, self) {
+  for (let i = 0; 10 + i * 64 + 64 <= d.length; i++) {
+    const x = word(d, i);
+    if (!/^0{24}[0-9a-f]{40}$/.test(x)) continue;
+    const a = `0x${x.slice(24)}`;
+    if (a === self || BigInt(a) < ADDR_MIN) continue;
+    return a;
+  }
+  return null;
+}
 const isSelfWord = (w, self) => /^0{24}[0-9a-f]{40}$/.test(w) && `0x${w.slice(24)}` === self;
 /** The default loss bound of an exit when LEEWAY_TRADE_MAX_LOSS_PCT is unset (percent of what leaves the wallet). */
 export const EXIT_MAX_LOSS_PCT_DEFAULT = 3;
@@ -189,6 +202,9 @@ export function exitVerdict(facts, { exits, isBase, from, maxLossPct = null, isR
     const e = [...exits.entries.values()].find((x) => x.chain === chain && x.to === lc(c.to) && x.sel === sel);
     if (!e) return no(`${c.to}#${sel} on ${chain} is not on the owner's exit list (LEEWAY_REDUCE_EXITS)`);
     for (const w of e.words) if (!isSelfWord(word(d, w), self)) return no(`word ${w} of the call to ${c.to}#${sel} is not the wallet ${self}: an exit pays only the wallet`);
+    // @none (review 2, R2-L2): the method takes no receiver, so a word that reads as an address other than the wallet is a
+    // receiver the owner's entry did not expect (a protocol can credit it inside, with no transfer to trace): refused
+    if (e.none) { const a = addressWord(d, self); if (a) return no(`the call to ${c.to}#${sel} is listed @none (no receiver), but its calldata names ${a}, an address that is not the wallet ${self}: list the receiver word as @w, or the exit pays someone else`); }
     if (c.valued && e.kind !== 'swap') return no(`the call to ${c.to}#${sel} carries native value: only a swap exit may sell native`);
     kinds.add(e.kind); hit.push(entryText(e));
   }

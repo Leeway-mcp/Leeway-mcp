@@ -1015,20 +1015,23 @@ function noteOwnerSafety(c, e) {
   const o = c.ownerSafety;
   const at = Date.parse(e.at);
   if (Number.isFinite(at) && at <= Date.now() + CLOCK_SKEW_MS && at > o.clock) o.clock = at;
-  // a policy lock (1.15, policylock.js): kept as written, verified by the reader against the owner keys of the owner state
-  if (e.kind === 'owner_policy_lock') { if (e.policyLock && typeof e.policyLock === 'object' && o.locks.length < OWNER_SAFETY_MAX) o.locks.push(Object.freeze({ ...e.policyLock, seq: e.seq })); return; }
+  // a policy lock (1.15, policylock.js): kept as written, verified by the reader against the owner keys of the owner state.
+  // Never capped (review 2, R2-M1): a flood of made-up locks before it must not leave the owner's lock out
+  if (e.kind === 'owner_policy_lock') { if (e.policyLock && typeof e.policyLock === 'object' && typeof e.policyLock.sig === 'string' && typeof e.policyLock.key === 'string') o.locks.push(Object.freeze({ ...e.policyLock, seq: e.seq })); return; }
   if (!OWNER_SAFETY_KINDS.has(e.kind) || typeof e.target !== 'string') return;
+  // the latest ledger clock per target, for every target (review 2, R2-M1: a capped map let made-up targets keep the
+  // owner's out): one number each
   const map = { owner_loosen_queued: o.queued, owner_change_confirmed: o.confirmed, owner_loosen_cancelled: o.cancelled }[e.kind];
-  if (map) { if (map.has(e.target) || map.size < OWNER_SAFETY_MAX) map.set(e.target, Math.max(map.get(e.target) ?? 0, o.clock)); }
-  // every wait an identity loosening started (owner_loosen_queued with identity, 1.15), with its proof as written, and
-  // every cancel, by the ledger clock: ownerstate.js identityWait reads whether a wait the owner identity in force started
-  // (its proof verifies) ran its delay before the confirmation, with no cancel since. A wait without a proof is kept and
-  // never counts
-  const list = e.kind === 'owner_loosen_queued' && e.identity === true ? o.waits : e.kind === 'owner_loosen_cancelled' ? o.cancels : null;
-  const item = list === o.waits ? Object.freeze({ at: o.clock, seq: e.seq, via: e.waitProof?.via ?? null, sig: typeof e.waitProof?.sig === 'string' ? e.waitProof.sig : null }) : o.clock;
-  // per target: the latest 64 waits (a flood that pushes out an early wait only makes a wait later or absent, never
-  // shorter), and every cancel of every target (a cancel is never pushed out or left out, so a flood cannot undo one)
-  if (list && (list === o.cancels || list.has(e.target) || list.size < OWNER_SAFETY_MAX)) { const a = list.get(e.target) ?? []; a.push(item); if (list === o.waits && a.length > 64) a.shift(); list.set(e.target, a); }
+  if (map) map.set(e.target, Math.max(map.get(e.target) ?? 0, o.clock));
+  // every wait an identity loosening started (owner_loosen_queued with identity, 1.15) that carries a proof, as written,
+  // and every cancel ({at: the ledger clock, seq}): ownerstate.js identityWait reads whether a wait the owner identity in
+  // force started (its proof verifies, for the wait after the last cancel before it) ran its delay before the
+  // confirmation, with no cancel since. A wait without a proof never counts and is not kept; nothing here is capped or
+  // pushed out (review 2, R2-M1: made-up entries, for other targets or for this one, never hide the owner's wait)
+  if (e.kind === 'owner_loosen_queued' && e.identity === true) {
+    const via = e.waitProof?.via, sig = e.waitProof?.sig;
+    if ((via === 'owner' || via === 'telegram') && typeof sig === 'string' && sig.length <= 512) { const a = o.waits.get(e.target) ?? []; a.push(Object.freeze({ at: o.clock, seq: e.seq, via, sig })); o.waits.set(e.target, a); }
+  } else if (e.kind === 'owner_loosen_cancelled') { const a = o.cancels.get(e.target) ?? []; a.push(Object.freeze({ at: o.clock, seq: e.seq })); o.cancels.set(e.target, a); }
   else if (e.kind === 'owner_loosen_applied' && o.applied.size < OWNER_SAFETY_MAX) o.applied.add(e.target);
 }
 // a team entry kept for the live roster check; teamTip (the last one's ledger hash) keys team.js's verdict memo

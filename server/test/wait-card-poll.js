@@ -8,6 +8,7 @@
 //   3. the wait cancelled and a new one started (another wait of the same change): one card for the new wait;
 //   4. the ledger unreadable for a while (EACCES on open): the server keeps running, and once it can read the ledger
 //      again no card is sent twice; it says once that the ledger cannot be read, and once that it can again.
+//   5. a later server start while the wait runs sends its card, a forged "card sent" entry in the ledger notwithstanding.
 // The Telegram Bot API is a mock (test/fixtures/tg-mock.mjs) and the bot token a made-up one; the server's one-minute
 // poll runs every 250 ms here (a preload shortens that interval only). Offline. Scratch HOME, USERPROFILE, APPDATA,
 // LOCALAPPDATA, TEMP and state paths; LEEWAY_* is cleared first.
@@ -100,6 +101,7 @@ srv.stderr.on('data', (d) => { stderr += d; });
 srv.on('exit', (code, sig) => { exited = { code, sig }; });
 const until = async (cond, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (cond()) return true; await sleep(100); } return cond(); };
 
+let C = null;
 try {
   // the start has settled when the wait poll is armed (the start log is out and the Telegram anchor is read)
   await until(() => /\bstdio\b/i.test(stderr) && exited == null, 30000);
@@ -115,7 +117,9 @@ try {
   const w1 = helper(`
     const key = owner.unlockOwnerKey(${JSON.stringify(PASS)});
     const f = O.fold(O.readRecords(O.ownerStateFile).records);
-    const B = crypto.generateKeyPairSync('ed25519').publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+    // the new owner key as a key file (section 5 starts a server configured with it, as the owner's rotation would)
+    owner.initOwnerKey('second owner passphrase', ${JSON.stringify(path.join(ROOT, 'owner-key-b.json'))});
+    const B = JSON.parse(fs.readFileSync(${JSON.stringify(path.join(ROOT, 'owner-key-b.json'))}, 'utf8')).publicKey;
     const NEW = { ...f.accepted, owner: { mode: 'key', key: B } };
     const h = { v: 1, at: new Date().toISOString(), kind: 'held', change: O.changeId(f.acceptedHash, O.stateHash(NEW)), nonce: crypto.randomBytes(8).toString('hex'), base: f.head, from: f.acceptedHash, to: O.stateHash(NEW), state: NEW, knows: O.KNOWS, items: O.looser(f.accepted, NEW) };
     fs.appendFileSync(O.ownerStateFile, JSON.stringify(h) + '\\n');
@@ -125,7 +129,7 @@ try {
     out.waits = O.identityWaits(O.evaluateOwnerState()).length;
   `);
   check('2. a helper process (not the server) starts an identity wait', w1.started === true && w1.waits === 1, w1);
-  const C = w1.change;
+  C = w1.change;
   const carded = await until(() => cardsOf(C).length >= 1, 10000);
   check('2. the server sends the Cancel card of that wait to the owner chat', carded && cardsOf(C)[0].body.chat_id === '4242', { cards: cardsOf(C).length, tail: stderr.slice(-600) });
   const card = cardsOf(C)[0]?.body;
@@ -170,6 +174,35 @@ try {
   try { srv.stdin.end(); } catch { /* gone */ }
   srv.kill();
   await until(() => exited != null, 10000);
+}
+
+// 5. a server start while a wait runs sends its card, whatever the ledger says about cards sent before (review 2,
+// R2-H1: an owner_alert_sent entry, which anything can append, no longer mutes it)
+if (C) {
+  const forged = helper(`
+    const P = await import(${SRC('policy.js')});
+    const w = O.identityWaits(O.evaluateOwnerState()).find((x) => x.change === ${JSON.stringify(C)});
+    out.running = Boolean(w);
+    out.written = Boolean(w && P.recordEvent('owner_alert_sent', { target: w.id, reason: 'loosening_queued' }));
+  `);
+  check('5. setup: the wait still runs, and a forged "card sent" entry for it is in the ledger', forged.running === true && forged.written === true, forged);
+  const before = cardsOf(C).length;
+  let err2 = '', exit2 = null;
+  // configured with the new key (the settings that hold the change; a start with the old ones would withdraw it)
+  const srv2 = spawn(process.execPath, ['--import', MOCK, '--import', pathToFileURL(PRELOAD).href, SERVER], { env: { ...ENV, LEEWAY_OWNER_KEY_FILE: path.join(ROOT, 'owner-key-b.json') }, cwd: path.join(HERE, '..'), stdio: ['pipe', 'ignore', 'pipe'] });
+  srv2.stderr.setEncoding('utf8');
+  srv2.stderr.on('data', (d) => { err2 += d; });
+  srv2.on('exit', (code) => { exit2 = { code }; });
+  try {
+    const sent = await until(() => cardsOf(C).length > before, 30000);
+    check('5. a new server start sends the Cancel card of the running wait', sent, { cards: cardsOf(C).length, tail: err2.slice(-600) });
+    await sleep(2000);
+    check('5. ... once (its poll does not send it again)', cardsOf(C).length === before + 1, cardsOf(C).length);
+  } finally {
+    try { srv2.stdin.end(); } catch { /* gone */ }
+    srv2.kill();
+    await until(() => exit2 != null, 10000);
+  }
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
