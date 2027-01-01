@@ -7,7 +7,7 @@
 //      WARNING line on stderr; no second card for the same wait over later polls;
 //   3. the wait cancelled and a new one started (another wait of the same change): one card for the new wait;
 //   4. the ledger unreadable for a while (EACCES on open): the server keeps running, and once it can read the ledger
-//      again no card is sent twice (a WARNING while it cannot be read is printed, not asserted yet).
+//      again no card is sent twice; it says once that the ledger cannot be read, and once that it can again.
 // The Telegram Bot API is a mock (test/fixtures/tg-mock.mjs) and the bot token a made-up one; the server's one-minute
 // poll runs every 250 ms here (a preload shortens that interval only). Offline. Scratch HOME, USERPROFILE, APPDATA,
 // LOCALAPPDATA, TEMP and state paths; LEEWAY_* is cleared first.
@@ -157,14 +157,15 @@ try {
   check('4. ledger unreadable: the server keeps running (10 polls)', exited == null, stderr.slice(errAt).slice(-1500));
   check('4. ... no card is sent while it cannot be read', cardsOf(C).length === before, cardsOf(C).length);
   check('4. ... no uncaught error on stderr', !/Uncaught|UnhandledPromiseRejection|TypeError|ReferenceError|at file:/.test(stderr.slice(errAt)), stderr.slice(errAt).slice(-1500));
-  // not asserted yet: a WARNING while the ledger cannot be read. A permission error on opening the ledger reads as an
-  // empty ledger (no error reaches the poll), so the server says nothing; reported, the check waits for that decision
-  const warned = /WARNING: .*(ledger|lock)/i.test(stderr.slice(errAt));
-  console.log(`- 4. (not asserted yet) a WARNING while the ledger cannot be read: ${warned ? 'said' : 'not said'}`);
+  const during = stderr.slice(errAt);
+  const warns = (during.match(/WARNING: the ledger's owner safety entries cannot be read now/g) ?? []).length;
+  check('4. ... a WARNING says so once (not at every poll), and names the error', warns === 1 && /EACCES/.test(during), during.slice(-800));
   fs.rmSync(FAIL_FLAG, { force: true });
   await sleep(2500);
   check('4. readable again: still running', exited == null, stderr.slice(errAt).slice(-1500));
   check('4. ... and no card is sent twice (the wait was carded already)', cardsOf(C).length === before, cardsOf(C).length);
+  const after = stderr.slice(errAt);
+  check('4. ... it says once that the ledger can be read again, and the WARNING is not repeated', (after.match(/owner safety entries can be read again/g) ?? []).length === 1 && (after.match(/entries cannot be read now/g) ?? []).length === 1, after.slice(-800));
 } finally {
   try { srv.stdin.end(); } catch { /* gone */ }
   srv.kill();

@@ -367,18 +367,26 @@ function commitOwnerState(prefix = '[leeway-mcp]', { follow = false } = {}) {
 // applies without a restart), when the last read could not read the locks (a read error keeps the locks read before:
 // they are read again until it succeeds), and when a lock in force reaches its date. A new owner identity wait, whoever
 // started it (another process, a script with the owner passphrase), sends its Cancel card to the owner channels
-let looseningTimer = null, lockPoll = null, safetySeen = null;
+// A ledger that cannot be read (an open error other than a missing file) is said once when it starts and once when it
+// ends; while it lasts the locks, waits and cancels read before stay in force (policy.js ownerReadable)
+let looseningTimer = null, lockPoll = null, safetySeen = null, safetyReadError = null;
 const waitsCarded = new Set();
 const safetyDigest = () => { const L = ledgerOwnerSafety(); return crypto.createHash('sha256').update(JSON.stringify({ locks: L.locks, waits: [...L.waits], cancels: [...L.cancels] })).digest('hex'); };
 function scheduleLoosenings(logf) {
   if (looseningTimer) { clearTimeout(looseningTimer); looseningTimer = null; }
   if (!lockPoll) {
-    try { safetySeen = safetyDigest(); } catch { safetySeen = null; }
+    try { safetySeen = safetyDigest(); } catch (e) { safetySeen = null; safetyReadError = String(e?.message ?? e); } // said at start (locks unknown)
     for (const w of identityWaits(ownerEval)) waitsCarded.add(`${w.id}:${w.startedAt}`);
     lockPoll = setInterval(() => {
       let d = null;
-      try { d = safetyDigest(); } catch { return; }
-      if (d !== safetySeen || ownerEval?.locks?.unknown) { safetySeen = d; applyDueLoosenings(logf); cardNewWaits(logf); }
+      try { d = safetyDigest(); } catch (e) {
+        if (safetyReadError == null) logf(`WARNING: the ledger's owner safety entries cannot be read now (${e?.message ?? e}): the policy locks, waits and cancels read before stay in force and owner confirmations are refused until it can be read; this server reads it again every minute (docs/POLICY_LOCK.md)`);
+        safetyReadError = String(e?.message ?? e);
+        return;
+      }
+      const cleared = safetyReadError != null;
+      if (cleared) { safetyReadError = null; logf('the ledger\'s owner safety entries can be read again: the policy locks, waits and cancels are read from it again'); }
+      if (cleared || d !== safetySeen || ownerEval?.locks?.unknown) { safetySeen = d; applyDueLoosenings(logf); cardNewWaits(logf); }
     }, 60_000);
     lockPoll.unref?.();
   }

@@ -9,8 +9,9 @@ import { ledgerSegments } from './ledgersegments.js';
 const CHUNK = 1 << 20;
 /**
  * Calls `fn(line)` for every line of `file` that contains `needle`, in order. `fn` returning `true` stops the scan. A
- * missing or unreadable file is no lines. A line longer than `maxLine` characters is skipped whole (a forged line that
- * never ends cannot grow memory without bound). Returns whether `fn` stopped it. A read error after the open throws.
+ * missing file is no lines; any other open error throws (1.15: a ledger that cannot be opened is never an empty one).
+ * A line longer than `maxLine` characters is skipped whole (a forged line that never ends cannot grow memory without
+ * bound). Returns whether `fn` stopped it. A read error after the open throws.
  * A rotated ledger (ledgersegments.js) is read whole: its sealed segments in order, then the active file.
  * The active file is opened first and read through that one handle, and the segments are the ones its first entry
  * names: a rotation by another process while the scan runs (this runs outside the ledger lock) seals the file being
@@ -19,7 +20,7 @@ const CHUNK = 1 << 20;
  */
 export function forEachLedgerLine(file, needle, fn, opts = {}) {
   let fd;
-  try { fd = fs.openSync(file, 'r'); } catch { return false; }
+  try { fd = fs.openSync(file, 'r'); } catch (e) { if (e?.code === 'ENOENT') return false; throw e; } // only a missing file is none
   try {
     let segs = [];
     try { segs = ledgerSegments(file, { fd }).segments.map((s) => s.file); } catch { segs = []; }
@@ -29,7 +30,7 @@ export function forEachLedgerLine(file, needle, fn, opts = {}) {
 }
 function scanFile(file, needle, fn, opts) {
   let fd;
-  try { fd = fs.openSync(file, 'r'); } catch { return false; }
+  try { fd = fs.openSync(file, 'r'); } catch (e) { if (e?.code === 'ENOENT') return false; throw e; } // only a missing file is none
   try { return scanFd(fd, needle, fn, opts); } finally { fs.closeSync(fd); }
 }
 // the lines of open file `fd` from its start (positioned reads, so the handle's own position does not matter). A read

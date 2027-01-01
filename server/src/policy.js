@@ -5212,11 +5212,25 @@ export function report({ days = 1, now = Date.now(), agent } = {}) {
  * Owner trust facts from the verified lines of the ledger (1.9.0, ownertrust.js): {seen, confirmed, disowned, alerted:
  * [{seq, at, target, by, reason}], reset, chainOk}. Lines after a break in the chain are not read.
  */
+// The owner readers (ledgerOwnerTrust, ledgerOwnerSafety, 1.15) never take a ledger that could not be read for an empty
+// one: the ledger file is there with bytes in it and nothing was read from it (an open error other than a missing file:
+// a permission error, a file another program holds open) throws, so a reader keeps what it read before (policy locks:
+// ownerstate.js policyLocksOf) and owner confirmations are refused until it can be read. An empty or missing ledger is
+// an empty one, as before
+function ownerReadable(c) {
+  if (c.lines || c.pend || c.segs?.length) return c;
+  let size = 0;
+  try { size = fs.statSync(logFile).size; } catch (e) { if (e?.code === 'ENOENT') return c; throw new Error(`the ledger (${logFile}) cannot be read (${e?.code ?? e?.message})`); }
+  if (!(size > 0)) return c;
+  let why = 'nothing could be read from it';
+  try { fs.closeSync(fs.openSync(logFile, 'r')); } catch (e) { why = e?.code ?? String(e?.message ?? e); }
+  throw new Error(`the ledger (${logFile}, ${size} bytes) cannot be read (${why})`);
+}
 export function ledgerOwnerTrust() {
   // read only (sync, not readLog): a pre-0.6 ledger.json is not imported here, as importing is a write and every owner
   // command reads the owner trust at its start (`session suggest` promises to write nothing); such a ledger has no owner
   // trust entries to read anyway
-  const c = sync();
+  const c = ownerReadable(sync());
   const o = c.ownerTrust;
   return { seen: [...o.seen], confirmed: [...o.confirmed], disowned: [...o.disowned], alerted: [...o.alerted], reset: o.reset, bounds: [...o.bounds], lastBound: o.lastBound, chainOk: c.chainOk };
 }
@@ -5226,7 +5240,7 @@ export function ledgerOwnerTrust() {
  * ledger clock (ms) at its latest entry, applied: Set, chainOk}. Read only, as ledgerOwnerTrust.
  */
 export function ledgerOwnerSafety() {
-  const c = sync();
+  const c = ownerReadable(sync());
   const o = c.ownerSafety;
   return { clock: o.clock, queued: new Map(o.queued), confirmed: new Map(o.confirmed), cancelled: new Map(o.cancelled), applied: new Set(o.applied), locks: [...o.locks], waits: new Map([...o.waits].map(([k, v]) => [k, [...v]])), cancels: new Map([...o.cancels].map(([k, v]) => [k, [...v]])), chainOk: c.chainOk };
 }

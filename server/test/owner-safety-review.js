@@ -8,8 +8,10 @@
 //      settings brings the owner state back; the same on a Telegram-only install (the agent holds the bot token);
 //   3. policy locks the agent signs do not count: one signed with a key on probation, and one signed with a key it
 //      appends to an owner state file a reset moved aside;
-//   4. lock reads fail closed: decoy <file>.reset-* names do not hide the moved-aside file, and a read error keeps the
-//      locks read before in force and refuses confirmations.
+//   4. lock reads fail closed: decoy <file>.reset-* names do not hide the moved-aside file, and a read error (the folder
+//      cannot be listed, the ledger cannot be opened) keeps the locks read before in force and refuses confirmations; a
+//      missing or empty ledger is still an empty one; a start while the ledger cannot be opened refuses and moves or
+//      anchors nothing.
 // Offline. A scratch HOME, USERPROFILE, APPDATA, LOCALAPPDATA and TEMP per section; LEEWAY_* is cleared first.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -265,6 +267,61 @@ console.log('-- 4. lock reads');
   `);
   check('a read error keeps the locks read before in force (perTx $2), and says so', v.before === 1 && v.unknown === true && v.active === 1 && v.perTx === 2, v);
   check('and refuses confirmations while the locks cannot be read', /policy locks cannot be read/.test(String(v.confirm)), v);
+  // the ledger itself cannot be opened (a permission error; on Windows also a file another program holds open): a read
+  // error, never an empty ledger. The owner readers throw, the owner state is not evaluated (a running server keeps what
+  // it applied, a start refuses), a confirmation is refused, and nothing is written to the owner state
+  const LEDGER = path.join(H, '.leeway-mcp', 'ledger.jsonl');
+  v = child({ LEEWAY_OWNER_KEY_FILE: K2, LEEWAY_PER_TX_LIMIT_USD: '9' }, `
+    const ev0 = O.evaluateOwnerState();
+    out.before = (ev0.locks?.locks ?? []).filter((l) => l.active).length;
+    const h = ev0.recordedHeld[0];
+    const n0 = O.readRecords(O.ownerStateFile).records.length;
+    const real = fs.openSync;
+    fs.openSync = function (p, ...a) { if (path.resolve(String(p)) === path.resolve(${JSON.stringify(LEDGER)})) { const e = new Error('EACCES: permission denied, open'); e.code = 'EACCES'; throw e; } return real.call(this, p, ...a); };
+    try { P.ledgerOwnerSafety(); out.safety = 'read'; } catch (e) { out.safety = e.message.slice(0, 200); }
+    try { P.ledgerOwnerTrust(); out.trust = 'read'; } catch (e) { out.trust = e.message.slice(0, 200); }
+    try { O.evaluateOwnerState(); out.evaluate = 'evaluated'; } catch (e) { out.evaluate = e.message.slice(0, 200); }
+    try { O.decideChange(h.change, { signer: owner.unlockOwnerKey('owner pass 2', ${JSON.stringify(K2)}), by: 'cli' }); out.confirm = 'confirmed'; } catch (e) { out.confirm = e.message.slice(0, 160); }
+    fs.openSync = real;
+    out.written = O.readRecords(O.ownerStateFile).records.length - n0;
+    const ev2 = O.evaluateOwnerState();
+    out.after = { unknown: ev2.locks?.unknown ?? null, active: (ev2.locks?.locks ?? []).filter((l) => l.active).length, perTx: ev2.effective.limits.perTxLimitUsd, held: ev2.recordedHeld.some((x) => x.change === h.change) };
+  `);
+  check('a ledger that cannot be opened is a read error for the owner readers, not an empty ledger', /cannot be read \(EACCES\)/.test(String(v.safety)) && /cannot be read \(EACCES\)/.test(String(v.trust)), v);
+  check('... the owner state is not evaluated on it, and a confirmation is refused with nothing written', v.before === 1 && /EACCES/.test(String(v.evaluate)) && v.confirm !== 'confirmed' && v.written === 0, v);
+  check('... readable again: the lock holds (perTx $2) and the change is still held', v.after?.unknown === null && v.after?.active === 1 && v.after?.perTx === 2 && v.after?.held === true, v.after);
+  // a missing or empty ledger is still an empty one (a first start)
+  const e = folder('l2-empty');
+  const w = e.child({}, `
+    try { out.missing = P.ledgerOwnerSafety().locks.length; } catch (x) { out.missing = x.message; }
+    fs.mkdirSync(path.join(${JSON.stringify(e.H)}, '.leeway-mcp'), { recursive: true });
+    fs.writeFileSync(path.join(${JSON.stringify(e.H)}, '.leeway-mcp', 'ledger.jsonl'), '');
+    try { out.empty = P.ledgerOwnerSafety().locks.length; } catch (x) { out.empty = x.message; }
+  `);
+  check('a missing or empty ledger still reads as an empty one (no error)', w.missing === 0 && w.empty === 0, w);
+}
+{
+  // a start while the ledger cannot be opened (probe os-probe): it reads no owner state heads, so it took the owner state
+  // for one the ledger never recorded, moved it aside and anchored the settings it started with (the held loosening in
+  // force, and every later start refused). Now it refuses: nothing is moved or anchored, and the next start is as before
+  const { ROOT, H, child } = folder('l2-start');
+  const K = path.join(ROOT, 'owner-key.json');
+  const LEDGER = path.join(H, '.leeway-mcp', 'ledger.jsonl');
+  child({ LEEWAY_OWNER_KEY_FILE: K }, `owner.initOwnerKey('owner pass'); out.ok = true;`);
+  child({ LEEWAY_OWNER_KEY_FILE: K }, `O.evaluateOwnerState({ write: true }); out.ok = true;`);
+  const held = child({ LEEWAY_OWNER_KEY_FILE: K, LEEWAY_PER_TX_LIMIT_USD: '9' }, `const ev = O.evaluateOwnerState({ write: true }); out.held = ev.recordedHeld.length; out.perTx = ev.effective.limits.perTxLimitUsd;`);
+  check('setup: a raised perTx ($9) is held, $5 in force', held.held === 1 && held.perTx === 5, held);
+  const dir = path.join(H, '.leeway-mcp');
+  const files0 = fs.readdirSync(dir).sort().join(','), state0 = fs.readFileSync(path.join(dir, 'ledger.owner.jsonl'), 'utf8');
+  const st = child({ LEEWAY_OWNER_KEY_FILE: K, LEEWAY_PER_TX_LIMIT_USD: '9' }, `
+    const real = fs.openSync;
+    fs.openSync = function (p, ...a) { if (path.resolve(String(p)) === path.resolve(${JSON.stringify(LEDGER)})) { const e = new Error('EACCES: permission denied, open'); e.code = 'EACCES'; throw e; } return real.call(this, p, ...a); };
+    try { const ev = O.evaluateOwnerState({ write: true }); out.started = { perTx: ev.effective.limits.perTxLimitUsd, warnings: ev.warnings }; } catch (e) { out.refused = e.message.slice(0, 200); }
+  `);
+  check('a start while the ledger cannot be opened refuses (it names the error)', /EACCES/.test(String(st.refused)) && !st.started, st);
+  check('... and moves nothing aside and anchors nothing (the owner state file and the folder are as they were)', fs.readdirSync(dir).sort().join(',') === files0 && fs.readFileSync(path.join(dir, 'ledger.owner.jsonl'), 'utf8') === state0, fs.readdirSync(dir));
+  const after = child({ LEEWAY_OWNER_KEY_FILE: K, LEEWAY_PER_TX_LIMIT_USD: '9' }, `const ev = O.evaluateOwnerState({ write: true }); out.held = ev.recordedHeld.length; out.perTx = ev.effective.limits.perTxLimitUsd; out.accepted = ev.accepted.limits.perTxLimitUsd;`);
+  check('the next start with the ledger readable: $5 in force, the $9 change still held', after.perTx === 5 && after.accepted === 5 && after.held === 1, after);
 }
 
 fs.rmSync(TOP, { recursive: true, force: true });

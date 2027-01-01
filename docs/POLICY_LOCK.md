@@ -102,7 +102,11 @@ verifiers ignore the field. See [VERIFIED.md](VERIFIED.md).
   head add nothing, so a planted file adds no key, and only keys that were confirmed then count, as above.
 - **Lock reads fail closed.** When the lock entries, the ledger's owner-state heads or the moved-aside file cannot be read
   (a read error, not a missing file), the locks the process read before stay in force, owner confirmations are refused,
-  and `doctor` and the start log say why. A running server reads them again every minute until it can.
+  and `doctor` and the start log say why. A ledger that is there but cannot be opened (a permission error, or on Windows
+  a file another program holds open) is such a read error, never an empty ledger. A running server reads them again
+  every minute until it can, and says once when the read error starts and once when it ends. A server does not start
+  while the ledger cannot be opened: the owner state is checked against the ledger, and a ledger it cannot read is
+  never taken for one that never recorded it (nothing is moved aside or anchored).
 - **Off-chain.** A lock lives in your ledger, and the check above needs that moved-aside file. Anything running as your
   OS user can delete it after a reset: the locks of the owner state before it can then no longer be checked, do not
   count, and `doctor` lists them as not signed with an owner key of this owner state. A reset is loud (a ledger entry, a
