@@ -1,3 +1,4 @@
+import './webcrypto.mjs';
 // Leeway Guard 0.4 "Guarded by Leeway" badge: a page linking https://leeway.icu/agent/<slug> gets the profile document
 // (https://leeway.icu/agent/<slug>.json, contract docs/specs/agent-profile-v1.md) fetched, and its signed Leeway
 // Verified statement verified locally with the approved key pinned (lib/badge.js over lib/verified-core.js, the

@@ -1,3 +1,4 @@
+import './webcrypto.mjs';
 // Leeway Guard popup and first run (WP-3), offline: the unmodified background.js, popup.js and welcome.js run against a
 // tiny DOM built from the real popup.html / welcome.html (test/fake-dom.mjs), a fake extension API and a mocked fetch
 // that counts every request. No browser, no network.

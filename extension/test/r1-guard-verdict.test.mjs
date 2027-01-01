@@ -1,3 +1,4 @@
+import './webcrypto.mjs';
 // Leeway Guard 1.5.4: regression tests for the Round 1 verdict bugs (permit kind, watched methods, batches with a
 // deployment, v4 multi-hop limits, router party probes, ERC-7715 permission lists, diamondCut, dApp-supplied sender,
 // SIWE URI and expiry). Offline: a fake ctx or a mocked RPC, no browser, no network, no dependencies.

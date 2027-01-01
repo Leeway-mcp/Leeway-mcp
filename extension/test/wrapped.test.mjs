@@ -1,3 +1,4 @@
+import './webcrypto.mjs';
 // Leeway Guard 0.4.1: revokes and wrapped calls (review 1.0.1, P3-6). Offline, no browser, no dependencies.
 //   1. lib/wrappers.js: the inner calls of Multicall3 (aggregate, tryAggregate, aggregate3, aggregate3Value, ...),
 //      Safe execTransaction and Safe multiSend; nesting; the depth and count bounds; malformed calldata never throws

@@ -1,3 +1,4 @@
+import './webcrypto.mjs';
 // Leeway Guard: EIP-7702 delegations, ERC-7710 / ERC-7715 requests and EIP-5792 batches. Offline, no browser, no
 // dependencies.
 //   1. inject.js in a VM with a fake page and wallet: eth_sendTransaction / eth_signTransaction with an

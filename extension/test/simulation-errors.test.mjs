@@ -1,3 +1,4 @@
+import './webcrypto.mjs';
 // Network errors are not reverts. Offline: global fetch is mocked, the extension's real data layer
 // (lib/chains.js) and shared core (lib/onchain.js) run against it, and background.js is loaded with
 // a stub `chrome` API. Proves the three outcomes:

@@ -1,3 +1,4 @@
+import './webcrypto.mjs';
 // Leeway Guard WP-1 "Lists": the bundled lists' load checks (lib/lists.js), the fail-closed rule (lib/screen.js), the
 // OFAC-wins rule for an address on both lists, no false positives on canonical contracts and real-dApp shapes, and the
 // sender check for privileged messages (lib/sender.js, background.js). Offline: every network call fails.

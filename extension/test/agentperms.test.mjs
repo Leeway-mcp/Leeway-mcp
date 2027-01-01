@@ -1,3 +1,4 @@
+import './webcrypto.mjs';
 // Leeway Guard WP-2: agent permission signatures in plain words, through background.js with a mocked RPC. Offline.
 //   1. Coinbase SpendPermission (SpendPermissionManager, server/src/onchainLimits.js): one sentence with the spender, the
 //      allowance, the period and the end, the most it adds up to, and how to revoke; the rules (no limit in effect, or

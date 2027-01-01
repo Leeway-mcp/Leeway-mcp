@@ -1,3 +1,4 @@
+import './webcrypto.mjs';
 // Leeway Guard 0.4.2: Uniswap Universal Router execute(...) calls, step by step. Offline, no browser, no dependencies.
 //   1. lib/router.js: the command list (Commands.sol at universal-router 3be05ae), the canonical deployments, input
 //      decoding built from the ABI, sub-plans and v4 actions, the depth and step bounds, malformed input never throws

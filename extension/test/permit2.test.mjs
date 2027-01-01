@@ -1,3 +1,4 @@
+import './webcrypto.mjs';
 // Leeway Guard 0.4.2: Permit2 off-chain signatures (eth_signTypedData_v4). Offline, no browser, no dependencies.
 // PermitSingle, PermitBatch, PermitTransferFrom, PermitBatchTransferFrom, PermitWitnessTransferFrom and
 // PermitBatchWitnessTransferFrom (github.com/Uniswap/permit2) through background.js with a mocked RPC: the row in plain

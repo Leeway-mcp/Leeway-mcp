@@ -1,3 +1,4 @@
+import './webcrypto.mjs';
 // Leeway Guard WP-2: EIP-3009 payment signatures (TransferWithAuthorization / ReceiveWithAuthorization: x402 "exact" and
 // Circle Gateway payments) in plain words, through background.js with a mocked RPC. Offline, no browser, no dependencies
 // beyond the server's own modules (for parity).
