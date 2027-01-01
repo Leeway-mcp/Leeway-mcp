@@ -119,7 +119,7 @@ node actions/policy-check/src/anonymise.mjs ~/.leeway-mcp/ledger.jsonl policy/sa
 # a throwaway repository with a policy change, checked with this clone's engine; prints the comment
 node actions/policy-check/test/dry-run.mjs
 # your own repository: compare the working tree with main
-node actions/policy-check/src/main.mjs --dry-run --base main     # installs leeway-mcp@1.5.4 (the default) into a temp folder
+node actions/policy-check/src/main.mjs --dry-run --base main     # installs leeway-mcp@1.14.0 (the default) into a temp folder
 ```
 
 `--dry-run` takes `--base`, `--head` (a commit; default the working tree), `--policy-files`, `--tests`, `--ledger`,
