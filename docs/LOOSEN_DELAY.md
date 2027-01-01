@@ -173,6 +173,11 @@ versions land on the same head. Only this version (and later ones) hold the stat
   shell.
 - **Anyone may cancel.** An agent that can run `leeway-mcp` can keep cancelling your confirmed loosenings, as it can keep
   pulling the stop switch. That is a nuisance, never a loss: a cancel only tightens. The ledger records who cancelled.
+- **A flood of made-up wait proofs costs time.** Each proof of the shape Leeway writes is checked once per process and
+  change, so the agent can append many for a held change: with 200,000 the first read of the owner state in a process
+  takes some 13 s (each owner command is a process of its own, a confirmation some 17 s), later reads under 2 s. It
+  never hides your wait or starts one. An `owner-state reset` drops the held change they name, so they are not read
+  again.
 - **Leeway trusts the OS clock.** A process clock faked in the client env (a time library preloaded into Node) is out of
   scope: isolate the agent ([ISOLATION.md](ISOLATION.md)).
 - **A config file may only lengthen the delay.** An untrusted `config.env` cannot shorten it or turn it off.

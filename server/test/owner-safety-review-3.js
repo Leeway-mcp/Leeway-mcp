@@ -9,7 +9,10 @@
 //   3. 150,000 cancels for one held change: the owner state is read, the owner confirms, nothing overflows;
 //   4. the stricter of two exit lists keeps @none (and its address check), and @none -> @w is a loosening;
 //   5. @none!w: words the owner says are not receivers are not read as addresses; a low (mined) address is still refused;
-//   6. a wait proof of any other shape than Leeway's is neither written nor kept.
+//   6. a wait proof of any other shape than Leeway's is neither written nor kept;
+//   7. (review 4, R4-L1) a lock entry dated ahead behind a filler entry dated ahead, then a reset: ignored today, and still
+//      ignored by a process whose clock is 11 days on (the same ledger reads the same);
+//   8. (review 4, R4-L2) the owner's accept ends the agent's lock, and a later owner key rotation does not bring it back.
 // Offline. A scratch HOME, USERPROFILE, APPDATA, LOCALAPPDATA and TEMP per section; LEEWAY_* is cleared first.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -33,8 +36,10 @@ function folder(tag, extra = {}) {
   const H = path.join(ROOT, 'home');
   for (const d of ['home', 'appdata', 'localappdata', 'tmp']) fs.mkdirSync(path.join(ROOT, d), { recursive: true });
   const BASE = { HOME: H, USERPROFILE: H, APPDATA: path.join(ROOT, 'appdata'), LOCALAPPDATA: path.join(ROOT, 'localappdata'), TEMP: path.join(ROOT, 'tmp'), TMP: path.join(ROOT, 'tmp'), TMPDIR: path.join(ROOT, 'tmp'), LEEWAY_CONFIG: 'none', LEEWAY_PER_TX_LIMIT_USD: '5', LEEWAY_DAILY_LIMIT_USD: '10', LEEWAY_HARD_CAP_USD: '50', ...extra };
-  const child = (env, body) => {
+  const child = (env, body, { off = 0 } = {}) => {
     const script = `
+      ${off ? `{ const real = Date.now; Date.now = () => real() + ${off}; }` : ''}
+      const T = await import(${u('ownertrust.js')});
       const O = await import(${u('ownerstate.js')});
       const owner = await import(${u('owner.js')});
       const P = await import(${u('policy.js')});
@@ -205,6 +210,55 @@ console.log('-- 6. wait proof shape');
     out.tagSame = t0 === t1; out.tagMoved = P.ledgerOwnerSafetyTag() !== t1;`);
   check('a 512-character or unpadded signature is written without its proof and not kept', r.kept0 === 0 && r.tagSame === true, r);
   check('an Ed25519-shaped one is kept, and the poll\'s tag moves', r.kept1 === 1 && r.tagMoved === true && !r.error, r);
+}
+
+/* ---------------- 7. a lock dated ahead behind a filler dated ahead (probe r4-c) ---------------- */
+console.log('-- 7. a dormant lock');
+{
+  const { ROOT, child } = folder('dormant');
+  const K1 = path.join(ROOT, 'owner-key.json');
+  child({ LEEWAY_OWNER_KEY_FILE: K1 }, `owner.initOwnerKey('owner pass'); out.ok = true;`);
+  child({ LEEWAY_OWNER_KEY_FILE: K1 }, `O.evaluateOwnerState({ write: true }); out.ok = true;`);
+  const a = child({ LEEWAY_OWNER_KEY_FILE: K1 }, `P.recordEvent('owner_alert_sent', { target: 'filler', reason: 'x' }, Date.now() + 240000); const r = O.addPolicyLock([{ name: 'LEEWAY_PER_TX_LIMIT_USD', value: '4' }], { signer: owner.unlockOwnerKey('owner pass'), until: '30d' }); out.lock = r.lock;`);
+  const b = child({ LEEWAY_OWNER_KEY_FILE: K1 }, `
+    const t = Date.now() + 10 * 86400000;
+    out.filler = Boolean(P.recordEvent('owner_alert_sent', { target: 'filler2', reason: 'x' }, t));
+    const { privateKey } = crypto.generateKeyPairSync('ed25519');
+    const l = PL.signLock({ lock: 'pl_' + crypto.randomBytes(8).toString('hex'), op: 'add', rules: { perTxLimitUsd: 0.01 }, until: new Date(t + 365 * 86400000).toISOString(), at: new Date(t).toISOString() }, privateKey);
+    out.lock = Boolean(P.recordEvent('owner_policy_lock', { policyLock: l, reason: 'x' }, t));`);
+  child({ LEEWAY_OWNER_KEY_FILE: K1 }, `const r = O.resetOwnerState({ by: 'cli' }); if (r.moved) fs.unlinkSync(r.moved); O.evaluateOwnerState({ write: true }); out.ok = true;`);
+  check('setup: the owner locks perTx at $4 after a filler dated 4 minutes ahead; the agent writes a filler and a lock dated 10 days ahead, then a reset', Boolean(a.lock) && b.filler === true && b.lock === true, { a, b });
+  const V = `const ev = O.evaluateOwnerState(); out.active = (ev.locks?.locks ?? []).filter((l) => l.active).length; out.perTx = ev.effective.limits.perTxLimitUsd;`;
+  const today = child({ LEEWAY_OWNER_KEY_FILE: K1 }, V);
+  const later = child({ LEEWAY_OWNER_KEY_FILE: K1 }, V, { off: 11 * 86400e3 });
+  check('today: only the owner\'s lock counts (perTx $4)', today.active === 1 && today.perTx === 4, today);
+  check('a process 11 days on reads the same: the dated-ahead lock still counts for nothing', later.active === 1 && later.perTx === 4, later);
+}
+
+/* ---------------- 8. an accept, then a key rotation (probe r4-d) ---------------- */
+console.log('-- 8. accept, then rotate the owner key');
+{
+  const { ROOT, child } = folder('rotate');
+  const K1 = path.join(ROOT, 'owner-key.json'), K2 = path.join(ROOT, 'owner-key-2.json');
+  const START = `let before = null; try { before = O.evaluateOwnerState().recorded?.head ?? null; } catch {} O.evaluateOwnerState({ write: true }); try { T.markSeen(before); } catch {}`;
+  child({ LEEWAY_OWNER_KEY_FILE: K1 }, `owner.initOwnerKey('owner pass'); out.ok = true;`);
+  child({ LEEWAY_OWNER_KEY_FILE: K1 }, `${START} out.ok = true;`);
+  child({ LEEWAY_OWNER_KEY_FILE: K1 }, `
+    const { privateKey } = crypto.generateKeyPairSync('ed25519');
+    P.recordEvent('owner_policy_lock', { policyLock: PL.signLock({ lock: 'pl_' + crypto.randomBytes(8).toString('hex'), op: 'add', rules: { perTxLimitUsd: 0.01 }, until: new Date(Date.now() + 300 * 86400000).toISOString(), at: new Date().toISOString() }, privateKey), reason: 'x' });
+    const r = O.resetOwnerState({ by: 'cli' }); if (r.moved) fs.unlinkSync(r.moved); out.ok = true;`);
+  child({ LEEWAY_OWNER_KEY_FILE: K1 }, `${START} out.ok = true;`);
+  const V = `const ev = O.evaluateOwnerState(); out.active = (ev.locks?.locks ?? []).filter((l) => l.active).length; out.perTx = ev.effective.limits.perTxLimitUsd; out.key = ev.accepted.owner.key;`;
+  let v = child({ LEEWAY_OWNER_KEY_FILE: K1 }, V);
+  check('setup: the agent\'s lock holds perTx at $0.01 after its reset', v.active === 1 && v.perTx === 0.01, v);
+  v = child({ LEEWAY_OWNER_KEY_FILE: K1 }, `O.acceptOwnerReset({ by: 'cli', signer: owner.unlockOwnerKey('owner pass') }); ${V}`);
+  check('the owner accepts the reset with K1: it ends', v.active === 0 && v.perTx === 5, v);
+  const k1 = v.key;
+  child({ LEEWAY_OWNER_KEY_FILE: K2 }, `owner.initOwnerKey('owner pass 2'); out.ok = true;`);
+  child({ LEEWAY_OWNER_KEY_FILE: K2 }, `${START} out.ok = true;`);
+  const c = child({ LEEWAY_OWNER_KEY_FILE: K1 }, `const h = (O.evaluateOwnerState().recordedHeld ?? [])[0]; const r = O.decideChange(h.change, { signer: owner.unlockOwnerKey('owner pass', ${JSON.stringify(K1)}), by: 'cli' }); out.r = r.waiting ? 'waiting' : 'confirmed';`);
+  v = child({ LEEWAY_OWNER_KEY_FILE: K2 }, V);
+  check('after a rotation to K2 the agent\'s lock does not come back (the accept K1 signed still counts)', c.r === 'confirmed' && v.key !== k1 && v.active === 0 && v.perTx === 5, { c, v });
 }
 
 fs.rmSync(TOP, { recursive: true, force: true });

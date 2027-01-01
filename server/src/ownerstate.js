@@ -2419,20 +2419,21 @@ function policyLocksOf(records, now = Date.now(), file = ownerStateFile) {
     for (const k of pr.keys) keys.add(k);
     unknown ??= pr.unknown;
     if (pr.unmatched.length) {
-      // the owner key in force now, and the resets it accepted with its signature
-      let ownerKey = null;
-      try { const a = fold(records).accepted; ownerKey = a?.owner?.mode === 'key' && typeof a.owner.key === 'string' ? a.owner.key : null; } catch { ownerKey = null; }
+      // the owner keys of this owner state (each one that was the owner key in force at a step of its history: review 4,
+      // R4-L2, so a rotation after the accept keeps it), and the resets they accepted with their signature
+      const ownerKeys = new Set();
+      try { const f0 = fold(records); for (const h of f0.history ?? []) if (typeof h?.key === 'string') ownerKeys.add(h.key); const a = f0.accepted; if (a?.owner?.mode === 'key' && typeof a.owner.key === 'string') ownerKeys.add(a.owner.key); } catch { /* none */ }
       let upTo = 0;
-      if (ownerKey) for (const a of pr.accepts) if (a.key === ownerKey && a.resetSeq > upTo && acceptOk(a)) upTo = a.resetSeq;
+      for (const a of pr.accepts) if (ownerKeys.has(a.key) && a.resetSeq > upTo && acceptOk(a)) upTo = a.resetSeq;
       const eraOf = (e) => (Number.isSafeInteger(e?.seq) ? pr.unmatched.find((u) => e.seq > u.from && e.seq < u.to) : undefined);
-      // an entry of such an era, signed with a key that does not count otherwise: by its own signature, unless the owner key
-      // in force accepted a reset at or after that era and did not sign it
-      const counts = (e) => { const u = eraOf(e); return Boolean(u) && typeof e?.key === 'string' && !keys.has(e.key) && (e.key === ownerKey || u.to > upTo); };
+      // an entry of such an era, signed with a key that does not count otherwise: by its own signature, unless an owner key
+      // of this owner state accepted a reset at or after that era and none of them signed it
+      const counts = (e) => { const u = eraOf(e); return Boolean(u) && typeof e?.key === 'string' && !keys.has(e.key) && (ownerKeys.has(e.key) || u.to > upTo); };
       fallback = new Set();
       for (const e of entries) if (counts(e)) fallback.add(e.key);
       // such a key counts only for the entries of those eras
       if (fallback.size) entries = entries.filter((e) => !(fallback.has(e?.key) && !counts(e)));
-      if (fallback.size) problems.push({ lock: null, seq: null, why: `the owner state file an owner-state reset moved aside is missing or cannot be read${pr.notes.length ? ` (${pr.notes.join('; ')})` : ''}, so the keys of ${fallback.size} lock key(s) of that owner state cannot be checked: their locks count by their own signature, as ceilings only (they never refuse a confirmation), until they end. Restore the file (<owner state file>.reset-<time>), or run \`leeway-mcp owner-state accept-reset\` with the owner key: the locks of those owner states that another key signed then stop counting (docs/POLICY_LOCK.md)` });
+      if (fallback.size) problems.push({ lock: null, seq: null, why: `the owner state file an owner-state reset moved aside is missing or cannot be read${pr.notes.length ? ` (${pr.notes.join('; ')})` : ''}, so the keys of ${fallback.size} lock key(s) of that owner state cannot be checked: their locks count by their own signature, as ceilings only (they never refuse a confirmation), until they end. Restore the file (<owner state file>.reset-<time>), or run \`leeway-mcp owner-state accept-reset\` with the owner key: the locks of those owner states that another key signed then stop counting. Without an owner key nothing can sign it: the ceiling then holds until its date (at most 366 days), unless you run \`owner-state reset\`, set up an owner key and accept the reset with it (docs/POLICY_LOCK.md)` });
     }
     if (!fallback?.size && pr.notes.length) problems.push({ lock: null, seq: null, why: `${pr.notes.join('; ')} (an owner state file an owner-state reset moved aside)` });
   }

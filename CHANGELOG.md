@@ -89,6 +89,11 @@ Docs: docs/LOOSEN_DELAY.md, docs/POLICY_LOCK.md, docs/STOP.md, docs/THREAT_MODEL
 
 Docs: docs/POLICY_LOCK.md, docs/STOP.md, docs/THREAT_MODEL.md (S80, S82). Tests: `test/owner-safety-review-3.js` (new), `test/owner-safety-review-2.js`.
 
+Follow-ups from the fourth review:
+- A lock's ledger clock is also bounded by the entries after it (their earliest time plus a day), so a lock entry dated ahead behind a filler dated ahead never starts to count later.
+- The accept-reset signature of any owner key of the owner state in force counts, so a later key rotation does not bring back a lock it ended.
+- POLICY_LOCK.md: `LEEWAY_OWNER=self` puts nothing on probation; an owner who reset with a new key and lost the moved-aside file ends their own earlier locks with the accept; without an owner key such a lock holds until its date. LOOSEN_DELAY.md: the cost of a flood of wait proofs.
+
 ### Unreleased (next)
 
 Not on npm yet. The next release after 1.9.1. It carries the work built as 1.10.0, 1.11.0, 1.12.0, 1.13.0 and 1.14.0, none of which was published on its own, newest first. Upgrading from 1.9.1: read the notes at the top of "Built as 1.10.0" (every command rejects an unknown option with exit 2, team servers refuse version 1 approver signatures, a rotated ledger needs `ledger join` before going back to 1.9.x, the Owner Console needs the matching Mini App and relay) and of "Built as 1.11.0" (`/mcp` refuses a request whose `Origin` is not allowed, and on a loopback bind a `Host` that does not name this machine).

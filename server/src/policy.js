@@ -530,7 +530,7 @@ export function paidMcpRecord(x) {
   return Object.freeze({ terms: x.terms, server: x.server, price: x.price, pins: Object.freeze({ payTo: pins.payTo ?? null, price: pins.price ?? null }) });
 }
 const AGENT_ID_MAX = 64;
-const emptyCache = () => ({ ownerSafety: { clock: 0, queued: new Map(), confirmed: new Map(), cancelled: new Map(), applied: new Set(), locks: [], waits: new Map(), cancels: new Map(), tag: '' }, gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), paidMcpBy: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, tradeLoss: [], mk: { first: null, since: null, open: false, runs: [], resets: [], live: new Map() } });
+const emptyCache = () => ({ ownerSafety: { clock: 0, queued: new Map(), confirmed: new Map(), cancelled: new Map(), applied: new Set(), locks: [], lockMin: [], waits: new Map(), cancels: new Map(), tag: '' }, gen: ++cacheGen, size: 0, mtimeMs: 0, seen: null, unsettled: true, invalid: false, pend: 0, overlong: false, digest: createHash('sha256'), segs: [], segProblem: null, base: 0, adigest: null, tail: Buffer.alloc(0), lines: 0, lastHash: undefined, valid: 0, last: null, vN: 0, vHash: Buffer.alloc(0), vOff: new Float64Array(0), vEnd: 0, bad: null, byDay: new Map(), dayAgg: new Map(), byGrant: new Map(), bySession: new Map(), byMandate: new Map(), mandateCreated: new Map(), mandateEnded: new Set(), verifiedIssued: new Map(), passportIssued: new Map(), ended: new Set(), consumed: new Map(), voided: new Map(), requested: new Map(), requestedOf: new Map(), paidMcpBy: new Map(), decided: new Set(), decidedFirst: new Map(), consoleEnrolled: new Map(), consoleRevoked: new Set(), votes: new Map(), quorumNeed: new Map(), approversDisabled: new Set(), roster: null, teamLog: [], teamTip: null, vetoLog: [], cutover: null, keyRequests: new Set(), upstreamLog: [], agentsDisabled: new Set(), tokensRevoked: new Set(), agentsAdded: 0, agentSetup: 0, pause: null, stops: [], resumes: [], stopRevokes: [], announced: 0, safeProposed: new Map(), safeSettled: new Set(), teamGrantProposals: new Map(), grantsRevoked: new Set(), grantsCreated: new Set(), sessionsStarted: new Map(), linkFails: [], known: knownIndex(), ownerSeen: new Set(), paid: paidIndexes(), hostPay: new Map(), chainOk: true, prevHash: GENESIS, hashAtMark: undefined, tip: { seq: 0, hash: GENESIS }, journaled: new Set(), approvalSpent: new Set(), paidOnce: new Map(), reservations: new Map(), openRes: new Set(), ownerTrust: { seen: [], confirmed: [], disowned: [], alerted: [], reset: null, bounds: [], lastBound: null }, brk: newBreakerState(), brkOn: breakerConfig.enabled, brkEv: 0, tradeLoss: [], mk: { first: null, since: null, open: false, runs: [], resets: [], live: new Map() } });
 // agent ids disabled and token hashes revoked that this process has seen: never accepted again while it runs
 const agentsDisabledSeen = new Set(), tokensRevokedSeen = new Set(), approversDisabledSeen = new Set();
 // The chain is verified as lines are ingested (each line once), so sessions can rely on it without a full
@@ -1017,14 +1017,27 @@ export const WAIT_SIG_RE = { owner: /^[A-Za-z0-9+/]{86}==$/, telegram: /^[A-Za-z
 // the running tag of the owner safety entries kept (review 3, R3-L3): it changes whenever one is, so the server's minute poll
 // compares one string instead of serialising every entry
 const safetyTag = (o, ...parts) => { o.tag = createHash('sha256').update(`${o.tag}|${parts.join('|')}`).digest('hex'); };
+// `lockMin` (review 4, R4-L1): the earliest `at` of the entries after each lock entry, as groups {i: the first lock index,
+// v} with v never decreasing. A lock's ledger clock is read as at most that plus a day (ledgerOwnerSafety), so an entry
+// dated ahead, then followed by entries dated now, never moves a lock's clock forward once its time comes: the same ledger
+// reads the same whenever it is read. (A day, not the skew: a system clock set back by minutes after an honest lock must
+// not cut its date)
+const LOCK_MIN_SLACK_MS = 86_400_000;
+function noteLockMin(o, t) {
+  let start = -1;
+  while (o.lockMin.length && o.lockMin.at(-1).v > t) start = o.lockMin.pop().i;
+  if (start >= 0) { o.lockMin.push({ i: start, v: t }); return true; }
+  return false;
+}
 function noteOwnerSafety(c, e) {
   const o = c.ownerSafety;
   const at = Date.parse(e.at);
+  if (Number.isFinite(at) && noteLockMin(o, at)) safetyTag(o, 'min', e.seq, at);
   if (Number.isFinite(at) && at <= Date.now() + CLOCK_SKEW_MS && at > o.clock) o.clock = at;
   // a policy lock (1.15, policylock.js): kept as written, with the ledger clock at its entry (`ledgerAt`: its signed
   // dates are bounded by it, review 3, R3-M1), verified by the reader against the owner keys of the owner state.
   // Never capped (review 2, R2-M1): a flood of made-up locks before it must not leave the owner's lock out
-  if (e.kind === 'owner_policy_lock') { if (e.policyLock && typeof e.policyLock === 'object' && typeof e.policyLock.sig === 'string' && typeof e.policyLock.key === 'string') { o.locks.push(Object.freeze({ ...e.policyLock, seq: e.seq, ledgerAt: o.clock })); safetyTag(o, 'lock', e.seq, e.hash); } return; }
+  if (e.kind === 'owner_policy_lock') { if (e.policyLock && typeof e.policyLock === 'object' && typeof e.policyLock.sig === 'string' && typeof e.policyLock.key === 'string') { o.locks.push(Object.freeze({ ...e.policyLock, seq: e.seq, ledgerAt: o.clock })); o.lockMin.push({ i: o.locks.length - 1, v: Infinity }); safetyTag(o, 'lock', e.seq, e.hash); } return; }
   if (!OWNER_SAFETY_KINDS.has(e.kind) || typeof e.target !== 'string') return;
   // the latest ledger clock per target, for every target (review 2, R2-M1: a capped map let made-up targets keep the
   // owner's out): one number each
@@ -5256,10 +5269,20 @@ export function ledgerOwnerTrust() {
 export function ledgerOwnerSafetyTag() {
   return ownerReadable(sync()).ownerSafety.tag;
 }
+// the lock entries, each with its ledger clock bounded by the entries after it (noteLockMin)
+function locksRead(o) {
+  const out = [...o.locks];
+  for (let g = 0; g < o.lockMin.length; g++) {
+    const { i, v } = o.lockMin[g], end = g + 1 < o.lockMin.length ? o.lockMin[g + 1].i : out.length;
+    if (!Number.isFinite(v)) continue;
+    for (let k = i; k < end; k++) if (out[k].ledgerAt > v + LOCK_MIN_SLACK_MS) out[k] = Object.freeze({ ...out[k], ledgerAt: v + LOCK_MIN_SLACK_MS });
+  }
+  return out;
+}
 export function ledgerOwnerSafety() {
   const c = ownerReadable(sync());
   const o = c.ownerSafety;
-  return { clock: o.clock, queued: new Map(o.queued), confirmed: new Map(o.confirmed), cancelled: new Map(o.cancelled), applied: new Set(o.applied), locks: [...o.locks], waits: new Map([...o.waits].map(([k, v]) => [k, [...v]])), cancels: new Map([...o.cancels].map(([k, v]) => [k, [...v]])), chainOk: c.chainOk };
+  return { clock: o.clock, queued: new Map(o.queued), confirmed: new Map(o.confirmed), cancelled: new Map(o.cancelled), applied: new Set(o.applied), locks: locksRead(o), waits: new Map([...o.waits].map(([k, v]) => [k, [...v]])), cancels: new Map([...o.cancels].map(([k, v]) => [k, [...v]])), chainOk: c.chainOk };
 }
 
 /**

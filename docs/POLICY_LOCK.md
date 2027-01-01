@@ -110,7 +110,9 @@ verifiers ignore the field. See [VERIFIED.md](VERIFIED.md).
   never taken for one that never recorded it (nothing is moved aside or anchored).
 - **Lock dates are bounded by the ledger.** A lock's dates are signed by whoever signs it, so the ledger bounds them: a
   lock entry signed at a time after the ledger clock at its entry (the latest time the ledger had recorded then) counts
-  for nothing, and its date is at most 366 days after that clock. No lock reaches more than a year past the ledger it
+  for nothing, and its date is at most 366 days after that clock. That clock is also bounded by the entries after the
+  lock entry (their earliest time, plus a day), so an entry dated ahead cannot make a lock that counts for nothing today
+  count later: the same ledger reads the same whenever it is read. No lock reaches more than a year past the ledger it
   is in.
 - **The moved-aside file gone or unreadable.** Anything running as your OS user can delete that file after a reset, or
   take away its own read access to it. It can also make a reset itself, before which it appended lock entries signed with
@@ -121,12 +123,20 @@ verifiers ignore the field. See [VERIFIED.md](VERIFIED.md).
   stop your confirmations, a key rotation included.
   To end the locks an agent signed this way, run `leeway-mcp owner-state accept-reset` with the owner key in force: the
   ledger entry carries your signature over that reset, and from then on the locks of the owner states up to it whose
-  keys cannot be checked count only when that same key signed them. (Accepting a reset you accepted already, before this
-  signature existed, works again once.) Restoring the file (`<owner state file>.reset-<time>`) ends them too.
+  keys cannot be checked count only when an owner key of the owner state in force signed them (the key in force, or one
+  that was in force before it: a later key rotation keeps the accept). (Accepting a reset you accepted already, before
+  this signature existed, works again once.) Restoring the file (`<owner state file>.reset-<time>`) ends them too.
+  The same accept ends your own earlier locks when you reset with a new owner key and the moved-aside file is lost:
+  the start warning asks you to accept the reset, and their keys can no longer be told from the agent's.
+  **Without an owner key** (no key, or a Telegram owner chat only) there is nothing to sign the accept: such a lock holds
+  its ceiling until its date, at most 366 days. The way out before then is an owner key: `owner-state reset`, set up the
+  key, then `owner-state accept-reset` with it.
   What that leaves: an agent that makes a reset, deletes the file, and gets a key of its own anchored at the next start
   can sign the accept too, and the locks your earlier key signed then stop counting. That is loud (a reset entry, a
-  warning at every start, `doctor`), and a key anchored after a reset is on probation: its limits are bounded by
-  Leeway's defaults and the strictest limits the ledger recorded, and it loosens nothing until it is confirmed.
+  warning at every start, `doctor`), and a key anchored after a reset is on probation (unless `LEEWAY_OWNER=self` is
+  declared, which puts nothing on probation): its limits are bounded by Leeway's defaults and the strictest limits the
+  ledger recorded, and it loosens nothing until it is confirmed. With `LEEWAY_OWNER=self` the agent is declared its own
+  owner, and the lock does not hold against it (an older Leeway that reads no locks would not either).
 - **The agent can refuse your confirmations for a while.** What makes the locks unknown (a ledger that cannot be read)
   refuses every owner confirmation until it is fixed, which an agent with a shell can cause. `doctor` says why.
   Rejecting a change, `owner-state cancel`, `owner-state reset` and accepting a reset still work, so you are never
