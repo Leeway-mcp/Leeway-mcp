@@ -23,6 +23,8 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+// extension/background.js runs in this realm and calls crypto.getRandomValues: Node 18 has no global crypto
+if (!globalThis.crypto) globalThis.crypto = webcrypto;
 if (typeof globalThis.CustomEvent !== 'function') { class CustomEvent extends Event { #detail; constructor(type, init = {}) { super(type, init); this.#detail = init?.detail ?? null; } get detail() { return this.#detail; } } Object.defineProperty(globalThis, 'CustomEvent', { value: CustomEvent, writable: true, configurable: true }); }
 
 const here = path.dirname(fileURLToPath(import.meta.url));

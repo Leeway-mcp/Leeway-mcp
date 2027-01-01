@@ -308,6 +308,7 @@ console.log('3b. tampered lists');
   const tampered = (file, block, from, to) => {
     const dir = path.join(scratch, `${path.basename(file, '.js')}-${to}`);
     fs.cpSync(path.join(ext, 'lib'), path.join(dir, 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'package.json'), '{ "type": "module" }\n'); // as extension/package.json: Node 18 does not detect ES modules
     const p = path.join(dir, 'lib', file);
     const s = fs.readFileSync(p, 'utf8');
     const at = s.indexOf(`"count": ${from},`, s.indexOf(block));

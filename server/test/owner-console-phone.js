@@ -2,7 +2,8 @@
 // btoa/atob: the same calls a Telegram Mini App makes. It is the reference client for the protocol (Owner Console
 // PROTOCOL v1, pairing string v2, exchange v3: commit, reveal, a code each way, then confirm): the Mini App can port it
 // line by line. No node:crypto, no Buffer.
-const subtle = globalThis.crypto.subtle;
+// Node 18 has no global crypto (a browser, a Mini App and Node 19+ do): the same WebCrypto object from node:crypto
+const subtle = (globalThis.crypto ?? (await import('node:crypto')).webcrypto).subtle;
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 export const b64u = (bytes) => { let s = ''; const b = new Uint8Array(bytes); for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };

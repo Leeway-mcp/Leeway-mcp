@@ -51,7 +51,7 @@ const policy = await import('../src/policy.js');
 const P = await import('../src/passport.js');
 const { initWallet } = await import('../src/wallet.js');
 const node = P.nodeAdapters;
-const web = core.webCryptoAdapters(globalThis.crypto.subtle);
+const web = core.webCryptoAdapters((globalThis.crypto ?? crypto.webcrypto).subtle); // Node 18 has no global crypto
 
 /* ---------------- the format ---------------- */
 check('canonical JSON sorts keys, drops undefined, keeps array order', core.canonicalize({ b: 1, a: [3, { d: undefined, c: 'x' }] }) === '{"a":[3,{"c":"x"}],"b":1}');

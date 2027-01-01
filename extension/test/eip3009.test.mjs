@@ -137,7 +137,7 @@ for (const [name, to, re] of [
 r = await sign(pay({ to: low(0x10000) }));
 check('a payment to 0x…10000 (just above the low range) → Review carefully, not Do not sign (exact range only)', r.verdict === 'REVIEW', show(r));
 
-r = await sign(pay({ validBefore: NOW + 7200 }));
+r = await sign(pay({ validBefore: Math.floor(Date.now() / 1000) + 7200 + 60 })); // from now: a slow run must still read 2 hours
 check('a 2-hour validity → Review carefully, with its own line', r.verdict === 'REVIEW' && has(r, 'medium', /^the payment stays valid for 2 hours, until .*: longer than 1 hour, the most Leeway's firewall lets an agent sign without a human/), show(r));
 r = await sign(pay({ validBefore: NOW + 3000 }));
 check('a 50-minute validity → no validity line', !has(r, 'medium', /stays valid/), show(r));
@@ -167,7 +167,7 @@ r = await sign(pay({ domain: { name: 'USD Coin', version: '2', chainId: 1, verif
 check('a payment on chain id 1 while the wallet is on Base → its own line', has(r, 'medium', /names chain id 1, but your wallet is on chain id 8453/), show(r));
 r = await sign(pay({ domain: { name: 'Global Dollar', version: '1', chainId: 4663, verifyingContract: '0x5fc5360d0400a0fd4f2af552add042d716f1d168' }, value: 2500000 }), '0x1237');
 check('USDG on Robinhood Chain (a chain Guard has no RPC for) → read from the pins: "Pay 2.5 USDG"', r.grants?.[0]?.text?.startsWith('Pay 2.5 USDG to 0x4444…4444') && !has(r, 'medium', /not one of the stablecoins/), show(r));
-r = await sign(pay({ domain: { name: 'GatewayWalletBatched', version: '1', chainId: 8453, verifyingContract: '0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE' }, validBefore: NOW + 7 * DAY }));
+r = await sign(pay({ domain: { name: 'GatewayWalletBatched', version: '1', chainId: 8453, verifyingContract: '0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE' }, validBefore: Math.floor(Date.now() / 1000) + 7 * DAY + 60 })); // from now, not the suite's start: a slow run must still read 7 days
 check('a Circle Gateway payment → "from your Circle Gateway balance", an information line, the 7-day validity line', r.verdict === 'REVIEW' && /^Pay 0\.1 USDC to 0x4444…4444 from your Circle Gateway balance, valid until /.test(r.grants[0].text) && has(r, 'info', /a Circle Gateway payment: the 0\.1 USDC comes from your Gateway balance/) && has(r, 'medium', /stays valid for 7 days/), show(r));
 r = await sign(pay({ domain: { name: 'GatewayWalletBatched', version: '2', chainId: 8453, verifyingContract: '0x77777777Dcc4d5A8B6E418Fd04D8997ef11000eE' } }));
 check('a Gateway domain version 2 (EURC, cirBTC) → not read as USDC', !/Gateway balance/.test(r.grants[0].text) && has(r, 'medium', /not one of the stablecoins/), show(r));
