@@ -142,7 +142,7 @@ jobs:
           python -m venv "$RUNNER_TEMP/smoke"
           "$RUNNER_TEMP/smoke/bin/python" -m pip install dist/*.whl
           cd "$RUNNER_TEMP" && "$RUNNER_TEMP/smoke/bin/python" -c "import importlib, leeway_guard as g; [importlib.import_module('leeway_guard.' + m) for m in ('client', 'guard', 'keys', 'outcomes', 'store')]; print(g.__version__, g.DEFAULT_COMMAND)"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
