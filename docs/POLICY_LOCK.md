@@ -74,7 +74,9 @@ Only the owner key, in a terminal, and only while it is confirmed:
 - **No owner key** (a Telegram owner chat only): refused. Anyone who reads the bot token could sign a Telegram
   attestation, so a lock could be forced on you.
 - **An owner key on probation** (unconfirmed): refused. A lock cannot be undone, and Leeway cannot tell you from the
-  agent until the key is confirmed.
+  agent until the key is confirmed. The reader applies the same rule: a lock counts only when it is signed with an owner
+  key that was in force confirmed (not on probation) in the owner state's history, so a lock an unconfirmed key signs
+  by hand and appends to the ledger is ignored, and `doctor` lists it.
 
 ## Leeway Verified
 
@@ -93,9 +95,14 @@ verifiers ignore the field. See [VERIFIED.md](VERIFIED.md).
 
 - **An `owner-state reset` does not end a lock.** A lock stays in force after a reset, even when the owner state is
   anchored again with another owner key (or none): a lock signed with an owner key of the owner state before the reset
-  still counts. Leeway reads those keys from the file the reset moved aside (`<owner state file>.reset-<time>`, next to
-  the ledger), and only when that file holds the anchor and every owner-state head the ledger recorded before the reset,
-  so a planted file adds no key.
+  still counts. Leeway reads those keys from the file the reset moved aside: first the one the reset names
+  (`<owner state file>.reset-<the reset's time>`, next to the ledger), then any other `<owner state file>.reset-*` file
+  (every one, so decoy names do not hide it). A file counts only up to the last owner-state head the ledger recorded
+  before the reset, and only when it holds the anchor and every one of those heads. Records appended to it after that
+  head add nothing, so a planted file adds no key, and only keys that were confirmed then count, as above.
+- **Lock reads fail closed.** When the lock entries, the ledger's owner-state heads or the moved-aside file cannot be read
+  (a read error, not a missing file), the locks the process read before stay in force, owner confirmations are refused,
+  and `doctor` and the start log say why. A running server reads them again every minute until it can.
 - **Off-chain.** A lock lives in your ledger, and the check above needs that moved-aside file. Anything running as your
   OS user can delete it after a reset: the locks of the owner state before it can then no longer be checked, do not
   count, and `doctor` lists them as not signed with an owner key of this owner state. A reset is loud (a ledger entry, a

@@ -582,7 +582,7 @@ export function tradingGate(policy, { chain, calls, sim, enforce = false, cfg = 
   const check = checkTrade(facts, { cfg, lossToday: cfg.dailyLossUsd != null && facts.trade ? (today ? today.usd : null) : 0 });
   if (enforce && check.stop) {
     const why = check.triggered.find((t) => t.limit === 'daily_loss')?.reason.replace(/^trading limit \(daily loss stop\): /, '') ?? 'the daily loss limit was reached';
-    try { tradeLossStop({ reason: why.slice(0, 300), evidence: today?.seqs ?? [], mode: cfg.lossStop === 'reduce' ? 'reduce' : 'full' }); } catch { /* the trade is refused all the same; the next one tries again */ }
+    try { tradeLossStop({ reason: why.slice(0, 300), evidence: today?.seqs ?? [], mode: cfg.lossStop === 'reduce' ? 'reduce' : 'full', overReduce: cfg.overReduce === true }); } catch { /* the trade is refused all the same; the next one tries again */ }
   }
   return applyTrade(policy, check);
 }
@@ -617,7 +617,7 @@ export async function guardCalls(ctx, { chain, from, calls, approvalId, kind, pa
   }
   // trading limits (trading.js): every call of the request as it is forwarded, and their simulation
   // an exit while reduce-only: the daily loss cap does not refuse it or pull a stop (its loss is still recorded)
-  policy = tradingGate(policy, { chain, calls, sim, enforce: true, ...(policy.reduceExit && { cfg: exitTradingCfg() }) });
+  policy = tradingGate(policy, { chain, calls, sim, enforce: true, ...(policy.reduceExit && { cfg: exitTradingCfg(undefined, { rotation: policy.reduceExit.rotation === true }) }) });
   const meta = { tool: 'tx', chain, ...(lc(main.data || '0x').length >= 10 && { method: lc(main.data).slice(0, 10), to: lc(main.to) }), ...(client && { by: `firewall client ${client}` }) };
   const g = await gate({ kind, params, summary: summaryOf(sim), valueUsd: simUsd(sim), policy, verdict: sim.verdict, approvalId, details: simDetails(sim), grantable, next, meta, agent, unbounded: simUnbounded(sim) });
   if (!g.ok) return { ok: false, out: { ...g.out, simulation: sim } };
@@ -690,7 +690,7 @@ export async function executeTx(ctx, { chain, to, data = '0x', valueWei = 0n, ap
     policy = { ...rest, decision: 'needs_approval', reasons: [...(policy.decision === 'allow' ? [] : coveredReasons ?? policy.reasons).filter((r) => r !== human), human] };
   }
   // trading limits (trading.js): the call as the agent asked for it (a Safe module plan: the call the Safe makes)
-  policy = tradingGate(policy, { chain, calls: [plan ? { to: plan.inner.to, data: plan.inner.data, valueWei } : { to, data: params.data, valueWei }], sim, enforce: true, ...(policy.reduceExit && { cfg: exitTradingCfg() }) });
+  policy = tradingGate(policy, { chain, calls: [plan ? { to: plan.inner.to, data: plan.inner.data, valueWei } : { to, data: params.data, valueWei }], sim, enforce: true, ...(policy.reduceExit && { cfg: exitTradingCfg(undefined, { rotation: policy.reduceExit.rotation === true }) }) });
   const summary = (plan ? plan.summary : `${sim.method} → ${to} on ${chain}`) + (cents(valueUsd) ? `, sends $${cents(valueUsd)}` : valueUsd > 0 ? ', sends less than $0.01' : '') + (funded ? ', from your wallet via the on-chain permission' : '');
   const outChange = (sim.asset_changes || []).find((x) => x.direction === 'out');
   const outAsset = outChange?.symbol;

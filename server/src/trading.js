@@ -186,7 +186,10 @@ export function tradeFacts({ chain, calls = [], sim = null, cfg = tradingConfig 
   const revokes = cs.filter((c) => !isPayment(chain, c) && callShape(chain, c, cfg).revoke);
   const trade = cs.some((c) => !isPayment(chain, c) && !callShape(chain, c, cfg).revoke)
     || (outflow && (!cs.some((c) => isPayment(chain, c)) || revokes.some((c) => c.to !== PERMIT2 && !knownToken(chain, c.to))));
-  return { chain: lc(chain), calls: cs, legs, granted, incomplete, trade };
+  // the addresses the calls name that receive value, other than the wallet (simulateTx named_receivers, 1.15: the
+  // reduce-only exit check), and whether every transfer was traced
+  const namedReceivers = (Array.isArray(sim?.named_receivers) ? sim.named_receivers : []).map(lc).filter((a) => ADDR.test(a));
+  return { chain: lc(chain), calls: cs, legs, granted, incomplete, trade, namedReceivers, traced: sim?.traced === true };
 }
 
 /* ---------------- the check ---------------- */

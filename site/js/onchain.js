@@ -2159,6 +2159,9 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
   // and the destination-chain recipients of known bridge calls. Never the sender, its measured accounts or a burn address
   const bridgedAll = agentCalls.filter((x) => !revokeOnly(x)).map((x) => bridgeRecipients(x.data));
   const receivers = [...new Set([...tracedTo, ...recipients, ...bridgedAll.flatMap((b) => b.addresses)])].filter(payable_);
+  // the receivers the agent's calls name (a receiver argument, a word of the calldata) that are not a called contract: a
+  // reduce-only exit pays only the wallet (reduceonly-core.js exitVerdict, 1.15)
+  const namedReceivers = receivers.filter((a) => namedAt(a) && !calledTo.has(a));
   // LEEWAY_ALLOWLIST_PARTIES=on (policy.js `bind`, 1.11): the addresses the allowlist binds besides the counterparty. Every
   // receiver above and every spender granted a right (a revoke grants none, wherever it is in a batch); a bridge recipient
   // no address can stand for is `bindUnverified` (a human decides). A swap on Leeway's own route (swapQuote, `swapRoute`)
@@ -2348,7 +2351,7 @@ export async function simulateTx(ctx, { chain, from, to, data = '0x', valueWei =
     ...(steps && { steps }),
     asset_changes: changes, approvals: approvalsOut, ...(approving && { granted_allowances: grantedAllowances }), ...(pinnedApprovals.length && { pinned_allowances: [...new Map(pinnedApprovals.map((a) => [`${a.token} ${a.spender}`, { token: a.token, spender: a.spender, amount: a.raw.toString(), pinned_by: 'LEEWAY_APPROVE_ALLOW' }])).values()] }), ...(nfts.length && { nfts_out: nfts }), ...(maxFee && { max_fee: maxFee }),
     ...(revoked.length && { allowances_revoked: revoked }),
-    value_out_usd: round(outUsd), value_in_usd: round(inUsd),
+    value_out_usd: round(outUsd), value_in_usd: round(inUsd), ...(namedReceivers.length && { named_receivers: namedReceivers }),
     // the unrounded outgoing value the policy evaluated: executors reserve and record this one (value_out_usd is for display)
     value_out_usd_exact: outUsd,
     gas: { used: Number(gasUsed), cost_usd: gasUsd },

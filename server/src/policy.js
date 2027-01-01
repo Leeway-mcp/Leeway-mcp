@@ -1020,10 +1020,15 @@ function noteOwnerSafety(c, e) {
   if (!OWNER_SAFETY_KINDS.has(e.kind) || typeof e.target !== 'string') return;
   const map = { owner_loosen_queued: o.queued, owner_change_confirmed: o.confirmed, owner_loosen_cancelled: o.cancelled }[e.kind];
   if (map) { if (map.has(e.target) || map.size < OWNER_SAFETY_MAX) map.set(e.target, Math.max(map.get(e.target) ?? 0, o.clock)); }
-  // every wait an identity loosening started (owner_loosen_queued with identity, 1.15) and every cancel, by the ledger
-  // clock: ownerstate.js identityWait reads whether a wait ran its delay before the confirmation, with no cancel since
+  // every wait an identity loosening started (owner_loosen_queued with identity, 1.15), with its proof as written, and
+  // every cancel, by the ledger clock: ownerstate.js identityWait reads whether a wait the owner identity in force started
+  // (its proof verifies) ran its delay before the confirmation, with no cancel since. A wait without a proof is kept and
+  // never counts
   const list = e.kind === 'owner_loosen_queued' && e.identity === true ? o.waits : e.kind === 'owner_loosen_cancelled' ? o.cancels : null;
-  if (list && (list.has(e.target) || list.size < OWNER_SAFETY_MAX)) { const a = list.get(e.target) ?? []; if (a.length < 64) a.push(o.clock); list.set(e.target, a); }
+  const item = list === o.waits ? Object.freeze({ at: o.clock, seq: e.seq, via: e.waitProof?.via ?? null, sig: typeof e.waitProof?.sig === 'string' ? e.waitProof.sig : null }) : o.clock;
+  // per target: the latest 64 waits (a flood that pushes out an early wait only makes a wait later or absent, never
+  // shorter), and every cancel of every target (a cancel is never pushed out or left out, so a flood cannot undo one)
+  if (list && (list === o.cancels || list.has(e.target) || list.size < OWNER_SAFETY_MAX)) { const a = list.get(e.target) ?? []; a.push(item); if (list === o.waits && a.length > 64) a.shift(); list.set(e.target, a); }
   else if (e.kind === 'owner_loosen_applied' && o.applied.size < OWNER_SAFETY_MAX) o.applied.add(e.target);
 }
 // a team entry kept for the live roster check; teamTip (the last one's ledger hash) keys team.js's verdict memo
@@ -2757,6 +2762,9 @@ export function recordEvent(kind, body = {}, now = Date.now()) {
     for (const k of ['expiresAt', 'useBy']) if (body[k] && Number.isFinite(Date.parse(body[k]))) e[k] = new Date(Date.parse(body[k])).toISOString();
     // a delayed identity loosening (1.15, ownerstate.js): the wait it started, or the cancel of that wait
     if ((kind === 'owner_loosen_queued' || kind === 'owner_loosen_cancelled') && body.identity === true) e.identity = true;
+    // the wait's proof (ownerstate.js identityWaitPayload): signed by the owner identity that may confirm the change, so a
+    // wait counts only when that identity started it (the reader verifies it)
+    if (kind === 'owner_loosen_queued' && body.identity === true && body.waitProof && typeof body.waitProof === 'object' && (body.waitProof.via === 'owner' || body.waitProof.via === 'telegram') && typeof body.waitProof.sig === 'string' && body.waitProof.sig.length <= 512) e.waitProof = { via: body.waitProof.via, sig: body.waitProof.sig };
     // a paid MCP request (approval_requested, 1.11): the hash of its terms without the pins, the agent included (execute.js
     // gate). approvals.js voidApproval settles an approval only for these recorded terms; older versions ignore the field
     if (kind === 'approval_requested' && typeof body.termsHash === 'string' && /^[0-9a-f]{64}$/.test(body.termsHash)) e.termsHash = body.termsHash;
@@ -3286,11 +3294,14 @@ export function tradeLossToday(now = Date.now()) {
  * Only the owner resumes it, as every stop. `mode` 'reduce' (LEEWAY_TRADE_LOSS_STOP=reduce-only, 1.15): a reduce-only
  * stop. Returns the stop written, or null.
  */
-export function tradeLossStop({ reason = '', evidence = [], mode = 'full' } = {}, now = Date.now()) {
+export function tradeLossStop({ reason = '', evidence = [], mode = 'full', overReduce = false } = {}, now = Date.now()) {
   return withLock(() => {
     const c = sync();
     if (!c.lines) importLegacy();
-    if (stopIn(sync(), now)) return null;
+    // a stop in force already: nothing to add, except a full stop over a reduce-only one (a rotation exit that crossed the
+    // daily loss cap while the reduce-only stop held: reduceonly.js exitTradingCfg)
+    const st = stopIn(sync(), now);
+    if (st && !(overReduce && st.mode === REDUCE_MODE && mode !== REDUCE_MODE)) return null;
     return stopLocked({ by: BREAKER_STOP_BY, reason: `trading daily loss stop${mode === REDUCE_MODE ? ' (reduce-only)' : ''}: ${reason}`, mode: mode === REDUCE_MODE ? REDUCE_MODE : 'full', breaker: { signal: 'trade_loss', evidence: (Array.isArray(evidence) ? evidence : []).filter(Number.isInteger).slice(-16) } }, now);
   });
 }

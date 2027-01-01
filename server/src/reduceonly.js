@@ -92,13 +92,13 @@ export function reduceExitGate(policy, { chain, calls, sim, from, params }) {
   const pre = policy?.[PRE_STOP];
   if (!policy || policy.decision !== 'deny' || policy.stopped?.mode !== REDUCE_MODE || !pre) return policy;
   const facts = tradeFacts({ chain, calls, sim, cfg: tradingConfig });
-  const v = exitVerdict(facts, { exits: reduceConfig.exits, isBase: (c, t) => isBase(c, t), from, maxLossPct: tradingConfig.maxLossPct ?? null, isRevoke: (c) => takesAway(chain, { to: c.to, data: c.data, value: c.valued ? '1' : '0' }) });
+  const v = exitVerdict(facts, { exits: reduceConfig.exits, isBase: (c, t) => isBase(c, t), from, maxLossPct: tradingConfig.maxLossPct ?? null, isRevoke: (c) => takesAway(chain, { to: c.to, data: c.data, value: c.valued ? '1' : '0' }), rotationCap: tradingConfig.active === true && tradingConfig.dailyLossUsd != null });
   if (!v.ok) {
     const { [PRE_STOP]: _drop, [PRE_VERDICT]: _v, ...rest } = policy;
     return { ...rest, reasons: [...policy.reasons, v.why] };
   }
   const note = `reduce-only stop: an exit (${v.kind}: ${v.entries.slice(0, 3).join(', ')}) on the owner's exit list, $${v.inUsd.toFixed(2)} back to the wallet`;
-  return { ...pre, reasons: [...(pre.reasons ?? []), note], reduceExit: { kind: v.kind, key: exitParamsKey(params), stop: policy.stopped.seq, calls: calls.map((c) => ({ to: lc(c.to), data: lc(c.data || '0x'), value: c.valueWei ?? c.value ?? 0 })) }, reduceStop: policy.stopped, [PRE_VERDICT]: policy[PRE_VERDICT] ?? 'DO_NOT_SIGN' };
+  return { ...pre, reasons: [...(pre.reasons ?? []), note], reduceExit: { kind: v.kind, ...(v.rotation && { rotation: true }), key: exitParamsKey(params), stop: policy.stopped.seq, calls: calls.map((c) => ({ to: lc(c.to), data: lc(c.data || '0x'), value: c.valueWei ?? c.value ?? 0 })) }, reduceStop: policy.stopped, [PRE_VERDICT]: policy[PRE_VERDICT] ?? 'DO_NOT_SIGN' };
 }
 /**
  * The simulation `sim` with the reduce-only exit check applied (execute.js, before the verdict is read): {sim, policy}.
@@ -110,8 +110,13 @@ export function reduceExitSim(sim, policy, args) {
   if (p === policy) return { sim, policy };
   return { sim: { ...sim, policy: p, ...(p.reduceExit && { verdict: p[PRE_VERDICT] }) }, policy: p };
 }
-/** The trading settings an exit is checked with: the daily loss cap does not refuse it and pulls no stop (its loss is recorded). */
-export function exitTradingCfg(cfg = tradingConfig) {
+/**
+ * The trading settings an exit is checked with: the daily loss cap does not refuse it and pulls no stop (its loss is
+ * recorded). A rotation (an exit that turns a token into another that is not a base asset, `rotation`) counts into the
+ * daily loss cap, and crossing it pulls a full stop (L1).
+ */
+export function exitTradingCfg(cfg = tradingConfig, { rotation = false } = {}) {
+  if (rotation) return { ...cfg, lossStop: 'full', overReduce: true };
   const c = { ...cfg, dailyLossUsd: null };
   c.active = !c.routers.all || !c.tokens.all || c.maxLossPct != null;
   return c;

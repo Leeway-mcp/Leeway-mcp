@@ -43,8 +43,12 @@ A change of who decides waits in two steps, because the owner state records a co
 
 1. **The first confirmation starts the wait.** `owner-key confirm <id>` (or the Confirm button) writes an
    `owner_loosen_queued` entry with `identity: true` to the ledger, and nothing to the owner state: the change stays
-   held, and the owner key and Telegram owner chat in force stay. The Telegram owner chat gets a card with a Cancel
-   button. `owner-key changes`, `doctor` and the start log say `WAITING` and when it can be confirmed.
+   held, and the owner key and Telegram owner chat in force stay. The entry carries a proof by the identity that starts
+   it: the owner key's signature, or the Telegram owner chat's attestation where the chat may confirm the change (never
+   for a removal of the owner key). A wait entry without a valid proof, which anything running as your OS user can
+   append, is not a wait. The Telegram owner chat gets a card with a Cancel button, and a running server sends that
+   card too when a wait appears in the ledger, whoever started it (checked every minute). `owner-key changes`, `doctor`
+   and the start log say `WAITING` and when it can be confirmed.
 2. **A confirmation after the wait applies it.** Run `owner-key confirm <id>` again (or press Confirm again) once the
    delay has passed since the first one. The change is recorded then, its limits part included: it waited already.
 
@@ -55,7 +59,25 @@ new one. A confirmation before the wait is over applies nothing.
 ledger shows a wait for it that started at least the delay before its `owner_change_confirmed` entry, with no cancel in
 between. A confirmation written another way (by a script that holds your passphrase, by an older version, a copied file)
 is not in force for its owner identity: the owner key and Telegram owner chat before it stay the ones this version
-trusts, and doctor says `owner identity` with the change. Its limits part reads as undated (cancel it to clear it).
+trusts, and doctor says `owner identity` with the change. Nothing it changed loosens the limits either.
+
+While such a change is in the owner state, every later record is read with the identity in force:
+
+- a decision counts only when the identity in force made it (its owner key, or its Telegram owner chat);
+- an `unprotected` record (the opt-out's "applied without confirmation") counts only when the identity in force is the
+  opt-out, and a server does not write one otherwise: it holds the change;
+- anything else (a record the agent writes by hand, a tightening) applies only where it is stricter. Its owner identity
+  applies only where it is not looser than the one in force.
+
+The limits of the state before the change stay the most that is in force, and **a cancel does not lift that**: `owner-state
+cancel` records a tightening, and doctor keeps saying `owner identity` (and `owner identity floor` for limits recorded
+that way). To end it, start the server with the owner settings in force (the owner key and Telegram owner chat before the
+change, and your limits): the start records them back where that is a tightening. If another owner key is recorded, that
+start is held instead, and only `owner-state reset` starts over. To make the change for real, start with the old
+settings first, then confirm it again and let it wait.
+
+A confirmation never takes a time later than the clock of the process that makes it, so a script cannot pass a later
+time to skip the wait.
 
 **The trade-off.** Rotating away a stolen owner key now waits the delay too, and the old key keeps working until then.
 During an incident, pull the stop switch first (anyone may, at once), then rotate. With the delay off, identity changes
@@ -106,7 +128,7 @@ needs a new confirmation and waits the delay again. Put the old values back in t
 
 A change already in force cannot be cancelled: set the old values back and restart (a tightening applies at once).
 
-**If you did not confirm the change:** cancel it, then change your owner passphrase (`leeway-mcp owner-key init
+**If you did not confirm the change:** cancel it (or cancel its wait), then change your owner passphrase (`leeway-mcp owner-key init
 --rotate`), check who is in the Telegram owner chat, and see [AGENT_PROOF.md](AGENT_PROOF.md).
 
 ## How the time is set

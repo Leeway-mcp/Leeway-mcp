@@ -113,6 +113,7 @@
     "test:reduce-only-stop": "node test/reduce-only-stop.js",
     "test:trade-loss-stop": "node test/trade-loss-stop.js",
     "test:identity-delay": "node test/identity-delay.js",
+    "test:owner-safety-review": "node test/owner-safety-review.js",
     "test:loosen-delay": "node test/loosen-delay.js",
     "test:policy-lock": "node test/policy-lock.js",
     "test:redteam-075d": "node test/redteam-075d.js",

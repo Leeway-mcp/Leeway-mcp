@@ -362,15 +362,24 @@ function commitOwnerState(prefix = '[leeway-mcp]', { follow = false } = {}) {
 // owner state at the nearest ETA and applies it then, without a restart (the floor it ran with is lifted), records it once
 // in the ledger (owner_loosen_applied) and tells the owner channels. A confirmation or a cancel made in this process
 // reschedules it (setLooseningListener); one made by another process is seen at the next ETA or restart
-// Policy locks (1.15, docs/POLICY_LOCK.md) the same way: a server re-reads the owner state when a lock entry appears in
-// the ledger (checked every minute: a new ceiling below the value in force applies without a restart) and when a lock in
-// force reaches its date
-let looseningTimer = null, lockPoll = null, locksSeen = -1;
+// Policy locks (1.15, docs/POLICY_LOCK.md) the same way: a server re-reads the owner state when the ledger's lock, wait or
+// cancel entries change (checked every minute by their content, not their number: a new ceiling below the value in force
+// applies without a restart), when the last read could not read the locks (a read error keeps the locks read before:
+// they are read again until it succeeds), and when a lock in force reaches its date. A new owner identity wait, whoever
+// started it (another process, a script with the owner passphrase), sends its Cancel card to the owner channels
+let looseningTimer = null, lockPoll = null, safetySeen = null;
+const waitsCarded = new Set();
+const safetyDigest = () => { const L = ledgerOwnerSafety(); return crypto.createHash('sha256').update(JSON.stringify({ locks: L.locks, waits: [...L.waits], cancels: [...L.cancels] })).digest('hex'); };
 function scheduleLoosenings(logf) {
   if (looseningTimer) { clearTimeout(looseningTimer); looseningTimer = null; }
   if (!lockPoll) {
-    try { locksSeen = ledgerOwnerSafety().locks.length; } catch { locksSeen = -1; }
-    lockPoll = setInterval(() => { let n = -1; try { n = ledgerOwnerSafety().locks.length; } catch { return; } if (n !== locksSeen) { locksSeen = n; applyDueLoosenings(logf); } }, 60_000);
+    try { safetySeen = safetyDigest(); } catch { safetySeen = null; }
+    for (const w of identityWaits(ownerEval)) waitsCarded.add(`${w.id}:${w.startedAt}`);
+    lockPoll = setInterval(() => {
+      let d = null;
+      try { d = safetyDigest(); } catch { return; }
+      if (d !== safetySeen || ownerEval?.locks?.unknown) { safetySeen = d; applyDueLoosenings(logf); cardNewWaits(logf); }
+    }, 60_000);
     lockPoll.unref?.();
   }
   let at = null;
@@ -397,6 +406,17 @@ function applyDueLoosenings(logf) {
     }
   } catch (e) { logf(`WARNING: the owner state could not be re-read at a queued loosening's time (${e.message}): the settings before it stay in force until the next start`); }
   scheduleLoosenings(logf);
+}
+// the Cancel card of each identity wait this server has not seen yet (one per wait)
+function cardNewWaits(logf) {
+  if (!ownerEval || ownerEval.follow) return;
+  for (const w of identityWaits(ownerEval)) {
+    const k = `${w.id}:${w.startedAt}`;
+    if (waitsCarded.has(k)) continue;
+    waitsCarded.add(k);
+    logf(`WARNING: ${identityWaitLine(w)}`);
+    notifyLoosening(w).then((ok) => { if (ok) { try { noteAlerted('loosening_queued', w.id); } catch { /* sent all the same */ } } }).catch(() => {});
+  }
 }
 function looseningInForce(p, logf) {
   const text = `owner change ${p.change} is in force now: the loosen delay (${formatDelay(p.delay)}) passed at ${whenText(p.eta)}: ${p.items.join('; ')}`;
@@ -503,6 +523,8 @@ function ownerStateStartup(logRaw) {
     if (!ownerEval.follow) { try { due = alertDue('loosening_queued', w.id); } catch { /* the ledger cannot be read: no card */ } }
     if (due) sends.push(notifyLoosening(w).then((ok) => { if (ok) noteAlerted('loosening_queued', w.id); }).catch(() => {}));
   }
+  if (ownerEval.locks?.unknown) logf(`WARNING: the policy locks cannot be read now (${ownerEval.locks.unknown}): owner confirmations are refused until they can be read, and this server reads them again every minute (docs/POLICY_LOCK.md)`);
+  if (ownerEval.identityFloor) logf(`WARNING: the owner state records limits the owner identity in force did not decide (${ownerEval.identityFloor.items.slice(0, 4).join('; ')}): they are not in force, the limits before them are (docs/LOOSEN_DELAY.md)`);
   if (ownerEval.identityHeld) logf(`WARNING: owner change ${ownerEval.identityHeld.change ?? '?'} (${ownerEval.identityHeld.items.join('; ')}) is recorded in the owner state without the wait the loosen delay asks for: the owner key and Telegram owner chat before it stay in force (docs/LOOSEN_DELAY.md). If you did not make it, something with your owner passphrase or Telegram owner chat did: change the passphrase`);
   for (const p of ownerEval.follow ? [] : noteLooseningsApplied(ownerEval)) sends.push(looseningInForce(p, logf));
   scheduleLoosenings(logf);
@@ -1707,6 +1729,7 @@ switch (cmd) {
         const text = `owner change ${r.change} was cancelled with \`leeway-mcp owner-state cancel\` before its loosen delay passed: ${r.items.join('; ')}. The settings before it stay in force; the client config still has the looser settings, so the next server start holds them again until you put them back`;
         await Promise.race([notifyOwner({ html: `<b>Leeway · queued loosening cancelled</b>\n${printableText(text).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}`, webhook: { type: 'owner_alert', alerts: [printableText(text)] } }).catch(() => {}), new Promise((ok) => setTimeout(ok, 5000).unref?.())]);
         console.log(`Cancelled: ${text}. Restart your MCP client if a server runs with it.`);
+        if (r.stillHeld) console.log(`It was recorded without the wait the loosen delay asks for an owner identity change: the owner key and Telegram owner chat before it stay in force, and the limits before it stay the most that is in force. The cancel does not change that; a server start with the owner settings in force records the owner identity back where that is a tightening (docs/LOOSEN_DELAY.md).`);
         break;
       }
       if (argv[1] !== 'reset') throw new Error('usage: leeway-mcp owner-state reset | cancel <change id> | accept-reset [--key-file <file>] | acknowledge-setup [--key-file <file>] | acknowledge-older [--key-file <file>]   (reset: start over, the next server start anchors the settings it starts with; accept-reset: stop the start warning about a reset you made; acknowledge-setup: the last step of a new keyed install, it signs that the setup records before the first start were yours; acknowledge-older: stop the start warning about an older version that ran while LEEWAY_ALLOWLIST_PARTIES was on (an owner state record of 1.10 or earlier, or ledger ranges of decision entries without the ledger marker, 1.11 included), once you reviewed what it decided; `owner-key changes` shows the owner state)');

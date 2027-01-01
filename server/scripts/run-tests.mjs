@@ -119,6 +119,7 @@ export const STEPS = [
   "node test/reduce-only-stop.js",
   "node test/trade-loss-stop.js",
   "node test/identity-delay.js",
+  "node test/owner-safety-review.js",
   "node test/loosen-delay.js",
   "node test/policy-lock.js",
   "node test/micro-daily.js",

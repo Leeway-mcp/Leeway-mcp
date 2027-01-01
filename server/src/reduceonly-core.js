@@ -4,11 +4,14 @@
 //
 // LEEWAY_REDUCE_EXITS: the owner's exit list, comma separated, one entry per contract and selector:
 //   [kind:]chain:0xcontract#0xselector[@w.w...]
-//   kind  exit (default): something priced comes back to the wallet and no base asset leaves it
+//   kind  exit (default): something priced comes back to the wallet and no base asset leaves it; a token that is not a
+//         base asset arrives only for one that leaves when LEEWAY_TRADE_DAILY_LOSS_USD is set (the rotation counts into it)
 //         swap: every asset that leaves is not a base asset, every asset that arrives is one (moves toward the base set)
 //         repay: assets only leave (to repay a debt); at least one @word is required (onBehalf / owner = the wallet)
 //   @w    calldata word indexes (0-based, after the selector) that must equal the sending wallet (a receiver, an owner,
-//         an onBehalfOf argument), separated by dots
+//         an onBehalfOf argument), separated by dots. An exit entry names them, or says @none: the method takes no
+//         receiver (what it pays goes to the caller). A position held inside a protocol leaves no wallet leg when it is
+//         closed, so its receiver is what binds where its value goes
 // Unset or `none`: no exit, so a reduce-only stop lets only revokes through (as a full stop does).
 // LEEWAY_REDUCE_BASE: the assets an exit moves toward, `chain:0xtoken` or `chain:native`, comma separated. Unset: the
 // chain's known stablecoins (reduceonly.js defaultBase).
@@ -38,20 +41,24 @@ export function parseExits(v, { chains = null } = {}) {
     if (bits.length === 3) { kind = bits.shift(); if (!KINDS.includes(kind)) { bad(`unknown kind "${kind}" (exit, swap or repay)`); continue; } }
     if (bits.length !== 2) { bad('expected [exit|swap|repay:]chain:0xcontract#0xselector[@word.word]'); continue; }
     const [chain, rest] = bits;
-    const m = /^(0x[0-9a-f]{40})#(0x[0-9a-f]{8})(?:@([0-9]{1,2}(?:\.[0-9]{1,2})*))?$/.exec(rest);
+    const m = /^(0x[0-9a-f]{40})#(0x[0-9a-f]{8})(?:@(none|[0-9]{1,2}(?:\.[0-9]{1,2})*))?$/.exec(rest);
     if (!CHAIN.test(chain) || !m) { bad('expected [exit|swap|repay:]chain:0xcontract#0xselector[@word.word] (a chain name, a contract address, a 4-byte selector, word indexes after @)'); continue; }
     if (chains && !chains.includes(chain)) { bad(`unknown chain "${chain}"`); continue; }
-    const words = m[3] ? [...new Set(m[3].split('.').map(Number))].sort((a, b) => a - b) : [];
+    const none = m[3] === 'none';
+    const words = m[3] && !none ? [...new Set(m[3].split('.').map(Number))].sort((a, b) => a - b) : [];
     if (words.some((w) => w > MAX_WORD)) { bad(`a word index is above ${MAX_WORD}`); continue; }
     if (kind === 'repay' && !words.length) { bad('a repay entry must name the word that is the wallet (@w: onBehalfOf or owner), or anyone\'s debt could be repaid'); continue; }
+    if (kind === 'exit' && !words.length && !none) { bad('an exit entry must name the word that is the wallet (@w: the receiver, owner or onBehalfOf argument), or say @none when the method takes no receiver: a position closed inside a protocol leaves the wallet nothing to measure, so without it what it pays could go to anyone'); continue; }
+    if (kind === 'swap' && none) { bad('@none is for an exit entry (a swap is bounded by what leaves the wallet; name @w words or nothing)'); continue; }
     const key = `${kind}|${chain}|${m[1]}|${m[2]}`;
     const prev = entries.get(key);
     // the same entry twice: the stricter (every self word of both)
-    entries.set(key, { kind, chain, to: m[1], sel: m[2], words: prev ? [...new Set([...prev.words, ...words])].sort((a, b) => a - b) : words });
+    const ws = prev ? [...new Set([...prev.words, ...words])].sort((a, b) => a - b) : words;
+    entries.set(key, { kind, chain, to: m[1], sel: m[2], words: ws, ...(kind === 'exit' && !ws.length && { none: true }) });
   }
   return { set: true, entries, errors };
 }
-const entryText = (e) => `${e.kind === 'exit' ? '' : `${e.kind}:`}${e.chain}:${e.to}#${e.sel}${e.words.length ? `@${e.words.join('.')}` : ''}`;
+const entryText = (e) => `${e.kind === 'exit' ? '' : `${e.kind}:`}${e.chain}:${e.to}#${e.sel}${e.words.length ? `@${e.words.join('.')}` : e.kind === 'exit' ? '@none' : ''}`;
 /** The canonical text of an exit list (sorted, lower case); '' for unset, 'none' for an empty one. */
 export function formatExits(x) {
   if (!x?.set) return '';
@@ -67,7 +74,7 @@ export function intersectExits(a, b) {
   const entries = new Map();
   for (const [k, x] of a.entries) {
     const y = b.entries.get(k);
-    if (y) entries.set(k, { ...x, words: [...new Set([...x.words, ...y.words])].sort((p, q) => p - q) });
+    if (y) { const words = [...new Set([...x.words, ...y.words])].sort((p, q) => p - q); const { none: _n, ...rest } = x; entries.set(k, { ...rest, words, ...(x.kind === 'exit' && !words.length && { none: true }) }); }
   }
   return { set: true, entries, errors: [] };
 }
@@ -166,7 +173,7 @@ export const EXIT_MAX_LOSS_PCT_DEFAULT = 3;
  * the stop lets through anyway. Returns { ok: true, kind, entries, inUsd, outUsd, lossUsd } or { ok: false, why }.
  * Fails closed: an unknown value is a refusal.
  */
-export function exitVerdict(facts, { exits, isBase, from, maxLossPct = null, isRevoke = () => false }) {
+export function exitVerdict(facts, { exits, isBase, from, maxLossPct = null, isRevoke = () => false, rotationCap = false }) {
   const no = (why) => ({ ok: false, why: `reduce-only stop: ${why}` });
   if (!facts || !Array.isArray(facts.calls) || !facts.calls.length) return no('nothing to check');
   if (!exits?.set || !exits.entries.size) return no('the owner set no exit list (LEEWAY_REDUCE_EXITS), so only revokes pass');
@@ -190,6 +197,9 @@ export function exitVerdict(facts, { exits, isBase, from, maxLossPct = null, isR
   const kind = [...kinds][0];
   if (facts.incomplete) return no('the simulation did not measure every balance this transaction moves, so it cannot be shown to be an exit');
   if (Array.isArray(facts.granted) && facts.granted.length) return no('the transaction grants an allowance, operator or authority: an exit grants nothing');
+  // value an address the calls name receives, other than the wallet (simulateTx named_receivers): an exit or a repay pays
+  // only the wallet, whatever the receiver words say
+  if (kind !== 'swap' && Array.isArray(facts.namedReceivers) && facts.namedReceivers.length) return no(`value goes to ${facts.namedReceivers.slice(0, 3).join(', ')}, an address the transaction names that is not the wallet ${self}: an exit pays only the wallet`);
   const legs = Array.isArray(facts.legs) ? facts.legs : [];
   if (legs.some((l) => l.usd == null)) return no(`${[...new Set(legs.filter((l) => l.usd == null).map((l) => l.symbol))].join(', ')} could not be priced, so the value that comes back is unknown`);
   const inUsd = legs.filter((l) => l.direction === 'in').reduce((a, l) => a + l.usd, 0);
@@ -204,6 +214,12 @@ export function exitVerdict(facts, { exits, isBase, from, maxLossPct = null, isR
   } else {
     if (!(inUsd > 0)) return no('nothing priced comes back to the wallet: an exit returns value');
     if (kind === 'exit' && legs.some((l) => l.direction === 'out' && base(l))) return no(`a base asset (${legs.filter((l) => l.direction === 'out' && base(l)).map((l) => l.symbol).join(', ')}) leaves the wallet: that opens exposure, not an exit`);
+    // nothing leaves the wallet: the value comes from a position the protocol holds, which no wallet leg measures, so
+    // where it goes must be traced (named_receivers above) as well as bound by the receiver words
+    if (kind === 'exit' && !legs.some((l) => l.direction === 'out') && facts.traced !== true) return no('nothing leaves the wallet and the simulation did not trace every transfer, so where the closed position pays out is unknown');
+    // a token that is not a base asset arriving for one that leaves is a rotation, not a step toward the base set: only
+    // with a daily loss cap, which it then counts into (rotationCap; L1)
+    if (kind === 'exit' && legs.some((l) => l.direction === 'out') && legs.some((l) => l.direction === 'in' && !base(l)) && !rotationCap) return no(`${legs.filter((l) => l.direction === 'in' && !base(l)).map((l) => l.symbol).join(', ')} arrives for ${legs.filter((l) => l.direction === 'out').map((l) => l.symbol).join(', ')}: an exit that turns one token into another that is not a base asset (LEEWAY_REDUCE_BASE) is a rotation. List the call as a swap (it then must end in a base asset), add the token to LEEWAY_REDUCE_BASE, or set LEEWAY_TRADE_DAILY_LOSS_USD (a rotation then counts into it)`);
     if (kind === 'swap') {
       const outBase = legs.filter((l) => l.direction === 'out' && base(l)), inOther = legs.filter((l) => l.direction === 'in' && !base(l));
       if (outBase.length) return no(`the swap sells a base asset (${outBase.map((l) => l.symbol).join(', ')}): a swap exit only sells into the base assets`);
@@ -211,5 +227,6 @@ export function exitVerdict(facts, { exits, isBase, from, maxLossPct = null, isR
     }
     if (outUsd > 0 && lossUsd > (outUsd * pct) / 100 + 1e-9) return no(`it gives ${money(outUsd)} and gets back ${money(inUsd)}, a loss of ${money(lossUsd)} (${((lossUsd / outUsd) * 100).toFixed(2)}%), above the ${pct}% an exit may lose`);
   }
-  return { ok: true, kind, entries: hit, inUsd, outUsd, lossUsd };
+  const rotation = kind === 'exit' && legs.some((l) => l.direction === 'out') && legs.some((l) => l.direction === 'in' && !base(l));
+  return { ok: true, kind, entries: hit, inUsd, outUsd, lossUsd, ...(rotation && { rotation: true }) };
 }

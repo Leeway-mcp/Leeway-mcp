@@ -70,7 +70,7 @@ const pad = (h) => String(h).toLowerCase().replace(/^0x/, '').padStart(64, '0');
 const krouterSwap = (sell, amtIn, buy, amtOut) => '0xe21fd0e9' + pad(sell) + pad(BigInt(amtIn).toString(16)) + pad(buy) + pad(BigInt(amtOut).toString(16));
 const approveData = (spender, amt = 10n ** 9n) => encodeFunctionData({ abi: ERC20, functionName: 'approve', args: [spender, amt] });
 const leg = (token, direction, usd, symbol = 'TKN') => ({ token, direction, value_usd: usd, symbol });
-const simOf = (changes, granted = []) => ({ asset_changes: changes, ...(granted.length && { granted_allowances: granted }) });
+const simOf = (changes, granted = [], extra = {}) => ({ asset_changes: changes, traced: true, ...(granted.length && { granted_allowances: granted }), ...extra });
 const WITHDRAW_SEL = encodeFunctionData({ abi: AAVE, functionName: 'withdraw', args: [USDC_BASE, 1n, SENDER] }).slice(0, 10);
 const REPAY_SEL = encodeFunctionData({ abi: AAVE, functionName: 'repay', args: [USDC_BASE, 1n, 2n, SENDER] }).slice(0, 10);
 
@@ -155,6 +155,36 @@ console.log('-- 2. exit verdict');
   check('repay: one that receives assets is refused', !v.ok && /receives nothing/.test(v.why), v.why);
   v = RC.exitVerdict(T.tradeFacts({ chain: 'base', calls: sellEth, sim: simOf([leg('native', 'out', 30, 'ETH'), leg(USDC_BASE, 'in', 29.9, 'USDC')]) }), { exits: R.parseExits(''), isBase, from: SENDER });
   check('no exit list: nothing but revokes passes', !v.ok && /no exit list/.test(v.why), v.why);
+
+  // review 1, probe p2 (M1): a position closed inside a protocol leaves no wallet leg, so an exit entry binds its receiver
+  const PERP = '0x' + '77'.repeat(20), CLOSE = '0x2e1a7d4e', CLAIM = '0x4e71d92d', PEPE = '0x' + '9e'.repeat(20), RT = '0x' + '66'.repeat(20);
+  const w = (a) => a.replace(/^0x/, '').padStart(64, '0');
+  const closeTo = (to) => [{ to: PERP, data: CLOSE + w('7') + w(to) }];
+  const px = R.parseExits(`base:${PERP}#${CLOSE},base:${PERP}#${CLAIM}`);
+  check('M1: an exit entry with neither @w nor @none is a configuration error (both of the probe\'s entries)', px.errors.length === 2 && px.entries.size === 0 && px.errors.every((e) => /@none/.test(e)), px.errors);
+  const vx = (calls, sim, ex) => RC.exitVerdict(T.tradeFacts({ chain: 'base', calls, sim }), { exits: R.parseExits(ex), isBase, from: SENDER });
+  v = vx([...closeTo(ATTACKER), { to: PERP, data: CLAIM }], simOf([leg(USDC_BASE, 'in', 0.01, 'USDC')]), `base:${PERP}#${CLOSE}`);
+  check('M1: close(pos, attacker) + claim() with that list: refused', !v.ok, v.why);
+  v = vx(closeTo(ATTACKER), simOf([leg(USDC_BASE, 'in', 0.01, 'USDC')]), `base:${PERP}#${CLOSE}@1`);
+  check('M1: with @1 on close, close(pos, attacker) is refused (word 1 is not the wallet)', !v.ok && /is not the wallet/.test(v.why), v.why);
+  v = vx(closeTo(SENDER), simOf([leg(USDC_BASE, 'in', 10, 'USDC')]), `base:${PERP}#${CLOSE}@1`);
+  check('M1: with @1 on close, close(pos, wallet) passes', v.ok && v.kind === 'exit', v.why);
+  v = vx([...closeTo(ATTACKER), { to: PERP, data: CLAIM }], simOf([leg(USDC_BASE, 'in', 0.01, 'USDC')], [], { named_receivers: [ATTACKER] }), `base:${PERP}#${CLOSE}@none,base:${PERP}#${CLAIM}@none`);
+  check('M1: close marked @none by mistake: value the simulation traces to an address the calls name is refused', !v.ok && /an address the transaction names that is not the wallet/.test(v.why), v.why);
+  v = vx([{ to: PERP, data: CLAIM }], { ...simOf([leg(USDC_BASE, 'in', 3, 'USDC')]), traced: false }, `base:${PERP}#${CLAIM}@none`);
+  check('M1: nothing leaves the wallet and the transfers were not traced: refused', !v.ok && /did not trace every transfer/.test(v.why), v.why);
+  v = vx([{ to: PERP, data: CLAIM }], simOf([leg(USDC_BASE, 'in', 3, 'USDC')]), `base:${PERP}#${CLAIM}@none`);
+  check('M1: claim() (@none: no receiver) traced, value back to the wallet: passes', v.ok && v.kind === 'exit', v.why);
+  check('M1: @none is canonical in the owner state text, and not allowed on a swap', R.formatExits(R.parseExits(`base:${PERP}#${CLAIM}@none`)) === `base:${PERP}#${CLAIM}@none` && R.parseExits(`swap:base:${PERP}#${CLAIM}@none`).errors.length === 1);
+  // L1: an exit that turns one token into another that is not a base asset
+  const rot = [{ to: RT, data: '0x12345678' + w('1') }], rotSim = simOf([leg(WETH, 'out', 1000, 'WETH'), leg(PEPE, 'in', 990, 'PEPE')]);
+  v = vx(rot, rotSim, `base:${RT}#0x12345678@none`);
+  check('L1: WETH -> PEPE as an exit, no daily loss cap: refused (a rotation)', !v.ok && /rotation/.test(v.why), v.why);
+  v = RC.exitVerdict(T.tradeFacts({ chain: 'base', calls: rot, sim: rotSim }), { exits: R.parseExits(`base:${RT}#0x12345678@none`), isBase, from: SENDER, rotationCap: true });
+  check('L1: with a daily loss cap it passes as a rotation (it then counts into the cap)', v.ok && v.rotation === true, v.why);
+  check('L1: a rotation is checked with the daily loss cap and a full stop; another exit without it', R.exitTradingCfg({ ...T.tradingConfig, active: true, dailyLossUsd: 5, routers: { all: true }, tokens: { all: true } }, { rotation: true }).dailyLossUsd === 5 && R.exitTradingCfg({ ...T.tradingConfig, active: true, dailyLossUsd: 5, routers: { all: true }, tokens: { all: true } }, { rotation: true }).lossStop === 'full' && R.exitTradingCfg({ ...T.tradingConfig, active: true, dailyLossUsd: 5, routers: { all: true }, tokens: { all: true } }).dailyLossUsd === null);
+  v = vx([{ to: POOL, data: encodeFunctionData({ abi: AAVE, functionName: 'withdraw', args: [WETH, 10n ** 7n, SENDER] }) }], simOf([leg(UNKNOWN, 'out', 10, 'aWETH'), leg(WETH, 'in', 10, 'WETH')]), `base:${POOL}#${WITHDRAW_SEL}@2`);
+  check('L1: a share redeemed for a token that is not a base asset is a rotation too (refused without the cap)', !v.ok && /rotation/.test(v.why), v.why);
 }
 
 /* ---------------- 3. the ledger ---------------- */
@@ -191,6 +221,13 @@ console.log('-- 3. ledger');
   check('signer check: a full stop written since refuses the passed call', throws(() => SG.stopCalls('base', [{ ...call, value: 10n ** 16n }])));
   r = P.resumeSpending({ by: 'cli' });
   check('a plain resume lifts the reduce-only stop', r.resumed && P.spendStop() === null);
+  // L1: a rotation exit that crosses the daily loss cap turns a reduce-only stop full; any other trade loss stop adds nothing
+  P.stopSpending({ by: 'cli', reason: 'reduce again', mode: 'reduce' });
+  check('L1: a trade loss stop while reduce-only holds writes nothing', P.tradeLossStop({ reason: 'x', mode: 'full' }) === null && P.spendStop()?.mode === 'reduce');
+  P.tradeLossStop({ reason: 'rotation over the cap', mode: 'full', overReduce: true });
+  check('L1: a rotation over the cap turns it full', P.spendStop()?.mode === 'full', JSON.stringify(P.spendStop()));
+  r = P.resumeSpending({ by: 'cli' });
+  check('L1: a resume lifts both', r.resumed && P.spendStop() === null, JSON.stringify(r));
 }
 
 /* ---------------- 4. the owner state ---------------- */
@@ -202,7 +239,7 @@ console.log('-- 4. owner state');
   check('owner state: no list set here: no limits.reduce in the configured state', base && !('reduce' in base.limits));
   check('owner state: an exit added is a loosening', O.looser(st(null), st({ exits: L1 })).some((i) => /LEEWAY_REDUCE_EXITS/.test(i)));
   check('owner state: an exit removed is not', O.looser(st({ exits: `${L1},${L2}` }), st({ exits: L1 })).length === 0);
-  check('owner state: a self word dropped is a loosening', O.looser(st({ exits: L1 }), st({ exits: `base:${POOL}#${WITHDRAW_SEL}` })).length > 0);
+  check('owner state: a self word dropped is a loosening', O.looser(st({ exits: L1 }), st({ exits: `base:${POOL}#${WITHDRAW_SEL}@none` })).length > 0);
   check('owner state: any change of the base assets is held (no stricter direction)', O.looser(st(null), st({ base: `base:${USDC_BASE}` })).some((i) => /LEEWAY_REDUCE_BASE/.test(i)) && O.looser(st({ base: `base:${USDC_BASE}` }), st({ base: `base:${USDC_BASE},base:native` })).length > 0);
   const s1 = O.stricterOf(st({ exits: L1 }), st({ exits: `${L1},${L2}`, base: 'base:native' }));
   check('owner state: the stricter of two: the exits both have, the first one\'s base', s1.limits.reduce?.exits === L1 && !('base' in s1.limits.reduce), JSON.stringify(s1.limits.reduce));

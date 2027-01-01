@@ -89,12 +89,17 @@ In the Telegram owner chat: `/reduce <reason>`, and the stop card's second butto
 
 | Kind | What it may do while reduce-only |
 |---|---|
-| `exit` (default) | Something priced comes back to the wallet and no base asset leaves it (a withdraw, a close) |
+| `exit` (default) | Something priced comes back to the wallet and no base asset leaves it (a withdraw, a close). Needs `@w`, or `@none` when the method takes no receiver |
 | `swap` | Every asset that leaves is not a base asset, every asset that arrives is one (sell into a stablecoin). The only kind that may send native value |
 | `repay` | Assets only leave, to repay a debt. Needs `@w`: the word that names whose debt (onBehalfOf) must be the wallet |
 
 `@w` lists calldata word indexes (0-based, after the selector) that must equal the sending wallet: a receiver, an
-owner, an onBehalfOf. Example, for an Aave pool withdraw and a router on Base:
+owner, an onBehalfOf. **Any method that takes a receiver, owner or onBehalfOf argument needs `@w` on that argument.** A
+position held inside a protocol (a perp, a short, collateral that is not a wallet token) leaves no wallet balance to
+measure when it is closed, so the receiver word is what keeps its value from going to someone else. An `exit` entry
+therefore names its `@w` words, or says `@none`: the method takes no receiver and pays the caller (a `claim()`, a
+`close(id)` that pays `msg.sender`). An `exit` entry with neither is a configuration error. A DEX router is a `swap`
+entry, never an `exit`. Example, for an Aave pool withdraw and a router on Base:
 
 ```
 LEEWAY_REDUCE_EXITS=base:0xa238dd80c259a72e81d7e4664a9801593f98d1c5#0x69328dec@2,swap:base:0x6131b5fae19ea4f9d964eac0408e4408b66337b5#0xe21fd0e9
@@ -110,11 +115,18 @@ Unset or `none`: no exit, so a reduce-only stop lets only revokes through, as a 
 - a simulation that measured every balance, every leg priced, no allowance or authority granted;
 - `exit` and `swap`: value comes back, and the loss (USD out minus USD in) is at most `LEEWAY_TRADE_MAX_LOSS_PCT` of
   what leaves, 3% when it is unset;
+- `exit` and `repay`: no value goes to an address the transaction names other than the wallet (a receiver argument the
+  simulation traces a transfer to), and an `exit` where nothing leaves the wallet has a simulation that traced every
+  transfer;
+- `exit`: a token that is not a base asset arrives for one that leaves (a rotation: WETH for PEPE, an aToken for its
+  WETH) only when `LEEWAY_TRADE_DAILY_LOSS_USD` is set. A rotation counts into that daily loss cap, and one that crosses
+  it turns the reduce-only stop full. Otherwise add the arriving token to `LEEWAY_REDUCE_BASE`, or list the call as a
+  `swap`;
 - `repay`: nothing arrives.
 
 An exit is then checked as any action: recipient screening, strict contract calls, the trading limits (router list,
 token caps, loss per trade) and the gate. It is exempt from the daily loss cap (closing a losing position must stay
-possible), but its loss is still recorded. The signers check the mode again right before they sign: an exit passes
+possible), but its loss is still recorded; a rotation is not exempt (above). The signers check the mode again right before they sign: an exit passes
 only while the stop in force is still reduce-only and only for the exact calls the check let through. A Safe module plan,
 a spend the on-chain permission funds, `execute_swap`, x402 and MPP payments and the MCP spend firewall's upstream tools
 stay refused in reduce-only mode (1.15): exits go through `send_transaction` or the Leeway Firewall.

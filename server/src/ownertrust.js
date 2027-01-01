@@ -244,6 +244,9 @@ export function ownerTrust({ records = readRecords().records, trust = readTrust(
   const resetBound = () => { let b = DEFAULT_STATE; for (const x of L.bounds) { const s = boundState(x); if (s) b = stricterOf(b, s); } return b; };
 
   const cls = new Array(steps.length).fill(null), origin = new Array(steps.length).fill(-1);
+  // `lockKeys` (1.15, ownerstate.js policyLocksOf): the owner keys that were in force and not on probation at some step,
+  // and the key in force when it is not on probation now: the keys whose policy locks count
+  const lockKeys = new Set();
   let bound = null, tgBefore = null, boundKeyOrigin = -1;
   for (let i = 0; i < steps.length; i++) {
     const { r, s } = steps[i];
@@ -290,6 +293,7 @@ export function ownerTrust({ records = readRecords().records, trust = readTrust(
     }
     if (bound && c && !c.probation) c = { ...c, label: 'unconfirmed', via: null, probation: true, legacy: false };
     cls[i] = c;
+    if (c && !c.probation && s.owner.mode === 'key' && typeof s.owner.key === 'string') lockKeys.add(s.owner.key);
   }
 
   const last = steps.length - 1;
@@ -298,9 +302,9 @@ export function ownerTrust({ records = readRecords().records, trust = readTrust(
   const tgPairedAfter = Boolean(bound) && Boolean(acc.telegram) && acc.telegram !== tgBefore;
   const tgCountsNow = !bound || (tgBefore != null && acc.telegram === tgBefore);
   if (owner.mode !== 'key') {
-    if (!bound) return none(acc.owner.mode === 'opt-out' ? 'no owner key (LEEWAY_UNKEYED_OWNER=agent-can-approve: anything running as this OS user can approve)' : 'no owner key');
+    if (!bound) return none(acc.owner.mode === 'opt-out' ? 'no owner key (LEEWAY_UNKEYED_OWNER=agent-can-approve: anything running as this OS user can approve)' : 'no owner key', { lockKeys: [...lockKeys] });
     // a state anchored after a reset (or on a used ledger) without an owner key: its limits stay bounded
-    return none(`no owner key; the owner state was anchored ${L.reset != null ? 'after an owner-state reset' : 'on a ledger that already had entries'}, so its limits and chains are bounded by Leeway's defaults and the strictest limits the ledger recorded${tgPairedAfter ? ', and the Telegram owner chat anchored with it decides only within them' : ''}`, { probation: !declared, telegramPairedAfterKey: tgPairedAfter, telegramCounts: tgCountsNow, shadow: declared ? null : bound });
+    return none(`no owner key; the owner state was anchored ${L.reset != null ? 'after an owner-state reset' : 'on a ledger that already had entries'}, so its limits and chains are bounded by Leeway's defaults and the strictest limits the ledger recorded${tgPairedAfter ? ', and the Telegram owner chat anchored with it decides only within them' : ''}`, { probation: !declared, telegramPairedAfterKey: tgPairedAfter, telegramCounts: tgCountsNow, shadow: declared ? null : bound, lockKeys: [...lockKeys] });
   }
   const key = owner.key;
   const kOrig = keyKept ? boundKeyOrigin : origin[last];
@@ -319,6 +323,8 @@ export function ownerTrust({ records = readRecords().records, trust = readTrust(
     telegramAnchored: Boolean(acc.telegram), telegramPairedAfterKey: probation && tgPairedAfter, telegramCounts: !probation || tgCountsNow,
     confirmable: probation && confirmable, confirmedAt, keyKept: probation && keyKept, shadow: probation && !declared ? bound : null,
   };
+  if (!out.probation) lockKeys.add(key);
+  out.lockKeys = [...lockKeys];
   out.text = trustText(out);
   return out;
 }
