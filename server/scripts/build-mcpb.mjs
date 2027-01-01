@@ -121,7 +121,9 @@ const full = await boot({ tool_profile: 'full' });
 const wantFull = catalogue(full.cfg.env).profiles.full;
 if (!same(full.names, wantFull)) fail(`installed bundle (tool_profile=full) lists ${full.names.length} tools, expected ${wantFull.length}`);
 const doc = doctor({ tool_profile: 'full' });
-if (!/✓ execution\s+off \(LEEWAY_EXECUTION=off\): no tool can sign/.test(doc)) fail(`doctor of the installed bundle does not report signing off with Allow signing unticked:\n${doc.slice(0, 1500)}`);
+// signing off, as a ✓ row, or since 1.10 (doctor F1) a ! row when the profile lists signing tools that every call refuses;
+// any other execution row (on, a chain list, off only by the owner state) fails
+if (!/^\s*(?:✓ execution\s+off \(LEEWAY_EXECUTION=off\): no tool can sign|! execution\s+off \(LEEWAY_EXECUTION=off\), but the tool profile lists \S)/m.test(doc)) fail(`doctor of the installed bundle does not report signing off with Allow signing unticked:\n${doc.slice(0, 1500)}`);
 console.log(`· installed with tool_profile=full: ${full.names.length} tools, doctor reports signing off`);
 let refused = false;
 try { await boot({ tool_profile: 'everything' }); } catch { refused = true; }
