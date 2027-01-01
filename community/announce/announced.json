@@ -13,6 +13,13 @@
       "message_id": 36,
       "manual": true,
       "note": "no separate release post: the burn post (message 36) says leeway-mcp 1.5.1 is on npm"
+    },
+    "1.14.0": {
+      "at": "2027-01-01T00:00:00.000Z",
+      "chat": "@leewaymcp",
+      "message_id": 69,
+      "manual": true,
+      "note": "posted by hand (message 69); the tag push must not post it again"
     }
   }
 }
