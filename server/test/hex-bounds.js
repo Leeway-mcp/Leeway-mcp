@@ -43,6 +43,10 @@ const short = (e) => `${e?.constructor?.name ?? typeof e}: ${String(e?.message ?
 const show = (v) => { try { return v instanceof Set ? `Set(${v.size})` : String(JSON.stringify(v, (k, x) => (typeof x === 'bigint' ? String(x) : x))).slice(0, 110); } catch { return typeof v; } };
 const isOverflow =(e) => e instanceof RangeError || /Maximum call stack|RangeError/.test(String(e?.message ?? e));
 
+// Bounded time: a regex that backtracks or repeats a group over megabytes takes seconds to minutes (or overflows, which
+// isOverflow checks apart). The bound leaves room for a loaded 2-CPU runner: the 1 MB Firewall round trip took 1158 ms
+// on 2 CPUs beside a busy-loop against 0.6-0.7 s idle, so a 1000 ms bound failed on load alone.
+const BOUND_MS = 5000;
 /** Runs `fn` (sync or async) and times it: { ms, value } or { ms, error }. */
 async function timed(fn) {
   const t = performance.now();
@@ -51,7 +55,7 @@ async function timed(fn) {
 /** One entry point and one input: `expect(outcome)` says whether the answer is the field's ordinary validation error. */
 async function bounded(name, fn, expect) {
   const r = await timed(fn);
-  const ok = !isOverflow(r.error) && r.ms < 1000 && expect(r);
+  const ok = !isOverflow(r.error) && r.ms < BOUND_MS && expect(r);
   check(name, ok, `${Math.round(r.ms)} ms, ${r.error ? short(r.error) : show(r.value)}`);
 }
 const throwsLike = (re) => (r) => Boolean(r.error) && re.test(String(r.error.message));
@@ -73,7 +77,7 @@ check('isHexBytes: whole bytes in either case, 0x required, odd lengths and non-
 check('isHexBytes: min bytes and max characters', !isHexBytes('0x', { min: 1 }) && isHexBytes('0x00', { min: 1 }) && isHexBytes('0x0000', { max: 6 }) && !isHexBytes('0x000000', { max: 6 }));
 {
   const r = await timed(() => isHexBytes(bytes(64 * MB) + 'a'));
-  check('isHexBytes answers false for 64 MB of odd-length hex without overflowing', r.value === false && r.ms < 1000, `${Math.round(r.ms)} ms`);
+  check('isHexBytes answers false for 64 MB of odd-length hex without overflowing', r.value === false && r.ms < BOUND_MS, `${Math.round(r.ms)} ms`);
 }
 
 /* ---------------- Firewall request validation (canonical.js), in process ---------------- */
