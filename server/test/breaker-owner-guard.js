@@ -214,6 +214,10 @@ const ledger = (X) => { try { return fs.readFileSync(path.join(X.d, 'ledger.json
 // a server start as far as the owner state goes (index.js commitOwnerState): records, then puts the state in force
 // load-config.js first, as the entry point does: the config file is merged into the environment before any setting is read
 // (and, as commitOwnerState does, the first-seen head and the limits in force in the ledger: ownertrust.js)
+// In the child scripts: wait at least `minMs` (the window in which nothing more may happen: the checks count exact
+// numbers of messages, cards and stops), then poll every 50 ms until `cond` holds, up to 10 s in all, so a slow runner
+// does not fail a check whose events are still on their way. Passes no earlier than the fixed wait it replaces.
+const UNTIL = `const until = async (cond, minMs, maxMs = 10000) => { const t0u = Date.now(); for (;;) { const e = Date.now() - t0u; if (e >= minMs && (cond() || e >= maxMs)) return e; await new Promise((ok) => setTimeout(ok, 50)); } }; const tgCalls = (f) => { try { return JSON.parse(fs_u.readFileSync(f, 'utf8')).calls ?? []; } catch { return []; } }; const isCardU = (c) => c.method === 'sendMessage' && (c.body?.reply_markup?.inline_keyboard ?? []).flat().some((b) => b.callback_data === 'sa:all'); const fs_u = await import('node:fs');`;
 const START = `import 'SRC/load-config.js'; import { evaluateOwnerState } from 'SRC/ownerstate.js'; import { applyOwnerStateWithTrust, markSeen, recordLimitsInForce, probationEffective } from 'SRC/ownertrust.js'; import { breakerConfig } from 'SRC/breaker.js';
   const before = evaluateOwnerState()?.recorded?.head ?? null;
   const ev = evaluateOwnerState({ write: true }); try { markSeen(before); } catch {} const tr = applyOwnerStateWithTrust(ev); try { recordLimitsInForce(probationEffective(tr, ev)); } catch {}
@@ -320,7 +324,10 @@ check('`leeway-mcp resume` with the owner key lifts the card\'s stop', okR.statu
   ] }));
   const pl = script(X, OWNER, `${START}
     const T = await import('SRC/telegram.js'); const P = await import('SRC/policy.js');
-    T.startTelegramPolling(); await new Promise((ok) => setTimeout(ok, 2500)); out.stop = P.spendStop(); console.log(JSON.stringify(out)); process.exit(0);`);
+    ${UNTIL} T.startTelegramPolling();
+    const mk = ${JSON.stringify(X.mock)};
+    out.waitedMs = await until(() => { const c = tgCalls(mk); return P.spendStop() && c.some(isCardU) && c.filter((x) => x.method === 'answerCallbackQuery').length >= 2 && c.some((x) => x.method === 'sendMessage' && /Spending STOPPED/.test(x.body?.text ?? '')); }, 2500);
+    out.stop = P.spendStop(); console.log(JSON.stringify(out)); process.exit(0);`);
   const calls = mockState(X).calls ?? [];
   const cardSent = calls.find((c) => c.method === 'sendMessage' && c.body?.reply_markup?.inline_keyboard?.flat().some((b) => b.callback_data === 'sa:all'));
   const answers = calls.filter((c) => c.method === 'answerCallbackQuery');
@@ -391,7 +398,7 @@ const DENY6 = `for (let i = 0; i < 6; i++) P.recordEvent('policy_denied', { coun
     out.before = P.spendStop();
     out.trip = P.breakerCheckNow()?.by ?? null; out.stop = P.spendStop();
     out.again = P.breakerCheckNow();
-    await new Promise((ok) => setTimeout(ok, 1500)); out.msgs = msgs; console.log(JSON.stringify(out)); process.exit(0);`);
+    ${UNTIL} out.waitedMs = await until(() => msgs >= 1 && tgCalls(${JSON.stringify(F.mock)}).some(isCardU), 1500); out.msgs = msgs; console.log(JSON.stringify(out)); process.exit(0);`);
   check('RT-2: the other process runs with the breaker off and 6 refusals trip nothing there', f2.writer?.on === false && f2.writer.stop === null && f2.before === null, JSON.stringify(f2.writer ?? f2.error).slice(0, 300));
   check(`RT-2: the idle 1.11 server's check trips on them (a stop by breaker) and a second check writes nothing${OLDER ? ' (the writer is the real 1.10)' : ''}`, f2.idle === null && f2.trip === 'breaker' && /\d+ refused attempts within 10 min/.test(f2.stop?.reason ?? '') && f2.again === null && ledger(F).filter((e) => e.kind === 'spend_stop' && e.by === 'breaker').length === 1, JSON.stringify({ idle: f2.idle, trip: f2.trip, stop: f2.stop, err: f2.error }).slice(0, 400));
   const calls = mockState(F).calls ?? [];
@@ -543,13 +550,18 @@ const WRITER_RUN = (f) => `spawnSync(process.execPath, ['--import', ${JSON.strin
   const W2 = home('n2-watch');
   fs.writeFileSync(W2.cfg, 'LEEWAY_BREAKER=on\nLEEWAY_BREAKER_DENIALS=5\n');
   startOf(W2, W2.env);
-  const w = writerOf(W2, `${DENY6}`);
+  // the writer starts (node, policy.js) during the 2.5 s idle wait and writes the burst when told: its start-up time is
+  // not in the window, so a slow runner cannot push the trip toward the 15 s tick; the bounds are unchanged
+  const goFile = path.join(W2.h, 'writer-go');
+  const w = writerOf(W2, `const fsw = await import('node:fs'); while (!fsw.existsSync(process.env.WRITER_GO)) await new Promise((ok) => setTimeout(ok, 20)); ${DENY6}`);
   const n2 = script(W2, W2.env, `${START}
-    const P = await import('SRC/policy.js'); const A = await import('SRC/breakeralert.js'); const { spawnSync } = await import('node:child_process');
+    const P = await import('SRC/policy.js'); const A = await import('SRC/breakeralert.js'); const { spawn } = await import('node:child_process'); const fsn = await import('node:fs');
     const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
     out.started = A.startBreakerAlerts({ send: async () => {}, sendCard: async () => {} }); out.watching = A.breakerWatching();
+    const wp = spawn(process.execPath, ['--import', ${JSON.stringify(MOCK)}, ${JSON.stringify(w)}], { env: { ...process.env, LEEWAY_BREAKER: 'off', LEEWAY_CONFIG: 'none', WRITER_GO: ${JSON.stringify(goFile)} }, stdio: 'ignore' });
+    const wDone = new Promise((ok) => wp.on('exit', ok));
     const t0 = Date.now(); await sleep(2500);
-    ${WRITER_RUN(w)}; const tw = Date.now();
+    fsn.writeFileSync(${JSON.stringify(goFile)}, '1'); await wDone; const tw = Date.now();
     let s = null; while (!(s = P.spendStop()) && Date.now() - tw < 12000) await sleep(50);
     out.by = s?.by ?? null; out.lagMs = s ? Date.now() - tw : null; out.fromStartMs = Date.now() - t0; console.log(JSON.stringify(out)); process.exit(0);`);
   check('N2: with the ledger watch, another process\'s burst trips the idle server well before the 15 s tick', n2.started === true && n2.watching === true && n2.by === 'breaker' && n2.lagMs < 5000 && n2.fromStartMs < 14000, JSON.stringify(n2));
@@ -571,7 +583,7 @@ const WRITER_RUN = (f) => `spawnSync(process.execPath, ['--import', ${JSON.strin
     const t0 = Date.now() - 30 * 60_000;
     for (let i = 0; i < 5; i++) P.stopSpending({ by: 'breaker', reason: 'circuit breaker: test ' + i }, t0 + i * 1000);
     P.stopSpending({ by: 'breaker', reason: 'circuit breaker: test now' });
-    await new Promise((ok) => setTimeout(ok, 800));
+    ${UNTIL} out.waitedMs = await until(() => sent.length >= 4 && cards >= 4, 800);
     out.n = sent.length; out.cards = cards; out.last = sent.at(-1)?.html ?? ''; out.suppressed = sent.at(-1)?.webhook?.suppressed ?? null;
     console.log(JSON.stringify(out)); process.exit(0);`);
   check('N3: 6 breaker trips (5 within a minute, one 30 min later): 4 messages and 4 stop cards; the last says 2 trips were not sent', n3.n === 4 && n3.cards === 4 && n3.suppressed === 2 && /2 circuit breaker trips since the last message were not sent to you \(at most 3 in 10 minutes\)/.test(n3.last), JSON.stringify(n3).slice(0, 400));
