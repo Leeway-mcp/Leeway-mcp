@@ -22,6 +22,9 @@ npm run test:boot   # offline: server boots, 21 tools, policy engine
 npm test            # full suite against live public APIs (takes a few minutes)
 ```
 
+Offline or rate-limited, `npm test` reports the live checks it could not run as skipped (network), with the reason, and
+counts them in its last line. CI counts every one of them; so does `LEEWAY_LIVE_TESTS=1 npm test`, which a release run uses.
+
 Community tools (payout runner for contest, season and bounty prizes, contest draw):
 
 ```bash

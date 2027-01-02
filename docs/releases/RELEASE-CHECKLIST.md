@@ -161,8 +161,10 @@ The 1.8.0 checklist this one replaces, with the merge history and suite runs of 
 
 - [ ] **Tests on the release commit** (rerun after any change). From `server/`, the suites of
   `node scripts/run-tests.mjs --list`, one at a time under the shared lock `D:\leeway-tmp\test.lock`, with HOME,
-  USERPROFILE, TEMP, TMP, TMPDIR, APPDATA and LOCALAPPDATA in scratch, every `LEEWAY_*` unset, `LEEWAY_CONFIG=none` and
-  `LEEWAY_UNKEYED_OWNER=agent-can-approve`. After each run, `~/.leeway-mcp` and `AppData\{Local,Roaming}\leeway-mcp` of
+  USERPROFILE, TEMP, TMP, TMPDIR, APPDATA and LOCALAPPDATA in scratch, every `LEEWAY_*` unset, `LEEWAY_CONFIG=none`,
+  `LEEWAY_UNKEYED_OWNER=agent-can-approve` and **`LEEWAY_LIVE_TESTS=1`**: without it, a run outside CI reports the live
+  checks (Base Sepolia, price feeds, the public bundler) as skipped when the network fails, and `npm test` ends with
+  "N live check(s) skipped (network)". With it, every live check counts, as on GitHub Actions. After each run, `~/.leeway-mcp` and `AppData\{Local,Roaming}\leeway-mcp` of
   the OS user must not exist. `test/x402.js` runs out of memory on this laptop: run it, or the full `npm test`, in CI.
   Also `npm run test:boot`, the extension, community, action and Python tests, `node scripts/container-smoke.mjs` and the
   `npm pack` smoke. Suites to see pass by name:
