@@ -262,7 +262,11 @@ const A = await import(${JSON.stringify(SRC('breakeralert.js'))});
 out.started = A.startBreakerAlerts();
 for (let i = 0; i < 3; i++) P.record({ valueUsd: 2, counterparty: 'shop.example' });
 for (let i = 0; i < 3; i++) P.recordEvent('policy_denied', { counterparty: 'shop.example', usd: 2, reasons: ['spending is stopped (breaker at x)'] });
-await new Promise((ok) => setTimeout(ok, 800));
+// at least the 800 ms in which nothing more may be sent (one message, one card), then until both are there (10 s cap)
+const fsT = await import('node:fs'); const sentT = () => { try { return JSON.parse(fsT.readFileSync(process.env.TG_MOCK_STATE, 'utf8')).calls ?? []; } catch { return []; } };
+const cardT = (c) => (c.body?.reply_markup?.inline_keyboard ?? []).flat().some((b) => b.callback_data === 'sa:all');
+const t0T = Date.now();
+for (;;) { const e = Date.now() - t0T; out.waitedMs = e; const c = sentT().filter((x) => x.method === 'sendMessage'); if (e >= 800 && ((c.some(cardT) && c.some((x) => !cardT(x))) || e >= 10000)) break; await new Promise((ok) => setTimeout(ok, 50)); }
 out.s = P.spendStop();`, ['--import', TG_MOCK]);
 let calls = [];
 try { calls = JSON.parse(fs.readFileSync(tgState, 'utf8')).calls ?? []; } catch { /* checked below */ }
