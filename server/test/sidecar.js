@@ -277,7 +277,9 @@ const runCli = (args, env) => new Promise((ok) => {
   const t = setTimeout(() => c.kill(), 60_000);
   c.on('close', (status) => { clearTimeout(t); ok({ status, out, err }); });
 });
-const scratch = fs.mkdtempSync(path.join(process.env.TMPDIR || process.env.TEMP || path.join(ROOT, '.tmp'), 'leeway-sidecar-test-'));
+const scratchBase = process.env.TMPDIR || process.env.TEMP || path.join(ROOT, '.tmp');
+fs.mkdirSync(scratchBase, { recursive: true }); // on a CI runner with no TMPDIR/TEMP the fallback folder may not exist yet
+const scratch = fs.mkdtempSync(path.join(scratchBase, 'leeway-sidecar-test-'));
 const cliEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('LEEWAY_'))), HOME: scratch, USERPROFILE: scratch, LEEWAY_CONFIG: 'none', PATH: path.dirname(process.execPath) };
 const d1 = await runCli(['doctor', '--sidecar'], cliEnv);
 check('`doctor --sidecar` without docker: exit 1, says so, NOT LOCKED', d1.status === 1 && /docker is not on the PATH/.test(d1.out) && /NOT LOCKED/.test(d1.out), d1.out + d1.err);
