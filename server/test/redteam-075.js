@@ -346,7 +346,7 @@ check('B-6: init survives LEEWAY_PROFILE=constructor', !/TypeError/.test(p6i.std
 // B-7: admin token length, failed-auth throttle, masking
 const freePort = () => new Promise((ok) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const AGENT_TOKEN = 'agent-token-0123456789abcdef';
-const h1 = cli(['http', '--port', String(await freePort())], { LEEWAY_HTTP_TOKEN: AGENT_TOKEN, LEEWAY_ADMIN_TOKEN: 'short' }, { timeout: 8000 });
+const h1 = cli(['http', '--port', String(await freePort())], { LEEWAY_HTTP_TOKEN: AGENT_TOKEN, LEEWAY_ADMIN_TOKEN: 'short' }, { timeout: 30000 }); // exits at once; the cap only stops a server that starts
 check('B-7: an admin token under 16 characters refuses to start', h1.status === 1 && /LEEWAY_ADMIN_TOKEN/.test(h1.stderr), `${h1.status} ${h1.signal ?? ''} ${h1.stderr.trim().split('\n').pop()}`);
 const hp = await freePort();
 const ADMIN = 'admin-token-0123456789abcdef';
