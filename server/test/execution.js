@@ -1,6 +1,8 @@
 // Phase 3 test: wallet, policy-gated execution, approvals, x402 payments and the HTTP transport.
 // No real funds: a throwaway key, a local x402 merchant that verifies the EIP-3009 signature,
-// and Base Sepolia only for reading the USDC EIP-712 domain.
+// and Base Sepolia only for reading the USDC EIP-712 domain. When Base Sepolia or Base is unreachable or
+// rate-limited, the checks from the first chain read on are skipped with the reason (test/fixtures/live-checks.mjs;
+// LEEWAY_LIVE_TESTS=1 counts them): the x402 and approval flow below builds on those reads.
 process.env.LEEWAY_X402_ALLOW_LOOPBACK = 'on'; // the mock x402 / MPP merchants are on 127.0.0.1 (since 1.4.0 merchants are public https only without it); child processes inherit it
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -13,6 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { liveSection } from './fixtures/live-checks.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-exec-'));
 const key = generatePrivateKey();
@@ -99,67 +102,70 @@ check('wallet_info shows the agent address, never the key', w.address === agent 
 const main = await call('send_transaction', { chain: 'ethereum', to: PAY_TO, value: '0.001' });
 check('mainnet execution is off by default', /not enabled/.test(main.error || ''), (main.error || '').slice(7, 70));
 
+const live = liveSection(check, 'execution');
+await live.probe('https://base-sepolia-rpc.publicnode.com', { rpc: true });
+await live.probe('https://base-rpc.publicnode.com', { rpc: true });
 const empty = await call('send_transaction', { chain: 'base-sepolia', to: PAY_TO, value: '0.001' });
-check('unfunded transfer is blocked by simulation, nothing broadcast', empty.status === 'blocked' && empty.reason === 'WILL_REVERT', empty.simulation?.revert_reason);
+live('unfunded transfer is blocked by simulation, nothing broadcast', empty.status === 'blocked' && empty.reason === 'WILL_REVERT', empty.simulation?.revert_reason);
 
 const small = await call('x402_pay', { url: `${base}/weather` });
-check('x402 v1: $0.02 paid automatically within the micro-allowance', small.status === 'paid' && small.receipt?.success && verified.at(-1) === true, `${small.amount_usd} USDC · ${small.body}`);
+live('x402 v1: $0.02 paid automatically within the micro-allowance', small.status === 'paid' && small.receipt?.success && verified.at(-1) === true, `${small.amount_usd} USDC · ${small.body}`);
 
 const v2 = await call('x402_pay', { url: `${base}/v2/weather` });
-check('x402 v2: PAYMENT-SIGNATURE header, signature verified by merchant', v2.status === 'paid' && verified.at(-1) === true, v2.receipt?.network);
+live('x402 v2: PAYMENT-SIGNATURE header, signature verified by merchant', v2.status === 'paid' && verified.at(-1) === true, v2.receipt?.network);
 
 const cap = await call('x402_pay', { url: `${base}/big`, max_usd: 1 });
-check('max_usd guard refuses a $5 price', cap.status === 'blocked' && /above max_usd/.test(cap.reason));
+live('max_usd guard refuses a $5 price', cap.status === 'blocked' && /above max_usd/.test(cap.reason));
 
 const pending = await call('x402_pay', { url: `${base}/big` });
-check('$5 payment parks as pending_approval', pending.status === 'pending_approval' && /^[0-9A-F]{16}$/.test(pending.approval_id), `id ${pending.approval_id} · ${pending.reasons?.join('; ')}`);
+live('$5 payment parks as pending_approval', pending.status === 'pending_approval' && /^[0-9A-F]{16}$/.test(pending.approval_id), `id ${pending.approval_id} · ${pending.reasons?.join('; ')}`);
 const hook = hooks.find((h) => h.body.approval?.id === pending.approval_id);
-check('webhook receives the approval request, HMAC-signed', Boolean(hook) && hook.sigOk && hook.body.type === 'approval_requested' && hook.body.approval.value_usd === 5, hook ? hook.body.approve_hint : 'no webhook call');
-check('pending response lists the webhook channel', Array.isArray(pending.notified_via) && pending.notified_via.includes('webhook'), JSON.stringify(pending.notified_via));
+live('webhook receives the approval request, HMAC-signed', Boolean(hook) && hook.sigOk && hook.body.type === 'approval_requested' && hook.body.approval.value_usd === 5, hook ? hook.body.approve_hint : 'no webhook call');
+live('pending response lists the webhook channel', Array.isArray(pending.notified_via) && pending.notified_via.includes('webhook'), JSON.stringify(pending.notified_via));
 
 const st = await call('approval_status', { approval_id: pending.approval_id });
-check('approval_status: pending', st.status === 'pending');
+live('approval_status: pending', st.status === 'pending');
 
 const early = await call('x402_pay', { url: `${base}/big`, approval_id: pending.approval_id });
-check('using an approval before the owner decides is refused', early.status === 'blocked' && /pending/.test(early.reason));
+live('using an approval before the owner decides is refused', early.status === 'blocked' && /pending/.test(early.reason));
 
-ownerCli('approve', pending.approval_id);
+if (pending.approval_id) ownerCli('approve', pending.approval_id); // no id: the payment above never parked (a skipped live check)
 const st2 = await call('approval_status', { approval_id: pending.approval_id });
-check('owner approves from the CLI', st2.status === 'approved' && st2.decided_by === 'cli');
+live('owner approves from the CLI', st2.status === 'approved' && st2.decided_by === 'cli');
 
 const mismatch = await call('x402_pay', { url: `${base}/big?other`, approval_id: pending.approval_id });
-check('approval cannot be reused for different parameters', mismatch.status === 'blocked' && /different parameters/.test(mismatch.reason));
+live('approval cannot be reused for different parameters', mismatch.status === 'blocked' && /different parameters/.test(mismatch.reason));
 
 const paid = await call('x402_pay', { url: `${base}/big`, approval_id: pending.approval_id });
-check('approved $5 payment goes through', paid.status === 'paid' && paid.approved_by === pending.approval_id && verified.at(-1) === true);
+live('approved $5 payment goes through', paid.status === 'paid' && paid.approved_by === pending.approval_id && verified.at(-1) === true);
 
 const replay = await call('x402_pay', { url: `${base}/big`, approval_id: pending.approval_id });
-check('approval cannot be replayed', replay.status === 'blocked' && /already used/.test(replay.reason));
+live('approval cannot be replayed', replay.status === 'blocked' && /already used/.test(replay.reason));
 
 // spend grant: an x402 approval offers none (the budget-session button is the narrow version), and a grant the owner
 // makes for the host from the CLI covers only https on the default port: never this plain-http merchant on another port
-check('an x402 approval offers no spend grant', st.grantable === false && st.counterparty === new URL(base).hostname);
+live('an x402 approval offers no spend grant', st.grantable === false && st.counterparty === new URL(base).hostname);
 const grantOut = ownerCli('grant', new URL(base).host, '6', '1');
 const grantId = grantOut.match(/^(G[0-9A-F]{16})/)?.[1];
 const covered = await call('x402_pay', { url: `${base}/big?grant` });
-check('a grant for the host does not cover plain http on another port: it asks again', Boolean(grantId) && covered.status === 'pending_approval' && !covered.approved_by, `${covered.status} · ${covered.approved_by}`);
+live('a grant for the host does not cover plain http on another port: it asks again', Boolean(grantId) && covered.status === 'pending_approval' && !covered.approved_by, `${covered.status} · ${covered.approved_by}`);
 const beyond = await call('x402_pay', { url: `${base}/big?again` });
-check('beyond the grant room it asks again', beyond.status === 'pending_approval', beyond.reasons?.join('; '));
+live('beyond the grant room it asks again', beyond.status === 'pending_approval', beyond.reasons?.join('; '));
 
 // ERC-20 sell with an unfunded wallet on Base: the plan must be exact approve + swap, simulated
 // together, and blocked before anything is signed (no hash, nothing broadcast)
 const erc = await call('execute_swap', { chain: 'base', sell: 'USDC', buy: 'ETH', amount: '5' });
 const ercJson = JSON.stringify(erc);
-check('ERC-20 sell plans two steps: exact approve, then swap', erc.plan?.length === 2 && erc.plan[0].step === 'approve' && erc.plan[0].exact === true && erc.plan[0].amount === '5' && erc.plan[1].step === 'swap', erc.plan ? `approve ${erc.plan[0]?.amount} ${erc.plan[0]?.symbol} → ${erc.plan[0]?.spender?.slice(0, 10)}…` : erc.error || erc.reason);
-check('both steps simulated together: approve succeeds, swap needs funds', erc.quote?.simulation?.steps?.length === 2 && erc.quote.simulation.steps[0].status === 'success' && erc.quote.simulation.steps[1].status === 'reverted', erc.quote?.simulation?.steps?.map((x) => `${x.method.split('(')[0]}:${x.status}`).join(' → '));
-check('unfunded ERC-20 sell is blocked before signing, never unlimited', erc.status === 'blocked' && !erc.hash && !/unlimited/i.test(ercJson), erc.reason?.slice(0, 90));
+live('ERC-20 sell plans two steps: exact approve, then swap', erc.plan?.length === 2 && erc.plan[0].step === 'approve' && erc.plan[0].exact === true && erc.plan[0].amount === '5' && erc.plan[1].step === 'swap', erc.plan ? `approve ${erc.plan[0]?.amount} ${erc.plan[0]?.symbol} → ${erc.plan[0]?.spender?.slice(0, 10)}…` : erc.error || erc.reason);
+live('both steps simulated together: approve succeeds, swap needs funds', erc.quote?.simulation?.steps?.length === 2 && erc.quote.simulation.steps[0].status === 'success' && erc.quote.simulation.steps[1].status === 'reverted', erc.quote?.simulation?.steps?.map((x) => `${x.method.split('(')[0]}:${x.status}`).join(' → '));
+live('unfunded ERC-20 sell is blocked before signing, never unlimited', erc.status === 'blocked' && !erc.hash && !/unlimited/i.test(ercJson), erc.reason?.slice(0, 90));
 const nat = await call('execute_swap', { chain: 'base', sell: 'ETH', buy: 'USDC', amount: '0.001' });
-check('native sell keeps working: single step, blocked when unfunded', nat.status === 'blocked' && nat.plan?.length === 1 && nat.plan[0].step === 'swap' && !nat.hash, nat.reason?.slice(0, 70));
+live('native sell keeps working: single step, blocked when unfunded', nat.status === 'blocked' && nat.plan?.length === 1 && nat.plan[0].step === 'swap' && !nat.hash, nat.reason?.slice(0, 70));
 
 const rep = await call('spending_report', {});
-check('ledger recorded the spends', Math.abs(rep.spentUsd - 5.04) < 1e-6, `$${rep.spentUsd} spent today`);
-check('no spend was charged to the grant', rep.entries.filter((e) => e.grant === grantId).length === 0);
-check('spends are recorded per counterparty', rep.entries.length === 3 && rep.entries.every((e) => e.counterparty === new URL(base).hostname), rep.entries.map((e) => e.counterparty).join(', '));
+live('ledger recorded the spends', Math.abs(rep.spentUsd - 5.04) < 1e-6, `$${rep.spentUsd} spent today`);
+live('no spend was charged to the grant', rep.entries.filter((e) => e.grant === grantId).length === 0);
+live('spends are recorded per counterparty', rep.entries.length === 3 && rep.entries.every((e) => e.counterparty === new URL(base).hostname), rep.entries.map((e) => e.counterparty).join(', '));
 const proof = await call('verify_ledger', {});
 // 3 spends + 1 record of the owner approval that was used (single use is kept in the ledger since 0.7.4)
 // + 1 grant_created entry (a grant is recorded in the ledger since 0.7.5) + exactly 1 approval_decided entry (the
@@ -170,9 +176,9 @@ const lines = fs.readFileSync(proof.file, 'utf8').split('\n').filter((l) => l.tr
 // + the first start's owner bookkeeping (1.9.0): owner_trust_seen (where 1.9.0 first saw this ledger) and
 // owner_limits_recorded (the limits in force), once each, no valueUsd either
 const ownerKinds = new Set(['owner_trust_seen', 'owner_limits_recorded']);
-check('verify_ledger: hash chain intact', proof.ok === true && lines.filter((e) => !radarKinds.has(e.kind) && !ownerKinds.has(e.kind)).length === 5 && [...ownerKinds].every((k) => lines.filter((e) => e.kind === k).length === 1) && proof.entries === lines.length, `${proof.entries} entries · ${proof.head?.slice(0, 16)} · ${lines.map((e) => e.kind ?? 'spend').join(',')}`);
-check('the owner decision is recorded exactly once (one approval_decided entry, with decision, by and paramsHash)', lines.filter((e) => e.kind === 'approval_decided').length === 1 && lines.filter((e) => e.kind === 'approval_decided').every((e) => e.decision === 'approve' && e.by && e.paramsHash && e.approval), lines.filter((e) => e.kind === 'approval_decided').map((e) => JSON.stringify(e)).join(' '));
-check('radar entries are never spends (no valueUsd)', lines.filter((e) => radarKinds.has(e.kind)).every((e) => !('valueUsd' in e)) && lines.some((e) => e.kind === 'approval_requested'), lines.map((e) => e.kind || 'spend').join(','));
+live('verify_ledger: hash chain intact', proof.ok === true && lines.filter((e) => !radarKinds.has(e.kind) && !ownerKinds.has(e.kind)).length === 5 && [...ownerKinds].every((k) => lines.filter((e) => e.kind === k).length === 1) && proof.entries === lines.length, `${proof.entries} entries · ${proof.head?.slice(0, 16)} · ${lines.map((e) => e.kind ?? 'spend').join(',')}`);
+live('the owner decision is recorded exactly once (one approval_decided entry, with decision, by and paramsHash)', lines.filter((e) => e.kind === 'approval_decided').length === 1 && lines.filter((e) => e.kind === 'approval_decided').every((e) => e.decision === 'approve' && e.by && e.paramsHash && e.approval), lines.filter((e) => e.kind === 'approval_decided').map((e) => JSON.stringify(e)).join(' '));
+live('radar entries are never spends (no valueUsd)', lines.filter((e) => radarKinds.has(e.kind)).every((e) => !('valueUsd' in e)) && lines.some((e) => e.kind === 'approval_requested'), lines.map((e) => e.kind || 'spend').join(','));
 await client.close();
 
 /* ---------- HTTP transport ---------- */
@@ -191,11 +197,15 @@ check('HTTP: remote agent lists tools and calls them', ht.tools.length === 36 &&
 await hc.close();
 const agentAsAdmin = await fetch(`${url}/approvals`, { headers: { Authorization: `Bearer ${agentToken}` } });
 check('HTTP: the agent token cannot reach the approval endpoint', agentAsAdmin.status === 401);
+// the approvals listed come from the x402 flow above (live)
 const asAdmin = await fetch(`${url}/approvals`, { headers: { Authorization: `Bearer ${adminToken}` } });
-check('HTTP: the owner token lists approvals', asAdmin.status === 200 && (await asAdmin.json()).length >= 1);
+const listed = asAdmin.status === 200 ? await asAdmin.json() : null;
+check('HTTP: the owner token reaches the approval endpoint', asAdmin.status === 200, String(asAdmin.status));
+live('HTTP: the owner token lists approvals', listed?.length >= 1);
 srv.kill();
 merchant.close();
 hookSrv.close();
+live.summary();
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall execution checks passed');
 process.exit(failed ? 1 : 0);
