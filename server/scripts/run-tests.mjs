@@ -4,15 +4,19 @@
 // test sees (a suite that tests the config file sets LEEWAY_CONFIG itself). Set LEEWAY_CONFIG to keep yours. Likewise
 // LEEWAY_UNKEYED_OWNER defaults to the opt-out (see below).
 // Usage: node scripts/run-tests.mjs [--list] [--from <n>]   (the steps are numbered from 1 in the output)
-import { spawnSync } from 'node:child_process';
+// On GitHub Actions (GITHUB_ACTIONS=true) a failed step also prints ::error annotations (scripts/ci-annotations.mjs):
+// the step, its exit code and its failing output lines, masked, so a red run can be read through the public API.
+import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { failureAnnotations } from './ci-annotations.mjs';
 
 const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const STEPS = [
   "node scripts/sync-site.mjs --check",
   "node scripts/vendor-base-account.mjs --check",
   "node ../extension/scripts/sync-core.mjs --check",
+  "node test/run-tests-annotations.js",
   "node ../extension/test/poison.test.mjs",
   "node ../extension/test/coverage.test.mjs",
   "node ../extension/test/screening.test.mjs",
@@ -361,12 +365,30 @@ const from = Math.max(1, Number(args[args.indexOf('--from') + 1] || 1) || 1);
 // need to.
 const env = { ...process.env, LEEWAY_CONFIG: process.env.LEEWAY_CONFIG ?? 'none', LEEWAY_UNKEYED_OWNER: process.env.LEEWAY_UNKEYED_OWNER ?? 'agent-can-approve' };
 const started = Date.now();
+const annotate = process.env.GITHUB_ACTIONS === 'true';
+// on GitHub Actions the suite's output is passed through as it comes and its last 4 MB kept for the annotations
+const KEEP = 4 * 1024 * 1024;
+const runPiped = (args) => new Promise((done) => {
+  let kept = '';
+  const keep = (d) => { kept += d; if (kept.length > KEEP) kept = kept.slice(-KEEP); };
+  const c = spawn(process.execPath, args, { cwd: serverDir, env, stdio: ['inherit', 'pipe', 'pipe'] });
+  c.stdout.setEncoding('utf8').on('data', (d) => { process.stdout.write(d); keep(d); });
+  c.stderr.setEncoding('utf8').on('data', (d) => { process.stderr.write(d); keep(d); });
+  c.on('error', (e) => { keep(`${e.message}\n`); });
+  c.on('close', (status, signal) => done({ status, signal, output: kept }));
+});
 for (const [i, step] of STEPS.entries()) {
   if (i + 1 < from) continue;
   const [cmd, ...rest] = step.split(' ');
   if (cmd !== 'node') { console.error(`step ${i + 1}: only node commands are run here: ${step}`); process.exit(2); }
-  console.log(`\n[${i + 1}/${STEPS.length}] ${step}`);
-  const r = spawnSync(process.execPath, rest, { cwd: serverDir, env, stdio: 'inherit' });
-  if (r.status !== 0) { console.error(`\nnpm test: step ${i + 1} failed (${step}) with ${r.status ?? r.signal}; rerun from here with: node scripts/run-tests.mjs --from ${i + 1}`); process.exit(r.status ?? 1); }
+  console.log(`\n[${i + 1}/${STEPS.length}] ${step}  (${new Date().toISOString().slice(11, 19)} UTC, ${Math.round((Date.now() - started) / 1000)} s in)`);
+  const t0 = Date.now();
+  const r = annotate ? await runPiped(rest) : spawnSync(process.execPath, rest, { cwd: serverDir, env, stdio: 'inherit' });
+  if (r.status !== 0) {
+    const code = r.status ?? r.signal;
+    for (const line of failureAnnotations({ n: i + 1, total: STEPS.length, step, code, seconds: Math.round((Date.now() - t0) / 1000), output: r.output ?? '', env: process.env })) console.log(line);
+    console.error(`\nnpm test: step ${i + 1} failed (${step}) with ${code}; rerun from here with: node scripts/run-tests.mjs --from ${i + 1}`);
+    process.exit(r.status ?? 1);
+  }
 }
 console.log(`\nnpm test: ${STEPS.length - from + 1} suite(s) passed in ${Math.round((Date.now() - started) / 1000)} s`);
