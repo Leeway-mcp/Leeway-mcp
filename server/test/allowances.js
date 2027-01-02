@@ -1,13 +1,15 @@
 // Allowance hygiene: list_allowances and revoke_allowance.
 // Offline: calldata, unlimited detection, verdict rules, GoPlus parsing from a fixture.
 // Live (Base Sepolia reads + simulation, throwaway key, nothing broadcast): revoke runs the
-// send_transaction gate (execution chains, LEEWAY_EXECUTION=off, policy, approvals).
+// send_transaction gate (execution chains, LEEWAY_EXECUTION=off, policy, approvals). When Base Sepolia is unreachable
+// or rate-limited, those checks are skipped with the reason (test/fixtures/live-checks.mjs; LEEWAY_LIVE_TESTS=1 counts them).
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { generatePrivateKey } from 'viem/accounts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { liveSection } from './fixtures/live-checks.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-allow-'));
 const key = generatePrivateKey();
@@ -59,23 +61,25 @@ check('GoPlus fixture: no data / null result handled', parseGoPlusApprovals(null
 const main = await attempt(revokeAllowance(ctx, { chain: 'ethereum', token: USDC_SEPOLIA, spender: SPENDER }));
 check('revoke on a chain outside LEEWAY_EXECUTION_CHAINS is refused', /not enabled/.test(main.error || ''), (main.error || '').slice(0, 60));
 
+const sepolia = liveSection(check, 'allowances');
+await sepolia.probe('https://base-sepolia-rpc.publicnode.com', { rpc: true });
 const none = await attempt(revokeAllowance(ctx, { chain: 'base-sepolia', token: USDC_SEPOLIA, spender: SPENDER }));
-check('zero allowance: nothing_to_revoke, nothing signed', none.status === 'nothing_to_revoke' && !none.hash && none.revoke?.previous_allowance === '0', none.error || none.note);
+sepolia('zero allowance: nothing_to_revoke, nothing signed', none.status === 'nothing_to_revoke' && !none.hash && none.revoke?.previous_allowance === '0', none.error || none.note);
 
 // pretend the agent granted an unlimited allowance, so the revoke reaches simulation + policy
 const granted = { ...ctx, rpc: (chain, method, params) => (method === 'eth_call' && params[0]?.data?.startsWith('0xdd62ed3e') ? Promise.resolve('0x' + 'f'.repeat(64)) : ctx.rpc(chain, method, params)) };
 const asking = { ...granted, evaluate: (a) => ({ ...ctx.evaluate(a), decision: 'needs_approval', reasons: ['owner requires approval for every signing action'] }) };
 const pend = await attempt(revokeAllowance(asking, { chain: 'base-sepolia', token: USDC_SEPOLIA, spender: SPENDER }));
-check('revoke is simulated and parks as pending_approval when policy asks', pend.status === 'pending_approval' && /^[0-9A-F]{16}$/.test(pend.approval_id) && pend.simulation?.status === 'success' && !pend.hash && /signing action/.test(pend.note || ''), pend.error || `id ${pend.approval_id} · ${pend.simulation?.method} · prev ${pend.revoke?.previous_allowance}`);
+sepolia('revoke is simulated and parks as pending_approval when policy asks', pend.status === 'pending_approval' && /^[0-9A-F]{16}$/.test(pend.approval_id) && pend.simulation?.status === 'success' && !pend.hash && /signing action/.test(pend.note || ''), pend.error || `id ${pend.approval_id} · ${pend.simulation?.method} · prev ${pend.revoke?.previous_allowance}`);
 if (pend.approval_id) {
   decide(pend.approval_id, 'approve', 'test');
   const other = await attempt(revokeAllowance(asking, { chain: 'base-sepolia', token: USDC_SEPOLIA, spender: '0x4444444444444444444444444444444444444444', approvalId: pend.approval_id }));
-  check('approval is bound to the exact revoke (other spender refused)', other.status === 'blocked' && /different parameters/.test(other.reason || ''), other.error || other.reason);
+  sepolia('approval is bound to the exact revoke (other spender refused)', other.status === 'blocked' && /different parameters/.test(other.reason || ''), other.error || other.reason);
 }
 const denying = { ...granted, evaluate: () => ({ decision: 'deny', reasons: ['token is on the denylist'], remainingTodayUsd: 0 }) };
 const den = await attempt(revokeAllowance(denying, { chain: 'base-sepolia', token: USDC_SEPOLIA, spender: SPENDER }));
 // the reason names the verdict and the policy reason (the deny is also recorded for spend radar)
-check('policy deny blocks the revoke before signing', den.status === 'blocked' && /^DO_NOT_SIGN: policy denied: token is on the denylist/.test(den.reason) && !den.hash, den.error || den.reason);
+sepolia('policy deny blocks the revoke before signing', den.status === 'blocked' && /^DO_NOT_SIGN: policy denied: token is on the denylist/.test(den.reason) && !den.hash, den.error || den.reason);
 
 /* ---------- MCP surface ---------- */
 const connect = async (extra = {}) => {
@@ -106,6 +110,7 @@ const valid = (r) => ['REVOKE', 'REVIEW', 'OK'].includes(r.verdict) && r.token?.
 if (mainnet.warning) console.log(`– list_allowances on Ethereum via GoPlus skipped (network)  · ${mainnet.sources.goplus}; handled as a warning`);
 else check('list_allowances on Ethereum via GoPlus + live reads (network)', mainnet.summary && mainnet.allowances.every(valid) && /^ok/.test(mainnet.sources.goplus), mainnet.error || `${mainnet.sources.goplus} · ${mainnet.summary.active} active: ${mainnet.summary.revoke} revoke / ${mainnet.summary.review} review / ${mainnet.summary.ok} ok`);
 await live.client.close();
+sepolia.summary();
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall allowance checks passed');
 process.exit(failed ? 1 : 0);
