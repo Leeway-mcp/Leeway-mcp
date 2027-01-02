@@ -45,6 +45,7 @@ export const ECOSYSTEM_NAMES = Object.freeze(new Map([
   ['LEEWAY_IMAGE', 'deploy/sidecar/docker-compose.yml'],
   ['LEEWAY_IMAGE_PUBLISHED', 'server/scripts/check-site-claims.mjs, server/scripts/image-claims.mjs'],
   ['LEEWAY_LIMIT_BENCH_RESULTS', 'docs/MINIAPP.md'],
+  ['LEEWAY_LIVE_TESTS', 'CONTRIBUTING.md, docs/releases/RELEASE-CHECKLIST.md'],
   ['LEEWAY_MCP_COMMAND', 'docs/tutorials/mcp-clients.md, examples/adapters/python/crewai/leeway_mcp.py'],
   ['LEEWAY_MCP_URL', 'deploy/docker/agent.env.example, deploy/docker/docker-compose.yml'],
   ['LEEWAY_NOTE', 'examples/adapters/eliza/character.json'],
