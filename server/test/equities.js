@@ -1,11 +1,14 @@
 // Equity Rails test: NYSE calendar unit checks (fixed dates, no network) and live checks for the
-// three tools over stdio (reference quotes, tokenized prices, Parity Guard).
+// three tools over stdio (reference quotes, tokenized prices, Parity Guard). A live check that fails because the
+// quote hosts are unreachable or rate-limited is skipped with the reason (test/fixtures/live-checks.mjs;
+// LEEWAY_LIVE_TESTS=1 counts it).
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { sessionFor, marketStatus, nyseCalendar } from '../src/equities.js';
+import { liveSection } from './fixtures/live-checks.mjs';
 
 let failed = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? '✓' : '✕'} ${name}${extra ? `  · ${extra}` : ''}`); if (!cond) failed++; };
@@ -27,6 +30,7 @@ check('2028: New Year on Saturday is not observed on Fri 2027-12-31', !c27.holid
 check('holiday counts: 10 per year', Object.keys(c26.holidays).length === 10 && Object.keys(c27.holidays).length === 10);
 
 /* ---------- live tools ---------- */
+const live = liveSection(check, 'equities');
 const client = new Client({ name: 'leeway-eq-test', version: '0.0.1' });
 // the spawned server keeps its state in a scratch folder, never in ~/.leeway-mcp
 const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-equities-'));
@@ -42,11 +46,11 @@ check('equity tools registered', ['get_equity_quote', 'parity_check', 'market_ho
 
 for (const t of ['TSLA', 'AAPL']) {
   const q = await call('get_equity_quote', { ticker: t });
-  check(`${t} reference quote is positive`, q.price > 0, q.error ? q.error.slice(0, 90) : `$${q.price} · ${q.source} · tokenized: ${q.tokenized?.map((x) => `${x.token} ${x.price_usd ?? 'n/a'}`).join(', ')}`);
+  live(`${t} reference quote is positive`, q.price > 0, q.error ? q.error.slice(0, 90) : `$${q.price} · ${q.source} · tokenized: ${q.tokenized?.map((x) => `${x.token} ${x.price_usd ?? 'n/a'}`).join(', ')}`);
 }
 const p = await call('parity_check', { ticker: 'TSLA' });
 const priced = (p.tokens || []).filter((x) => typeof x.premium_pct === 'number');
-check('parity_check TSLA: numeric premium + verdict for a tokenized version', priced.length > 0 && priced.every((x) => ['WITHIN_BAND', 'ABOVE_BAND', 'BELOW_BAND'].includes(x.verdict)), priced.map((x) => `${x.token} ${x.premium_pct}% ${x.verdict}`).join(' · ') || p.error || JSON.stringify(p).slice(0, 120));
+live('parity_check TSLA: numeric premium + verdict for a tokenized version', priced.length > 0 && priced.every((x) => ['WITHIN_BAND', 'ABOVE_BAND', 'BELOW_BAND'].includes(x.verdict)), priced.map((x) => `${x.token} ${x.premium_pct}% ${x.verdict}`).join(' · ') || p.error || JSON.stringify(p).slice(0, 120));
 const tight = await call('parity_check', { ticker: 'TSLA', band_pct: 0.0001 });
 check('a tiny band flags any gap (ABOVE or BELOW)', (tight.tokens || []).filter((x) => x.premium_pct != null).every((x) => x.verdict !== 'WITHIN_BAND' || Math.abs(x.premium_pct) <= 0.0001));
 const rh = (await call('parity_check', { ticker: 'AAPL' })).tokens?.find((x) => x.token === 'RHAAPL');
@@ -60,6 +64,7 @@ check('invalid ticker rejected by schema', Boolean(bad.thrown || bad.isError));
 const mh = await call('market_hours', {});
 check('market_hours returns a session and next open', typeof mh.open === 'boolean' && mh.session && (mh.open || mh.next_open), `${mh.session} · ${mh.now?.new_york}`);
 await client.close();
+live.summary();
 
 console.log(failed ? `\n${failed} equity check(s) failed` : '\nall equity checks passed');
 process.exit(failed ? 1 : 0);
