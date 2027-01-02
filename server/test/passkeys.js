@@ -1093,9 +1093,13 @@ const hex16 = () => crypto.randomBytes(16).toString('hex');
   const [cold, g0, vCold] = await measure(() => openApprove(newReq(200)));
   const [warm, g1, vWarm] = await measure(() => openApprove(newReq(201)));
   const [warm2, , vWarm2] = await measure(() => openApprove(newReq(202)));
+  const [warm3, , vWarm3] = await measure(() => openApprove(newReq(203)));
   const [list, , vList] = await measure(() => passkeys.listPasskeys());
-  check('F6: with 20,000 forged ledger revocations and 5,000 forged copies, no decision page load (the first one too) and no passkey list checks a forged signature: each checks as many signatures as before they were written', g0.status === 200 && g1.status === 200 && g1.nonce !== null && vCold <= pageBase && vWarm <= pageBase && vWarm2 <= pageBase && vList <= listBase, `signature checks per page load ${vCold}, ${vWarm} and ${vWarm2} (${pageBase} before), passkey list ${vList} (${listBase} before)`);
-  check('F6: the page loads after the first, and the passkey list, take at most half its time (only the first reads the 20,000 new ledger lines)', Math.max(warm, warm2, list) * 2 <= cold, `first ${toMs(cold)} ms, then ${toMs(warm)} and ${toMs(warm2)} ms; passkey list ${toMs(list)} ms`);
+  check('F6: with 20,000 forged ledger revocations and 5,000 forged copies, no decision page load (the first one too) and no passkey list checks a forged signature: each checks as many signatures as before they were written', g0.status === 200 && g1.status === 200 && g1.nonce !== null && vCold <= pageBase && vWarm <= pageBase && vWarm2 <= pageBase && vWarm3 <= pageBase && vList <= listBase, `signature checks per page load ${vCold}, ${vWarm}, ${vWarm2} and ${vWarm3} (${pageBase} before), passkey list ${vList} (${listBase} before)`);
+  // Timing is the second line of evidence (the signature counts above are the exact one): the median of three later page
+  // loads, so one garbage-collection pause on a busy runner cannot fail it on its own.
+  const warmMedian = [warm, warm2, warm3].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0))[1];
+  check('F6: the page loads after the first (median of three), and the passkey list, take at most half its time (only the first reads the 20,000 new ledger lines)', warmMedian * 2 <= cold && list * 2 <= cold, `first ${toMs(cold)} ms, then ${toMs(warm)}, ${toMs(warm2)} and ${toMs(warm3)} ms (median ${toMs(warmMedian)}); passkey list ${toMs(list)} ms`);
   const [full1, , vFull1] = await measure(() => passkeys.passkeyRevocations());
   const [full2, , vFull2] = await measure(() => passkeys.passkeyRevocations());
   check('F6: the full revocation list (doctor, `passkey list`) checks each signature once: the first read checks each forged ledger entry and at most 500 copies, the second checks none and takes at most a quarter of the time', vFull1 >= N && vFull1 <= N + 500 + genuine && vFull2 === 0 && full2 * 4 <= full1, `${vFull1} then ${vFull2} signature checks; first ${toMs(full1)} ms, then ${toMs(full2)} ms`);
