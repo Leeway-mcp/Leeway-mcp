@@ -6,7 +6,11 @@
 // Usage: node scripts/run-tests.mjs [--list] [--from <n>]   (the steps are numbered from 1 in the output)
 // On GitHub Actions (GITHUB_ACTIONS=true) a failed step also prints ::error annotations (scripts/ci-annotations.mjs):
 // the step, its exit code and its failing output lines, masked, so a red run can be read through the public API.
+// Live checks (test/fixtures/live-checks.mjs) that a local run skips on network failures are counted across suites in
+// the last line; a release run sets LEEWAY_LIVE_TESTS=1 so that none can be skipped.
 import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { failureAnnotations } from './ci-annotations.mjs';
@@ -365,10 +369,35 @@ const from = Math.max(1, Number(args[args.indexOf('--from') + 1] || 1) || 1);
 // need to.
 const env = { ...process.env, LEEWAY_CONFIG: process.env.LEEWAY_CONFIG ?? 'none', LEEWAY_UNKEYED_OWNER: process.env.LEEWAY_UNKEYED_OWNER ?? 'agent-can-approve' };
 const started = Date.now();
+// one report file per step (LIVE_CHECKS_REPORT): the live-check sections that skipped on network failures
+const reportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'leeway-npm-test-live-'));
+const liveSkips = new Map();
+const readReport = (file) => {
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return; }
+  for (const line of text.split('\n')) {
+    let e = null;
+    try { e = JSON.parse(line); } catch { continue; }
+    const n = Number(e?.skipped);
+    if (!Number.isInteger(n) || n <= 0) continue;
+    const label = String(e.label ?? '?').replace(/[^\w .-]/g, '').slice(0, 40) || '?';
+    liveSkips.set(label, (liveSkips.get(label) ?? 0) + n);
+  }
+};
+const skipSummary = () => {
+  const total = [...liveSkips.values()].reduce((a, b) => a + b, 0);
+  return total ? `; ${total} live check(s) skipped (network): ${[...liveSkips].map(([l, n]) => `${l} ${n}`).join(', ')}` : '';
+};
+const skipNote = () => {
+  if (!liveSkips.size) return;
+  console.log('npm test: live checks were skipped because the network failed (reasons in the suites\' "skipped (network" lines).');
+  console.log('npm test: a release run must count them: set LEEWAY_LIVE_TESTS=1 (CI and GitHub Actions always do).');
+};
+const cleanup = () => { try { fs.rmSync(reportDir, { recursive: true, force: true }); } catch { /* a temp folder */ } };
 const annotate = process.env.GITHUB_ACTIONS === 'true';
 // on GitHub Actions the suite's output is passed through as it comes and its last 4 MB kept for the annotations
 const KEEP = 4 * 1024 * 1024;
-const runPiped = (args) => new Promise((done) => {
+const runPiped = (args, env) => new Promise((done) => {
   let kept = '';
   const keep = (d) => { kept += d; if (kept.length > KEEP) kept = kept.slice(-KEEP); };
   const c = spawn(process.execPath, args, { cwd: serverDir, env, stdio: ['inherit', 'pipe', 'pipe'] });
@@ -383,12 +412,19 @@ for (const [i, step] of STEPS.entries()) {
   if (cmd !== 'node') { console.error(`step ${i + 1}: only node commands are run here: ${step}`); process.exit(2); }
   console.log(`\n[${i + 1}/${STEPS.length}] ${step}  (${new Date().toISOString().slice(11, 19)} UTC, ${Math.round((Date.now() - started) / 1000)} s in)`);
   const t0 = Date.now();
-  const r = annotate ? await runPiped(rest) : spawnSync(process.execPath, rest, { cwd: serverDir, env, stdio: 'inherit' });
+  const reportFile = path.join(reportDir, `step-${i + 1}.jsonl`);
+  const stepEnv = { ...env, LIVE_CHECKS_REPORT: reportFile };
+  const r = annotate ? await runPiped(rest, stepEnv) : spawnSync(process.execPath, rest, { cwd: serverDir, env: stepEnv, stdio: 'inherit' });
+  readReport(reportFile);
   if (r.status !== 0) {
     const code = r.status ?? r.signal;
     for (const line of failureAnnotations({ n: i + 1, total: STEPS.length, step, code, seconds: Math.round((Date.now() - t0) / 1000), output: r.output ?? '', env: process.env })) console.log(line);
-    console.error(`\nnpm test: step ${i + 1} failed (${step}) with ${code}; rerun from here with: node scripts/run-tests.mjs --from ${i + 1}`);
+    console.error(`\nnpm test: step ${i + 1} failed (${step}) with ${code}; rerun from here with: node scripts/run-tests.mjs --from ${i + 1}${skipSummary()}`);
+    skipNote();
+    cleanup();
     process.exit(r.status ?? 1);
   }
 }
-console.log(`\nnpm test: ${STEPS.length - from + 1} suite(s) passed in ${Math.round((Date.now() - started) / 1000)} s`);
+console.log(`\nnpm test: ${STEPS.length - from + 1} suite(s) passed in ${Math.round((Date.now() - started) / 1000)} s${skipSummary()}`);
+skipNote();
+cleanup();

@@ -5,6 +5,9 @@
 // network failure is a failure, printed with the host and the error (and a ::error annotation on GitHub Actions).
 // A failure with no sign of the network always fails, unless the network was already seen failing in that section
 // (a probe at its start, or an earlier check's error): the checks after a failed read depend on it.
+import fs from 'node:fs';
+import { makeMasker } from '../../scripts/ci-annotations.mjs';
+
 export const LIVE_STRICT = process.env.LEEWAY_LIVE_TESTS === '1' || process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true';
 export const NETWORK_ERROR = /fetch failed|HTTP request failed|request timed out|operation was aborted due to timeout|TimeoutError|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|UND_ERR_[A-Z_]+|socket hang up|other side closed|(?:status|HTTP|answered|responded) (?:429|50[234])\b|too many requests|rate.?limit(?:ed)?\b|SIMULATION_UNAVAILABLE/i;
 export const networkReason = (...texts) => {
@@ -14,7 +17,16 @@ export const networkReason = (...texts) => {
   }
   return null;
 };
-const annotation = (s) => String(s).replace(/[\r\n%]/g, ' ').slice(0, 300);
+// what goes in a ::error line is masked like the runner's annotations (environment values, token shapes)
+let masker = null;
+const annotation = (s) => (masker ??= makeMasker(process.env))(String(s)).replace(/[\r\n%]/g, ' ').slice(0, 300);
+// the runner (scripts/run-tests.mjs) passes a file per step in LIVE_CHECKS_REPORT: one JSON line per section with skips,
+// so its last line can count them across suites
+const report = (entry) => {
+  const f = process.env.LIVE_CHECKS_REPORT;
+  if (!f) return;
+  try { fs.appendFileSync(f, `${JSON.stringify(entry)}\n`); } catch { /* the count is a summary; the suite's own lines say it too */ }
+};
 
 // liveSection(check, label): check(name, cond, extra) for the live part of a suite, where `check` is the suite's own.
 //   await live.probe(url[, { rpc: true }]) at the start: an unreachable host marks the section down up front
@@ -58,6 +70,7 @@ export const liveSection = (check, label) => {
     if (netFailed) console.log(`✕ ${netFailed} live check(s) in ${label} failed on network (${down}); counted (CI or LEEWAY_LIVE_TESTS=1)`);
     if (netFailed > 3 && process.env.GITHUB_ACTIONS === 'true') console.log(`::error title=live checks failed on network (${annotation(label).replace(/[:,]/g, ' ')})::${netFailed} live check(s) failed on network: ${annotation(down)}`);
     if (!skipped) return;
+    report({ label, skipped, reason: String(down).slice(0, 120) });
     console.log(`– ${skipped} live check(s) in ${label} skipped: network (${down}). Outside CI only; LEEWAY_LIVE_TESTS=1 counts them as failures.`);
   };
   return live;
